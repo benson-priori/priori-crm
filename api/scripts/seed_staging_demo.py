@@ -376,7 +376,12 @@ def _quote_line_items() -> list[QuoteLineItemCreate]:
 
 def _seed_quotes(db, customers: list[Customer]) -> tuple[list[Quote], list[Invoice]]:
     svc = QuoteService(db)
-    business = [c for c in customers if c.customer_type == CustomerType.BUSINESS]
+    business = [
+        c
+        for c in customers
+        if c.customer_type == CustomerType.BUSINESS
+        and c.status == CustomerStatus.ACTIVE
+    ]
     quotes: list[Quote] = []
     invoices_from_quotes: list[Invoice] = []
 
@@ -466,7 +471,12 @@ def _invoice_line_items() -> list[InvoiceLineItemCreate]:
 
 def _seed_invoices(db, customers: list[Customer]) -> list[Invoice]:
     svc = InvoiceService(db)
-    business = [c for c in customers if c.customer_type == CustomerType.BUSINESS]
+    business = [
+        c
+        for c in customers
+        if c.customer_type == CustomerType.BUSINESS
+        and c.status == CustomerStatus.ACTIVE
+    ]
     invoices: list[Invoice] = []
 
     def _new(customer, txn_offset_range, due_days=30):
