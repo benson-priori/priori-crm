@@ -496,6 +496,17 @@ Then open <https://staging.crm.priori.co.ke> and log in.
 
 ## Part 2 — Production (DigitalOcean droplet)
 
+> **Building a droplet from nothing? Do not follow this part by hand.**
+> Part 2 documents the one-time, in-place restructuring of the *existing
+> live* machine. Rebuilding a droplet from scratch (droplet loss, DR drill
+> Variant A) is automated: `deploy/droplet_rebuild.sh` (run via
+> `deploy/cloud-init.yaml.template` or from a checkout) installs the
+> packages, deploy user + sudoers, `/srv/priori` skeleton, nginx site,
+> systemd unit, backup config templates, ops scripts, and crontabs —
+> leaving exactly **secrets, DNS, and TLS issuance** by hand. See
+> [`../runbooks/database-backup-restore.md`](../runbooks/database-backup-restore.md),
+> restore scenario 1 (issue #81).
+
 **accounting.priori.co.ke is live.** The goal is to restructure it into
 release directories *without downtime*, verify the site still works, and only then
 let the pipeline deploy. Nothing below runs a deploy — you can stop after §2.4 and the
@@ -636,6 +647,15 @@ ls /srv/priori/current/frontend/dist/index.html
 ```
 
 ### 2.4 Point systemd and nginx at `current`
+
+> The unit and nginx snippets below are now **committed** as
+> [`deploy/priori-api.service`](../../deploy/priori-api.service) and
+> [`deploy/nginx-site.conf`](../../deploy/nginx-site.conf) — those files are
+> canonical (a rebuilt droplet is configured from them by
+> `deploy/droplet_rebuild.sh`). When reconciling with the live machine
+> below, upstream any deliberate divergence (port, workers, server_name)
+> into those files via MR — the live config and the committed pair must not
+> drift apart, or the next rebuild resurrects a stale configuration.
 
 **Reconcile this with the real unit from §2.0 — the values below are illustrative,
 not prescriptive.** In particular, copy the **bind address and port** from your
@@ -802,6 +822,17 @@ Confirm the site still serves, then deploy forward again. **The one thing rollba
 does not do is revert the migration** — if a release changed the schema, the older
 code may not run against it. That is why migrations should be expand/contract: add
 columns nullable, backfill, and drop the old column a release later.
+
+### 2.9 Backups & disaster recovery — do not stop at "it deploys"
+
+The droplet is not done when it deploys — it is done when it can be **lost**
+without losing the ledger. Backup/DR bring-up (Spaces bucket + versioning,
+pgBackRest WAL archiving + PITR, nightly dump + hourly uploads-sync crons, the
+CI backup-freshness and restore-verify schedules, and the first restore test)
+is a single ordered checklist in
+[`../runbooks/database-backup-restore.md`](../runbooks/database-backup-restore.md)
+(§"Bring-up checklist"). Do it as soon as §2.4 is verified — every day without
+it is a day of RPO exposure on a live financial ledger.
 
 ---
 
