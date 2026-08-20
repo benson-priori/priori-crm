@@ -228,7 +228,7 @@ def _seed_owner(db) -> None:
             email="hello@prioritech.example",
             phone="+254700000000",
             vat_enabled=True,
-            vat_rate=16.0,
+            vat_rate=0.16,
             tax_pin="P000000000X",
             website="prioritech.example",
             jurisdiction="KE",
