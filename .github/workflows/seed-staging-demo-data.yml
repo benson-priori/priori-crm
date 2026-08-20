@@ -1,0 +1,84 @@
+name: Seed staging demo data
+
+# One-off, manually triggered: runs scripts.seed_staging_demo on the staging
+# host, against the real staging database, through the app's own service
+# layer (not a raw SQL dump). Idempotent — see the script's own docstring
+# for the sentinel-customer check that makes a second run a no-op.
+#
+# Deliberately NOT a push trigger: this is demo-data provisioning, not a
+# deploy, and must never fire on every merge to develop.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: seed-staging-demo-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  seed:
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://staging.crm.priori.co.ke
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate deploy target configuration
+        env:
+          SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+        run: |
+          fail=0
+          test -n "$SSH_USER" || { echo "STAGING_SSH_USER is not set"; fail=1; }
+          test -n "$SSH_HOST" || { echo "STAGING_SSH_HOST is not set"; fail=1; }
+          case "$APP_DIR" in
+            /*) : ;;
+            *) echo "STAGING_APP_DIR must be a nonempty absolute path (got: \"$APP_DIR\")"; fail=1 ;;
+          esac
+          case "$APP_DIR" in
+            *[!A-Za-z0-9/._-]*) echo "STAGING_APP_DIR contains characters outside [A-Za-z0-9/._-]"; fail=1 ;;
+          esac
+          exit "$fail"
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_KEY" || { echo "STAGING_SSH_KEY is not set"; exit 1; }
+          test -n "$KNOWN_HOSTS" || { echo "STAGING_KNOWN_HOSTS is not set"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      # Only this one script needs to reach the host — the rest of api/ is
+      # already there from the last deploy. Not a full `Ship API` rsync: no
+      # --delete, nothing else on the host is touched.
+      - name: Upload seed script
+        env:
+          SSH_TARGET: ${{ secrets.STAGING_SSH_USER }}@${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+        run: |
+          rsync -az api/scripts/seed_staging_demo.py \
+            "$SSH_TARGET:$APP_DIR/scripts/seed_staging_demo.py"
+
+      - name: Run seed script on the host
+        env:
+          SSH_TARGET: ${{ secrets.STAGING_SSH_USER }}@${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+        run: |
+          # shellcheck disable=SC2029 # client-side expansion is deliberate:
+          # both values are validated earlier and spliced single-quoted.
+          ssh "$SSH_TARGET" "APP_DIR='$APP_DIR' bash -s" <<'REMOTE'
+            set -euo pipefail
+            source ~/virtualenv/apps/priori-api/3.12/bin/activate
+            cd "$APP_DIR"
+            python -m scripts.seed_staging_demo
+          REMOTE
