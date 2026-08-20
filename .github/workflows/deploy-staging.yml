@@ -54,8 +54,14 @@ jobs:
     uses: ./.github/workflows/security.yml
     secrets: inherit
 
+  # This deploy pipes deploy/staging_release.sh to the host over ssh, so the
+  # repo's copy is what runs there — lint it before it ships, not after.
+  shell-ci:
+    uses: ./.github/workflows/shell-ci.yml
+    secrets: inherit
+
   deploy:
-    needs: [api-ci, ui-ci, security]
+    needs: [api-ci, ui-ci, security, shell-ci]
     # Staging tracks develop and nothing else. Irrelevant on push (the trigger
     # already restricts the branch), load-bearing on workflow_dispatch, which can
     # be started from any ref — CI still runs, the deploy simply does not.

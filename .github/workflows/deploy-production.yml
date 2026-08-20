@@ -83,8 +83,15 @@ jobs:
     uses: ./.github/workflows/security.yml
     secrets: inherit
 
+  # "Ship ops scripts" rsyncs deploy/*.sh into /srv/priori/bin, where cron runs
+  # them unattended against the production database. Lint them before that.
+  shell-ci:
+    needs: guard
+    uses: ./.github/workflows/shell-ci.yml
+    secrets: inherit
+
   deploy:
-    needs: [api-ci, ui-ci, security]
+    needs: [api-ci, ui-ci, security, shell-ci]
     runs-on: ubuntu-latest
     environment:
       name: production
