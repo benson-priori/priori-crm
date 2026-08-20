@@ -50,6 +50,9 @@ Usage::
     python -m scripts.seed_staging_demo
 """
 
+# ruff: noqa: I001 — import order below is load-bearing, not cosmetic; see
+# the comment in front of the model imports.
+
 from __future__ import annotations
 
 import logging
@@ -75,21 +78,38 @@ from app.constants.enums import (
     VendorStatus,
 )
 from app.lib.config import settings
+
+# Every model class imported together, before any *.service module, and in
+# this exact block (isort/ruff sorts within a block but never merges this one
+# into the block below). Getting this wrong is not cosmetic: several services
+# build a joinedload(...) against a cross-module relationship at *import
+# time* (e.g. ExpenseService references Expense.vendor as soon as
+# app.modules.expenses.service is imported), which asks SQLAlchemy's
+# declarative registry to resolve the string class name "Vendor" right then.
+# That registry only knows about classes that have already been imported
+# somewhere in the process — so importing a service before every model it can
+# reach has been imported raises `InvalidRequestError: ... failed to locate a
+# name ('Vendor')` at import time, not at call time, which is what made this
+# fail immediately on the very first service import.
 from app.modules.auth.models import User
 from app.modules.customers.models import Customer
+from app.modules.deals.models import Deal
+from app.modules.expenses.models import Expense
+from app.modules.invoices.models import Invoice
+from app.modules.purchase_orders.models import PurchaseOrder
+from app.modules.quotes.models import Quote
+from app.modules.vendors.models import Vendor
+
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
-from app.modules.deals.models import Deal
 from app.modules.deals.schemas import DealCreate
 from app.modules.deals.service import DealService
-from app.modules.expenses.models import Expense
 from app.modules.expenses.schemas import (
     ExpenseCreate,
     ExpenseLineItemCreate,
     ExpensePaymentCreate,
 )
 from app.modules.expenses.service import ExpenseService
-from app.modules.invoices.models import Invoice
 from app.modules.invoices.schemas import (
     InvoiceCreate,
     InvoiceLineItemCreate,
@@ -98,17 +118,14 @@ from app.modules.invoices.schemas import (
 from app.modules.invoices.service import InvoiceService
 from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
-from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderCreate,
     PurchaseOrderLineItemCreate,
     PurchaseOrderPaymentCreate,
 )
 from app.modules.purchase_orders.service import PurchaseOrderService
-from app.modules.quotes.models import Quote
 from app.modules.quotes.schemas import QuoteCreate, QuoteLineItemCreate
 from app.modules.quotes.service import QuoteService
-from app.modules.vendors.models import Vendor
 from app.modules.vendors.schemas import VendorCreate
 from app.modules.vendors.service import VendorService
 
