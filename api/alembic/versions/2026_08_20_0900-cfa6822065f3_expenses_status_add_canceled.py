@@ -24,6 +24,10 @@ down_revision: Union[str, None] = "f3a4b5c6d7e8"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
+# The name the creating migration (eb7d085d46e2) gave this constraint. It is
+# wrapped in op.f() at each call site: without that the metadata naming
+# convention ("ck_%(table_name)s_%(constraint_name)s") prefixes it a second
+# time and the DROP targets a constraint that was never created.
 _CONSTRAINT = "ck_expenses_ck_expenses_valid_status"
 _TABLE = "expenses"
 
@@ -31,23 +35,22 @@ _NEW_STATUSES = "'pending', 'paid', 'overdue', 'canceled'"
 _OLD_STATUSES = "'pending', 'paid', 'overdue'"
 
 
-def upgrade() -> None:
+def _replace_check(statuses: str) -> None:
     # Drop-and-recreate: PostgreSQL has no ALTER CONSTRAINT for a CHECK body.
-    op.drop_constraint(_CONSTRAINT, _TABLE, type_="check")
+    op.drop_constraint(op.f(_CONSTRAINT), _TABLE, type_="check")
     op.create_check_constraint(
-        _CONSTRAINT,
+        op.f(_CONSTRAINT),
         _TABLE,
-        f"status IN ({_NEW_STATUSES})",
+        f"status IN ({statuses})",
     )
+
+
+def upgrade() -> None:
+    _replace_check(_NEW_STATUSES)
 
 
 def downgrade() -> None:
     # Safe only while no expense sits in 'canceled'; the reverse is provided
     # for completeness, not because the lifecycle change is expected to roll
     # back.
-    op.drop_constraint(_CONSTRAINT, _TABLE, type_="check")
-    op.create_check_constraint(
-        _CONSTRAINT,
-        _TABLE,
-        f"status IN ({_OLD_STATUSES})",
-    )
+    _replace_check(_OLD_STATUSES)
