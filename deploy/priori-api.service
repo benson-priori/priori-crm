@@ -7,7 +7,7 @@
 # ever needs to change (port, workers), change it HERE via MR and re-install.
 #
 # The bind address/port and worker count must stay in lockstep with
-# deploy/nginx-site.conf (proxy_pass http://127.0.0.1:8000) — committing the
+# deploy/nginx-site.conf (proxy_pass http://127.0.0.1:8001) — committing the
 # pair together is what keeps them consistent by construction.
 #
 # Deliberately NO EnvironmentFile=: the app loads /srv/priori/current/api/.env
@@ -21,19 +21,46 @@
 # makes deploys (and rollbacks) work.
 
 [Unit]
-Description=Priori CRM API
+# Matches the Description on the live unit — `systemctl status priori-api`
+# should read the same before and after the release-layout migration.
+Description=Priori Business Central API
 # postgresql.service: the database is on this droplet; ordering avoids a
 # crash-loop burst at boot while the cluster is still coming up. (Restart=
 # below would recover anyway — this just makes boot logs quiet and honest.)
-After=network.target postgresql.service
+#
+# redis-server.service: carried over from the live unit, which has required it
+# since the first hand-deploy. Requires= (not just After=) means the API does
+# not run without it — a rate limiter silently failing open is worse than a
+# service that refuses to start. Verify with `systemctl is-enabled redis-server`
+# before installing this on a rebuilt host; a Requires= on a unit that does not
+# exist keeps the API down.
+After=network.target postgresql.service redis-server.service
+Requires=postgresql.service redis-server.service
 
 [Service]
+Type=simple
 User=deploy
 Group=deploy
 WorkingDirectory=/srv/priori/current/api
-ExecStart=/srv/priori/current/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 4
+# Port 8001, not 8000. 8000 is in fact free on this host — 8001 is simply what
+# the live unit and nginx site have used since the first hand-deploy, and the
+# repo follows the host. Renumbering a live listener during the migration would
+# buy nothing and risks a window where nginx and uvicorn disagree. Keep in
+# lockstep with deploy/nginx-site.conf.
+#
+# --workers 1 because this is a shared 1 vCPU / 2 GB droplet: PostgreSQL (both
+# applications' databases), nginx and the Sacco app already live here, leaving
+# roughly 1.4 GB. Four workers each load the whole app and would OOM during a
+# release — which happens AFTER the migration has already run. Raise this only
+# with the droplet resized and free memory measured under load, not by guess.
+ExecStart=/srv/priori/current/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1
 Restart=always
 RestartSec=5
+
+# Both carried over from the live unit. Not new hardening — omitting them here
+# would have quietly relaxed the running service during the migration.
+NoNewPrivileges=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
