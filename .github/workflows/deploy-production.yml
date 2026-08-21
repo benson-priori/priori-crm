@@ -83,8 +83,15 @@ jobs:
     uses: ./.github/workflows/security.yml
     secrets: inherit
 
+  # "Ship ops scripts" rsyncs deploy/*.sh into /srv/priori/bin, where cron runs
+  # them unattended against the production database. Lint them before that.
+  shell-ci:
+    needs: guard
+    uses: ./.github/workflows/shell-ci.yml
+    secrets: inherit
+
   deploy:
-    needs: [api-ci, ui-ci, security]
+    needs: [api-ci, ui-ci, security, shell-ci]
     runs-on: ubuntu-latest
     environment:
       name: production
@@ -149,6 +156,22 @@ jobs:
           rsync -az --exclude '__pycache__/' --exclude '.venv/' --exclude 'tests/' \
             api/ "$SSH_TARGET:$REL/api/"
           rsync -az --delete frontend/dist/ "$SSH_TARGET:$REL/frontend/dist/"
+
+      - name: Ship ops scripts
+        # /srv/priori/bin must never drift from deploy/*.sh in the repo: the
+        # cron-driven backup scripts used to be installed once by hand
+        # (runbook bring-up step 8) and then diverge the moment a script MR
+        # merged. Shipping them on every deploy makes the repo canonical.
+        # Crontab entries are config-as-code too: deploy/cron.d/*.cron
+        # (installed via the bring-up checklist; cron itself is not touched
+        # here because `crontab <file>` replaces a user's whole crontab and
+        # the postgres user's crontab needs sudo this job does not have).
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" "mkdir -p /srv/priori/bin"
+          rsync -az deploy/db_backup.sh deploy/uploads_sync.sh "$SSH_TARGET:/srv/priori/bin/"
+          ssh "$SSH_TARGET" "chmod 700 /srv/priori/bin/db_backup.sh /srv/priori/bin/uploads_sync.sh"
 
       - name: Back up, migrate, cut over
         # Everything consequential happens here, in deploy/production_release.sh:
