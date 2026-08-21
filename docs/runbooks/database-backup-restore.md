@@ -2,19 +2,44 @@
 
 Audience: the deployment operator / on-call engineer. Related: issue #70,
 MR !74, `docs/operations/deployment.md` §5.3, `docs/operations/slos.md` (SLO 4),
-`docs/adr/0013-pitr-continuous-wal-archiving-pgbackrest.md` (why pgBackRest).
+`docs/adr/0014-logical-dump-recovery-on-a-co-tenanted-cluster.md` (the accepted
+posture), `docs/adr/0013-pitr-continuous-wal-archiving-pgbackrest.md` (Rejected
+— why PITR is not available here).
+
+> ## ⛔ pgBackRest / PITR is NOT deployed — do not run it on this cluster
+>
+> The production droplet runs **two applications**. `priori_prod` and the
+> Sacco application's `genesis_sacco_prod` share one PostgreSQL 16 cluster.
+>
+> WAL archiving and PITR are **cluster-scoped**: `--target-time` rewinds every
+> database in the data directory together. Running a point-in-time restore to
+> recover this application would silently roll the Sacco application's data
+> back to the same instant, with no signal to you while you are doing it.
+>
+> Every pgBackRest section below — Tier 1, and Restore scenario 0 — is
+> **retained for reference only**, against the day the two applications are
+> separated onto their own clusters. Nothing installs or enables it today.
+>
+> **For any recovery, use the nightly logical dump** (Tier 2). For partial
+> loss, that means Restore scenario 3 (surgical restore), which is the
+> logical-dump equivalent of scenario 0 and is safe on a shared cluster.
 
 ## Targets
 
 | Objective | Target | Meaning |
 |---|---|---|
-| **RPO** (max data loss) — primary | **≤ 5 minutes** | Continuous WAL archiving (pgBackRest, `archive_timeout=60`) keeps the ledger's write-ahead log flowing offsite; worst-case loss is the un-archived tail of the current segment. |
-| **RPO** — fallback tier | ≤ 24 hours | If the physical chain is ever unusable (lost cipher passphrase, poisoned repo), the nightly `pg_dump` bounds the loss instead. |
+| **RPO** (max data loss) — database | **≤ 24 hours** | The nightly `pg_dump` (`deploy/db_backup.sh`). This is the only database recovery tier; see the banner above. |
+| **RPO** — uploads | ≤ 1 hour | The hourly offsite mirror (`deploy/uploads_sync.sh`). |
 | **RTO** (time to restore) | **≤ 4 hours** | From "droplet is gone" to the app serving again on a rebuilt host, following §Restore scenario 1. Rehearsed quarterly (§Quarterly DR drill). |
+
+The sharpest edge of this posture: a bad migration or an erroneous bulk update
+is recoverable only to the previous night. `production_release.sh` takes a
+pre-migration dump (Tier 3), which bounds *release* risk to the release
+itself — but nothing bounds an in-day operator error more tightly than 24 h.
 
 ## Backup architecture — the tiers, do not confuse them
 
-### Database: three tiers
+### Database: three tiers (Tier 1 is not deployed — see the banner)
 
 | | Tier 1: pgBackRest (physical, PITR) | Tier 2: nightly DR dump (logical) | Tier 3: pre-deploy dump |
 |---|---|---|---|
@@ -56,6 +81,13 @@ weeks of PITR range) — the lifecycle rules **must not touch the
 `uploads-sync/` or `heartbeats/`.
 
 ## Tier 1: continuous WAL archiving + physical backups (pgBackRest)
+
+> ⛔ **NOT DEPLOYED.** Nothing in this section is installed or enabled — see
+> the banner at the top of this runbook and ADR-0014. Do not enable
+> `archive_mode` on this cluster: with archiving on and the offsite target
+> unreachable, PostgreSQL retains WAL until `pg_wal` fills, at which point
+> **both** applications on this droplet stop accepting writes. Retained as
+> the starting point for the day they are separated.
 
 Config lives in two committed templates — fill placeholders on the droplet,
 never commit filled copies:
@@ -117,6 +149,13 @@ secure locations**: the password manager (canonical) and the droplet's 0600
 config. It must never appear in CI variables, the repo, or on argv.
 
 ## Monitoring — a failed backup is discovered in hours, not at restore time
+
+> ⚠️ **The WAL-freshness layer described below is not active.** pgBackRest is
+> not deployed (see the banner at the top), so there is no archived WAL to
+> check and no `backup-freshness-wal` schedule. What runs is the daily
+> freshness check over the nightly dump (> 26 h), the uploads archive
+> (> 26 h) and the hourly-sync heartbeat (> 120 min) — so a broken backup is
+> detected within ~1 day, not ~2 h. SLO 4 states this directly.
 
 Three layers. A red scheduled pipeline is the alert, and its routing lives
 in code: `scheduled:notify-failure` (`.gitlab/ci/scheduled-jobs.yml`,
@@ -333,6 +372,12 @@ serves traffic or leaves the scratch environment.
 
 ### 0. PITR — accidental deletion (walkthrough: "rows deleted at 14:37")
 
+> ⛔ **NOT AVAILABLE — do not follow this scenario.** PITR is cluster-scoped
+> and this cluster is shared with the Sacco application; recovering to a
+> target time would rewind its database too. Retained for the day the
+> applications are separated. **Use Restore scenario 3 (surgical restore)
+> instead** — same goal, driven from the nightly logical dump, safe here.
+
 Someone deleted a set of invoices at **14:37 UTC**. Do **not** restore
 production wholesale — writes since 14:37 are legitimate. Recover the
 14:36 state on a scratch cluster, extract, reinsert.
@@ -509,6 +554,18 @@ reinsert in FK order, verify against `audit_events`, drop the scratch
 database.
 
 ## Quarterly DR drill — timed, pass/fail
+
+> ⚠️ **Run Variant A only.** Variant B is the PITR variant and is not
+> available: pgBackRest is not deployed, and the production cluster is shared
+> with the Sacco application (see the banner at the top). Variant A restores
+> the nightly logical dump onto a throwaway droplet, which is what actually
+> backs the ≤ 4 h RTO. Where the checklist below says "Variant A must be
+> within the 5-minute RPO of T₀", read **within 24 h of the last nightly
+> dump** — the RPO this posture provides.
+>
+> The throwaway droplet is empty, so `droplet_rebuild.sh` runs there without
+> tripping its shared-host guard. Set `ENABLE_PITR=1` on it only if you are
+> deliberately rehearsing the physical tier for a future separated cluster.
 
 Do not let the first full restore be during an incident. Once a quarter
 (first week), one engineer runs the drill **timed end-to-end**; alternate
