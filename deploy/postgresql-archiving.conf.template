@@ -1,5 +1,11 @@
 # PostgreSQL continuous-archiving directives — TEMPLATE, not a live config.
 #
+# ⛔ NOT DEPLOYED, AND MUST NOT BE. archive_mode is a CLUSTER setting, and
+# this droplet's cluster is shared with the Sacco application. Beyond making
+# PITR unsafe (it would rewind both databases), enabling archiving with an
+# unreachable offsite target makes PostgreSQL retain WAL until pg_wal fills —
+# at which point BOTH applications stop accepting writes. See ADR-0014.
+#
 # Install on the production droplet as
 #   /etc/postgresql/16/main/conf.d/archiving.conf
 # (the Ubuntu/PGDG postgresql.conf ships with include_dir = 'conf.d'), or

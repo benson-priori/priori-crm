@@ -1,6 +1,11 @@
 # Postgres user's crontab — pgBackRest schedule (config-as-code; see
 # docs/runbooks/database-backup-restore.md, §Tier 1 and bring-up step 8).
 #
+# ⛔ NOT INSTALLED. pgBackRest is not deployed: the production cluster is
+# shared with the Sacco application and PITR is cluster-scoped. See ADR-0014.
+# Installing this schedule would start pushing WAL for both databases into a
+# repo whose only documented use — restore — is unsafe to perform.
+#
 # This file is the canonical source: a rebuilt droplet gets its schedule
 # from the repo, not from a human's memory of a runbook. Install/replace
 # with:

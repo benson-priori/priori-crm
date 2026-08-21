@@ -1,5 +1,12 @@
 # pgBackRest configuration — TEMPLATE, not a live config.
 #
+# ⛔ NOT DEPLOYED, AND MUST NOT BE. The production droplet's PostgreSQL
+# cluster is shared with the Sacco application (genesis_sacco_prod beside
+# priori_prod). pgBackRest is cluster-scoped, so a PITR restore here would
+# rewind BOTH databases together. See ADR-0014 (accepted) and ADR-0013
+# (rejected). Retained only as the starting point for the day the two
+# applications are separated onto their own clusters.
+#
 # Install on the production droplet as /etc/pgbackrest/pgbackrest.conf,
 # owned postgres:postgres, mode 0600 — it holds the bucket key and the
 # repo-cipher passphrase. Replace every <placeholder> before use; never

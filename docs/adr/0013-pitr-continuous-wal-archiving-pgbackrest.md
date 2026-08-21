@@ -1,10 +1,49 @@
 # ADR-0013: Point-in-time recovery via continuous WAL archiving with pgBackRest
 
-- **Status:** Proposed
+- **Status:** **Rejected** (2026-08-21) — superseded by
+  [ADR-0014](0014-logical-dump-recovery-on-a-co-tenanted-cluster.md)
 - **Date:** 2026-08-17
 - **Deciders:** Engineering
 - **Related:** ADR-0007 (reliability & backups), issue #70, MR !74,
   `docs/runbooks/database-backup-restore.md`, `docs/operations/slos.md` (SLO 4)
+
+## Why this was rejected
+
+This ADR was never accepted and nothing in it shipped. It rests on an
+assumption that a survey of the live production droplet on 2026-08-21 showed
+to be false: that the PostgreSQL cluster serves this application alone.
+
+It does not. `164.90.218.101` also runs the **Sacco application**, whose
+`genesis_sacco_prod` database sits beside `priori_prod` in the **same
+PostgreSQL 16 cluster**. That has been the arrangement since the host was
+built, and it is deliberate and permanent — both applications stay on this
+droplet, production-only, with no staging tier.
+
+Everything below is cluster-scoped, and that is not a configuration detail
+that can be narrowed:
+
+- **WAL is a cluster-wide write stream.** `archive_mode` is a cluster
+  setting; the WAL carries every database's changes interleaved. There is no
+  per-database archive.
+- **PITR restores the cluster, not a database.** `--target-time` rewinds
+  *everything* in the data directory to that instant. Recovering `priori_prod`
+  to 14:00 after a bad migration would silently rewind `genesis_sacco_prod` to
+  14:00 too — destroying unrelated writes belonging to a different
+  application and a different set of users.
+
+The failure mode is the disqualifying part: the operator recovering Priori
+would have no signal that they had just rolled back the Sacco app. A recovery
+procedure whose blast radius exceeds the thing being recovered is not a
+recovery procedure, and a runbook promising a 5-minute RPO that can only be
+exercised by damaging a second production system is worse than no promise.
+
+Separating the two applications onto their own clusters would make this ADR
+viable again and is the reason to revisit it — see ADR-0014's *Improvements*.
+Until then the accepted posture is per-database logical dumps.
+
+Note that `deploy/db_backup.sh` is unaffected by any of this: it is
+`pg_dump -Fc "$PG_URL"` against a single database via its connection URL, so
+it was already correctly scoped. Only the physical/WAL tier is rejected.
 
 ## Context
 

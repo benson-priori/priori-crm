@@ -30,12 +30,17 @@
 #   5. nginx site from deploy/nginx-site.conf (committed, no secrets) + the
 #      systemd unit from deploy/priori-api.service (committed) — enabled, and
 #      nginx -t gates the install
-#   6. pgBackRest + PostgreSQL archiving config from the committed templates.
+#   6. pgBackRest + PostgreSQL archiving config — ONLY when ENABLE_PITR=1.
+#      Off by default: both are cluster-scoped, and the production cluster is
+#      shared with the Sacco application, so PITR would rewind both databases
+#      (ADR-0013 rejected, ADR-0014 accepted). Set ENABLE_PITR=1 only on a
+#      host where this application owns the cluster outright. When enabled,
 #      deploy/pgbackrest.conf.template is installed WITH ITS PLACEHOLDERS
 #      INTACT (0600 postgres:postgres) and never overwritten if present —
 #      the bucket key and cipher passphrase are filled BY HAND from the
 #      password manager; secrets never live in this repo.
-#   7. crontabs from deploy/cron.d/*.cron (deploy + postgres users)
+#   7. crontabs from deploy/cron.d/*.cron — the deploy user's always; the
+#      postgres user's (pgBackRest schedule) only under ENABLE_PITR=1.
 #
 # What it deliberately does NOT do — the documented hand-finish list, exactly:
 #   - SECRETS  (shared/.env; pgbackrest.conf placeholders; the deploy user's
@@ -205,6 +210,23 @@ systemctl enable priori-api
 PG_DATA_DIR="/var/lib/postgresql/$PG_VERSION/main"
 [ -d "$PG_DATA_DIR" ] || fatal "$PG_DATA_DIR missing — did the postgresql-$PG_VERSION install create the cluster?"
 
+# pgBackRest and WAL archiving are OFF by default (ENABLE_PITR unset).
+#
+# Both are cluster-scoped, and the production droplet's cluster is shared with
+# the Sacco application: a PITR restore would rewind both databases, and an
+# archive_command whose offsite target is unreachable retains WAL until pg_wal
+# fills, stopping writes for BOTH applications. ADR-0013 is rejected for that
+# reason; ADR-0014 is the accepted posture (nightly logical dumps, which
+# db_backup.sh handles and which are per-database and unaffected).
+#
+# ENABLE_PITR=1 exists for a host where this application owns the cluster
+# outright — the DR drill's throwaway droplet, or a future separated
+# production droplet. Do not set it on a shared host.
+if [ "${ENABLE_PITR:-0}" != "1" ]; then
+  log "Skipping pgBackRest + WAL archiving (ENABLE_PITR unset — see ADR-0014)."
+  log "  Database recovery on this host is the nightly logical dump only."
+else
+
 log "Preparing pgBackRest (config with placeholders intact — secrets are hand-filled)"
 install -d -m 750 -o postgres -g postgres /var/log/pgbackrest
 install -d -m 755 -o root -g root /etc/pgbackrest
@@ -233,6 +255,8 @@ install -m 644 -o postgres -g postgres \
 # silent, and bounded by how fast the secrets step happens.
 systemctl restart postgresql
 
+fi  # end ENABLE_PITR
+
 # --- 7. crontabs -----------------------------------------------------------------------
 # `crontab <file>` replaces each user's ENTIRE crontab — correct on a rebuilt
 # droplet, and the committed files are the canonical schedule (config-as-code).
@@ -241,7 +265,11 @@ systemctl restart postgresql
 # needs its filled config.
 log "Installing crontabs from deploy/cron.d/"
 crontab -u deploy "$REPO_DIR/deploy/cron.d/priori-backups.cron"
-crontab -u postgres "$REPO_DIR/deploy/cron.d/priori-pgbackrest.cron"
+if [ "${ENABLE_PITR:-0}" = "1" ]; then
+  crontab -u postgres "$REPO_DIR/deploy/cron.d/priori-pgbackrest.cron"
+else
+  log "Skipping the postgres crontab (pgBackRest schedule) — ENABLE_PITR unset."
+fi
 
 # --- verify --------------------------------------------------------------------------
 log "Verifying"
@@ -251,8 +279,10 @@ id deploy >/dev/null || fatal "verify: deploy user missing"
 nginx -t || fatal "verify: nginx -t failed"
 systemctl is-enabled --quiet priori-api || fatal "verify: priori-api is not enabled"
 systemctl is-active --quiet postgresql || fatal "verify: postgresql is not active"
-sudo -u postgres psql -Atc 'show archive_mode' | grep -qx 'on' \
-  || fatal "verify: archive_mode is not on after restart"
+if [ "${ENABLE_PITR:-0}" = "1" ]; then
+  sudo -u postgres psql -Atc 'show archive_mode' | grep -qx 'on' \
+    || fatal "verify: archive_mode is not on after restart"
+fi
 crontab -l -u deploy | grep -q db_backup.sh || fatal "verify: deploy crontab missing"
 crontab -l -u postgres | grep -q pgbackrest || fatal "verify: postgres crontab missing"
 python3.12 -m venv --help >/dev/null || fatal "verify: python3.12 venv unusable"
