@@ -229,7 +229,6 @@ export function ExpenseEditor({
             variant="primary"
             onClick={handleSubmit}
             loading={isLoading}
-            className="px-8 py-3 flex items-center gap-2"
           >
             <Save size={18} /> Save &amp; Continue
           </Button>
@@ -266,12 +265,12 @@ export function ExpenseEditor({
 
             {/* Metadata */}
             <div className="flex flex-col gap-2 items-end">
-              <h2 className="text-[22px] font-black text-priori-purple tracking-wider mb-1 uppercase">
+              <h2 className="text-2xl font-black text-priori-purple tracking-wider mb-1 uppercase">
                 EXPENSE
               </h2>
               {/* Reference */}
               <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-4 items-center w-full max-w-130">
-                <label className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap">
+                <label className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap">
                   EXP No.
                 </label>
                 <Input
@@ -284,7 +283,7 @@ export function ExpenseEditor({
                 {/* Expense Date */}
                 <label
                   htmlFor="expense-date"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   Expense Date
                 </label>
@@ -303,7 +302,7 @@ export function ExpenseEditor({
 
                 <label
                   htmlFor="due-date"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   Due Date
                 </label>
@@ -323,7 +322,7 @@ export function ExpenseEditor({
 
                 <label
                   htmlFor="currency-select"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   Currency
                 </label>
@@ -336,7 +335,7 @@ export function ExpenseEditor({
                 />
 
                 {/* Recurring Bill */}
-                <span className="text-base font-bold leading-6 text-gray-800 text-right flex-1 whitespace-nowrap">
+                <span className="text-sm font-bold leading-5 text-gray-800 text-right flex-1 whitespace-nowrap">
                   Recurring Bill?
                 </span>
                 <label className="relative inline-flex items-center text-right cursor-pointer shrink-0">
@@ -361,7 +360,7 @@ export function ExpenseEditor({
 
         {/* Line Items */}
         <div className="p-6 flex flex-col gap-6">
-          <h3 className="text-[20px] leading-7 font-bold text-gray-800">
+          <h3 className="text-xl leading-7 font-bold text-gray-800">
             Item Details
           </h3>
           {errors.lineItems && (
@@ -390,7 +389,7 @@ export function ExpenseEditor({
                 </span>
               </div>
 
-              {/* VAT - Only show if restricted mode (view mode) or if there is actually tax */}
+              { }
               {(restrictedMode || totals.taxTotal > 0) && (
                 <>
                   <Divider />
@@ -406,7 +405,7 @@ export function ExpenseEditor({
               <Divider />
 
               {/* Total Due */}
-              <div className="flex justify-between items-center font-bold text-[16px] text-gray-900">
+              <div className="flex justify-between items-center font-bold text-base text-gray-900">
                 <span>Total Due</span>
                 <span>
                   {formatCurrency(totals.totalDue, currency ?? "Ksh")}
@@ -420,7 +419,7 @@ export function ExpenseEditor({
         <div className="p-6">
           <label
             htmlFor="notes-input"
-            className="block text-[16px] font-bold text-gray-800 mb-3"
+            className="block text-base font-bold text-gray-800 mb-3"
           >
             Notes
           </label>
@@ -431,7 +430,7 @@ export function ExpenseEditor({
             placeholder="Add notes here"
             rows={2}
             disabled={restrictedMode}
-            className="w-full p-4 border border-gray-300 rounded-xl text-[16px] outline-none focus:border-priori-purple resize-none placeholder-gray-400 disabled:bg-gray-50 h-full min-h-30"
+            className="w-full p-4 border border-gray-300 rounded-xl text-base outline-none focus:border-priori-purple resize-none placeholder-gray-400 disabled:bg-gray-50 h-full min-h-30"
           />
         </div>
       </div>
@@ -443,7 +442,6 @@ export function ExpenseEditor({
               variant="outline"
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
-              className="flex items-center gap-2"
             >
               <Plus size={16} />{" "}
               {isUploading ? "Uploading..." : "Attach Document"}
@@ -462,7 +460,7 @@ export function ExpenseEditor({
                       <PaperclipIcon size={24} className="text-gray-700" />
                       <div className="min-w-0">
                         <p
-                          className="text-gray-800 text-[16px] truncate"
+                          className="text-gray-800 text-base truncate"
                           title={file.name}
                         >
                           {file.name}
@@ -479,7 +477,7 @@ export function ExpenseEditor({
                       className="p-0 border-0 shadow-none bg-transparent flex items-center gap-2 text-gray-600 hover:text-priori-purple hover:bg-transparent"
                     >
                       <X size={24} />{" "}
-                      <span className="text-[16px] text-gray-800">Delete</span>
+                      <span className="text-base text-gray-800">Delete</span>
                     </Button>
                   </div>
                 ))}

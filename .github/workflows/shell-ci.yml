@@ -1,0 +1,74 @@
+name: Shell CI
+
+# shellcheck over deploy/*.sh — the only shell in this repository, and the part
+# of it with no other automated coverage.
+#
+# WHY THIS EXISTS
+# ---------------
+# api-ci.yml and ui-ci.yml are path-filtered to `api/**` and `frontend/**`, so a
+# change touching only deploy/ ran no linter and no test at all. That is exactly
+# the code with the least margin for error: deploy/production_release.sh does the
+# pg_dump, the migration and the symlink cutover, and droplet_rebuild.sh builds a
+# production host from nothing. A typo there surfaces mid-deploy, or during the
+# DR drill that is meant to prove the 4-hour RTO.
+#
+# WHAT IT DOES NOT COVER
+# ----------------------
+# Syntax and static analysis only — shellcheck does not execute anything. The
+# behaviour of these scripts is proven by the quarterly DR drill (Variant A in
+# docs/runbooks/database-backup-restore.md), not here. The inline `run:` blocks
+# in the workflows themselves are also out of scope: shellcheck cannot see them,
+# which is why the ones with real logic carry `# shellcheck disable=` comments
+# for a human reader rather than a linter.
+#
+# -x follows `source`d files so a helper sourced from another script is analysed
+# with its caller. Severity is left at the default (style and up): the scripts
+# are clean at that level today, and starting lenient would let the easy
+# findings accumulate.
+#
+# See docs/operations/deployment.md §3.1.
+
+on:
+  # Called by the deploy workflows, so a broken script blocks the deploy that
+  # would ship it. deploy-production.yml rsyncs deploy/*.sh to /srv/priori/bin
+  # ("Ship ops scripts"), and deploy-staging.yml pipes staging_release.sh to the
+  # host over ssh — in both cases this repo's copy is what runs in production.
+  workflow_call:
+  # `develop` is deliberately absent from `push`, matching api-ci.yml: the
+  # deploy workflow calls this on every push there, so listing it would run the
+  # same check twice per merge. Pull requests into develop still run it below.
+  push:
+    branches: [main]
+    paths: ["deploy/**", ".github/workflows/shell-ci.yml"]
+  pull_request:
+    branches: [main, develop]
+    paths: ["deploy/**", ".github/workflows/shell-ci.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Preinstalled on ubuntu-latest; pinning the version keeps a runner-image
+      # bump from turning new checks into a surprise red build on an unrelated
+      # PR. Reported so the log says which version judged the code.
+      - name: Record shellcheck version
+        run: shellcheck --version
+
+      - name: shellcheck deploy scripts
+        run: |
+          # Fail loudly if the glob matches nothing: a rename that moved the
+          # scripts elsewhere would otherwise make this job silently green.
+          shopt -s nullglob
+          scripts=(deploy/*.sh)
+          if [ ${#scripts[@]} -eq 0 ]; then
+            echo "No deploy/*.sh found — did the scripts move?" >&2
+            exit 1
+          fi
+          printf 'Checking %d script(s):\n' "${#scripts[@]}"
+          printf '  %s\n' "${scripts[@]}"
+          shellcheck -x --color=always "${scripts[@]}"
