@@ -15,8 +15,10 @@
 # or let cloud-init run it at first boot: deploy/cloud-init.yaml.template.
 #
 # What it does — everything that is CODE, nothing that is a SECRET:
-#   1. packages: nginx, PostgreSQL 16, pgbackrest, rclone, age, python3.12,
-#      certbot (+ nginx plugin), postgresql-client, rsync, curl.
+#   1. packages: nginx, PostgreSQL 16, pgbackrest, redis-server, rclone, age,
+#      python3.12, certbot (+ nginx plugin), postgresql-client, rsync, curl.
+#      redis-server because deploy/priori-api.service has Requires= on it —
+#      without the package the API would never start on a rebuilt host.
 #      Node.js is deliberately NOT installed: the SPA is built in CI and
 #      shipped as static frontend/dist files that nginx serves; nothing on
 #      the droplet executes JavaScript.
@@ -127,6 +129,7 @@ apt-get install -y -q --no-install-recommends \
   "postgresql-$PG_VERSION" \
   "postgresql-client-$PG_VERSION" \
   pgbackrest \
+  redis-server \
   rclone \
   age \
   python3.12 \
