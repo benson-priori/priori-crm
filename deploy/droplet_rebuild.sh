@@ -61,6 +61,32 @@ fatal() { log "FATAL: $*"; exit 1; }
 # --- preflight -----------------------------------------------------------------
 [ "$(id -u)" -eq 0 ] || fatal "must run as root: sudo $0"
 
+# This script builds a host from nothing and assumes it owns the machine. The
+# production droplet does NOT satisfy that: it also runs the Sacco application,
+# against its own database in the SAME PostgreSQL cluster. Running this there
+# would rewrite nginx, the cluster config and the crontabs out from under a
+# second live application.
+#
+# Refuse when something else is already installed. This is a guard against a
+# catastrophic paste during an incident, not a security boundary — RUN_ON_
+# SHARED_HOST=1 exists for the deliberate case, and the DR drill's throwaway
+# droplet is empty so it never trips.
+if [ "${RUN_ON_SHARED_HOST:-0}" != "1" ]; then
+  occupied=""
+  [ -d /srv/apps ] && occupied="/srv/apps exists"
+  if command -v psql >/dev/null 2>&1 && id -u postgres >/dev/null 2>&1; then
+    others="$(su - postgres -c "psql -tAc \"SELECT datname FROM pg_database \
+      WHERE datistemplate = false AND datname NOT IN ('postgres', 'priori_prod')\"" \
+      2>/dev/null | tr -d ' ' | paste -sd, - || true)"
+    [ -n "$others" ] && occupied="${occupied:+$occupied; }other databases: $others"
+  fi
+  [ -n "$occupied" ] && fatal "this host is not empty ($occupied).
+       droplet_rebuild.sh provisions a machine from scratch and would damage
+       whatever else lives here. To migrate an existing install, follow
+       docs/runbooks/database-backup-restore.md instead. Override with
+       RUN_ON_SHARED_HOST=1 only if you are certain."
+fi
+
 if [ "${SKIP_OS_CHECK:-0}" != "1" ]; then
   # shellcheck disable=SC1091 # /etc/os-release exists on every systemd distro
   . /etc/os-release

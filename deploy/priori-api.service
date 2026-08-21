@@ -7,7 +7,7 @@
 # ever needs to change (port, workers), change it HERE via MR and re-install.
 #
 # The bind address/port and worker count must stay in lockstep with
-# deploy/nginx-site.conf (proxy_pass http://127.0.0.1:8000) — committing the
+# deploy/nginx-site.conf (proxy_pass http://127.0.0.1:8001) — committing the
 # pair together is what keeps them consistent by construction.
 #
 # Deliberately NO EnvironmentFile=: the app loads /srv/priori/current/api/.env
@@ -31,7 +31,18 @@ After=network.target postgresql.service
 User=deploy
 Group=deploy
 WorkingDirectory=/srv/priori/current/api
-ExecStart=/srv/priori/current/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8000 --workers 4
+# Port 8001, not 8000: this droplet also runs the Sacco application, and the
+# live nginx site has proxied to 8001 since the first hand-deploy. The repo
+# follows the host here rather than the other way round — changing a live
+# listener during a release buys nothing and risks a window with nginx and
+# uvicorn disagreeing. Keep in lockstep with deploy/nginx-site.conf.
+#
+# --workers 1 because this is a shared 1 vCPU / 2 GB droplet: PostgreSQL (both
+# applications' databases), nginx and the Sacco app already live here, leaving
+# roughly 1.4 GB. Four workers each load the whole app and would OOM during a
+# release — which happens AFTER the migration has already run. Raise this only
+# with the droplet resized and free memory measured under load, not by guess.
+ExecStart=/srv/priori/current/venv/bin/uvicorn app.main:app --host 127.0.0.1 --port 8001 --workers 1
 Restart=always
 RestartSec=5
 
