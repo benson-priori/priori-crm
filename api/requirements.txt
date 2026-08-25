@@ -31,6 +31,9 @@ tenacity
 redis==5.2.1
 
 reportlab>=4.0
+# Renders an SVG owner logo as vector inside the PDF. reportlab itself is
+# raster-only, so without this an SVG upload silently fell back to no logo.
+svglib>=1.5
 openpyxl>=3.1
 
 # OpenTelemetry metrics (activated via OTEL_METRICS_ENABLED; see app/common/otel.py)

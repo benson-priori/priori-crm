@@ -104,11 +104,11 @@ export function DocumentViewer({ type, data }: Readonly<DocumentViewerProps>) {
                     {data.customer.address}
                   </p>
                 )}
-                {data.customer.phone && (
-                  <p className="text-sm text-gray-600">{data.customer.phone}</p>
-                )}
                 {data.customer.email && (
                   <p className="text-sm text-gray-600">{data.customer.email}</p>
+                )}
+                {data.customer.phone && (
+                  <p className="text-sm text-gray-600">{data.customer.phone}</p>
                 )}
               </>
             )}
