@@ -57,11 +57,22 @@ class DealCreate(BaseModel):
         description="Product being sold",
     )
     seats: int = Field(..., gt=0, description="Number of seats/licences")
+    # Optional at creation: a deal is often opened before the commercials are
+    # known, and requiring a number there produced invented ones. Defaults to
+    # 0, NOT NULL — the column stays non-nullable, DealResponse.value stays a
+    # Decimal, and every report that sums pipeline value keeps working with no
+    # None-handling. An unvalued deal contributes 0 to the pipeline until
+    # somebody edits it in, which is the honest reading of "not priced yet".
+    #
+    # The cost of this choice: a deal deliberately worth 0 and a deal not yet
+    # priced are indistinguishable. Telling them apart needs a nullable column
+    # (migration + None handling in reports, averages and exports) — worth
+    # doing only if the distinction is ever actually reported on.
     value: Decimal = Field(
-        ...,
+        Decimal("0"),
         ge=0,
         decimal_places=2,
-        description="Annual deal value (ARR) in the deal currency",
+        description="Annual deal value (ARR) in the deal currency; 0 when not yet priced",
     )
     currency: BillingCurrency = Field(
         ...,
