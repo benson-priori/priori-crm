@@ -1001,6 +1001,17 @@
             ],
             "title": "Address"
           },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
           "country": {
             "anyOf": [
               {
@@ -6674,6 +6685,17 @@
             ],
             "title": "Address"
           },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
           "dealStageProbabilities": {
             "additionalProperties": {
               "type": "string"
@@ -6871,6 +6893,18 @@
               }
             ],
             "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
           },
           "dealStageProbabilities": {
             "anyOf": [
@@ -12035,6 +12069,18 @@
             ],
             "title": "Address"
           },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
           "contactId": {
             "anyOf": [
               {
@@ -12263,6 +12309,17 @@
               }
             ],
             "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
           },
           "contact_id": {
             "anyOf": [
@@ -12761,6 +12818,18 @@
               }
             ],
             "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
           },
           "contactId": {
             "anyOf": [

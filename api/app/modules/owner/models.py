@@ -63,6 +63,7 @@ class OwnerProfile(Base):
     # a display-only field; snapshotted like the rest).
     location_watermark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     vat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
@@ -250,6 +251,7 @@ class OwnerProfileSnapshot(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     location_watermark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    city: Mapped[str | None] = mapped_column(String(100), nullable=True)
     email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     phone: Mapped[str | None] = mapped_column(String(30), nullable=True)
     vat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)

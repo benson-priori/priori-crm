@@ -98,8 +98,6 @@ _BODY_PT = 9
 # Address lines are discrete facts stacked together, not prose, so they get
 # more leading than a paragraph would.
 _ADDRESS_LEADING = 15
-# Street / city+postcode / country is the conventional block, so three.
-_MAX_ADDRESS_LINES = 3
 
 # Shared by the items table and the totals block so the Rate column edge and
 # the totals labels stay on one vertical line.
@@ -246,64 +244,31 @@ def _split_lines(value) -> list[str]:
     return [ln.strip() for ln in str(value).splitlines() if ln.strip()]
 
 
-def _address_lines(value) -> list[str]:
-    """Split a stored address into one line per address element.
+def _city_country_line(party) -> str | None:
+    """The "Nairobi, Kenya" line that closes an address block.
 
-    Addresses are held as a single free-text field on both the owner profile
-    and the vendor/customer records, there are no separate street/city/
-    postcode columns to lay out from. Operators type them the way they would
-    write them, either across several lines or as one comma-separated string
-    ("Watermark Business Park, Ndege Road, Karen"), and the second form
-    rendered as a single long line that wrapped mid-address.
-
-    Newlines win where present, since an author who pressed Enter has already
-    said where the breaks go. Otherwise the value is split on commas and the
-    parts are packed into at most _MAX_ADDRESS_LINES lines:
-
-        "Watermark Business Park, Ndege Road, Karen"
-            -> Watermark Business Park
-               Ndege Road
-               Karen
-
-        "5th Floor, Tower 2, The Mirage, LR No. 209/18559, Chiromo Road"
-            -> 5th Floor, Tower 2
-               The Mirage, LR No. 209/18559
-               Chiromo Road
-
-    One line per comma is right for a three-element address and wrong for a
-    long building address, where the commas are punctuation within a street
-    line and one-per-line produced a column of five stubs. Packing keeps every
-    element visible, which a single wrapped line does not, since it breaks
-    wherever the column happens to end, while holding the shape of a
-    conventional block. Parts are balanced by length so the lines come out
-    roughly even rather than one long line and two short ones.
+    City is optional on both the owner profile and a vendor, so this degrades
+    to the country alone, and to nothing when neither is set. The country is
+    spelled out because records store the alpha-2 code.
     """
-    if not value:
-        return []
-    explicit = _split_lines(value)
-    if len(explicit) > 1:
-        return explicit
+    city = (getattr(party, "city", None) or "").strip()
+    country = country_name(getattr(party, "country", None))
+    parts = [p for p in (city, country) if p]
+    return ", ".join(parts) if parts else None
 
-    parts = [part.strip() for part in str(value).split(",") if part.strip()]
-    if len(parts) <= _MAX_ADDRESS_LINES:
-        return parts
 
-    # By count rather than character width, so the split is predictable, and
-    # the remainder goes to the LAST lines. Addresses run general to specific,
-    # so the trailing parts are the ones that belong together:
-    # "Chiromo Road, The Mirage, 5th Floor, Tower 2" gives
-    # "Chiromo Road" / "The Mirage" / "5th Floor, Tower 2", keeping the floor
-    # with its tower rather than stranding it on a line of its own.
-    base, extra = divmod(len(parts), _MAX_ADDRESS_LINES)
-    lines: list[str] = []
-    cursor = 0
-    first_extra_line = _MAX_ADDRESS_LINES - extra
-    for line_index in range(_MAX_ADDRESS_LINES):
-        take = base + (1 if line_index >= first_extra_line else 0)
-        if take:
-            lines.append(", ".join(parts[cursor : cursor + take]))
-            cursor += take
-    return lines
+def _address_lines(value) -> list[str]:
+    """Split a stored address into the lines the author typed.
+
+    Only newlines break a line. An earlier version also split on commas and
+    packed the parts into a fixed number of lines, which meant guessing where
+    an address should break: "Chiromo Road, The Mirage, 5th Floor, Tower 2"
+    can reasonably be two lines or three, and no rule got every address right.
+
+    Rendering it as typed makes the layout the author's to control, which is
+    also what makes the on-screen address and the printed one agree.
+    """
+    return _split_lines(value)
 
 
 def _clickable(url: str) -> str:
@@ -345,21 +310,25 @@ def _sender_block(owner) -> list:
     name = getattr(owner, "full_name", None) or settings.APP_NAME
     flow.append(Paragraph(str(name), _SENDER_NAME_STYLE))
 
-    # address is the postal line (a P.O. box) and location_watermark is the
-    # street address; both belong in the address block, above the contact gap.
-    for source in (
-        getattr(owner, "address", None),
-        getattr(owner, "location_watermark", None),
-    ):
-        for line in _address_lines(source):
-            flow.append(Paragraph(line, _SENDER_LINE_STYLE))
+    # Order follows the reference document: street, email, postal box, then
+    # city and country. location_watermark holds the street address and
+    # address the postal line, which is why they are not adjacent.
+    #
+    # Phone, tax PIN and website are absent by design. The tax PIN appears
+    # against the VAT line in the totals, where it qualifies the charge.
+    for line in _address_lines(getattr(owner, "location_watermark", None)):
+        flow.append(Paragraph(line, _SENDER_LINE_STYLE))
 
-    # Email only. The tax PIN belongs against the VAT line in the totals,
-    # where it qualifies the charge.
     email = getattr(owner, "email", None)
     if email:
-        flow.append(Spacer(1, 3 * mm))
         flow.append(Paragraph(str(email), _SENDER_LINE_STYLE))
+
+    for line in _address_lines(getattr(owner, "address", None)):
+        flow.append(Paragraph(line, _SENDER_LINE_STYLE))
+
+    city_country = _city_country_line(owner)
+    if city_country:
+        flow.append(Paragraph(city_country, _SENDER_LINE_STYLE))
 
     return flow
 
@@ -383,11 +352,9 @@ def _recipient_block(label: str, name: str, party) -> list:
     for line in _address_lines(getattr(party, "address", None)):
         flow.append(Paragraph(line, _RECIPIENT_LINE_STYLE))
 
-    # Spelled out: records store the alpha-2 code, which is not what a reader
-    # of a printed document expects.
-    country = country_name(getattr(party, "country", None))
-    if country:
-        flow.append(Paragraph(str(country), _RECIPIENT_LINE_STYLE))
+    city_country = _city_country_line(party)
+    if city_country:
+        flow.append(Paragraph(city_country, _RECIPIENT_LINE_STYLE))
 
     return flow
 
