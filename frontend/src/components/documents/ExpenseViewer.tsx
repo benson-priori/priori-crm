@@ -67,14 +67,6 @@ export function ExpenseViewer({ data }: Readonly<ExpenseViewerProps>) {
                     {data.vendor.address}
                   </p>
                 )}
-
-                <p className="text-sm text-gray-600">
-                  {data.vendor.phone_primary ?? data.vendor.phone_secondary}
-                </p>
-
-                <p className="text-sm text-gray-600 break-all">
-                  {data.vendor.email}
-                </p>
               </>
             )}
           </div>

@@ -24,6 +24,7 @@ export interface OwnerProfileUpdate {
   fullName: string;
   locationWatermark?: string | null;
   address?: string | null;
+  city?: string | null;
   email?: string | null;
   phone?: string | null;
   vatEnabled?: boolean;

@@ -84,17 +84,6 @@ export function PurchaseOrderViewer({
                 </p>
               )}
 
-              {(data.vendor?.phone_primary || data.vendor?.phone_secondary) && (
-                <p className="text-sm text-gray-600">
-                  {data.vendor.phone_primary ?? data.vendor.phone_secondary}
-                </p>
-              )}
-
-              {data.vendor?.email && (
-                <p className="text-sm text-gray-600 break-all">
-                  {data.vendor.email}
-                </p>
-              )}
             </>
           </div>
 
