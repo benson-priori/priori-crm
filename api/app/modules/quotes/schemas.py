@@ -36,10 +36,9 @@ class QuoteLineItemCreate(BaseModel):
         alias="itemName",
     )
 
-    # Optional: many lines are self-explanatory from item_name alone, and
-    # forcing a description made operators type filler to get past validation.
-    # Defaults to "" rather than None so the NOT NULL column is unchanged and
-    # every consumer (PDF, Excel, totals) keeps receiving a str.
+    # Optional: item_name alone is often enough, and requiring this made
+    # operators type filler. Defaults to "" rather than None so the NOT NULL
+    # column is unchanged and every consumer keeps receiving a str.
     description: str = Field(
         "",
         max_length=2000,

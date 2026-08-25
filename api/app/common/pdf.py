@@ -37,12 +37,8 @@ logger = logging.getLogger(__name__)
 
 # Logo is constrained to this height in the header; width scales to preserve
 # the source aspect ratio.
-# Letterhead guidance puts a document logo at 2-3 inches on its longest edge.
-# 72mm is 2.8in. The HEIGHT cap was what actually bound before: at 18mm a
-# typical 2.25:1 wordmark could only reach ~40mm wide (1.6in) however much
-# width it was allowed, which is why the logo looked small. Both are raised so
-# width is the limit for wide marks and height for tall ones — whichever hits
-# first still preserves the aspect ratio (_build_logo scales by min()).
+# Logo box, sized to the 2-3 inch letterhead convention. Height binds for wide
+# wordmarks, width for tall marks; _build_logo scales by min() either way.
 _LOGO_MAX_HEIGHT_MM = 34
 _LOGO_MAX_WIDTH_MM = 72
 
@@ -59,30 +55,16 @@ _LINK_BLUE = colors.HexColor("#1155CC")
 _PRIORI_LIGHT_PURPLE = colors.HexColor("#DAA3C8")
 _PRIORI_LIGHT_FILL = colors.HexColor("#F5EDF4")
 
-# Page geometry — one definition for every document builder in this module
-# (invoice, quote, purchase order, statements). They were six identical
-# literal blocks; a margin change had to be made in six places or the
-# documents drifted apart.
-#
-# Narrower than the previous 20/15/20/20 so the content area is wider and
-# taller: line-item descriptions get more room before wrapping, and the table
-# fills more of the page. 12mm still clears the printable margin of every
-# common office printer.
+# Page geometry, shared by every builder in this module so the documents
+# cannot drift apart. 12mm clears the printable margin of a typical printer.
 _PAGE_MARGIN_LEFT = 12 * mm
 _PAGE_MARGIN_RIGHT = 12 * mm
 _PAGE_MARGIN_TOP = 14 * mm
 _PAGE_MARGIN_BOTTOM = 14 * mm
 
-# Document typeface.
-#
-# The brand font is Poppins — the SPA loads it from Google Fonts, but ReportLab
-# can only embed a font it has on disk, and a CDN link is no use here. Drop the
-# TTFs into app/common/fonts/ (see the README there) and they are picked up
-# automatically on the next import; no code change.
-#
-# Falling back rather than failing is deliberate: a missing font must never
-# take out invoice rendering. The droplet installs no fonts, so without the
-# vendored files Helvetica is what every environment actually has.
+# Brand typeface. ReportLab embeds fonts from disk, so the TTFs are vendored in
+# app/common/fonts/ (see the README there). Falls back to Helvetica when they
+# are absent: a missing font must never take out invoice rendering.
 _FONT_DIR = Path(__file__).parent / "fonts"
 _FONT_REGULAR = "Helvetica"
 _FONT_BOLD = "Helvetica-Bold"
@@ -103,7 +85,6 @@ def _register_brand_fonts() -> tuple[str, str]:
         for name, filename in faces.items():
             pdfmetrics.registerFont(TTFont(name, str(_FONT_DIR / filename)))
     except Exception:
-        # A corrupt or unreadable TTF must not break document generation.
         logger.exception("Failed to register Poppins; falling back to Helvetica")
         return "Helvetica", "Helvetica-Bold"
     return "Poppins", "Poppins-Bold"
@@ -111,46 +92,30 @@ def _register_brand_fonts() -> tuple[str, str]:
 
 _FONT_REGULAR, _FONT_BOLD = _register_brand_fonts()
 
-# Body size for the address blocks and line items. 9pt is the print equivalent
-# of the 12px the design specifies (12px at 96dpi = 9pt).
+# 9pt is the print equivalent of the design's 12px (12px at 96dpi).
 _BODY_PT = 9
-# Space between lines within an address block: 15pt on 9pt type (~1.65x).
-# Well above the ~1.2x a paragraph would use — these are discrete facts stacked
-# on top of each other, not prose, so each wants to read as its own line.
+# Address lines are discrete facts stacked together, not prose, so they get
+# more leading than a paragraph would.
 _ADDRESS_LEADING = 15
-# How many comma-separated parts still count as a real multi-line address.
 # Street / city+postcode / country is the conventional block, so three.
 _MAX_ADDRESS_LINES = 3
 
-# Line-item table geometry, shared with the totals block so the Rate column's
-# right edge and the totals labels land on the same vertical line, and the
-# amounts on another. Changing these keeps the two aligned by construction.
+# Shared by the items table and the totals block so the Rate column edge and
+# the totals labels stay on one vertical line.
 _QTY_COL_MM = 20
 _RATE_COL_MM = 25
 _AMOUNT_COL_MM = 30
-# Cell padding in the totals block, matched to the items table's so the
-# figures in both line up. Named because the label column is measured against
-# it — a mismatch there silently wraps a label.
+# The label column is measured against this, so a mismatch wraps a label.
 _TOTALS_CELL_PADDING = 8
 
 # Reusable styles
 _STYLES = getSampleStyleSheet()
-# The brand font applies to EVERY glyph in the document, not just the styles
-# that name it. Nine styles here inherit from Normal, and ReportLab's stock
-# Normal is Helvetica — so setting it at the root is what stops a stray
-# Helvetica paragraph appearing among the Poppins ones.
+# Styles inheriting from Normal would otherwise render in ReportLab's stock
+# Helvetica, leaving stray glyphs among the Poppins ones.
 _STYLES["Normal"].fontName = _FONT_REGULAR
 _STYLES["BodyText"].fontName = _FONT_REGULAR
 _LINE_SPACING = 10.75
 
-_HEADER_STYLE = ParagraphStyle(
-    "DocHeader",
-    parent=_STYLES["Normal"],
-    fontName=_FONT_BOLD,
-    fontSize=_BODY_PT,
-    textColor=_PURE_BLACK,
-    leading=18,
-)
 _TITLE_STYLE = ParagraphStyle(
     "DocTitle",
     parent=_STYLES["Normal"],
@@ -188,10 +153,6 @@ _BODY_STYLE = ParagraphStyle(
     leading=15,
     textColor=_INK,
 )
-# leading was 12 against a 11.5pt font — 1.04x, so a description that wrapped
-# had its second line almost touching the first and read as one dense block.
-# 14 on a 10pt font is 1.4x: smaller type, but wrapped lines are legible as
-# separate lines, which is what makes a long item name readable.
 _ITEM_STYLE = ParagraphStyle(
     "ItemDesc",
     parent=_STYLES["Normal"],
@@ -224,8 +185,7 @@ _ITEM_HEADER_RIGHT_STYLE = ParagraphStyle(
 _META_VAL_STYLE = ParagraphStyle("MetaVal", parent=_SUB_STYLE, alignment=TA_RIGHT)
 _IQ_STYLE = ParagraphStyle("IQ", parent=_ITEM_NUM_STYLE, alignment=TA_CENTER)
 _TOTAL_LBL_STYLE = ParagraphStyle("TotalLbl", parent=_SUB_STYLE, alignment=TA_RIGHT)
-# Only the final TOTAL row is bold, label and amount together; the supporting
-# figures above it stay regular so the eye lands on the one that matters.
+# Only the TOTAL row is bold, so the eye lands on the figure that matters.
 _TOTAL_LBL_BOLD_STYLE = ParagraphStyle(
     "TotalLblBold", parent=_TOTAL_LBL_STYLE, fontName=_FONT_BOLD
 )
@@ -289,7 +249,7 @@ def _address_lines(value) -> list[str]:
     """Split a stored address into one line per address element.
 
     Addresses are held as a single free-text field on both the owner profile
-    and the vendor/customer records — there are no separate street/city/
+    and the vendor/customer records, there are no separate street/city/
     postcode columns to lay out from. Operators type them the way they would
     write them, either across several lines or as one comma-separated string
     ("Watermark Business Park, Ndege Road, Karen"), and the second form
@@ -312,8 +272,8 @@ def _address_lines(value) -> list[str]:
     One line per comma is right for a three-element address and wrong for a
     long building address, where the commas are punctuation within a street
     line and one-per-line produced a column of five stubs. Packing keeps every
-    element visible — which a single wrapped line does not, since it breaks
-    wherever the column happens to end — while holding the shape of a
+    element visible, which a single wrapped line does not, since it breaks
+    wherever the column happens to end, while holding the shape of a
     conventional block. Parts are balanced by length so the lines come out
     roughly even rather than one long line and two short ones.
     """
@@ -327,10 +287,8 @@ def _address_lines(value) -> list[str]:
     if len(parts) <= _MAX_ADDRESS_LINES:
         return parts
 
-    # Spread the parts as evenly as possible over the available lines, the
-    # earlier lines taking the remainder. Distributing by count rather than by
-    # character width keeps the result predictable and never leaves a line
-    # empty: 5 parts over 3 lines is always 2/2/1, not "whatever fits".
+    # By count rather than character width, so the split is predictable:
+    # 5 parts over 3 lines is always 2/2/1.
     base, extra = divmod(len(parts), _MAX_ADDRESS_LINES)
     lines: list[str] = []
     cursor = 0
@@ -384,10 +342,8 @@ def _sender_block(owner) -> list:
     for line in _address_lines(getattr(owner, "address", None)):
         flow.append(Paragraph(line, _SENDER_LINE_STYLE))
 
-    # Email only, set off by a blank line. Phone, tax PIN and website are
-    # deliberately absent: the PIN belongs against the VAT line in the totals
-    # where it qualifies the charge, and a letterhead listing every channel
-    # reads as a directory rather than an address.
+    # Email only. The tax PIN belongs against the VAT line in the totals,
+    # where it qualifies the charge.
     email = getattr(owner, "email", None)
     if email:
         flow.append(Spacer(1, 3 * mm))
@@ -399,7 +355,7 @@ def _sender_block(owner) -> list:
 def _recipient_block(label: str, name: str, party) -> list:
     """Recipient block for the left, below the separating rule.
 
-    Name and postal address only — deliberately not their phone or email. This
+    Name and postal address only, deliberately not their phone or email. This
     is the addressee block of a letter: it answers "who is this document for
     and where do they sit", and the contact channels the sender might use are
     already on file in the app. Keeping it to two facts is what stops it
@@ -429,7 +385,7 @@ def _money_with_symbol(amount, currency: str | None) -> str:
     """Format an amount with its currency symbol, e.g. "$1,908.43".
 
     Falls back to the ISO code for a currency with no symbol mapped, which
-    still reads correctly ("CHF 1,908.43") — better than dropping it and
+    still reads correctly ("CHF 1,908.43"), better than dropping it and
     leaving a bare number whose currency the reader has to infer.
     """
     code = (currency or "").upper()
@@ -447,7 +403,7 @@ def _totals_table(
     """Totals block: labels right-aligned, amounts in the Amount column.
 
     ``rows`` is (label, amount) with the TOTAL last. Only that final row is
-    bold — subtotal, discount and VAT are supporting figures, and bolding
+    bold, subtotal, discount and VAT are supporting figures, and bolding
     everything left nothing emphasised.
 
     Alignment is the point of the geometry here: the label column ends exactly
@@ -462,17 +418,14 @@ def _totals_table(
     space and read as a section divider instead of as arithmetic.
     """
 
-    # Measure each label in the style it will actually be drawn in — the last
-    # row is bold and the rest are not, and the totals styles inherit a size
-    # that is not _BODY_PT. Measuring against the wrong size is what made the
-    # column narrower than its own content and wrapped the VAT PIN onto a
-    # second line.
+    # Measured in the style each label is actually drawn in: the last row is
+    # bold, and the totals styles do not inherit _BODY_PT. Measuring against
+    # the wrong size makes the column narrower than its own content.
     def _label_width(index: int, label: str) -> float:
         style = _TOTAL_LBL_BOLD_STYLE if index == len(rows) - 1 else _TOTAL_LBL_STYLE
         return pdfmetrics.stringWidth(f"{label}:", style.fontName, style.fontSize)
 
     widest = max(_label_width(i, label) for i, (label, _) in enumerate(rows))
-    # + the cell's own right padding, so the measured text is what fits.
     label_col = min(widest + _TOTALS_CELL_PADDING + 2, content_width - amount_col)
     data = [
         [
@@ -483,8 +436,7 @@ def _totals_table(
             (lbl, amt, index == len(rows) - 1) for index, (lbl, amt) in enumerate(rows)
         )
     ]
-    # Right-aligned so the block sits under the Amount column regardless of
-    # how wide the labels turned out.
+    # Right-aligned so it sits under the Amount column whatever the width.
     table = Table(data, colWidths=[label_col, amount_col], hAlign="RIGHT")
     total_row = len(data) - 1
     table.setStyle(
@@ -496,12 +448,79 @@ def _totals_table(
                 # so the figures line up with the Amount column above them.
                 ("RIGHTPADDING", (0, 0), (0, -1), _TOTALS_CELL_PADDING),
                 ("RIGHTPADDING", (1, 0), (1, -1), _TOTALS_CELL_PADDING),
-                # Row spacing to match the address blocks — the totals were the
+                # Row spacing to match the address blocks, the totals were the
                 # most cramped part of the document.
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                 ("LINEABOVE", (0, total_row), (-1, total_row), 1, _TABLE_LINE),
                 ("LINEBELOW", (0, total_row), (-1, total_row), 2, _TABLE_LINE),
+            ]
+        )
+    )
+    return table
+
+
+def _items_table(line_items, content_width: float) -> Table:
+    """The line-item table, identical on every document that has one.
+
+    Four columns: Item Description, Qty, Rate, Amount. Invoices and quotes
+    previously rendered seven (line number, item, description, qty, unit price,
+    tax, total) in a full-grid table with striped rows, while purchase orders
+    used these four; side by side they did not look like the same system.
+
+    Description is appended to the item name in parentheses rather than given
+    its own column: it is usually a short qualifier, and a dedicated column
+    that is empty on half the rows costs width the item name needs.
+
+    NOTE: the per-line tax column is deliberately gone. Tax is stated once in
+    the totals ("VAT 16% (PIN)"), which is what the design calls for and is
+    correct while a document carries a single rate. A document mixing tax
+    types per line would no longer show that distinction here.
+    """
+    header = [
+        Paragraph("Item Description", _ITEM_HEADER_STYLE),
+        Paragraph("Qty", _ITEM_HEADER_CENTER_STYLE),
+        Paragraph("Rate", _ITEM_HEADER_CENTER_STYLE),
+        Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
+    ]
+    rows = [header]
+    for item in line_items:
+        description = getattr(item, "description", None)
+        label = (
+            f"{item.item_name} ({description})" if description else str(item.item_name)
+        )
+        rows.append(
+            [
+                Paragraph(label, _ITEM_STYLE),
+                Paragraph(f"{item.quantity:,.2f}", _IQ_STYLE),
+                Paragraph(f"{item.unit_price:,.2f}", _IQ_STYLE),
+                Paragraph(f"{item.line_total:,.2f}", _ITEM_NUM_STYLE),
+            ]
+        )
+
+    table = Table(
+        rows,
+        colWidths=[
+            content_width - (_QTY_COL_MM + _RATE_COL_MM + _AMOUNT_COL_MM) * mm,
+            _QTY_COL_MM * mm,
+            _RATE_COL_MM * mm,
+            _AMOUNT_COL_MM * mm,
+        ],
+        repeatRows=1,
+    )
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_BLUE),
+                ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
+                # Heavier rule under the last item closes the list off, so the
+                # totals beneath read as a separate block.
+                ("LINEBELOW", (0, -1), (-1, -1), 2, _TABLE_LINE),
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("TOPPADDING", (0, 0), (-1, -1), 10),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+                ("LEFTPADDING", (0, 0), (-1, -1), 8),
+                ("RIGHTPADDING", (3, 0), (3, -1), 8),
             ]
         )
     )
@@ -560,6 +579,9 @@ class DocumentPDFGenerator:
             amount_paid=getattr(invoice, "amount_paid", Decimal("0.00")),
             balance_due=getattr(invoice, "balance_due", None),
             notes=invoice.notes,
+            vat_enabled=getattr(invoice, "vat_enabled", False),
+            vat_rate=getattr(invoice, "vat_rate", None),
+            vat_compliance_ref=getattr(invoice, "vat_compliance_ref", None),
         )
 
     def generate_quote_pdf(self, quote, owner=None, logo_bytes=None) -> bytes:
@@ -584,6 +606,9 @@ class DocumentPDFGenerator:
             amount_paid=Decimal("0.00"),
             balance_due=None,
             notes=quote.notes,
+            vat_enabled=getattr(quote, "vat_enabled", False),
+            vat_rate=getattr(quote, "vat_rate", None),
+            vat_compliance_ref=getattr(quote, "vat_compliance_ref", None),
         )
 
     def generate_purchase_order_pdf(
@@ -677,44 +702,15 @@ class DocumentPDFGenerator:
         content_width = doc.width
         elements: list = []
 
-        logo_flowable = self._build_logo(logo_bytes)
         owner_name = getattr(owner, "full_name", None) or settings.APP_NAME
-
-        left_cell: list = []
-        if logo_flowable is not None:
-            left_cell.append(logo_flowable)
-            left_cell.append(Spacer(1, 4 * mm))
-
-        left_cell.append(Paragraph(owner_name, _HEADER_STYLE))
-        left_cell.append(Spacer(1, 2 * mm))
-
-        if owner is not None:
-            for field in (
-                getattr(owner, "address", None),
-                getattr(owner, "email", None),
-                getattr(owner, "phone", None),
-                (f"{owner.tax_pin}" if getattr(owner, "tax_pin", None) else None),
-                getattr(owner, "website", None),
-            ):
-                for line in _split_lines(field):
-                    left_cell.append(Paragraph(line, _SUB_STYLE))
-
-        header_table = Table(
-            [[left_cell, Paragraph("STATEMENT OF ACCOUNTS", _TITLE_STYLE)]],
-            colWidths=[content_width - 85 * mm, 85 * mm],
-        )
-        header_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
+        elements.extend(
+            self._document_header(
+                owner=owner,
+                logo_bytes=logo_bytes,
+                title="STATEMENT OF ACCOUNTS",
+                content_width=content_width,
             )
         )
-
-        elements.append(header_table)
-        elements.append(Spacer(1, 4 * mm))
 
         period_start = get(statement, "period_start")
         period_end = get(statement, "period_end")
@@ -993,65 +989,25 @@ class DocumentPDFGenerator:
         content_width = doc.width
         elements: list = []
 
-        logo_flowable = self._build_logo(logo_bytes)
         owner_name = getattr(owner, "full_name", None) or settings.APP_NAME
-
-        left_cell: list = []
-        if logo_flowable is not None:
-            left_cell.append(logo_flowable)
-            left_cell.append(Spacer(1, 4 * mm))
-
-        left_cell.append(Paragraph(owner_name, _HEADER_STYLE))
-        left_cell.append(Spacer(1, 2 * mm))
-
-        if owner is not None:
-            for field in (
-                getattr(owner, "address", None),
-                getattr(owner, "email", None),
-                getattr(owner, "phone", None),
-                (f"{owner.tax_pin}" if getattr(owner, "tax_pin", None) else None),
-                getattr(owner, "website", None),
-            ):
-                for line in _split_lines(field):
-                    left_cell.append(Paragraph(line, _SUB_STYLE))
-
         period_start = get(statement, "period_start")
         period_end = get(statement, "period_end")
-
         period_text = ""
         if period_start and period_end:
             period_text = (
                 f"{period_start.strftime('%b %d, %Y')} - "
                 f"{period_end.strftime('%b %d, %Y')}"
             )
-        title_cell: list = [Paragraph("STATEMENT OF ACCOUNTS", _TITLE_STYLE)]
-        if period_text:
-            title_cell.append(Spacer(1, 3))
-            title_cell.append(Paragraph(period_text, _META_VAL_STYLE))
 
-        header_table = Table(
-            [[left_cell, title_cell]],
-            colWidths=[content_width - 85 * mm, 85 * mm],
-        )
-        header_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
+        elements.extend(
+            self._document_header(
+                owner=owner,
+                logo_bytes=logo_bytes,
+                title="STATEMENT OF ACCOUNTS",
+                subtitle=period_text or None,
+                content_width=content_width,
             )
         )
-
-        elements.append(header_table)
-        elements.append(Spacer(1, 12))
-
-        rule_table = Table([[""]], colWidths=[content_width])
-        rule_table.setStyle(
-            TableStyle([("LINEBELOW", (0, 0), (-1, 0), 1.25, _PURE_BLACK)])
-        )
-        elements.append(rule_table)
-        elements.append(Spacer(1, 12))
 
         vendor_cell: list = [
             Paragraph("To", _SECTION_LABEL_STYLE),
@@ -1291,30 +1247,15 @@ class DocumentPDFGenerator:
         content_width = doc.width
         elements: list = []
 
-        # Header: logo + owner identity (left), document title (right).
-        logo_flowable = self._build_logo(logo_bytes)
         owner_name = getattr(owner, "full_name", None) or settings.APP_NAME
-        left_cell: list = []
-        if logo_flowable is not None:
-            left_cell.append(logo_flowable)
-            left_cell.append(Spacer(1, 4 * mm))
-        left_cell.append(Paragraph(owner_name, _HEADER_STYLE))
-
-        header_table = Table(
-            [[left_cell, Paragraph(title.upper(), _TITLE_STYLE)]],
-            colWidths=[content_width - 85 * mm, 85 * mm],
-        )
-        header_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
+        elements.extend(
+            self._document_header(
+                owner=owner,
+                logo_bytes=logo_bytes,
+                title=title.upper(),
+                content_width=content_width,
             )
         )
-        elements.append(header_table)
-        elements.append(Spacer(1, 8 * mm))
 
         vendor_name = getattr(vendor, "vendor_name", str(getattr(vendor, "id", "")))
         elements.append(Paragraph("For:", _SECTION_LABEL_STYLE))
@@ -1453,45 +1394,14 @@ class DocumentPDFGenerator:
         content_width = doc.width
         elements: list = []
 
-        # Logo left, title + sender block right, thin rule beneath. This was a
-        # verbatim copy of the header in _po_header_and_meta, whose docstring
-        # claimed both PO layouts shared it — they did not, so the document and
-        # its statement drifted apart. Built here from the same helpers instead.
-        logo_flowable = self._build_logo(logo_bytes)
-
-        left_cell: list = []
-        if logo_flowable is not None:
-            left_cell.append(logo_flowable)
-
-        right_cell: list = [
-            Paragraph("PURCHASE ORDER", _TITLE_STYLE),
-            Spacer(1, 3 * mm),
-        ]
-        right_cell.extend(_sender_block(owner))
-        if getattr(owner, "location_watermark", None):
-            right_cell.append(Spacer(1, 2 * mm))
-            for line in _split_lines(owner.location_watermark):
-                right_cell.append(Paragraph(line, _SENDER_LINE_STYLE))
-
-        header_table = Table(
-            [[left_cell, right_cell]],
-            colWidths=[content_width - 85 * mm, 85 * mm],
-        )
-        header_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                    ("TOPPADDING", (0, 0), (-1, -1), 0),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-                ]
+        elements.extend(
+            self._document_header(
+                owner=owner,
+                logo_bytes=logo_bytes,
+                title="PURCHASE ORDER",
+                content_width=content_width,
             )
         )
-        elements.append(header_table)
-        elements.append(Spacer(1, 5 * mm))
-        elements.append(_header_rule(content_width))
-        elements.append(Spacer(1, 5 * mm))
 
         vendor = po.vendor
         vendor_name = getattr(vendor, "vendor_name", str(po.vendor_id))
@@ -1653,30 +1563,35 @@ class DocumentPDFGenerator:
         )
         return pdf_bytes
 
-    def _po_header_and_meta(
-        self, *, owner, logo_bytes, po, content_width, doc_type_label: str
+    def _document_header(
+        self,
+        *,
+        owner,
+        logo_bytes,
+        title: str,
+        content_width: float,
+        subtitle: str | None = None,
     ) -> list:
-        """Build the shared header + vendor/metadata flowables for a PO document.
+        """Logo left, title + sender block right, grey rule beneath.
 
-        Returns the elements list (logo + owner identity on the left, the
-        document title on the right, then the vendor address block beside the
-        PO metadata). Shared by the PURCHASE ORDER and STATEMENT layouts so the
-        owner and vendor blocks render identically across both.
+        The single definition of the document header. Every builder in this
+        module calls it, which is what makes an invoice, a quote, a purchase
+        order and a statement look like the same organisation's paperwork.
+        Each builder previously assembled its own, and they had drifted.
         """
-        elements: list = []
-
-        # Logo left, title + sender block right, then a thin rule. The sender
-        # identity used to sit under the logo on the LEFT, which put it in
-        # competition with the recipient block directly beneath it; on the
-        # right, under the title, the two parties read as sender and
-        # addressee the way they do on a letter.
         logo_flowable = self._build_logo(logo_bytes)
 
         left_cell: list = []
         if logo_flowable is not None:
             left_cell.append(logo_flowable)
 
-        right_cell: list = [Paragraph(doc_type_label, _TITLE_STYLE), Spacer(1, 3 * mm)]
+        right_cell: list = [Paragraph(title, _TITLE_STYLE)]
+        # Statements qualify their title with the period they cover; it belongs
+        # with the title rather than in the sender block below it.
+        if subtitle:
+            right_cell.append(Spacer(1, 1 * mm))
+            right_cell.append(Paragraph(subtitle, _META_VAL_STYLE))
+        right_cell.append(Spacer(1, 3 * mm))
         right_cell.extend(_sender_block(owner))
         if getattr(owner, "location_watermark", None):
             right_cell.append(Spacer(1, 2 * mm))
@@ -1698,11 +1613,33 @@ class DocumentPDFGenerator:
                 ]
             )
         )
-        elements.append(header_table)
-        # Blank line, rule, blank line — the separation the design calls for.
-        elements.append(Spacer(1, 5 * mm))
-        elements.append(_header_rule(content_width))
-        elements.append(Spacer(1, 5 * mm))
+        return [
+            header_table,
+            Spacer(1, 5 * mm),
+            _header_rule(content_width),
+            Spacer(1, 5 * mm),
+        ]
+
+    def _po_header_and_meta(
+        self, *, owner, logo_bytes, po, content_width, doc_type_label: str
+    ) -> list:
+        """Build the shared header + vendor/metadata flowables for a PO document.
+
+        Returns the elements list (logo + owner identity on the left, the
+        document title on the right, then the vendor address block beside the
+        PO metadata). Shared by the PURCHASE ORDER and STATEMENT layouts so the
+        owner and vendor blocks render identically across both.
+        """
+        elements: list = []
+
+        elements.extend(
+            self._document_header(
+                owner=owner,
+                logo_bytes=logo_bytes,
+                title=doc_type_label,
+                content_width=content_width,
+            )
+        )
 
         vendor = po.vendor
         vendor_name = getattr(vendor, "vendor_name", str(po.vendor_id))
@@ -1976,6 +1913,9 @@ class DocumentPDFGenerator:
         amount_paid: Decimal,
         balance_due: Decimal | None,
         notes: str | None,
+        vat_enabled: bool = False,
+        vat_rate: Decimal | None = None,
+        vat_compliance_ref: str | None = None,
     ) -> bytes:
         buf = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -1986,66 +1926,62 @@ class DocumentPDFGenerator:
             topMargin=_PAGE_MARGIN_TOP,
             bottomMargin=_PAGE_MARGIN_BOTTOM,
         )
+        content_width = doc.width
         elements: list = []
 
-        # header — optional logo, then owner identity from the injected DTO
-        # (snapshot for issued documents), falling back to the app name when
-        # none is supplied.
-        logo_flowable = self._build_logo(logo_bytes)
-        if logo_flowable is not None:
-            elements.append(logo_flowable)
-            elements.append(Spacer(1, 3 * mm))
+        # Same header as the purchase order: logo left, title and sender block
+        # right, grey rule, then the addressee left beside the document's own
+        # metadata. Built from the shared helpers so invoices, quotes and POs
+        # cannot drift apart again.
+        elements.extend(
+            self._document_header(
+                owner=owner,
+                logo_bytes=logo_bytes,
+                title=doc_type.upper(),
+                content_width=content_width,
+            )
+        )
 
-        owner_name = getattr(owner, "full_name", None) or settings.APP_NAME
-        elements.append(Paragraph(owner_name, _HEADER_STYLE))
-
-        if owner is not None:
-            owner_lines = [
-                line
-                for line in (
-                    getattr(owner, "address", None),
-                    getattr(owner, "email", None),
-                    getattr(owner, "phone", None),
-                    (f"{owner.tax_pin}" if getattr(owner, "tax_pin", None) else None),
-                    getattr(owner, "website", None),
-                )
-                if line
-            ]
-            for line in owner_lines:
-                elements.append(Paragraph(str(line), _SUB_STYLE))
-            if getattr(owner, "location_watermark", None):
-                elements.append(Paragraph(str(owner.location_watermark), _SUB_STYLE))
-
-        elements.append(Paragraph(f"{doc_type}  •  {reference}", _SUB_STYLE))
-        elements.append(Spacer(1, 6 * mm))
-
-        # metadata table
         customer_name = getattr(customer, "display_name", str(customer))
-        meta_data = [
-            ["Document #", number, "Customer", customer_name],
-            [
-                "Date",
-                transaction_date.strftime("%d %b %Y"),
-                "Due Date",
-                due_date.strftime("%d %b %Y"),
-            ],
-            ["Currency", currency, "", ""],
+        bill_to = _recipient_block("Bill To:", customer_name, customer)
+
+        meta_rows = [
+            ("Document #", number),
+            ("Date", transaction_date.strftime("%d %b %Y")),
+            ("Due Date", due_date.strftime("%d %b %Y")),
+            ("Currency", currency),
         ]
-        meta_table = Table(meta_data, colWidths=[25 * mm, 55 * mm, 25 * mm, 55 * mm])
-        meta_table.setStyle(
+        meta_inner = Table(
+            [
+                [Paragraph(label, _LABEL_STYLE), Paragraph(str(value), _META_VAL_STYLE)]
+                for label, value in meta_rows
+            ],
+            colWidths=[32.5 * mm, 30 * mm],
+        )
+        meta_inner.setStyle(
             TableStyle(
                 [
-                    ("FONTNAME", (0, 0), (-1, -1), _FONT_REGULAR),
-                    ("FONTSIZE", (0, 0), (-1, -1), _BODY_PT),
-                    ("TEXTCOLOR", (0, 0), (0, -1), colors.HexColor("#6B7280")),
-                    ("TEXTCOLOR", (2, 0), (2, -1), colors.HexColor("#6B7280")),
-                    ("FONTNAME", (1, 0), (1, -1), _FONT_BOLD),
-                    ("FONTNAME", (3, 0), (3, -1), _FONT_BOLD),
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
                 ]
             )
         )
-        elements.append(meta_table)
+        cm_table = Table(
+            [[bill_to, meta_inner]],
+            colWidths=[content_width - 62.5 * mm, 62.5 * mm],
+        )
+        cm_table.setStyle(
+            TableStyle(
+                [
+                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ]
+            )
+        )
+        elements.append(cm_table)
         elements.append(Spacer(1, 8 * mm))
 
         # line items table
@@ -2064,38 +2000,24 @@ class DocumentPDFGenerator:
                 ]
             )
 
-        col_widths = [8 * mm, 35 * mm, 40 * mm, 18 * mm, 22 * mm, 18 * mm, 22 * mm]
-        items_table = Table(rows, colWidths=col_widths, repeatRows=1)
-        items_table.setStyle(
-            TableStyle(
-                [
-                    # header
-                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
-                    ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-                    ("FONTNAME", (0, 0), (-1, 0), _FONT_BOLD),
-                    ("FONTNAME", (0, 0), (-1, 0), _FONT_REGULAR),
-                    ("FONTSIZE", (0, 0), (-1, 0), _BODY_PT),
-                    # body
-                    ("FONTNAME", (0, 1), (-1, -1), _FONT_REGULAR),
-                    ("FONTSIZE", (0, 1), (-1, -1), _BODY_PT),
-                    (
-                        "ROWBACKGROUNDS",
-                        (0, 1),
-                        (-1, -1),
-                        [colors.white, colors.HexColor("#F9FAFB")],
-                    ),
-                    ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E5E7EB")),
-                    ("ALIGN", (3, 0), (-1, -1), "RIGHT"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ]
-            )
-        )
-        elements.append(items_table)
-        elements.append(Spacer(1, 6 * mm))
+        elements.append(_items_table(line_items, content_width))
+        elements.append(Spacer(1, 5 * mm))
 
-        # totals
-        totals_rows = [["Subtotal", f"{currency} {subtotal:,.2f}"]]
+        # Same VAT label as the purchase order: rate plus OUR compliance ref,
+        # which is snapshotted on the document so a later profile edit cannot
+        # rewrite the PIN on something already issued.
+        if vat_enabled and vat_rate:
+            pct = (Decimal(str(vat_rate)) * 100).normalize()
+            pin = vat_compliance_ref or getattr(owner, "tax_pin", None)
+            tax_label = f"VAT {pct}%" + (f" ({pin})" if pin else "")
+        else:
+            tax_label = "Tax"
+
+        # totals, same component and order as the purchase order: subtotal,
+        # then discount, then tax, then the bolded total.
+        totals_rows: list[tuple[str, str]] = [
+            ("Sub Total", _money_with_symbol(subtotal, currency))
+        ]
         if discount_type and (discount_amount or discount_percentage):
             from app.common.financial import calculate_discount
             from app.constants.enums import DiscountType
@@ -2107,49 +2029,46 @@ class DocumentPDFGenerator:
                 discount_percentage,
             )
             if discount_value:
+                # "Discount (12%)" or "Discount (Fixed)", the design names the
+                # basis so the figure can be checked against the subtotal.
                 label = (
                     f"Discount ({discount_percentage}%)"
                     if discount_type == "percentage" and discount_percentage
-                    else "Discount"
+                    else "Discount (Fixed)"
                 )
-                totals_rows.append([label, f"- {currency} {discount_value:,.2f}"])
+                totals_rows.append(
+                    (label, f"-{_money_with_symbol(discount_value, currency)}")
+                )
 
-        totals_rows.append(["Tax", f"{currency} {tax_total:,.2f}"])
-        totals_rows.append(["Total Due", f"{currency} {total_due:,.2f}"])
+        totals_rows.append((tax_label, _money_with_symbol(tax_total, currency)))
+        totals_rows.append(("TOTAL", _money_with_symbol(total_due, currency)))
         if amount_paid and amount_paid > 0:
-            totals_rows.append(["Amount Paid", f"{currency} {amount_paid:,.2f}"])
+            totals_rows.append(
+                ("Amount Paid", _money_with_symbol(amount_paid, currency))
+            )
         if balance_due is not None:
-            totals_rows.append(["Balance Due", f"{currency} {balance_due:,.2f}"])
+            totals_rows.append(
+                ("Balance Due", _money_with_symbol(balance_due, currency))
+            )
 
-        totals_table = Table(totals_rows, colWidths=[40 * mm, 40 * mm], hAlign="RIGHT")
-        totals_table.setStyle(
-            TableStyle(
-                [
-                    ("FONTNAME", (0, 0), (-1, -1), _FONT_REGULAR),
-                    ("FONTSIZE", (0, 0), (-1, -1), _BODY_PT),
-                    ("ALIGN", (1, 0), (1, -1), "RIGHT"),
-                    ("FONTNAME", (0, -1), (-1, -1), _FONT_BOLD),
-                    ("LINEABOVE", (0, -1), (-1, -1), 1, colors.HexColor("#1A1A2E")),
-                    ("TOPPADDING", (0, 0), (-1, -1), 3),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-                ]
+        elements.append(
+            _totals_table(
+                totals_rows,
+                content_width=content_width,
+                amount_col=_AMOUNT_COL_MM * mm,
             )
         )
-        elements.append(totals_table)
 
-        # notes
+        # Notes / Terms, in the same section style the purchase order uses.
         if notes:
-            elements.append(Spacer(1, 8 * mm))
-            elements.append(Paragraph("Notes", _SUB_STYLE))
-            elements.append(Spacer(1, 2 * mm))
-            elements.append(Paragraph(notes, _BODY_STYLE))
-
-        # footer
-        elements.append(Spacer(1, 12 * mm))
-        footer_text = (
-            f"Generated by {owner_name} • {reporting_date().strftime('%d %b %Y')}"
-        )
-        elements.append(Paragraph(footer_text, _SUB_STYLE))
+            elements.append(Spacer(1, 10 * mm))
+            elements.append(Paragraph("Notes", _SECTION_LABEL_STYLE))
+            elements.append(Spacer(1, 3 * mm))
+            note_lines = _split_lines(notes)
+            for i, ln in enumerate(note_lines):
+                elements.append(Paragraph(ln, _BODY_STYLE))
+                if i < len(note_lines) - 1:
+                    elements.append(Spacer(1, 2 * mm))
 
         doc.build(elements)
         pdf_bytes = buf.getvalue()
@@ -2172,7 +2091,7 @@ class DocumentPDFGenerator:
         image cannot be decoded, so a corrupt or unsupported logo never breaks
         document generation.
 
-        SVG is drawn as vector via svglib — it stays sharp at any size and any
+        SVG is drawn as vector via svglib, it stays sharp at any size and any
         print resolution, which a raster logo cannot promise once it is scaled
         past its pixel dimensions. Raster formats take the path below.
         """
@@ -2206,7 +2125,7 @@ class DocumentPDFGenerator:
     def _build_svg_logo(logo_bytes: bytes):
         """Render an SVG logo as a vector drawing, or None if it is not SVG.
 
-        Sniffs the bytes rather than trusting a filename — the logo arrives
+        Sniffs the bytes rather than trusting a filename, the logo arrives
         from object storage as bytes with no extension guaranteed.
 
         Scaling is applied to the drawing's transform, not by resampling, so

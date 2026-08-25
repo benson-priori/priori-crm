@@ -2,19 +2,12 @@
  * Preselects the customer/vendor named by a `?customerId=` / `?vendorId=`
  * query parameter on the document create pages.
  *
- * Why this fetches rather than just handing the id to the selector:
- * CustomerSelector and VendorSelector only ever learn a party's *name* when
- * the user picks one from their dropdown (or when it is passed in as a prop).
- * Given an id alone they fall back to rendering the id itself, so the header
- * of a brand-new quote would read as a bare UUID. Fetching here means the
- * "Create quote" action on a customer page lands on a form that already shows
- * that customer, with their currency and address, exactly as if it had been
- * chosen by hand.
+ * Fetches rather than passing the id straight to the selector: the selectors
+ * only learn a party's name when one is picked from their dropdown, so given
+ * an id alone they render the id and a new quote shows a bare UUID.
  *
- * Failure is deliberately silent: a stale or unauthorised id leaves the form
- * empty rather than blocking creation behind an error the user cannot act on.
- * They can still pick a party from the selector, which is the same place they
- * would have started without the deep link.
+ * A stale or unauthorised id fails silently to an empty form; the user can
+ * still pick a party from the selector.
  */
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -24,7 +17,7 @@ import { getVendor } from "@/services/vendorApi";
 import type { DocumentInitialData } from "@/components/documents/DocumentEditor";
 import type { PurchaseOrderInitialData } from "@/components/documents/PurchaseOrderEditor";
 
-/** Preselect a customer from `?customerId=` — for quote and invoice creation. */
+/** Preselect a customer from `?customerId=`, for quote and invoice creation. */
 export function usePreselectedCustomer(): DocumentInitialData | undefined {
   const [searchParams] = useSearchParams();
   const customerId = searchParams.get("customerId") ?? "";
@@ -35,8 +28,7 @@ export function usePreselectedCustomer(): DocumentInitialData | undefined {
       setInitialData(undefined);
       return;
     }
-    // Guards against a slow response for a previous id overwriting a newer
-    // one, and against setting state after the page has been left.
+    // Stops a slow response for an older id overwriting a newer one.
     let cancelled = false;
     void (async () => {
       try {
@@ -46,11 +38,8 @@ export function usePreselectedCustomer(): DocumentInitialData | undefined {
         setInitialData({
           customerId: c.id,
           customer: {
-            // The customer record has no display_name — it is derived, and
-            // this chain matches the customer detail page so the same person
-            // is labelled identically in both places. Business customers are
-            // named by company; individuals by first+last; email is the last
-            // resort because both name fields are optional.
+            // display_name is derived; this chain matches the customer
+            // detail page so the same person is labelled the same way.
             display_name:
               c.company_name ||
               `${c.first_name ?? ""} ${c.last_name ?? ""}`.trim() ||
@@ -63,7 +52,6 @@ export function usePreselectedCustomer(): DocumentInitialData | undefined {
           },
         });
       } catch {
-        // See the note above — leave the form empty and let them choose.
         if (!cancelled) setInitialData(undefined);
       }
     })();
@@ -75,7 +63,7 @@ export function usePreselectedCustomer(): DocumentInitialData | undefined {
   return initialData;
 }
 
-/** Preselect a vendor from `?vendorId=` — for purchase-order creation. */
+/** Preselect a vendor from `?vendorId=`, for purchase-order creation. */
 export function usePreselectedVendor(): PurchaseOrderInitialData | undefined {
   const [searchParams] = useSearchParams();
   const vendorId = searchParams.get("vendorId") ?? "";

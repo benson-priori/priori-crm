@@ -259,11 +259,7 @@ export default function ExpensesPage() {
                 >
                     <Download size={20} /> {isExporting ? "Exporting..." : "Export Excel"}
                 </Button>
-                <Button
-                    variant="primary"
-                    onClick={() => navigate('/expenses/new')}>
-                    <Plus size={16} /> Add Expense
-                </Button>
+
             </div>
 
             {error && (
@@ -291,6 +287,12 @@ export default function ExpensesPage() {
                             onSearchChange={setSearch}
                             className="w-full sm:w-70"
                         />
+
+                        <Button
+                            variant="primary"
+                            onClick={() => navigate('/expenses/new')}>
+                            <Plus size={16} /> Add Expense
+                        </Button>
 
                     </div>
                 </div>

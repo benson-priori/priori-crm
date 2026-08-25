@@ -303,8 +303,8 @@ class PurchaseOrderLineItemCreate(BaseModel):
         alias="itemName",
         description="Product or service name",
     )
-    # Optional — see the note on QuoteLineItemCreate.description. Defaults to
-    # "" so the NOT NULL column and every str consumer are unaffected.
+    # Optional. Defaults to "" so the NOT NULL column and every str
+    # consumer are unaffected.
     description: str = Field(
         "",
         max_length=2000,

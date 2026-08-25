@@ -8,7 +8,7 @@ api/app/common/fonts/Poppins-Bold.ttf
 ```
 
 Exactly those two filenames. `app/common/pdf.py` looks for them at import and
-registers them automatically — there is no code change and no restart flag.
+registers them automatically, there is no code change and no restart flag.
 Until both are present it logs one INFO line and renders every document in
 Helvetica, so a missing font degrades the look and never breaks invoicing.
 
@@ -28,7 +28,7 @@ redistribution inside this repository. Download from
 <https://fonts.google.com/specimen/Poppins> ("Get font" → the zip contains the
 static TTFs) and copy the two files above out of it.
 
-Add `OFL.txt` from the same zip alongside them — the licence requires the
+Add `OFL.txt` from the same zip alongside them, the licence requires the
 copyright and permission notice travel with the font files.
 
 ## Why the files are committed rather than fetched
@@ -40,7 +40,7 @@ the document. The production droplet installs no fonts either
 the repository is the only place the renderer can reliably find them.
 
 Committing them also pins the exact version, so a document generated today and
-the same document regenerated next year lay out identically — which matters for
+the same document regenerated next year lay out identically, which matters for
 financial records that get reissued.
 
 ## If you add more weights
