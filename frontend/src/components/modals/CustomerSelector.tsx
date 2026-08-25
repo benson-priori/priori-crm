@@ -184,18 +184,12 @@ export function CustomerSelector({
             <p className="text-sm text-gray-500 mb-1">{label}</p>
 
             {restrictedMode ? (
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-2">
                     <p className="text-[16px] font-bold text-priori-purple">{customerName || customerId}</p>
                     {customerDetails && (
                         <>
                             {customerDetails.address && (
                                 <p className="text-sm text-gray-600">{customerDetails.address}</p>
-                            )}
-                            {customerDetails.phone && (
-                                <p className="text-sm text-gray-600">{customerDetails.phone}</p>
-                            )}
-                            {customerDetails.email && (
-                                <p className="text-sm text-gray-600">{customerDetails.email}</p>
                             )}
                         </>
                     )}
@@ -224,12 +218,6 @@ export function CustomerSelector({
                     </div>
                     {customerDetails.address && (
                         <p className="text-sm text-gray-600">{customerDetails.address}</p>
-                    )}
-                    {customerDetails.phone && (
-                        <p className="text-sm text-gray-600">{customerDetails.phone}</p>
-                    )}
-                    {customerDetails.email && (
-                        <p className="text-sm text-gray-600">{customerDetails.email}</p>
                     )}
                 </div>
             ) : (
