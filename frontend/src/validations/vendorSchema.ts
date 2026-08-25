@@ -7,6 +7,9 @@ export const vendorSchema = z.object({
   phone_secondary: z.string().optional(),
   currency: z.string().min(1, "Please select a currency"),
   address: z.string().optional(),
+  // Optional: documents print "City, Country" when set, the country
+  // alone when not.
+  city: z.string().max(100, "City must be at most 100 characters").optional(),
   country: z.string().min(1, "Please select a country"),
   website: z.url("Please enter a valid URL").optional().or(z.literal("")),
   vat_number: z.string().optional(),

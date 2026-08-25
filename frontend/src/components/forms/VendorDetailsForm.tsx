@@ -240,6 +240,28 @@ export function VendorDetailsForm({
                             )}
                         />
                     </div>
+
+                    {/* Optional: documents print "City, Country" when set. */}
+                    <div>
+                        <label className="block text-sm font-semibold text-gray-900 mb-2">
+                            City
+                        </label>
+                        <Controller
+                            name="city"
+                            control={control}
+                            render={({ field }) => (
+                                <>
+                                    <Input
+                                        {...field}
+                                        placeholder="Nairobi"
+                                        error={errors.city?.message}
+                                    />
+                                    {renderFieldError(errors.city)}
+                                </>
+                            )}
+                        />
+                    </div>
+
                     <div>
                         <label className="block text-sm font-semibold text-gray-900 mb-2">
                             Email
