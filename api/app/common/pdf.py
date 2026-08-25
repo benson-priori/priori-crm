@@ -31,6 +31,7 @@ from reportlab.platypus import (
 )
 
 from app.common.reporting_time import reporting_date
+from app.constants.countries import country_name
 from app.lib.config import settings
 
 logger = logging.getLogger(__name__)
@@ -287,13 +288,18 @@ def _address_lines(value) -> list[str]:
     if len(parts) <= _MAX_ADDRESS_LINES:
         return parts
 
-    # By count rather than character width, so the split is predictable:
-    # 5 parts over 3 lines is always 2/2/1.
+    # By count rather than character width, so the split is predictable, and
+    # the remainder goes to the LAST lines. Addresses run general to specific,
+    # so the trailing parts are the ones that belong together:
+    # "Chiromo Road, The Mirage, 5th Floor, Tower 2" gives
+    # "Chiromo Road" / "The Mirage" / "5th Floor, Tower 2", keeping the floor
+    # with its tower rather than stranding it on a line of its own.
     base, extra = divmod(len(parts), _MAX_ADDRESS_LINES)
     lines: list[str] = []
     cursor = 0
+    first_extra_line = _MAX_ADDRESS_LINES - extra
     for line_index in range(_MAX_ADDRESS_LINES):
-        take = base + (1 if line_index < extra else 0)
+        take = base + (1 if line_index >= first_extra_line else 0)
         if take:
             lines.append(", ".join(parts[cursor : cursor + take]))
             cursor += take
@@ -339,8 +345,14 @@ def _sender_block(owner) -> list:
     name = getattr(owner, "full_name", None) or settings.APP_NAME
     flow.append(Paragraph(str(name), _SENDER_NAME_STYLE))
 
-    for line in _address_lines(getattr(owner, "address", None)):
-        flow.append(Paragraph(line, _SENDER_LINE_STYLE))
+    # address is the postal line (a P.O. box) and location_watermark is the
+    # street address; both belong in the address block, above the contact gap.
+    for source in (
+        getattr(owner, "address", None),
+        getattr(owner, "location_watermark", None),
+    ):
+        for line in _address_lines(source):
+            flow.append(Paragraph(line, _SENDER_LINE_STYLE))
 
     # Email only. The tax PIN belongs against the VAT line in the totals,
     # where it qualifies the charge.
@@ -371,7 +383,9 @@ def _recipient_block(label: str, name: str, party) -> list:
     for line in _address_lines(getattr(party, "address", None)):
         flow.append(Paragraph(line, _RECIPIENT_LINE_STYLE))
 
-    country = getattr(party, "country", None)
+    # Spelled out: records store the alpha-2 code, which is not what a reader
+    # of a printed document expects.
+    country = country_name(getattr(party, "country", None))
     if country:
         flow.append(Paragraph(str(country), _RECIPIENT_LINE_STYLE))
 
@@ -1414,9 +1428,6 @@ class DocumentPDFGenerator:
             ["Order Date", order_date],
             ["Delivery Date", delivery],
         ]
-        if po.compliance_ref:
-            meta_rows.append(["Compliance Ref", str(po.compliance_ref)])
-
         meta_inner = Table(
             [
                 [Paragraph(label, _LABEL_STYLE), Paragraph(value, _META_VAL_STYLE)]
@@ -1593,10 +1604,6 @@ class DocumentPDFGenerator:
             right_cell.append(Paragraph(subtitle, _META_VAL_STYLE))
         right_cell.append(Spacer(1, 3 * mm))
         right_cell.extend(_sender_block(owner))
-        if getattr(owner, "location_watermark", None):
-            right_cell.append(Spacer(1, 2 * mm))
-            for line in _split_lines(owner.location_watermark):
-                right_cell.append(Paragraph(line, _SENDER_LINE_STYLE))
 
         header_table = Table(
             [[left_cell, right_cell]],
@@ -1667,9 +1674,6 @@ class DocumentPDFGenerator:
             ["Order Date", order_date],
             ["Delivery Date", delivery],
         ]
-        if po.compliance_ref:
-            meta_rows.append(["Compliance Ref", str(po.compliance_ref)])
-
         meta_inner = Table(
             [
                 [Paragraph(label, _LABEL_STYLE), Paragraph(value, _META_VAL_STYLE)]

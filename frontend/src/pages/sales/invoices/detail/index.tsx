@@ -7,9 +7,9 @@ import { useHeaderOverride } from "@/components/layout/header-context";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { SendInvoiceModal } from "@/components/modals/SendInvoiceModal";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -474,20 +474,18 @@ export function InvoiceDetailPage() {
                     {/* Right Column: Stats Cards & Invoice Table */}
                     <div className="lg:col-span-7 space-y-6">
                         <div className="grid grid-cols-2 gap-6">
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3">Total</p>
-                                <p className="font-bold text-gray-800 text-2xl">
-                                    {formatCurrency(Number(total), currency ?? "")}
-                                </p>
-                            </Card>
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                    {isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                                </p>
-                                <p className={`font-bold text-2xl ${isOverpaid ? "text-priori-purple" : "text-gray-800"}`}>
-                                    {formatCurrency(Number(balanceDue), currency ?? "")}
-                                </p>
-                            </Card>
+                            <MetricCard
+                                label='Total'
+                                value={formatCurrency(Number(total), currency ?? "")}
+                                change={null}
+                            />
+                            <MetricCard
+                                label=
+                                {isOverpaid ? "Balance (Overpaid)" : "Balance"}
+                                value=
+                                {formatCurrency(Number(balanceDue), currency ?? "")}
+                                change={null}
+                            />
                         </div>
 
                         <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">

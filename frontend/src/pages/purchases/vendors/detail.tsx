@@ -44,6 +44,7 @@ import { useNavigate, useParams } from "react-router-dom";
  * concrete dates before the request. ReportPeriodPicker drives the UX and
  * resolveReportPeriod does the resolving.
  */
+import { MetricCard } from "@/components/ui/MetricCard";
 import { ReportPeriodPicker } from "@/components/ui/ReportPeriodPicker";
 import { useReportingDate } from "@/hooks/useReportingDate";
 import {
@@ -685,10 +686,9 @@ export default function VendorDetailPage() {
 
             <div className="lg:col-span-7 space-y-6">
               <div className="grid lg:grid-cols-6 gap-6">
-                <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3 lg:col-span-3">
-                  <p className="text-gray-500 text-lg py-3 text-center">Total Unpaid</p>
-                  <p className="font-bold text-gray-800 text-2xl text-center">
-                    {formatCurrency(
+                <MetricCard
+                  label='Total Unpaid'
+                  value={formatCurrency(
                       Number(
                         payables?.total_unpaid ||
                         vendor.total_unpaid ||
@@ -697,17 +697,16 @@ export default function VendorDetailPage() {
                       ),
                       vendor.currency
                     )}
-                  </p>
-                </Card>
-                <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3 lg:col-span-3">
-                  <p className="text-gray-500 text-lg py-3 text-center">Overdue</p>
-                  <p className="font-bold text-gray-800 text-2xl text-center">
-                    {formatCurrency(
+                  change={null}
+                />
+                <MetricCard
+                  label='Overdue'
+                  value={formatCurrency(
                       Number(payables?.overdue_total || vendor.overdue_total || 0),
                       vendor.currency
                     )}
-                  </p>
-                </Card>
+                  change={null}
+                />
               </div>
 
               <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
