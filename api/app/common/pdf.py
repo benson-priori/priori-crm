@@ -339,8 +339,14 @@ def _sender_block(owner) -> list:
     name = getattr(owner, "full_name", None) or settings.APP_NAME
     flow.append(Paragraph(str(name), _SENDER_NAME_STYLE))
 
-    for line in _address_lines(getattr(owner, "address", None)):
-        flow.append(Paragraph(line, _SENDER_LINE_STYLE))
+    # address is the postal line (a P.O. box) and location_watermark is the
+    # street address; both belong in the address block, above the contact gap.
+    for source in (
+        getattr(owner, "address", None),
+        getattr(owner, "location_watermark", None),
+    ):
+        for line in _address_lines(source):
+            flow.append(Paragraph(line, _SENDER_LINE_STYLE))
 
     # Email only. The tax PIN belongs against the VAT line in the totals,
     # where it qualifies the charge.
@@ -1414,9 +1420,6 @@ class DocumentPDFGenerator:
             ["Order Date", order_date],
             ["Delivery Date", delivery],
         ]
-        if po.compliance_ref:
-            meta_rows.append(["Compliance Ref", str(po.compliance_ref)])
-
         meta_inner = Table(
             [
                 [Paragraph(label, _LABEL_STYLE), Paragraph(value, _META_VAL_STYLE)]
@@ -1593,10 +1596,6 @@ class DocumentPDFGenerator:
             right_cell.append(Paragraph(subtitle, _META_VAL_STYLE))
         right_cell.append(Spacer(1, 3 * mm))
         right_cell.extend(_sender_block(owner))
-        if getattr(owner, "location_watermark", None):
-            right_cell.append(Spacer(1, 2 * mm))
-            for line in _split_lines(owner.location_watermark):
-                right_cell.append(Paragraph(line, _SENDER_LINE_STYLE))
 
         header_table = Table(
             [[left_cell, right_cell]],
@@ -1667,9 +1666,6 @@ class DocumentPDFGenerator:
             ["Order Date", order_date],
             ["Delivery Date", delivery],
         ]
-        if po.compliance_ref:
-            meta_rows.append(["Compliance Ref", str(po.compliance_ref)])
-
         meta_inner = Table(
             [
                 [Paragraph(label, _LABEL_STYLE), Paragraph(value, _META_VAL_STYLE)]
