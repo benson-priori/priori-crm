@@ -57,11 +57,15 @@ class DealCreate(BaseModel):
         description="Product being sold",
     )
     seats: int = Field(..., gt=0, description="Number of seats/licences")
+    # Optional at creation: a deal is often opened before it is priced.
+    # Defaults to 0 rather than None so the column stays NOT NULL and reports
+    # summing pipeline value need no None handling. Trade-off: a deal worth 0
+    # and one not yet priced are indistinguishable.
     value: Decimal = Field(
-        ...,
+        Decimal("0"),
         ge=0,
         decimal_places=2,
-        description="Annual deal value (ARR) in the deal currency",
+        description="Annual deal value (ARR) in the deal currency; 0 when not yet priced",
     )
     currency: BillingCurrency = Field(
         ...,

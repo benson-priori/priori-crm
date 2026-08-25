@@ -28,7 +28,7 @@ import {
   type VendorPayablesSummary,
   type VendorStatement
 } from "@/services/vendorApi";
-import { Download, Eye, FileClock, Pencil } from "lucide-react";
+import { Download, Eye, FileClock, FilePlus, Pencil } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
@@ -316,6 +316,12 @@ export default function VendorDetailPage() {
       label: "Edit",
       icon: <Pencil size={16} />,
       onClick: () => setIsEditModalOpen(true),
+    });
+    actions.push({
+      key: "create-po",
+      label: "Create PO",
+      icon: <FilePlus size={16} />,
+      onClick: () => navigate(`/purchase-orders/new?vendorId=${id}`),
     });
 
   } else {

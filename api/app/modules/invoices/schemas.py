@@ -37,11 +37,12 @@ class InvoiceLineItemCreate(BaseModel):
         ..., max_length=500, description="Product/service name", alias="itemName"
     )
 
+    # Optional. Defaults to "" so the NOT NULL column and every str
+    # consumer are unaffected.
     description: str = Field(
-        ...,
-        min_length=1,
+        "",
         max_length=1000,
-        description="Line item description",
+        description="Line item description (optional)",
         alias="description",
     )
 

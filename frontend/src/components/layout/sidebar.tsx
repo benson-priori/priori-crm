@@ -287,12 +287,12 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
             <div className="flex shrink-0 flex-col gap-1 pt-2">
                 {!collapsed && (
                     <div className={FOOTER}>
-                        {user && (
+                        {user ? (
                             <div className="flex items-center gap-2.5 px-1">
                                 <Avatar
                                     name={`${user.first_name} ${user.last_name}`}
-                                    size={28}
-                                    color="var(--color-priori-purple)"
+                                    size={32}
+                                    color="var(--color-sd-brand)"
                                 />
                                 <div className="min-w-0 leading-tight">
                                     <p className="truncate text-xs font-semibold text-gray-900">
@@ -303,12 +303,9 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                     </p>
                                 </div>
                             </div>
+                        ) : (
+                            <span className="h-8 w-8 rounded-full bg-sd-surface shrink-0" />
                         )}
-                        <p className="px-1 text-dense-xs leading-relaxed text-gray-600">
-                            &copy; 2026 Business Central &middot; All Rights Reserved
-                            <br />
-                            Version: 1.0.188-288
-                        </p>
                     </div>
                 )}
                 <button

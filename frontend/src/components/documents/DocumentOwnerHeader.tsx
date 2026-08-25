@@ -54,10 +54,10 @@ export function DocumentOwnerHeader({
       <div className="flex flex-col gap-1 text-gray-800">
         <h3 className="font-bold text-sm mb-1">{profile?.fullName ?? ""}</h3>
         {profile?.address && <p className="text-sm">{profile.address}</p>}
-        {profile?.phone && <p className="text-sm">{profile.phone}</p>}
         {profile?.email && <p className="text-sm">{profile.email}</p>}
+        {profile?.phone && <p className="text-sm">{profile.phone}</p>}
         {profile?.taxPin && (
-          <p className="text-sm">Tax PIN: {profile.taxPin}</p>
+          <p className="text-sm">{profile.taxPin}</p>
         )}
         {profile?.website && <p className="text-sm">{profile.website}</p>}
         {showEdit && (
