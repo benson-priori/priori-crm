@@ -29,6 +29,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
         <div
           className={cn(
             "flex items-center w-full px-3 overflow-hidden gap-3 rounded-lg border transition-all",
+            "h-control",
             /*
              * Empty reads as a grey well, filled reads white — the same rule
              * the Sales Desk select follows, so a field and a select sitting
@@ -63,7 +64,7 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
               ref={ref}
               aria-invalid={!!error}
               className={cn(
-                "relative z-10 ui-input w-full bg-transparent border-none outline-none ring-0 px-0 py-3 text-sm font-normal leading-5 text-gray-600 placeholder:text-gray-400",
+                "relative z-10 ui-input h-full w-full bg-transparent border-none outline-none ring-0 px-0 text-sm font-normal leading-5 text-gray-600 placeholder:text-gray-400",
                 className
               )}
               {...props}

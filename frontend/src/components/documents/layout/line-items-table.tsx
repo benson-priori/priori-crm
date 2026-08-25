@@ -146,7 +146,7 @@ function LineItemRows({
                         placeholder="Detailed description"
                         disabled={restrictedMode}
                         rows={1}
-                        className="flex items-center w-full bg-transparent py-4 px-3 gap-3 rounded-lg border border-gray-300 focus-within:border-priori-purple focus-within:ring-priori-purple/10 resize-none transition-all"
+                        className="flex items-center h-control w-full bg-transparent px-3 gap-3 rounded-lg border border-gray-300 focus-within:border-priori-purple focus-within:ring-priori-purple/10 resize-none transition-all"
                     />
                 </td>
 
@@ -180,7 +180,7 @@ function LineItemRows({
                 </td>
 
                 {/* Line Total */}
-                <td className="px-3 py-4 text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
+                <td className="px-3 h-control text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
                     {formatCurrency(lineTotal, "")}
                 </td>
 
@@ -225,7 +225,7 @@ function LineItemRows({
                     </td>
 
                     {/* Tax Amount */}
-                    <td className="px-3 py-4 text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
+                    <td className="px-3 h-control text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
                         {formatCurrency(taxAmount, "")}
                     </td>
 

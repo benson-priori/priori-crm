@@ -249,7 +249,7 @@ export function CalendarPicker({
 
   // Trigger styles
   const toolbarTrigger = cn(
-    "flex items-center justify-between gap-2 px-3 py-3 rounded-lg border border-gray-300 bg-gray-50",
+    "flex items-center justify-between gap-2 px-3 h-control rounded-lg border border-gray-300 bg-gray-50",
     "text-sm w-full font-normal leading-5 transition-all cursor-pointer whitespace-nowrap",
     "hover:border-priori-purple/50",
     value ? "text-gray-900" : "text-gray-400",
@@ -258,7 +258,7 @@ export function CalendarPicker({
   );
 
   const formTrigger = cn(
-    "flex items-center w-full px-3 py-4 gap-3 rounded-lg border bg-gray-50 transition-all",
+    "flex items-center w-full px-3 h-control gap-3 rounded-lg border bg-gray-50 transition-all",
     error ? hasErrorInput : [focusInput, isOpen ? "border-priori-purple ring-1 ring-priori-purple/20" : "border-gray-300"],
     disabled && "opacity-50 cursor-not-allowed pointer-events-none"
   );

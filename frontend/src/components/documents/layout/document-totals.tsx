@@ -82,7 +82,7 @@ export function DocumentTotalsPanel({
                                             onChange={(e) =>
                                                 onDiscountTypeChange(e.target.value as "amount" | "percentage")
                                             }
-                                            className="bg-transparent border border-gray-300 rounded-lg px-3 py-3 text-sm outline-none cursor-pointer"
+                                            className="bg-transparent border border-gray-300 rounded-lg px-3 h-control text-sm outline-none cursor-pointer"
                                         >
                                             <option value="percentage">%</option>
                                             <option value="amount">Fixed</option>
