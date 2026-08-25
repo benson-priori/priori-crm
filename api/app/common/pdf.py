@@ -31,6 +31,7 @@ from reportlab.platypus import (
 )
 
 from app.common.reporting_time import reporting_date
+from app.constants.countries import country_name
 from app.lib.config import settings
 
 logger = logging.getLogger(__name__)
@@ -287,13 +288,18 @@ def _address_lines(value) -> list[str]:
     if len(parts) <= _MAX_ADDRESS_LINES:
         return parts
 
-    # By count rather than character width, so the split is predictable:
-    # 5 parts over 3 lines is always 2/2/1.
+    # By count rather than character width, so the split is predictable, and
+    # the remainder goes to the LAST lines. Addresses run general to specific,
+    # so the trailing parts are the ones that belong together:
+    # "Chiromo Road, The Mirage, 5th Floor, Tower 2" gives
+    # "Chiromo Road" / "The Mirage" / "5th Floor, Tower 2", keeping the floor
+    # with its tower rather than stranding it on a line of its own.
     base, extra = divmod(len(parts), _MAX_ADDRESS_LINES)
     lines: list[str] = []
     cursor = 0
+    first_extra_line = _MAX_ADDRESS_LINES - extra
     for line_index in range(_MAX_ADDRESS_LINES):
-        take = base + (1 if line_index < extra else 0)
+        take = base + (1 if line_index >= first_extra_line else 0)
         if take:
             lines.append(", ".join(parts[cursor : cursor + take]))
             cursor += take
@@ -377,7 +383,9 @@ def _recipient_block(label: str, name: str, party) -> list:
     for line in _address_lines(getattr(party, "address", None)):
         flow.append(Paragraph(line, _RECIPIENT_LINE_STYLE))
 
-    country = getattr(party, "country", None)
+    # Spelled out: records store the alpha-2 code, which is not what a reader
+    # of a printed document expects.
+    country = country_name(getattr(party, "country", None))
     if country:
         flow.append(Paragraph(str(country), _RECIPIENT_LINE_STYLE))
 
