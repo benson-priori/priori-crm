@@ -32,6 +32,7 @@ import { cn } from "@/lib/utils";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ICON } from "../layout/sidebar-styles";
 
 interface ReportPeriodPickerProps {
   value: ReportPeriodFilter;
@@ -172,11 +173,11 @@ export function ReportPeriodPicker({
           triggerClassName
         )}
       >
-        <CalendarDays size={16} className="shrink-0 text-gray-400" />
-        <span className="">{periodLabel(value)}</span>
+        <CalendarDays className={`${ICON} text-gray-400`} />
+        <span>{periodLabel(value)}</span>
         <ChevronDown
-          size={16}
           className={cn(
+            ICON,
             "shrink-0 text-gray-500 transition-transform duration-150",
             isOpen && "rotate-180"
           )}
@@ -218,7 +219,7 @@ export function ReportPeriodPicker({
                 disabled={panelYear <= minYear}
                 className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 disabled:opacity-30 transition-colors"
               >
-                <ChevronLeft size={16} />
+                <ChevronLeft className={ICON} />
               </button>
               <span className="text-sm font-semibold text-gray-800">{panelYear}</span>
               <button
@@ -227,7 +228,7 @@ export function ReportPeriodPicker({
                 disabled={panelYear >= currYear}
                 className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 disabled:opacity-30 transition-colors"
               >
-                <ChevronRight size={16} />
+                <ChevronRight className={ICON} />
               </button>
             </div>
           )}

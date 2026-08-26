@@ -1,6 +1,7 @@
 import { cn } from "@/lib/utils";
 import { ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown } from "lucide-react";
 import type { ReactNode } from "react";
+import { ICON } from "../layout/sidebar-styles";
 
 export type SortDirection = "asc" | "desc";
 
@@ -265,8 +266,8 @@ export function Table<T>({
                   {chevron && (
                     <td className="w-8 px-3 py-3">
                       <ChevronRight
-                        size={16}
                         className={cn(
+                          ICON,
                           "ml-auto",
                           isSalesDesk ? "text-sd-faint" : "text-gray-400"
                         )}

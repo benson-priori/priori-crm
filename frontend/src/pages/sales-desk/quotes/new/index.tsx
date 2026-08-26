@@ -21,6 +21,7 @@ import { Plus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
 import { StatusChip } from "@/components/ui/Chip";
 import { InlineSelect } from "@/components/ui/InlineSelect";
@@ -553,7 +554,7 @@ export default function SalesDeskQuoteBuilderPage() {
                             className="self-start px-0"
                             onClick={() => setLines((previous) => [...previous, newLine()])}
                         >
-                            <Plus size={16} /> Add line
+                            <Plus className={ICON} /> Add line
                         </Button>
 
                         <div

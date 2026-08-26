@@ -11,19 +11,20 @@ import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { StageChip } from "@/components/ui/Chip";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table, type Column } from "@/components/ui/Table";
-import { AddDealDialog } from "./components/AddDealDialog";
 import {
     formatDeskMoney,
     getPipelineDeals,
     type DealStatus,
     type PipelineDeal,
 } from "@/services/salesDeskApi";
+import { AddDealDialog } from "./components/AddDealDialog";
 
 /** Tab keys are strings because FilterTabs is key-agnostic. */
 type StatusTabKey = "all" | DealStatus;
@@ -187,7 +188,7 @@ export default function SalesDeskPipelinePage() {
                     className="ml-auto h-control"
                     onClick={() => setIsAddingDeal(true)}
                 >
-                    <Plus size={16} /> Add deal
+                    <Plus className={ICON} /> Add deal
                 </Button>
             </div>
 

@@ -11,6 +11,7 @@ import { ArrowRight, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -29,8 +30,8 @@ import {
     type ProspectRow,
 } from "@/services/salesDeskApi";
 import { AddProspectDialog } from "../components/AddProspectDialog";
-import { EngageProspectDialog } from "../components/EngageProspectDialog";
 import { DueBadge, UrgencyDot } from "../components/DueBadge";
+import { EngageProspectDialog } from "../components/EngageProspectDialog";
 import { SuccessNotice } from "../components/SuccessNotice";
 
 const CELL_CLASS = "align-top";
@@ -226,7 +227,7 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
                         onClick={() => setEngaging(prospect)}
                         aria-label={`Start engaging ${prospect.company}`}
                     >
-                        Start engaging <ArrowRight size={16} />
+                        Start engaging <ArrowRight className={ICON} />
                     </Button>
                 ),
             },
@@ -238,7 +239,7 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
         <div className="flex flex-col gap-4">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
                 <Button variant="primary" onClick={() => setIsCreating(true)}>
-                    <Plus size={16} /> Add planned deal
+                    <Plus className={ICON} /> Add planned deal
                 </Button>
             </div>
 

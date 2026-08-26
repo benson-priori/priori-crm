@@ -32,6 +32,7 @@ import {
 } from "@/services/vendorApi";
 import { ChevronLeft, ChevronRight, Download } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
+import { ICON } from "../layout/sidebar-styles";
 import { ReportPeriodPicker } from "../ui/ReportPeriodPicker";
 
 interface VendorSummaryCardProps {
@@ -134,7 +135,7 @@ export function VendorSummaryCard({
           // disabled={isExporting || !data}
           trigger={
             <span className="inline-flex items-center gap-1.5 text-sm font-medium text-priori-purple">
-              <Download size={16} />
+              <Download className={ICON} />
               {isExporting ? "Exporting…" : "Export"}
             </span>
           }
@@ -206,7 +207,7 @@ export function VendorSummaryCard({
               onClick={() => setPage((p) => Math.max(1, p - 1))}
               aria-label="Previous page"
             >
-              <ChevronLeft size={16} className="text-gray-600" />
+              <ChevronLeft className={`${ICON} text-gray-600`} />
             </button>
             <span className="text-xs text-gray-600">
               {page} / {totalPages}
@@ -217,7 +218,7 @@ export function VendorSummaryCard({
               onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
               aria-label="Next page"
             >
-              <ChevronRight size={16} className="text-gray-600" />
+              <ChevronRight className={`${ICON} text-gray-600`} />
             </button>
           </div>
         </div>

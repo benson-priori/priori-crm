@@ -1,3 +1,4 @@
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
@@ -163,13 +164,13 @@ export default function CustomersPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => handleView(customer),
             },
             {
                 key: "edit",
                 label: "Edit",
-                icon: <Pencil size={16} />,
+                icon: <Pencil className={ICON} />,
                 onClick: () => handleEdit(customer),
             },
         ];
@@ -178,7 +179,7 @@ export default function CustomersPage() {
             actions.push({
                 key: "activate",
                 label: "Activate",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleActivate(customer),
             });
         }
@@ -187,7 +188,7 @@ export default function CustomersPage() {
             actions.push({
                 key: "deactivate",
                 label: "Deactivate",
-                icon: <Ban size={16} />,
+                icon: <Ban className={ICON} />,
                 onClick: () => handleDeactivate(customer),
             });
         }
@@ -196,7 +197,7 @@ export default function CustomersPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: () => handleDelete(customer),
             });
@@ -300,7 +301,7 @@ export default function CustomersPage() {
                         <Button
                             variant="primary"
                             onClick={() => navigate("/customers/add")}>
-                            <Plus size={16} /> Add Customer
+                            <Plus className={ICON} /> Add Customer
                         </Button>
                     </div>
 

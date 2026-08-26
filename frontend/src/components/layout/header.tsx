@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { Avatar } from "@/components/ui/Avatar";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { useAuth, useCanEditOwner } from "@/hooks/auth-context";
+import { ICON } from "./sidebar-styles";
 
 type HeaderProps = {
   title: string;
@@ -40,7 +41,7 @@ export function Header({
           {
             key: "settings",
             label: "Settings",
-            icon: <Settings size={16} />,
+          icon: <Settings className={ICON} />,
             onClick: () => navigate("/settings"),
           },
         ]
@@ -48,13 +49,13 @@ export function Header({
     {
       key: "help",
       label: "Help",
-      icon: <HelpCircle size={16} />,
+      icon: <HelpCircle className={ICON} />,
       onClick: () => navigate("/help"),
     },
     {
       key: "logout",
       label: "Logout",
-      icon: <LogOut size={16} />,
+      icon: <LogOut className={ICON} />,
       onClick: () => {
         logout();
         navigate("/login", { replace: true });

@@ -44,6 +44,7 @@ import { useNavigate, useParams } from "react-router-dom";
  * concrete dates before the request. ReportPeriodPicker drives the UX and
  * resolveReportPeriod does the resolving.
  */
+import { ICON } from "@/components/layout/sidebar-styles";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { ReportPeriodPicker } from "@/components/ui/ReportPeriodPicker";
 import { useReportingDate } from "@/hooks/useReportingDate";
@@ -315,13 +316,13 @@ export default function VendorDetailPage() {
     actions.push({
       key: "edit",
       label: "Edit",
-      icon: <Pencil size={16} />,
+      icon: <Pencil className={ICON} />,
       onClick: () => setIsEditModalOpen(true),
     });
     actions.push({
       key: "create-po",
       label: "Create PO",
-      icon: <FilePlus size={16} />,
+      icon: <FilePlus className={ICON} />,
       onClick: () => navigate(`/purchase-orders/new?vendorId=${id}`),
     });
 
@@ -330,7 +331,7 @@ export default function VendorDetailPage() {
     actions.push({
       key: "download-pdf-vendor-statement",
       label: "Download statement",
-      icon: <FileClock size={16} />,
+      icon: <FileClock className={ICON} />,
       onClick: handleDownloadPDFVendorStatement,
     });
     // Export this payments to Excel.
@@ -378,8 +379,11 @@ export default function VendorDetailPage() {
     return (
       <div className="p-8 text-center">
         <p className="text-red-500 mb-4">{error || "Vendor not found"}</p>
-        <Button variant="primary" onClick={() => navigate("/vendors")}>
-          Back to Vendors
+        <Button variant={"outline"} onClick={() => navigate("/vendors")} >
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+          </svg>
+          Back to vendors
         </Button>
       </div>
     );
@@ -500,7 +504,7 @@ export default function VendorDetailPage() {
           {
             key: "view",
             label: "View",
-            icon: <Eye size={16} />,
+            icon: <Eye className={ICON} />,
             onClick: () => handleViewTransaction(item),
           },
         ]}
@@ -725,7 +729,7 @@ export default function VendorDetailPage() {
                       trigger={
                         <span className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-900">
                           {isExporting ? "Exporting…" : "Export"}
-                          <Download size={16} />
+                          <Download className={ICON} />
                         </span>
                       }
                       items={[

@@ -1,3 +1,4 @@
+import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -143,7 +144,7 @@ export default function ExpensesPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => handleView(expense),
             },
         ];
@@ -152,13 +153,13 @@ export default function ExpensesPage() {
             actions.push({
                 key: "mark-as-paid",
                 label: "Mark as paid",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleMarkAsPaid(expense),
             });
             actions.push({
                 key: "record-payment",
                 label: "Record payment",
-                icon: <CreditCard size={16} />,
+                icon: <CreditCard className={ICON} />,
                 onClick: () => handleRecordPayment(expense),
             });
         }
@@ -166,7 +167,7 @@ export default function ExpensesPage() {
         actions.push({
             key: "delete",
             label: "Delete",
-            icon: <Trash size={16} />,
+            icon: <Trash className={ICON} />,
             danger: true,
             onClick: () => handleDelete(expense),
         });
@@ -257,7 +258,7 @@ export default function ExpensesPage() {
                     onClick={handleExport}
                     disabled={isExporting}
                 >
-                    <Download size={20} /> {isExporting ? "Exporting..." : "Export Excel"}
+                    <Download className={ICON} /> {isExporting ? "Exporting..." : "Export Excel"}
                 </Button>
 
             </div>
@@ -291,7 +292,7 @@ export default function ExpensesPage() {
                         <Button
                             variant="primary"
                             onClick={() => navigate('/expenses/new')}>
-                            <Plus size={16} /> Add Expense
+                            <Plus className={ICON} /> Add Expense
                         </Button>
 
                     </div>
