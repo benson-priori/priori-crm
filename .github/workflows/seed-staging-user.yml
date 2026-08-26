@@ -1,0 +1,191 @@
+name: Seed staging user
+
+# Creates a tenant user in the STAGING database. There is no in-app user
+# management — app/modules/auth/models.py:User is constructed in exactly two
+# places, both seed scripts — so without this workflow adding a tester means a
+# hand-run SSH session against staging.
+#
+# The account is always a MEMBER: UserRole defaults to MEMBER at both the
+# Python and column level and this workflow never passes a role, so the least
+# privileged role is what you get unless someone deliberately changes it in the
+# database. MEMBER may create and update ordinary records; PRIVILEGED_ROLES
+# (destructive and financial actions) is {ADMIN, MANAGER} only.
+#
+# Staging only, twice over: it talks exclusively to the STAGING_* secrets, and
+# scripts/seed_user.py itself refuses to run when ENVIRONMENT is "production".
+#
+# The password is NEVER a workflow input — inputs are rendered in the Actions
+# UI and kept in the run's metadata. It comes from the
+# STAGING_SEED_USER_PASSWORD secret and reaches the host inside the script
+# piped over stdin rather than on a command line, so it never appears in the
+# remote process list.
+
+on:
+  workflow_dispatch:
+    inputs:
+      email:
+        description: "Email for the account (e.g. rene@priori.co.ke)"
+        required: true
+        type: string
+      first_name:
+        description: "First name (letters and hyphen only)"
+        required: true
+        type: string
+      last_name:
+        description: "Last name (letters and hyphen only)"
+        required: true
+        type: string
+      confirm:
+        description: 'Type "seed" to confirm'
+        required: true
+        type: string
+
+# One at a time: concurrent runs seeding the same address would race on the
+# script's exists-check.
+concurrency:
+  group: seed-staging-user
+  cancel-in-progress: false
+
+jobs:
+  seed:
+    name: seed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Confirm intent
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+        run: |
+          test "$CONFIRM" = "seed" || {
+            echo 'Refusing to run: type "seed" in the confirm box.'
+            exit 1
+          }
+
+      - name: Validate inputs
+        # These values are spliced into a script that runs as a shell on the
+        # staging host, so they are checked against a conservative allowlist
+        # rather than trusted. Apostrophes are rejected along with everything
+        # else outside the set: the script single-quotes each value, and an
+        # apostrophe would close that quoting.
+        env:
+          EMAIL: ${{ inputs.email }}
+          FIRST_NAME: ${{ inputs.first_name }}
+          LAST_NAME: ${{ inputs.last_name }}
+        run: |
+          fail=0
+          printf '%s' "$EMAIL" | grep -Eq '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$' || {
+            echo "email is not a plain address: $EMAIL"
+            fail=1
+          }
+          for pair in "first_name=$FIRST_NAME" "last_name=$LAST_NAME"; do
+            name="${pair%%=*}"
+            value="${pair#*=}"
+            printf '%s' "$value" | grep -Eq '^[A-Za-z][A-Za-z-]{0,49}$' || {
+              echo "$name must be 1-50 letters/hyphens starting with a letter (got: $value)"
+              fail=1
+            }
+          done
+          exit "$fail"
+
+      - name: Validate target configuration
+        env:
+          SSH_USER: ${{ secrets.STAGING_SSH_USER }}
+          SSH_HOST: ${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+          SEED_PASSWORD: ${{ secrets.STAGING_SEED_USER_PASSWORD }}
+        run: |
+          fail=0
+          test -n "$SSH_USER" || { echo "STAGING_SSH_USER is not set"; fail=1; }
+          test -n "$SSH_HOST" || { echo "STAGING_SSH_HOST is not set"; fail=1; }
+          test -n "$SEED_PASSWORD" || { echo "STAGING_SEED_USER_PASSWORD is not set"; fail=1; }
+          case "$APP_DIR" in
+            /*) : ;;
+            *) echo "STAGING_APP_DIR must be a nonempty absolute path"; fail=1 ;;
+          esac
+          case "$APP_DIR" in
+            *[!A-Za-z0-9/._-]*)
+              echo "STAGING_APP_DIR has characters outside [A-Za-z0-9/._-]"
+              fail=1
+              ;;
+          esac
+          exit "$fail"
+
+      - name: Configure SSH
+        # Same pinned-host-key handling as deploy-staging.yml. Without
+        # known_hosts, StrictHostKeyChecking=no would be the only thing making
+        # this work, and that accepts whatever host answers.
+        env:
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.STAGING_KNOWN_HOSTS }}
+        run: |
+          test -n "$SSH_KEY" || { echo "STAGING_SSH_KEY is not set"; exit 1; }
+          test -n "$KNOWN_HOSTS" || { echo "STAGING_KNOWN_HOSTS is not set"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Seed the user
+        # The whole script is built here and piped over stdin, so nothing —
+        # least of all the password — is passed as an ssh argument, and none of
+        # it reaches the remote process list. Remote-side expansions are
+        # escaped (\$) so they resolve on staging rather than on the runner.
+        env:
+          SSH_TARGET: ${{ secrets.STAGING_SSH_USER }}@${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+          VENV_SECRET: ${{ secrets.STAGING_VENV_ACTIVATE }}
+          SEED_PASSWORD: ${{ secrets.STAGING_SEED_USER_PASSWORD }}
+          EMAIL: ${{ inputs.email }}
+          FIRST_NAME: ${{ inputs.first_name }}
+          LAST_NAME: ${{ inputs.last_name }}
+        run: |
+          ssh -o ConnectTimeout=15 "$SSH_TARGET" bash -s <<REMOTE
+          set -euo pipefail
+
+          APP_DIR='$APP_DIR'
+          VENV_ACTIVATE='$VENV_SECRET'
+          # Same default as deploy/staging_release.sh. \$HOME is the staging
+          # account's, which is why it resolves there and not on the runner.
+          [ -n "\$VENV_ACTIVATE" ] || VENV_ACTIVATE="\$HOME/virtualenv/apps/priori-api/3.12/bin/activate"
+
+          [ -f "\$VENV_ACTIVATE" ] || { echo "FATAL: no venv at \$VENV_ACTIVATE"; exit 1; }
+          [ -d "\$APP_DIR" ] || { echo "FATAL: no app dir at \$APP_DIR"; exit 1; }
+
+          # shellcheck disable=SC1090
+          source "\$VENV_ACTIVATE"
+          cd "\$APP_DIR"
+
+          # seed_user reads both from the environment; neither is an argument.
+          # It is idempotent in the do-nothing sense: an address that already
+          # exists is left untouched, password included.
+          export SEED_USER_EMAIL='$EMAIL'
+          export SEED_USER_PASSWORD='$SEED_PASSWORD'
+          python -m scripts.seed_user --first-name '$FIRST_NAME' --last-name '$LAST_NAME'
+          unset SEED_USER_PASSWORD
+
+          # Confirm what actually landed rather than trusting the exit code.
+          python - <<'PYEOF'
+          from app.common.database import get_db_context
+          from app.modules.auth.models import User
+
+          with get_db_context() as db:
+              user = db.query(User).filter(User.email == "$EMAIL").first()
+              if user is None:
+                  raise SystemExit("FATAL: user is absent from the database after seeding")
+              print(f"  email    : {user.email}")
+              print(f"  name     : {user.first_name} {user.last_name}")
+              print(f"  role     : {user.role}")
+              print(f"  is_active: {user.is_active}")
+              if user.role != "member":
+                  raise SystemExit(f"FATAL: expected role 'member', found '{user.role}'")
+          PYEOF
+          REMOTE
+
+      - name: Reminder
+        run: |
+          echo "Seeded on staging as MEMBER."
+          echo "Login sends an OTP by AWS SES, so the account is unusable unless"
+          echo "staging SES can deliver to that address — sandbox mode requires a"
+          echo "verified recipient identity."
