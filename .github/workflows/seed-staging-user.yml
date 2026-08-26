@@ -51,8 +51,15 @@ jobs:
     name: seed
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Matches seed-staging-demo-data.yml: records the run against the staging
+    # environment and picks up any protection rules configured for it.
+    environment:
+      name: staging
+      url: https://staging.crm.priori.co.ke
 
     steps:
+      - uses: actions/checkout@v4
+
       - name: Confirm intent
         env:
           CONFIRM: ${{ inputs.confirm }}
@@ -126,6 +133,19 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
+
+      # api/scripts/ is not among the deploy's rsync excludes, so seed_user.py
+      # is already on the host from the last deploy. Uploading it anyway means
+      # the run does not depend on staging being current, matching what
+      # seed-staging-demo-data.yml does with its own script. No --delete, and
+      # nothing else on the host is touched.
+      - name: Upload seed script
+        env:
+          SSH_TARGET: ${{ secrets.STAGING_SSH_USER }}@${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+        run: |
+          rsync -az api/scripts/seed_user.py \
+            "$SSH_TARGET:$APP_DIR/scripts/seed_user.py"
 
       - name: Seed the user
         # The whole script is built here and piped over stdin, so nothing —
