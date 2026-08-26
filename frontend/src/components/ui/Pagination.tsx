@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { PAGINATION_DEFAULTS } from "@/lib/constants";
 import { cn } from "@/lib/utils";
+import { ICON } from "../layout/sidebar-styles";
 
 /**
  * Same box FilterTabs' brand-outline uses (h-control, rounded-xl, 13px).
@@ -73,7 +74,7 @@ export function Pagination({
           aria-label="Previous page"
           className={cn(PAGE_BUTTON_BASE, "border-transparent text-content-secondary hover:bg-surface-app hover:text-content-priori-purple")}
         >
-          <ChevronLeft size={16} />
+          <ChevronLeft className={ICON} />
         </button>
 
         {pages.map((page) =>
@@ -108,7 +109,7 @@ export function Pagination({
           aria-label="Next page"
           className={cn(PAGE_BUTTON_BASE, "border-transparent text-content-secondary hover:bg-surface-app hover:text-content-priori-purple")}
         >
-          <ChevronRight size={16} />
+          <ChevronRight className={ICON} />
         </button>
       </div>
     </div>

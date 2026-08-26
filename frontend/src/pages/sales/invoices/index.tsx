@@ -1,3 +1,4 @@
+import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -166,7 +167,7 @@ export default function InvoicesPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => navigate(`/invoices/${invoice.id}`),
             },
         ];
@@ -176,7 +177,7 @@ export default function InvoicesPage() {
             actions.push({
                 key: "edit",
                 label: "Edit",
-                icon: <Pencil size={16} />,
+                icon: <Pencil className={ICON} />,
                 onClick: () => navigate(`/invoices/${invoice.id}/edit`),
             });
         }
@@ -186,13 +187,13 @@ export default function InvoicesPage() {
             actions.push({
                 key: "send",
                 label: "Send",
-                icon: <Send size={16} />,
+                icon: <Send className={ICON} />,
                 onClick: () => handleSend(invoice),
             });
             actions.push({
                 key: "mark-as-sent",
                 label: "Mark as sent",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleMarkAsSent(invoice),
             });
         }
@@ -202,7 +203,7 @@ export default function InvoicesPage() {
             actions.push({
                 key: "record-payment",
                 label: "Record payment",
-                icon: <CreditCard size={16} />,
+                icon: <CreditCard className={ICON} />,
                 onClick: () => setPaymentTarget(invoice),
             });
         }
@@ -212,7 +213,7 @@ export default function InvoicesPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: () => handleDelete(invoice),
             });
@@ -347,10 +348,10 @@ export default function InvoicesPage() {
                             onClick={() => void handleExport()}
                             disabled={isExporting}
                         >
-                            <Download size={20} /> {isExporting ? "Exporting..." : "Export Excel"}
+                            <Download  className={ICON} /> {isExporting ? "Exporting..." : "Export Excel"}
                         </Button> */}
                         <Button variant="primary" onClick={() => navigate("/invoices/add")}>
-                            <Plus size={16} /> Create Invoice
+                            <Plus className={ICON} /> Create Invoice
                         </Button>
                     </div>
                 </div>

@@ -5,8 +5,9 @@
  * No API calls — purely navigational.
  */
 
-import { useNavigate } from "react-router-dom";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { BarChart2, Receipt, ReceiptText } from "lucide-react";
+import { useNavigate } from "react-router-dom";
 
 const REPORT_CARDS = [
   {
@@ -56,7 +57,7 @@ export default function ReportsIndexPage() {
                 className="text-left rounded-2xl border border-gray-200 bg-white p-6 hover:border-priori-purple/50 hover:shadow-sm transition-all cursor-pointer"
               >
                 <div className={`w-10 h-10 rounded-xl ${card.bgColor} flex items-center justify-center mb-4`}>
-                  <Icon size={20} className={card.iconColor} />
+                  <Icon className={`${ICON} card.iconColor`} />
                 </div>
                 <h3 className="font-semibold text-gray-900 text-sm mb-1">{card.title}</h3>
                 <p className="text-sm text-content-secondary leading-5">{card.description}</p>

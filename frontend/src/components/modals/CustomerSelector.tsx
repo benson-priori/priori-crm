@@ -1,6 +1,7 @@
 import { getCustomer, getCustomers, type CustomerSummary } from "@/services/customerApi";
 import { ChevronDown, CircleUserRound, Plus, Search, SquarePen } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ICON } from "../layout/sidebar-styles";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { AddCustomerModal } from "./AddCustomerModal";
@@ -34,7 +35,7 @@ function CustomerDropdown({
                 }}
                 className="w-full mb-6"
             >
-                <Plus size={20} /> Add New Customer
+                <Plus className={ICON} /> Add New Customer
             </Button>
             <div className="border-b border-gray-100 flex flex-col gap-2 mb-2">
                 <span className="capitalize font-bold text-gray-800 leading-8">Search Existing Customer</span>
@@ -46,7 +47,7 @@ function CustomerDropdown({
                         onChange={(e) => onSearchChange(e.target.value)}
                         onFocus={() => setIsFocused(true)}
                         onBlur={() => setIsFocused(false)}
-                        suffix={isFocused ? <Search size={20} /> : <ChevronDown size={20} />}
+                        suffix={isFocused ? <Search className={ICON} /> : <ChevronDown className={ICON} />}
                     />
                 </div>
             </div>

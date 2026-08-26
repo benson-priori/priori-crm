@@ -3,6 +3,7 @@
  * Handles item rows, tax rows, add/remove actions.
  */
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -70,7 +71,7 @@ export function LineItemsTable({
 
             {!restrictedMode && (
                 <Button variant="outline" onClick={onAddRow} className="w-max">
-                    <Plus size={20} /> Add an Item
+                    <Plus className={ICON} /> Add an Item
                 </Button>
             )}
         </div>
@@ -271,7 +272,7 @@ function DeleteRowButton({ onClick }: { onClick: () => void }) {
                 aria-label="Remove row"
                 className="text-gray-400 hover:text-red-500 transition-colors"
             >
-                <Trash size={20} />
+                <Trash className={ICON} />
             </button>
         </div>
     );

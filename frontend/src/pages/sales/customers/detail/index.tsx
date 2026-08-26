@@ -1,5 +1,6 @@
 import ExcelSvg from "@/assets/icons/excel-document-svgrepo-com.svg?react";
 import { DocumentOwnerHeader } from "@/components/documents/DocumentOwnerHeader";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -253,8 +254,11 @@ export default function CustomerDetailsPage() {
     return (
       <div className="p-8 text-center">
         <p className="text-red-500 mb-4">{error || "Customer not found"}</p>
-        <Button variant="primary" onClick={() => navigate("/customers")}>
-          Back to Customers
+        <Button variant={"outline"} onClick={() => navigate("/customers")} >
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+          </svg>
+          Back to customers
         </Button>
       </div>
     );
@@ -366,7 +370,7 @@ export default function CustomerDetailsPage() {
     actions.push({
       key: "download-pdf-customer-statement",
       label: "Download statement",
-      icon: <FileClock size={16} />,
+      icon: <FileClock className={ICON} />,
       onClick: handleDownloadPDFCustomerStatement,
     });
     // Export this payments to Excel.
@@ -532,17 +536,17 @@ export default function CustomerDetailsPage() {
               <MetricCard
                 label='Total Unpaid'
                 value={formatCurrency(
-                    Number(financial_summary.total_unpaid),
-                    details.currency ?? ""
-                  )}
+                  Number(financial_summary.total_unpaid),
+                  details.currency ?? ""
+                )}
                 change={null}
               />
               <MetricCard
                 label='Overdue'
                 value={formatCurrency(
-                    Number(financial_summary.overdue),
-                    details.currency ?? ""
-                  )}
+                  Number(financial_summary.overdue),
+                  details.currency ?? ""
+                )}
                 change={null}
               />
             </div>

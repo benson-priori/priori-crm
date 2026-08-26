@@ -11,10 +11,13 @@ import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { SyncPill } from "@/components/ui/SyncPill";
 import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import { cn } from "@/lib/utils";
@@ -28,8 +31,6 @@ import {
     type CompanyDetail,
     type CompanyRow,
 } from "@/services/salesDeskApi";
-import { Avatar } from "@/components/ui/Avatar";
-import { SyncPill } from "@/components/ui/SyncPill";
 import { CompanyDrawer } from "../components/CompanyDrawer";
 import { NewCompanyDialog } from "../components/NewCompanyDialog";
 
@@ -274,7 +275,7 @@ export default function SalesDeskCompaniesWorkspacePage() {
                         className="shrink-0"
                         onClick={() => setIsCreating(true)}
                     >
-                        <Plus size={16} /> New Company
+                        <Plus className={ICON} /> New Company
                     </Button>
                 </div>
 

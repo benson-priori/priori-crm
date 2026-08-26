@@ -3,6 +3,7 @@
  * Mirrors InvoicesPage structure exactly.
  */
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
@@ -161,7 +162,7 @@ export default function QuotesPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => navigate(`/quotes/${quote.id}`),
             },
         ];
@@ -171,7 +172,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "send",
                 label: "Send",
-                icon: <Send size={16} />,
+                icon: <Send className={ICON} />,
                 onClick: () => navigate(`/quotes/${quote.id}`), // Navigate to detail page for sending
             });
         }
@@ -180,7 +181,7 @@ export default function QuotesPage() {
         actions.push({
             key: "download-pdf",
             label: "Download PDF",
-            icon: <Download size={16} />,
+            icon: <Download className={ICON} />,
             onClick: async () => {
                 try {
                     const blob = await downloadQuotePdf(quote.id);
@@ -196,7 +197,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "approve",
                 label: "Approve",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleApprove(quote),
             });
         }
@@ -206,7 +207,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "convert-to-invoice",
                 label: "Convert to Invoice",
-                icon: <FileText size={16} />,
+                icon: <FileText className={ICON} />,
                 onClick: () => handleConvertToInvoice(quote),
             });
         }
@@ -216,7 +217,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: () => handleDelete(quote),
             });
@@ -340,7 +341,7 @@ export default function QuotesPage() {
                             variant="primary"
                             onClick={() => navigate("/quotes/add")}
                         >
-                            <Plus size={16} /> Create Quote
+                            <Plus className={ICON} /> Create Quote
                         </Button>
                     </div>
                 </div>

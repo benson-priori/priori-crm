@@ -17,6 +17,7 @@ import { LogOut, ShieldCheck } from "lucide-react";
 import { Outlet } from "react-router-dom";
 
 import { useAuth } from "@/hooks/auth-context";
+import { ICON } from "./sidebar-styles";
 
 export default function PlatformLayout() {
   const { user, logout } = useAuth();
@@ -26,7 +27,7 @@ export default function PlatformLayout() {
       <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 bg-slate-900 px-6 py-3 text-white">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-400/20 text-amber-300">
-            <ShieldCheck size={20} aria-hidden="true" />
+            <ShieldCheck className={ICON} aria-hidden="true" />
           </span>
           <div className="min-w-0">
             <h1 className="truncate text-[20px] leading-7.5 font-bold">

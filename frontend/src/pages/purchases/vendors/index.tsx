@@ -1,3 +1,4 @@
+import { ICON } from "@/components/layout/sidebar-styles";
 import { VendorModal } from "@/components/modals/VendorModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -136,13 +137,13 @@ export default function VendorsPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => handleView(vendor),
             },
             {
                 key: "edit",
                 label: "Edit",
-                icon: <Pencil size={16} />,
+                icon: <Pencil className={ICON} />,
                 onClick: () => handleEdit(vendor),
             },
         ];
@@ -151,7 +152,7 @@ export default function VendorsPage() {
             actions.push({
                 key: "activate",
                 label: "Activate",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleActivate(vendor),
             });
         }
@@ -160,7 +161,7 @@ export default function VendorsPage() {
             actions.push({
                 key: "deactivate",
                 label: "Deactivate",
-                icon: <Ban size={16} />,
+                icon: <Ban className={ICON} />,
                 onClick: () => handleDeactivate(vendor),
             });
         }
@@ -168,7 +169,7 @@ export default function VendorsPage() {
         actions.push({
             key: "delete",
             label: "Delete",
-            icon: <Trash size={16} />,
+            icon: <Trash className={ICON} />,
             danger: true,
             onClick: () => handleDelete(vendor),
         });
@@ -286,7 +287,7 @@ export default function VendorsPage() {
                             className="h-control"
                             onClick={() => navigate("/vendors/add")}
                         >
-                            <Plus size={16} /> Add Vendor
+                            <Plus className={ICON} /> Add Vendor
                         </Button>
                     </div>
                 </div>
