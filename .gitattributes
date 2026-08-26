@@ -5,3 +5,9 @@
 # way to lose an hour.
 deploy/*.sh text eol=lf
 deploy/staging.htaccess text eol=lf
+
+# seed-staging-user.yml pipes an inline heredoc to `bash -s` on the staging
+# host, so its run blocks carry the same CRLF hazard as deploy/*.sh: a \r on
+# the REMOTE/PYEOF terminator stops the heredoc closing. core.autocrlf=true
+# already normalises on commit; this makes it true regardless of who commits.
+.github/workflows/*.yml text eol=lf
