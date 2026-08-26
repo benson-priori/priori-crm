@@ -141,9 +141,9 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                     className="p-2 rounded-lg text-gray-600 hover:bg-white/60 transition-colors cursor-pointer shrink-0"
                 >
                     {collapsed ? (
-                        <PanelLeftOpen size={20} />
+                        <PanelLeftOpen className={ICON} />
                     ) : (
-                        <PanelLeftClose size={20} />
+                            <PanelLeftClose className={ICON} />
                     )}
                 </button>
             </div>
@@ -180,7 +180,7 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                             shell", against the groups' down
                                             chevron meaning "opens here". */}
                                 {!collapsed && item.leavesShell && (
-                                    <ChevronRight size={16} />
+                                    <ChevronRight className={ICON} />
                                 )}
                             </Link>
                         );
@@ -221,8 +221,8 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
 
                                 {!collapsed && (
                                     <ChevronDown
-                                        size={16}
                                         className={cn(
+                                            ICON,
                                             "transition-transform duration-200",
                                             open && "rotate-180"
                                         )}

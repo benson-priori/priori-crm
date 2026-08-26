@@ -15,12 +15,16 @@ import { Download, Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
+import { AgeRibbon } from "@/components/ui/AgeRibbon";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { Checkbox } from "@/components/ui/Checkbox";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
+import { StagePath } from "@/components/ui/StagePath";
 import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import { cn, formatDate, plural, saveBlob } from "@/lib/utils";
@@ -42,12 +46,9 @@ import {
     type PipelineDeal,
     type PipelineOverview,
 } from "@/services/salesDeskApi";
-import { Avatar } from "@/components/ui/Avatar";
-import { AgeRibbon } from "@/components/ui/AgeRibbon";
 import { AddDealDialog } from "../components/AddDealDialog";
 import { DealDrawer } from "../components/DealDrawer";
 import { RepFilterCards } from "../components/RepFilterCards";
-import { StagePath } from "@/components/ui/StagePath";
 import { StageSummaryStrip } from "../components/StageSummaryStrip";
 
 /**
@@ -365,7 +366,7 @@ export default function SalesDeskPipelineWorkspacePage() {
                             }).then((blob) => saveBlob(blob, "pipeline.csv"))
                         }
                     >
-                        <Download size={16} /> Export CSV
+                        <Download className={ICON} /> Export CSV
                     </Button>
                     <Button
                         variant="sd-primary"
@@ -373,7 +374,7 @@ export default function SalesDeskPipelineWorkspacePage() {
                         className="h-control"
                         onClick={() => setIsAddingDeal(true)}
                     >
-                        <Plus size={16} /> Add deal
+                        <Plus className={ICON} /> Add deal
                     </Button>
                 </div>
 

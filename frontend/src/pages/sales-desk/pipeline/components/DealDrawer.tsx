@@ -11,8 +11,12 @@
 import { ArrowRight } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import { ICON } from "@/components/layout/sidebar-styles";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { Drawer, DrawerSection } from "@/components/ui/Drawer";
 import { InlineSelect } from "@/components/ui/InlineSelect";
+import { SyncPill } from "@/components/ui/SyncPill";
 import { cn, formatDate, plural } from "@/lib/utils";
 import {
     DEAL_STAGES,
@@ -23,9 +27,6 @@ import {
     type DealDetail,
     type DealRecord,
 } from "@/services/salesDeskApi";
-import { Drawer, DrawerSection } from "@/components/ui/Drawer";
-import { Avatar } from "@/components/ui/Avatar";
-import { SyncPill } from "@/components/ui/SyncPill";
 
 /** Which closing form, if any, is currently expanded. */
 type ClosingOutcome = "won" | "lost" | null;
@@ -267,7 +268,7 @@ export function DealDrawer({
                                             loading={isSaving}
                                             onClick={() => void submit(() => onAdvance(note))}
                                         >
-                                            Advance to {nextStage} <ArrowRight size={16} />
+                                        Advance to {nextStage} <ArrowRight className={ICON} />
                                         </Button>
                                     )}
                                     <Button
@@ -301,7 +302,7 @@ export function DealDrawer({
                                     className="self-start px-0"
                                     onClick={() => void submit(() => onMoveToFuture(note))}
                                 >
-                                    Move to future pipeline <ArrowRight size={16} />
+                                Move to future pipeline <ArrowRight className={ICON} />
                                 </Button>
                             </>
                         ) : (

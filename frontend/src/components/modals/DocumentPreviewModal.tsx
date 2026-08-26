@@ -20,6 +20,7 @@ import { Document, Page, pdfjs } from "react-pdf";
 
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
+import { ICON } from "../layout/sidebar-styles";
 
 // Bundle the pdf.js worker locally so its version always matches react-pdf's
 // pinned pdfjs-dist. A CDN worker whose version drifts (or whose .mjs path
@@ -234,7 +235,7 @@ export function DocumentPreviewModal({
                     title={`Download ${filename}`}
                     className="rounded-full text-gray-700 hover:bg-gray-100 hover:text-gray-950"
                 >
-                    <Download size={20} />
+                    <Download className={ICON} />
                 </Button>
 
                 <Button
@@ -246,7 +247,7 @@ export function DocumentPreviewModal({
                     title="Open in new tab"
                     className="rounded-full text-gray-700 hover:bg-gray-100 hover:text-gray-950"
                 >
-                    <ExternalLink size={20} />
+                    <ExternalLink className={ICON} />
                 </Button>
 
                 <Button
@@ -269,7 +270,7 @@ export function DocumentPreviewModal({
                 >
                     {isLoading && (
                         <div className="mt-20 flex items-center gap-2 rounded-full bg-white px-5 py-3 text-gray-700 shadow-lg ring-1 ring-black/10">
-                            <Loader2 size={20} className="animate-spin" />
+                            <Loader2 className={`${ICON} animate-spin`} />
                             Loading preview...
                         </div>
                     )}
@@ -289,7 +290,7 @@ export function DocumentPreviewModal({
                             file={pdfFile}
                             loading={
                                 <div className="mt-20 flex items-center gap-2 rounded-full bg-white px-5 py-3 text-gray-700 shadow-lg ring-1 ring-black/10">
-                                    <Loader2 size={20} className="animate-spin" />
+                                    <Loader2 className={`${ICON} animate-spin`} />
                                     Rendering document...
                                 </div>
                             }

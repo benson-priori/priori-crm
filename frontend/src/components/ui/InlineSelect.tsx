@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils";
 import { ChevronDown, Plus } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ICON } from "../layout/sidebar-styles";
 
 export interface InlineSelectOption {
   value: string;
@@ -296,8 +297,8 @@ export function InlineSelect({
       >
         <span className={cn("truncate", !selected && "text-gray-400")}>{selectedLabel}</span>
         <ChevronDown
-          size={16}
           className={cn(
+            ICON,
             "shrink-0 transition-transform duration-150",
             "text-gray-500",
             isOpen && "rotate-180"
@@ -340,7 +341,7 @@ export function InlineSelect({
                     isDesk ? "text-dense-md" : "text-sm"
                   )}
                 >
-                  <Plus size={16} /> {addNewLabel ?? "Add new"}
+                  <Plus className={ICON} /> {addNewLabel ?? "Add new"}
                 </button>
               </div>
             )}

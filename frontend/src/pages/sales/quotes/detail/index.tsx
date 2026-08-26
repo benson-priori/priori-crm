@@ -1,4 +1,5 @@
 import { DocumentViewer } from "@/components/documents/DocumentViewer";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { SendQuoteModal } from "@/components/modals/SendQuoteModal";
 import { Button } from "@/components/ui/Button";
 import { Dropdown } from "@/components/ui/Dropdown";
@@ -116,7 +117,12 @@ export default function QuoteDetailPage() {
         return (
             <div className="flex flex-col items-center justify-center h-40 gap-2">
                 <p className="text-red-500">{error || "Quote not found"}</p>
-                <Button onClick={() => navigate("/quotes")} className="text-priori-purple">Back to Quotes</Button>
+                <Button variant={"outline"} onClick={() => navigate("/quotes")} >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+                    </svg>
+                    Back to quotes
+                </Button>
             </div>
         );
     }
@@ -131,7 +137,7 @@ export default function QuoteDetailPage() {
         actions.push({
             key: "edit",
             label: "Edit",
-            icon: <Pencil size={16} />,
+            icon: <Pencil className={ICON} />,
             onClick: () => navigate(`/quotes/${quote.id}/edit`)
         });
     }
@@ -139,14 +145,14 @@ export default function QuoteDetailPage() {
         actions.push({
             key: "mark-sent"
             , label: "Mark as Sent",
-            icon: <CheckCircle size={16} />,
+            icon: <CheckCircle className={ICON} />,
             onClick: handleMarkSent
         });
     }
     actions.push({
         key: "send",
         label: "Send",
-        icon: <Send size={16} />,
+        icon: <Send className={ICON} />,
         onClick: () => setShowSendModal(true)
     });
 
@@ -154,7 +160,7 @@ export default function QuoteDetailPage() {
         actions.push({
             key: "approve",
             label: "Approve",
-            icon: <CheckCircle size={16} />,
+            icon: <CheckCircle className={ICON} />,
             onClick: handleApprove
         });
     }
@@ -163,7 +169,7 @@ export default function QuoteDetailPage() {
         actions.push({
             key: "convert",
             label: "Convert to Invoice",
-            icon: <FileText size={16} />,
+            icon: <FileText className={ICON} />,
             onClick: handleConvertToInvoice
         });
     }
@@ -171,7 +177,7 @@ export default function QuoteDetailPage() {
     actions.push({
         key: "pdf",
         label: "Download PDF",
-        icon: <Download size={16} />,
+        icon: <Download className={ICON} />,
         onClick: handleDownloadPdf
     });
 
@@ -179,7 +185,7 @@ export default function QuoteDetailPage() {
         actions.push({
             key: "delete",
             label: "Delete Quote",
-            icon: <Trash size={16} />,
+            icon: <Trash className={ICON} />,
             onClick: handleDelete
         });
     }
@@ -190,10 +196,18 @@ export default function QuoteDetailPage() {
             <div className="flex items-center justify-between">
                 <div className="flex items-center gap-4">
                     <button type="button" onClick={() => navigate("/quotes")} className="text-gray-500 hover:text-gray-700">
-                        <ArrowLeft size={20} />
+                        <ArrowLeft className={ICON} />
                     </button>
                 </div>
-                <Dropdown items={actions} className="flex items-center gap-2 px-3 py-4 border border-priori-purple text-priori-purple rounded-lg font-sans cursor-pointer hover:bg-purple-50 transition-colors" />
+
+                <div className="flex items-center gap-3">
+                    {actions.length > 0 && (
+                        <Dropdown
+                            items={actions}
+                            className="flex items-center gap-2 px-4 py-3 border border-priori-purple text-priori-purple rounded-lg font-sans cursor-pointer hover:bg-purple-50 transition-colors"
+                        />
+                    )}
+                </div>
             </div>
 
             <DocumentViewer
@@ -233,7 +247,7 @@ export default function QuoteDetailPage() {
                     <Button variant="primary"
                         onClick={handleConvertToInvoice}
                     >
-                        <FileText size={16} />
+                        <FileText className={ICON} />
                         Convert to Invoice
                     </Button>
                 )}
@@ -242,7 +256,7 @@ export default function QuoteDetailPage() {
                     onClick={() => navigate(`/quotes/${quote.id}/edit`)}
                     disabled={!quote.is_editable}
                 >
-                    <Pencil size={16} />
+                    <Pencil className={ICON} />
                     Edit
                 </Button>
             </div>

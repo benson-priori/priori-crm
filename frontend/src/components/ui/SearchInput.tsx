@@ -2,6 +2,7 @@ import { Search } from "lucide-react";
 import { type InputHTMLAttributes } from "react";
 
 import { cn } from "@/lib/utils";
+import { ICON } from "../layout/sidebar-styles";
 
 interface SearchInputProps extends InputHTMLAttributes<HTMLInputElement> {
   onSearchChange?: (value: string) => void;
@@ -27,8 +28,7 @@ export function SearchInput({
         {...props}
       />
       <Search
-        size={16}
-        className="text-gray-500 shrink-0"
+        className={`${ICON} text-gray-500 shrink-0`}
       />
     </div>
   );

@@ -2,6 +2,7 @@
  * DocumentTotals — Read/write modes controlled via restrictedMode.
  */
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Divider } from "@/components/ui/Divider";
 import { formatCurrency } from "@/lib/utils";
 import { Trash } from "lucide-react";
@@ -101,7 +102,7 @@ export function DocumentTotalsPanel({
                                             aria-label="Remove discount"
                                             className="text-gray-400 hover:text-red-500 ml-1"
                                         >
-                                            <Trash size={16} />
+                                                    <Trash className={ICON} />
                                         </button>
                                     </div>
                                     <span className="text-red-500 font-medium">
