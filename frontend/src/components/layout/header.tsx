@@ -1,4 +1,4 @@
-import { Bell, ChevronDown, HelpCircle, LogOut, Search, Settings, Sun } from "lucide-react";
+import { Bell, ChevronDown, HelpCircle, LogOut, Search, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
@@ -103,9 +103,6 @@ export function Header({
             </span>
           )}
         </button>
-        <button className="p-2 text-gray-500 hover:text-content-primary transition-colors cursor-pointer rounded-full hover:bg-black/5">
-          <Sun size={24} />
-        </button>
 
         <Dropdown
           className="ml-1"
@@ -137,7 +134,7 @@ export function Header({
                   <p className="truncate text-xs font-semibold text-gray-900">
                     {user.first_name} {user.last_name}
                   </p>
-                  <p className="truncate text-[10px] text-gray-600 capitalize">
+                  <p className="truncate text-dense-xs text-gray-600 capitalize">
                     {user.role}
                   </p>
                 </div>

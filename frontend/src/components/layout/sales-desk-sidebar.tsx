@@ -11,8 +11,8 @@
  * restated here.
  */
 
-import { ArrowLeft } from "lucide-react";
-import { Link, NavLink } from "react-router-dom";
+import { ArrowLeft, LogOut } from "lucide-react";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 
 import { useMemo } from "react";
 
@@ -43,7 +43,8 @@ export function SalesDeskSidebar({
      */
     badges?: SalesDeskBadges;
 }>) {
-    const { user } = useAuth();
+    const { user, logout } = useAuth();
+    const navigate = useNavigate();
 
     /*
      * The desk nav honours the same per-owner module entitlements as the
@@ -56,8 +57,6 @@ export function SalesDeskSidebar({
         [enabledModules]
     );
 
-    const fullName = user ? `${user.first_name} ${user.last_name}` : "";
-    const role = user?.role ?? "";
 
     return (
         // Same three rows as the main rail: brand, scrolling nav, pinned footer.
@@ -115,25 +114,44 @@ export function SalesDeskSidebar({
 
                 {/* Signed-in user + build stamp */}
                 <div className={FOOTER}>
-                    {user && (
+                    {user ? (
                         <div className="flex items-center gap-2.5 px-1">
                             <Avatar
-                                name={fullName}
-                                size={28}
-                                color="var(--color-priori-purple)"
+                                name={`${user.first_name} ${user.last_name}`}
+                                size={32}
+                                color="var(--color-sd-brand)"
                             />
                             <div className="min-w-0 leading-tight">
                                 <p className="truncate text-xs font-semibold text-gray-900">
-                                    {fullName}
+                                    {user.first_name} {user.last_name}
                                 </p>
                                 <p className="truncate text-dense-xs text-gray-600 capitalize">
-                                    {role}
+                                    {user.role}
                                 </p>
                             </div>
                         </div>
+                    ) : (
+                        <span className="h-8 w-8 rounded-full bg-sd-surface shrink-0" />
                     )}
-
                 </div>
+                <button
+                    type="button"
+                    onClick={() => {
+                        logout();
+                        navigate("/login", { replace: true });
+                    }}
+                    aria-label="Logout"
+                    title="Logout"
+                    className={cn(
+                        ITEM_BASE,
+                        ITEM_IDLE,
+                        "cursor-pointer",
+                    )}
+                >
+                    <LogOut className={ICON} />
+                    Logout
+                </button>
+
             </div>
         </aside>
     );
