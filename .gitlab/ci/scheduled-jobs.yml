@@ -18,8 +18,15 @@
 # Set up one GitLab pipeline schedule per task
 # (CI/CD > Schedules), each with a SCHEDULED_TASK variable selecting the job:
 #
-#   SCHEDULED_TASK=drain                 cron: */5 * * * *
-#   SCHEDULED_TASK=nightly-transitions   cron: 0 2 * * *   (drives all 3 nightly jobs)
+#   SCHEDULED_TASK=nightly-transitions   cron: 0 2 * * *   (drives all 3 nightly jobs
+#                                                            + the outbox drain)
+#
+# The standalone SCHEDULED_TASK=drain schedule (cron: */5 * * * *) has been
+# removed to cut run volume — the outbox now drains once nightly, folded into
+# nightly-transitions below. The scheduled:email-outbox-drain job definition
+# is kept for ad-hoc/manual runs (trigger a pipeline with SCHEDULED_TASK=drain
+# by hand) but nothing schedules it automatically anymore. Mirrors the
+# equivalent change on the GitHub side (.github/workflows/scheduled-jobs.yml).
 #
 # Required CI/CD variables (Settings > CI/CD > Variables; masked, not in repo):
 #   - API_BASE_URL        e.g. https://priori-crm-api.onrender.com
