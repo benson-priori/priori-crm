@@ -50,7 +50,7 @@ class Customer(Base):
             name="ck_customers_valid_customer_type",
         ),
         CheckConstraint(
-            "status IN ('active', 'inactive', 'suspended', 'deleted')",
+            "status IN ('active', 'inactive', 'deleted')",
             name="ck_customers_valid_status",
         ),
         CheckConstraint(

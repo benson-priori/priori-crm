@@ -30,7 +30,7 @@ Status coverage produced (business dates spread across the last ~90 days):
     Invoices:        draft, sent, partial, paid, overdue, canceled
     Purchase orders: draft, sent, paid
     Expenses:        pending, paid, overdue, canceled
-    Customers:       active, inactive, suspended · individual + business
+    Customers:       active, inactive · individual + business
     Vendors:         active, inactive
     Deals:           open (every stage), won, lost, parked (future pipeline)
 
@@ -238,7 +238,7 @@ def _seed_owner(db) -> None:
 
 
 # --------------------------------------------------------------------------
-# Customers — individual + business, active/inactive/suspended, all industries
+# Customers — individual + business, active/inactive, all industries
 # --------------------------------------------------------------------------
 
 _BUSINESS_CUSTOMERS = [
@@ -276,8 +276,6 @@ def _seed_customers(db) -> list[Customer]:
         email = f"contact{i}@{name.lower().split()[0]}.demo.example.com"
         status = CustomerStatus.ACTIVE
         if i == len(_BUSINESS_CUSTOMERS) - 1:
-            status = CustomerStatus.SUSPENDED
-        elif i in (len(_BUSINESS_CUSTOMERS) - 2, len(_BUSINESS_CUSTOMERS) - 3):
             status = CustomerStatus.INACTIVE
 
         customer = svc.create(

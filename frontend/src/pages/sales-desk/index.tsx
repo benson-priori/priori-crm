@@ -13,8 +13,11 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Avatar } from "@/components/ui/Avatar";
+import { InlineSelect } from "@/components/ui/InlineSelect";
+import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingState } from "@/components/ui/LoadingState";
-import { Select } from "@/components/ui/Select";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Table, type Column } from "@/components/ui/Table";
 import { useSalesReps } from "@/hooks/useSalesReps";
 import { formatDate, plural } from "@/lib/utils";
@@ -32,10 +35,7 @@ import {
     type StagePipelineLine,
 } from "@/services/salesDeskApi";
 import { BookingsTrendChart } from "./components/BookingsTrendChart";
-import { Avatar } from "@/components/ui/Avatar";
-import { KpiCard } from "@/components/ui/KpiCard";
 import { DeskPanel } from "./components/DeskPanel";
-import { ProgressBar } from "@/components/ui/ProgressBar";
 
 const RECENT_COMPANY_LIMIT = 4;
 
@@ -220,7 +220,6 @@ function RecentCompaniesPanel({ companies }: Readonly<{ companies: RecentCompany
                 columns={COMPANY_COLUMNS}
                 data={companies}
                 rowKey={(company) => String(company.id)}
-                variant="sales-desk"
                 headerHidden
                 emptyMessage="No companies registered yet."
             />
@@ -276,28 +275,29 @@ export default function SalesDeskDashboardPage() {
 
     return (
         <div className="flex flex-col gap-6">
-            <div className="flex flex-wrap items-center justify-end gap-3">
-                <div className="w-48">
-                    <Select
-                        aria-label="Filter by sales rep"
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-center mb-4">
+                <div className="flex flex-col gap-4 sm:w-full sm:flex-row sm:items-center sm:justify-end-safe">
+                    <InlineSelect
                         options={repOptions}
                         value={ownerId}
-                        onChange={(event) => {
-                            setOwnerId(event.target.value);
+                        onChange={(value) => {
+                            setOwnerId(value);
                             setIsLoading(true);
                         }}
+                        aria-label="Filter by sales rep"
+                        triggerClassName="bg-white px-4 py-3 rounded-2xl"
                     />
-                </div>
-                <div className="w-28">
-                    <Select
-                        aria-label="Reporting currency"
+                    <InlineSelect
                         options={DESK_CURRENCY_OPTIONS}
                         value={currency}
-                        onChange={(event) => {
-                            setCurrency(event.target.value as BillingCurrency);
+                        onChange={(value) => {
+                            setCurrency(value as BillingCurrency);
                             setIsLoading(true);
                         }}
+                        aria-label="Reporting currency"
+                        triggerClassName="bg-white px-4 py-3 rounded-2xl"
                     />
+
                 </div>
             </div>
 

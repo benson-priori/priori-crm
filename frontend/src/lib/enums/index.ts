@@ -2,7 +2,7 @@
 import type { components } from "../api-schema";
 
 export type UserRole = "admin" | "manager" | "member";
-export type CustomerStatus = "active" | "inactive" | "suspended" | "deleted";
+export type CustomerStatus = "active" | "inactive" | "deleted";
 export type CustomerType = components["schemas"]["CustomerType"];
 export type Currency = components["schemas"]["Currency"];
 export type TransactionType = "sale" | "refund" | "payment" | "adjustment";
@@ -11,7 +11,7 @@ export type PaymentMethod = "cash" | "bank_transfer" | "check" | "card" | "mobil
 export type TaxType = components["schemas"]["TaxType"];
 export type DiscountType = components["schemas"]["DiscountType"];
 export type QuoteStatus = "draft" | "sent" | "approved" | "invoiced" | "expired" | "canceled";
-export type VendorStatus = "active" | "inactive" | "suspended" | "deleted";
+export type VendorStatus = "active" | "inactive" | "deleted";
 export type PayableTransactionStatus = "paid" | "pending" | "overdue";
 export type ExpenseStatus = "pending" | "paid" | "overdue" | "canceled";
 export type DocumentSource = "form" | "view" | "payment_modal" | "upload" | "generated" | "system";
@@ -26,7 +26,6 @@ export const userRoleOptions = [
 export const customerStatusOptions = [
      { value: "active", label: "Active" },
      { value: "inactive", label: "Inactive" },
-     { value: "suspended", label: "Suspended" },
      { value: "deleted", label: "Deleted" },
 ] satisfies Array<{ value: CustomerStatus; label: string }>;
 

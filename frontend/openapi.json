@@ -1834,11 +1834,6 @@
             "default": 0,
             "title": "Inactive",
             "type": "integer"
-          },
-          "suspended": {
-            "default": 0,
-            "title": "Suspended",
-            "type": "integer"
           }
         },
         "title": "CustomerStatusCounts",
@@ -13521,7 +13516,7 @@
             }
           },
           {
-            "description": "Filter by status: all, active, inactive, suspended, deleted",
+            "description": "Filter by status: all, active, inactive, deleted",
             "in": "query",
             "name": "status",
             "required": false,
@@ -13534,7 +13529,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by status: all, active, inactive, suspended, deleted",
+              "description": "Filter by status: all, active, inactive, deleted",
               "title": "Status"
             }
           },
@@ -13900,7 +13895,7 @@
     },
     "/api/v1/customers/{customer_id}/activate": {
       "post": {
-        "description": "Change customer status from inactive/suspended to active.",
+        "description": "Change customer status from inactive to active.",
         "operationId": "activate_customer_api_v1_customers__customer_id__activate_post",
         "parameters": [
           {
