@@ -15,12 +15,15 @@ views can never disagree:
 
 Amounts:
 
-- Overview totals and income-statement lines aggregate **pre-tax line
-  totals** (``SUM(line_total)``): VAT is a liability collected on behalf
-  of the tax authority, not revenue. Both endpoints run the same
-  aggregate, so the overview total always equals the sum of the income
-  statement's lines. Document-level invoice discounts are not allocated
-  to lines in v1 (revenue is reported gross of discounts).
+- Overview totals are tax-inclusive: ``SUM(total_due)`` across recognized
+  documents, matching the cashflow ledger and the dashboard KPI cards so
+  all three never disagree on what "revenue" means.
+- Income-statement category breakdowns still aggregate **pre-tax line
+  totals** (``SUM(line_total)``) grouped by item name — there is no
+  gross-per-line figure to group by yet, so the category rows will not
+  sum to the (now gross) overview total until that is added. Tracked as
+  a follow-up. Document-level invoice discounts are not allocated to
+  lines in v1 (revenue is reported gross of discounts).
 - The cashflow ledger lists the same recognized documents, one row per
   document, at their tax-inclusive ``total_due`` (income positive,
   expense negative).
@@ -82,7 +85,7 @@ CATEGORY_EXPENSE: Final = "expense"
 
 @dataclass(frozen=True)
 class PeriodTotals:
-    """Aggregated pre-tax totals for one reporting window."""
+    """Aggregated tax-inclusive totals for one reporting window."""
 
     revenue: Decimal
     expenses: Decimal
@@ -149,25 +152,23 @@ class StatementsRepository:
     def period_totals(
         self, date_from: date, date_to: date, currency: str
     ) -> PeriodTotals:
-        """Pre-tax revenue and expense totals for one window.
+        """Tax-inclusive revenue and expense totals for one window.
 
-        Runs the same SUM(line_total) aggregates as the per-category
-        breakdowns, so overview and income statement always agree.
+        Sums document-level total_due (amount + VAT), matching the
+        cashflow ledger and the dashboard KPI cards.
         """
         try:
             revenue = (
                 self._db.query(
-                    func.coalesce(func.sum(InvoiceLineItem.line_total), Decimal("0"))
+                    func.coalesce(func.sum(Invoice.total_due), Decimal("0"))
                 )
-                .join(Invoice, InvoiceLineItem.invoice_id == Invoice.id)
                 .filter(*self._invoice_conds(date_from, date_to, currency))
                 .scalar()
             )
             expenses = (
                 self._db.query(
-                    func.coalesce(func.sum(ExpenseLineItem.line_total), Decimal("0"))
+                    func.coalesce(func.sum(Expense.total_due), Decimal("0"))
                 )
-                .join(Expense, ExpenseLineItem.expense_id == Expense.id)
                 .filter(*self._expense_conds(date_from, date_to, currency))
                 .scalar()
             )

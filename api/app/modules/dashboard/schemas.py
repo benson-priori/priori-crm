@@ -107,9 +107,9 @@ class CountMetric(BaseModel):
 class DashboardSummaryResponse(BaseModel):
     """Metric cards for the dashboard header row.
 
-    ``income`` and ``expenses`` run the exact same pre-tax aggregates as
-    the statements overview, so the dashboard and the statements pages
-    always agree for the same window.
+    ``income`` and ``expenses`` run the exact same tax-inclusive
+    aggregates as the statements overview, so the dashboard and the
+    statements pages always agree for the same window.
     """
 
     period: ResolvedPeriod
@@ -122,12 +122,14 @@ class DashboardSummaryResponse(BaseModel):
     )
     income: OverviewMetric = Field(
         description=(
-            "Pre-tax recognized revenue (same basis as the statements overview)."
+            "Tax-inclusive recognized revenue, amount + VAT "
+            "(same basis as the statements overview)."
         )
     )
     expenses: OverviewMetric = Field(
         description=(
-            "Pre-tax recognized expenses (same basis as the statements overview)."
+            "Tax-inclusive recognized expenses, amount + VAT "
+            "(same basis as the statements overview)."
         )
     )
     new_customers: CountMetric = Field(
