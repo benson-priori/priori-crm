@@ -308,7 +308,6 @@ export function DealDrawer({
                         ) : (
                             <div className="flex flex-col gap-2">
                                 <InlineSelect
-                                    variant="sales-desk"
                                     id="close-reason"
                                     label={`Why was this deal ${closing}?`}
                                     placeholder="Select a reason…"

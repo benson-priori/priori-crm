@@ -8,12 +8,16 @@ DRAFT and CANCELED documents are excluded everywhere).
 
 Measurement bases (documented per query):
 
-- the summary income/expense cards reuse the inherited pre-tax
-  ``period_totals`` aggregate;
+- the summary income/expense cards reuse the inherited tax-inclusive
+  ``period_totals`` aggregate (``total_due``), matching the cashflow
+  ledger;
 - the cashflow series and recent transactions use tax-inclusive
   ``total_due`` (cash view), matching the statements cashflow ledger;
-- top sales aggregates pre-tax ``line_total`` per item, matching the
-  income statement's revenue lines.
+- top sales still aggregates pre-tax ``line_total`` per item, matching
+  the income statement's revenue lines. There is no gross-per-line
+  figure to group by yet, so this one figure remains net until that is
+  added — tracked as a follow-up alongside the category breakdowns in
+  ``statements/queries.py``.
 
 Scalability: aggregation is pushed into SQL. The chart series groups by
 day in SQL (portable across PostgreSQL and SQLite — no ``date_trunc``)

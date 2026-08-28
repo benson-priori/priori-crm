@@ -80,7 +80,7 @@ export default function SalesDeskCompaniesPage() {
                     // for every row and push the table into a scroll.
                     <>
                         <span
-                            className="block max-w-[180px] truncate font-medium text-sd-ink"
+                            className="block max-w-45 truncate font-medium text-sd-ink"
                             title={company.name}
                         >
                             {company.name}
@@ -104,13 +104,13 @@ export default function SalesDeskCompaniesPage() {
                 render: (company) => (
                     <>
                         <span
-                            className="block max-w-[180px] truncate text-sd-ink"
+                            className="block max-w-45 truncate text-sd-ink"
                             title={company.contact ?? undefined}
                         >
                             {company.contact}
                         </span>
                         <span
-                            className="block max-w-[180px] truncate text-xs text-sd-muted"
+                            className="block max-w-45 truncate text-xs text-sd-muted"
                             title={company.email ?? undefined}
                         >
                             {company.email}
@@ -215,8 +215,7 @@ export default function SalesDeskCompaniesPage() {
                         data={companies}
                         rowKey={(company) => String(company.id)}
                         onRowClick={openInWorkspace}
-                        variant="sales-desk"
-                        className="shadow-sd-card [&_table]:min-w-[1100px]"
+                            className="shadow-sd-card [&_table]:min-w-275"
                         chevron={() => "Open the companies workspace"}
                         emptyMessage="No companies match that search."
                     />

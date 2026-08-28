@@ -33,16 +33,22 @@ export const MetricCard = ({ label, value, change }: MetricCardProps) => (
      * not enough for "Ksh 1,250,000.00" at any readable size \u2014 it wrapped, and
      * clamping it to one line only traded the wrap for hidden digits.
      */}
-    <div className="flex items-start justify-between gap-3">
+    <div className="flex items-center justify-between gap-3">
       <p className="text-gray-500 text-sm leading-4.5">{label}</p>
 
-      {change && change.text && (
-        <span
-          className={`shrink-0 text-sm font-semibold p-2 rounded-lg ${TONE_CLASSES[change.tone]}`}
-        >
-          {change.text}
-        </span>
-      )}
+      {/*
+       * Reserve the badge's box even when there is nothing to show, so the
+       * label sits on the same baseline across every card in a row —
+       * mounting/unmounting the span shifted row height and misaligned
+       * labels between cards that had a change and cards that didn't.
+       */}
+      <span
+        className={`shrink-0 text-[12px] p-1 rounded-lg ${
+          change && change.text ? TONE_CLASSES[change.tone] : "invisible"
+        }`}
+      >
+        {change && change.text ? change.text : " "}
+      </span>
     </div>
     {/*
      * One line, always: "Ksh" must never sit above its digits. The clamp is
