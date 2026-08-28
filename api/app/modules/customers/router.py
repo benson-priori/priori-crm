@@ -76,9 +76,7 @@ def list_customers(
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     status: Annotated[
         str | None,
-        Query(
-            description="Filter by status: all, active, inactive, deleted"
-        ),
+        Query(description="Filter by status: all, active, inactive, deleted"),
     ] = None,
     search: Annotated[
         str | None,

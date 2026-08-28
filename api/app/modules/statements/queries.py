@@ -159,16 +159,12 @@ class StatementsRepository:
         """
         try:
             revenue = (
-                self._db.query(
-                    func.coalesce(func.sum(Invoice.total_due), Decimal("0"))
-                )
+                self._db.query(func.coalesce(func.sum(Invoice.total_due), Decimal("0")))
                 .filter(*self._invoice_conds(date_from, date_to, currency))
                 .scalar()
             )
             expenses = (
-                self._db.query(
-                    func.coalesce(func.sum(Expense.total_due), Decimal("0"))
-                )
+                self._db.query(func.coalesce(func.sum(Expense.total_due), Decimal("0")))
                 .filter(*self._expense_conds(date_from, date_to, currency))
                 .scalar()
             )
