@@ -132,11 +132,7 @@ export function SalesDeskSidebar({
                             </div>
                         </div>
                     )}
-                    <p className="px-1 text-dense-xs leading-relaxed text-gray-600">
-                        &copy; 2026 Business Central &middot; All Rights Reserved
-                        <br />
-                        Version: 1.0.188-288
-                    </p>
+
                 </div>
             </div>
         </aside>

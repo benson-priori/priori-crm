@@ -507,7 +507,6 @@ class CustomerService(ServiceBase):
             all=sum(counts_dict.values()),
             active=counts_dict.get(CustomerStatus.ACTIVE, 0),
             inactive=counts_dict.get(CustomerStatus.INACTIVE, 0),
-            suspended=counts_dict.get(CustomerStatus.SUSPENDED, 0),
             deleted=counts_dict.get(CustomerStatus.DELETED, 0),
         )
 

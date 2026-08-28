@@ -126,7 +126,7 @@ erDiagram
     CUSTOMERS {
         uuid id PK
         string customer_type "individual|business"
-        string status "active|inactive|suspended|deleted"
+        string status "active|inactive|deleted"
         string company_name "nullable"
         string first_name
         string last_name
