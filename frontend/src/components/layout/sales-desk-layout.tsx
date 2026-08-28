@@ -11,22 +11,55 @@
  * across the two shells.
  */
 
-import { Bell } from "lucide-react";
-import { Outlet, useMatches, type UIMatch } from "react-router-dom";
+import { Bell, ChevronDown, HelpCircle, LogOut, Settings } from "lucide-react";
+import { Outlet, useMatches, useNavigate, type UIMatch } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
-import { useAuth } from "@/hooks/auth-context";
+import { useAuth, useCanEditOwner } from "@/hooks/auth-context";
 import { useSalesDeskBadges } from "@/hooks/useSalesDeskBadges";
 import type { RouteHandle } from "@/lib/types";
+import { Dropdown, type DropdownItem } from "../ui/Dropdown";
 import { SalesDeskSidebar } from "./sales-desk-sidebar";
+import { ICON } from "./sidebar-styles";
 
 function SalesDeskHeader({
     title,
     description,
     notificationCount = 0,
 }: Readonly<{ title: string; description?: string; notificationCount?: number }>) {
-    const { user } = useAuth();
-    const fullName = user ? `${user.first_name} ${user.last_name}` : "Frank Mueke";
+    const { user, logout } = useAuth();
+    const navigate = useNavigate()
+
+    const canEditOwner = useCanEditOwner();
+
+    const profileItems: DropdownItem[] = [
+        ...(canEditOwner
+            ? [
+                {
+                    key: "settings",
+                    label: "Settings",
+                    icon: <Settings className={ICON} />,
+                    onClick: () => navigate("/settings"),
+                },
+            ]
+            : []),
+        {
+            key: "help",
+            label: "Help",
+            icon: <HelpCircle className={ICON} />,
+            onClick: () => navigate("/help"),
+        },
+        {
+            key: "logout",
+            label: "Logout",
+            icon: <LogOut className={ICON} />,
+            onClick: () => {
+                logout();
+                navigate("/login", { replace: true });
+            },
+        },
+    ];
+
 
     return (
         <header className="flex min-h-16 shrink-0 items-center justify-between gap-4 border-b border-sd-border bg-sd-card px-6 py-3">
@@ -69,7 +102,45 @@ function SalesDeskHeader({
                     )}
                 </button>
 
-                <Avatar name={fullName} size={32} color="var(--color-sd-brand)" />
+                {/* <Avatar name={fullName} size={32} color="var(--color-sd-brand)" /> */}
+                <Dropdown
+                    className="ml-1"
+                    panelClassName="min-w-56 flex flex-col gap-1"
+                    items={profileItems}
+                    trigger={
+                        <span className="flex items-center gap-2 rounded-full p-1 pr-2 hover:bg-black/5 transition-colors">
+                            {user ? (
+                                <Avatar
+                                    name={`${user.first_name} ${user.last_name}`}
+                                    size={32}
+                                    color="var(--color-sd-brand)"
+                                />
+                            ) : (
+                                <span className="h-8 w-8 rounded-full bg-sd-surface shrink-0" />
+                            )}
+                            <ChevronDown size={24} className="text-gray-500 shrink-0" />
+                        </span>
+                    }
+                    header={
+                        user && (
+                            <div className="flex items-center gap-2.5 px-3 py-2.5 border-b border-gray-100">
+                                <Avatar
+                                    name={`${user.first_name} ${user.last_name}`}
+                                    size={32}
+                                    color="var(--color-priori-purple)"
+                                />
+                                <div className="min-w-0 leading-tight">
+                                    <p className="truncate text-xs font-semibold text-gray-900">
+                                        {user.first_name} {user.last_name}
+                                    </p>
+                                    <p className="truncate text-dense-xs text-gray-600 capitalize">
+                                        {user.role}
+                                    </p>
+                                </div>
+                            </div>
+                        )
+                    }
+                />
             </div>
         </header>
     );
