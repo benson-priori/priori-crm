@@ -39,9 +39,7 @@ def _invoice(db, customer, *, status, number, due_offset_days=30) -> Invoice:
     # Schema enforces due_date >= transaction_date, so anchor the transaction
     # before the due date when the invoice is past due.
     transaction_date = min(today, due_date - timedelta(days=30))
-    balance = (
-        Decimal("0.00") if status == InvoiceStatus.PAID else Decimal("100.00")
-    )
+    balance = Decimal("0.00") if status == InvoiceStatus.PAID else Decimal("100.00")
     inv = Invoice(
         invoice_number=number,
         invoice_reference=number.replace("INV", "IN"),
