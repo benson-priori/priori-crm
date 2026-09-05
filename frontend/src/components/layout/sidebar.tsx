@@ -2,6 +2,7 @@ import { useAuth } from "@/hooks/auth-context";
 import { useEnabledModules } from "@/hooks/useModuleAccess";
 import { cn } from "@/lib/utils";
 import {
+    ArrowLeft,
     ChevronDown,
     ChevronRight,
     LogOut,
@@ -12,7 +13,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
-import { visibleNavItems, type NavChild } from "./nav-items";
+import {
+    visibleNavItems,
+    type NavChild,
+    type NavItem,
+    type NavSource,
+} from "./nav-items";
 import {
     BADGE,
     FOOTER,
@@ -29,15 +35,29 @@ import {
 const COLLAPSED_STORAGE_KEY = "sidebar:collapsed";
 
 /**
- * Server-driven nav badge counts keyed by `NavChild.badgeKey` (issue #45's
- * notifications endpoint, never computed client-side). Undefined/zero
- * entries render no badge, so the sidebar stays clean until #45 lands.
+ * Server-driven nav badge counts (issue #45's notifications endpoint, never
+ * computed client-side). Keyed by `badgeKey` on the Business Central side and
+ * by nav path on the Sales Desk side; the lookup below accepts either, so
+ * neither shell has to reshape its payload to share this component.
+ * Undefined/zero entries render no badge.
  */
 export type NavBadgeCounts = Partial<Record<string, number>>;
 
 interface SidebarProps {
     badgeCounts?: NavBadgeCounts;
+    /**
+     * Which shell this rail is serving. It selects the nav tree and the
+     * brand subtitle, and gives the Sales Desk its way back out; the layout
+     * is the same either way.
+     */
+    source?: NavSource;
 }
+
+/** Per-shell chrome. Everything not listed here is shared by both rails. */
+const SHELL = {
+    main: { subtitle: "Sales & Accounting", home: "/dashboard" },
+    "sales-desk": { subtitle: "Sales Desk", home: "/sales-desk" },
+} as const;
 
 /** 16px brand circle, white bold 10 (e.g. Companies 2, Future pipeline 2). */
 function NavCountBadge({ count }: Readonly<{ count?: number }>) {
@@ -55,7 +75,10 @@ function readInitialCollapsed(): boolean {
     }
 }
 
-export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
+export function Sidebar({
+    badgeCounts,
+    source = "main",
+}: Readonly<SidebarProps>) {
     const { pathname } = useLocation();
     const navigate = useNavigate();
     const { logout, user } = useAuth();
@@ -64,16 +87,25 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
     // (fail-open while the bootstrap loads). Groups whose children are all
     // hidden disappear entirely.
     const { enabledModules } = useEnabledModules();
-    const items = useMemo(
-        () => visibleNavItems(enabledModules),
-        [enabledModules]
+    const navItems = useMemo(
+        () => visibleNavItems(enabledModules, source),
+        [enabledModules, source]
     );
 
-    const isActive = (path: string) =>
-        pathname === path || pathname.startsWith(path + "/");
+    // `end` items match exactly; without it a module index like /sales-desk
+    // would read as active on every screen inside that module.
+    const isActive = (path: string, end?: boolean) =>
+        end
+            ? pathname === path
+            : pathname === path || pathname.startsWith(path + "/");
 
     const isGroupActive = (children?: NavChild[]) =>
-        children?.some((child) => isActive(child.path));
+        children?.some((child) => isActive(child.path, child.end));
+
+    // Counts arrive keyed by badgeKey (Business Central) or by path (the
+    // Sales Desk); either way the item asks for its own count the same way.
+    const badgeFor = (item: NavChild | NavItem) =>
+        badgeCounts?.[("badgeKey" in item && item.badgeKey) || item.path!];
 
     const [manualOpen, setManualOpen] = useState<Record<string, boolean>>({});
     const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
@@ -127,7 +159,7 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                 Business Central
                             </p>
                             <p className="truncate text-[10px] text-gray-600">
-                                Sales &amp; Accounting
+                                {SHELL[source].subtitle}
                             </p>
                         </div>
                     </div>
@@ -149,7 +181,7 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
             </div>
 
             <nav className={cn(NAV_SCROLL, "mt-8 flex flex-col gap-2")}>
-                {items.map((item) => {
+                {navItems.map((item) => {
                     const Icon = item.icon;
 
                     if (!item.children) {
@@ -163,7 +195,9 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                     ITEM_BASE,
                                     collapsed && "justify-center px-0",
                                     !collapsed && item.leavesShell && "justify-between",
-                                    isActive(item.path) ? ITEM_ACTIVE : ITEM_IDLE
+                                    isActive(item.path, item.end)
+                                        ? ITEM_ACTIVE
+                                        : ITEM_IDLE
                                 )}
                             >
                                 <div
@@ -175,6 +209,12 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                     {Icon && <Icon className={ICON} />}
                                     {!collapsed && item.label}
                                 </div>
+
+                                {/* The desk's destinations are top-level
+                                    leaves, so a leaf carries a count too. */}
+                                {!collapsed && !item.leavesShell && (
+                                    <NavCountBadge count={badgeFor(item)} />
+                                )}
 
                                 {/* Right chevron reads as "leaves this
                                             shell", against the groups' down
@@ -254,7 +294,7 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                                 collapsed
                                                     ? "justify-center px-1 py-2"
                                                     : "pl-6",
-                                                isActive(child.path)
+                                                isActive(child.path, child.end)
                                                     ? ITEM_ACTIVE
                                                     : ITEM_IDLE
                                             )}
@@ -270,9 +310,9 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
                                                 <span className="truncate">{child.label}</span>
                                             )}
 
-                                            {!collapsed && child.badgeKey && (
+                                            {!collapsed && (
                                                 <NavCountBadge
-                                                    count={badgeCounts?.[child.badgeKey]}
+                                                    count={badgeFor(child)}
                                                 />
                                             )}
                                         </Link>
@@ -285,6 +325,24 @@ export function Sidebar({ badgeCounts }: Readonly<SidebarProps>) {
             </nav>
 
             <div className="flex shrink-0 flex-col gap-1 pt-2">
+                {/* Way back out of the module — without it the desk is a
+                    dead end, since its tree has no Business Central entry. */}
+                {source === "sales-desk" && (
+                    <Link
+                        to={SHELL.main.home}
+                        aria-label="Back to Business Central"
+                        title={collapsed ? "Back to Business Central" : undefined}
+                        className={cn(
+                            ITEM_BASE,
+                            ITEM_IDLE,
+                            collapsed && "justify-center px-0"
+                        )}
+                    >
+                        <ArrowLeft className={ICON} aria-hidden="true" />
+                        {!collapsed && "Back to Business Central"}
+                    </Link>
+                )}
+
                 {!collapsed && (
                     <div className={FOOTER}>
                         {user ? (

@@ -47,7 +47,7 @@ export function Chip({ tone, children, className }: Readonly<ChipProps>) {
                  * table rows, which the design sets at 13px throughout; 12px
                  * was also off the desk's 10/11/13 dense scale entirely.
                  */
-                "inline-flex items-center rounded-full px-2.5 py-0.5 text-dense-md font-semibold whitespace-nowrap",
+                "inline-flex items-center rounded-full px-2.5 py-0.5 text-dense-md whitespace-nowrap",
                 TONE_STYLES[tone],
                 className
             )}

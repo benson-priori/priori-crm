@@ -176,20 +176,20 @@ const COMPANY_COLUMNS: Column<RecentCompany>[] = [
         header: "Company",
         className: CELL_CLASS,
         render: (company) => (
-            <span className="font-medium text-sd-ink">{company.name}</span>
+            <span className="font-medium text-sd-ink">{company.name ?? "-"}</span>
         ),
     },
     {
         key: "industry",
         header: "Industry",
         className: CELL_CLASS,
-        render: (company) => <span className="text-sd-muted">{company.industry}</span>,
+        render: (company) => <span className="text-sd-muted">{company.industry ?? "-"}</span>,
     },
     {
         key: "contact",
         header: "Primary contact",
         className: CELL_CLASS,
-        render: (company) => <span className="text-sd-muted">{company.contact}</span>,
+        render: (company) => <span className="text-sd-muted">{company.contact ?? "-"}</span>,
     },
     {
         key: "currency",
@@ -197,7 +197,7 @@ const COMPANY_COLUMNS: Column<RecentCompany>[] = [
         className: CELL_CLASS,
         render: (company) => (
             <span className="rounded-full bg-sd-info-bg px-2 py-0.5 text-xs font-semibold text-sd-info">
-                {company.billing_currency}
+                {company.billing_currency ?? "-"}
             </span>
         ),
     },
@@ -207,7 +207,7 @@ const COMPANY_COLUMNS: Column<RecentCompany>[] = [
         className: CELL_CLASS,
         render: (company) => (
             <span className="text-xs text-sd-muted">
-                {formatDate(company.registered_on, "table")}
+                {company.registered_on ? formatDate(company.registered_on, "table") : "-"}
             </span>
         ),
     },
@@ -220,7 +220,7 @@ function RecentCompaniesPanel({ companies }: Readonly<{ companies: RecentCompany
                 columns={COMPANY_COLUMNS}
                 data={companies}
                 rowKey={(company) => String(company.id)}
-                headerHidden
+                // headerHidden
                 emptyMessage="No companies registered yet."
             />
         </DeskPanel>

@@ -174,53 +174,50 @@ export default function SalesDeskCompaniesPage() {
     );
 
     return (
-        <div className="flex flex-col gap-5">
-            {/* No filters here, so search and the primary action hold the row. */}
-            <div className="flex justify-end">
-                <div className="flex w-full items-center gap-3 sm:w-auto">
-                    <SearchInput
-                        value={search}
-                        onSearchChange={setSearch}
-                        aria-label="Search companies"
-                        placeholder="Search companies…"
-                        className="h-control w-56 bg-sd-card px-3 [&_svg]:size-4"
-                    />
-                    {/*
-                     * `h-control` on both, so the button and the search box
-                     * are the same height by construction rather than by
-                     * padding that happens to add up.
-                     */}
-                    <Button
-                        variant="primary"
-                        className="h-control"
-                        onClick={() => setIsCreating(true)}
-                    >
-                        <Plus className={ICON} /> New Company
-                    </Button>
-                </div>
-            </div>
-
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
-                <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     {error}
                 </div>
             )}
 
-            {isLoading ? (
-                <LoadingState message="Loading companies..." className="h-64" />
-            ) : (
-                <>
-                    <Table
-                        columns={columns}
-                        data={companies}
-                        rowKey={(company) => String(company.id)}
-                        onRowClick={openInWorkspace}
-                            className="shadow-sd-card [&_table]:min-w-275"
-                        chevron={() => "Open the companies workspace"}
-                        emptyMessage="No companies match that search."
-                    />
-                </>
-            )}
+            <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-end items-start xl:items-center gap-4">
+                    <div className="flex items-center gap-4 w-full xl:w-auto">
+                        <SearchInput
+                            placeholder="Search companies"
+                            value={search}
+                            onSearchChange={setSearch}
+                            aria-label="Search companies"
+                            className="w-full sm:w-70 [&_svg]:size-4"
+                        />
+                        <Button
+                            variant="primary"
+                            onClick={() => setIsCreating(true)}>
+                            <Plus className={ICON} /> Add Company
+                        </Button>
+                    </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-b-lg border border-white">
+                    {isLoading ? (
+                        <LoadingState message="Loading companies..." className="h-64" />
+                    ) : (
+                        <>
+                            <Table
+                                columns={columns}
+                                data={companies}
+                                rowKey={(company) => String(company.id)}
+                                onRowClick={openInWorkspace}
+                                className="[&_table]:min-w-275"
+                                chevron={() => "Open the companies workspace"}
+                                emptyMessage="No companies match that search."
+                            />
+                        </>
+                    )}
+
+                </div>
+            </div>
 
             <NewCompanyDialog
                 isOpen={isCreating}
@@ -230,6 +227,6 @@ export default function SalesDeskCompaniesPage() {
                     setRevision((value) => value + 1);
                 }}
             />
-        </div>
+        </div >
     );
 }

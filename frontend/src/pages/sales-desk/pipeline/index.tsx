@@ -12,7 +12,6 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { StageChip } from "@/components/ui/Chip";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -150,67 +149,53 @@ export default function SalesDeskPipelinePage() {
                 key: "owner",
                 header: "Owner",
                 className: CELL_CLASS,
-                render: (deal) => (
-                    <span className="flex items-center gap-2">
-                        <Avatar
-                            name={deal.owner_name}
-                            initials={deal.owner_initials}
-                            color={deal.owner_color}
-                            size={24}
-                        />
-                        <span className="text-sd-muted">
-                            {firstNameOf(deal.owner_name)}
-                        </span>
-                    </span>
-                ),
+                render: (deal) => <span className="text-sd-muted">{firstNameOf(deal.owner_name)}</span>
             },
         ],
         []
     );
 
     return (
-        <div className="flex flex-col gap-5">
-            {/*
-             * The status tabs and the add action share a row: this view is
-             * read-first, so creating sits beside the filters rather than
-             * above the table competing with them.
-             */}
-            <div className="flex flex-wrap items-center gap-3">
-                <FilterTabs
-                    variant="brand-outline"
-                    tabs={tabs}
-                    activeTab={tab}
-                    onTabChange={(key) => setTab(key as StatusTabKey)}
-                />
-                <Button
-                    variant="sd-primary"
-                    size="sd"
-                    className="ml-auto h-control"
-                    onClick={() => setIsAddingDeal(true)}
-                >
-                    <Plus className={ICON} /> Add deal
-                </Button>
-            </div>
-
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
                 <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     {error}
                 </div>
             )}
 
-            {isLoading ? (
-                <LoadingState message="Loading the pipeline..." className="h-64" />
-            ) : (
-                <Table
-                    columns={columns}
-                    data={rows}
-                    rowKey={(deal) => String(deal.id)}
-                        onRowClick={openInWorkspace}
-                    className="shadow-sd-card"
-                    chevron={() => "Open the pipeline workspace"}
-                    emptyMessage="No deals match this filter."
-                />
-            )}
+            <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
+                    <FilterTabs
+                        tabs={tabs}
+                        activeTab={tab}
+                        onTabChange={(key) => setTab(key as StatusTabKey)}
+                    />
+                    <Button
+                        className="ml-auto h-control"
+                        variant="primary"
+                        onClick={() => setIsAddingDeal(true)}
+                    >
+                        <Plus className={ICON} /> Add deal
+                    </Button>
+                </div>
+
+                <div className="overflow-x-auto rounded-b-lg border border-white">
+                    {isLoading ? (
+                        <LoadingState message="Loading the pipeline..." />
+                    ) : (
+                        <Table
+                            columns={columns}
+                            data={rows}
+                            rowKey={(deal) => String(deal.id)}
+                            onRowClick={openInWorkspace}
+                            className="shadow-sd-card"
+                            chevron={() => "Open the pipeline workspace"}
+                            emptyMessage="No deals match this filter."
+                        />
+
+                    )}
+                </div>
+            </div>
 
             <AddDealDialog
                 isOpen={isAddingDeal}
