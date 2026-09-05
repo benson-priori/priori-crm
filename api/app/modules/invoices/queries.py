@@ -83,32 +83,21 @@ class InvoiceStatisticsRepository:
     def status_counts(
         self, customer_id: uuid.UUID | None = None
     ) -> InvoiceStatusCounts:
-        """Get counts of invoices by status."""
-        try:
-            today = reporting_date()
+        """Get counts of invoices by status.
 
+        Every bucket is the stored ``status`` column. Overdue is a real
+        transition (the internal transition-overdue job sets status to
+        OVERDUE), so it is counted like any other status rather than
+        derived from ``due_date``. Deriving it would double-count a
+        sent/partial invoice that is past due but not yet transitioned —
+        it would land in both its own bucket and overdue — so the buckets
+        would no longer sum to ``all`` and each tab's count would no
+        longer match the rows its filter returns.
+        """
+        try:
             query = self._db.query(
                 Invoice.status,
                 func.count(Invoice.id).label("cnt"),
-                func.sum(
-                    case(
-                        (
-                            and_(
-                                Invoice.status.in_(
-                                    [
-                                        InvoiceStatus.SENT,
-                                        InvoiceStatus.PARTIAL,
-                                        InvoiceStatus.OVERDUE,
-                                    ]
-                                ),
-                                Invoice.due_date < today,
-                                Invoice.balance_due > 0,
-                            ),
-                            1,
-                        ),
-                        else_=0,
-                    )
-                ).label("overdue_cnt"),
             )
 
             if customer_id:
@@ -117,12 +106,10 @@ class InvoiceStatisticsRepository:
             rows = query.group_by(Invoice.status).all()
 
             counts_dict: dict[str, int] = {}
-            overdue_count = 0
             total = 0
-            for status_val, cnt, od_cnt in rows:
+            for status_val, cnt in rows:
                 counts_dict[status_val] = cnt
                 total += cnt
-                overdue_count += od_cnt or 0
 
             return InvoiceStatusCounts(
                 all=total,
@@ -130,7 +117,7 @@ class InvoiceStatisticsRepository:
                 sent=counts_dict.get(InvoiceStatus.SENT, 0),
                 partial=counts_dict.get(InvoiceStatus.PARTIAL, 0),
                 paid=counts_dict.get(InvoiceStatus.PAID, 0),
-                overdue=overdue_count,
+                overdue=counts_dict.get(InvoiceStatus.OVERDUE, 0),
                 canceled=counts_dict.get(InvoiceStatus.CANCELED, 0),
             )
 

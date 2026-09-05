@@ -28,13 +28,15 @@ import { CheckCircle, Download, Eye, FileText, Plus, Send, Trash } from "lucide-
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-const STATUS_MAP: Record<string, string | undefined> = {
-    all: undefined,
-    draft: "draft",
-    sent: "sent",
-    approved: "approved",
-    invoiced: "invoiced",
-    expired: "expired",
+// Each tab maps to the status filter the list request should carry. The Sent
+// tab spans two underlying statuses (sent + approved), so it sends `statuses`
+// rather than a single `status` — matching how its count is computed below.
+const TAB_FILTER: Record<string, { status?: string; statuses?: string[] }> = {
+    all: {},
+    draft: { status: "draft" },
+    sent: { statuses: ["sent", "approved"] },
+    invoiced: { status: "invoiced" },
+    expired: { status: "expired" },
 };
 
 export default function QuotesPage() {
@@ -59,10 +61,12 @@ export default function QuotesPage() {
         setIsLoading(true);
         setError(null);
         try {
+            const tabFilter = TAB_FILTER[activeTab] ?? {};
             const data = await getQuotes({
                 page: currentPage,
                 per_page: perPage,
-                status: STATUS_MAP[activeTab],
+                status: tabFilter.status,
+                statuses: tabFilter.statuses,
                 search: search || undefined,
             });
             setQuotes(data.items);
@@ -240,7 +244,11 @@ export default function QuotesPage() {
         return <Badge variant={status}>{label[status] ?? item.status}</Badge>;
     };
 
-    // Tab config 
+    // Tab config
+    // The Sent tab intentionally spans sent + approved: an approved quote is
+    // still "out with the customer" until it is invoiced. Its count and its
+    // list filter (TAB_FILTER.sent) must stay in lockstep — both cover both
+    // statuses — or the tab number and the rows shown disagree.
     const TABS = [
         { key: "all", label: "All", count: counts.all },
         { key: "invoiced", label: "Invoiced", count: counts.invoiced },
@@ -313,8 +321,7 @@ export default function QuotesPage() {
 
     // Render 
     return (
-        <div className="flex flex-col h-full space-y-4 font-sans">
-
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
                 <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-danger">
                     {error}

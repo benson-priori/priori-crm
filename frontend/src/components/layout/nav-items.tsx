@@ -13,8 +13,17 @@ import {
 import type { ComponentType, SVGProps } from "react";
 
 import Invoice from "@/assets/icons/invoice-uxwing.svg?react";
+import CompaniesIcon from "@/assets/icons/sales-desk/companies.svg?react";
+import DeskDashboardIcon from "@/assets/icons/sales-desk/dashboard.svg?react";
+import FuturePipelineIcon from "@/assets/icons/sales-desk/future-pipeline.svg?react";
+import OnboardingIcon from "@/assets/icons/sales-desk/onboarding.svg?react";
+import PipelineIcon from "@/assets/icons/sales-desk/pipeline.svg?react";
+import DeskQuotesIcon from "@/assets/icons/sales-desk/quotes.svg?react";
 import Briefcase from "@/assets/icons/sell-svgrepo-com 1.svg?react";
 import Home from "@/assets/icons/send2.svg?react";
+
+/** Root of the Sales Desk module, and the entry point from the main rail. */
+export const SALES_DESK_ROOT = "/sales-desk";
 
 export type NavIcon = ComponentType<
     SVGProps<SVGSVGElement> & {
@@ -32,8 +41,17 @@ export type NavChild = {
      * Key into the server-driven nav badge counts (issue #45's notifications
      * endpoint). Items with a badgeKey render a 16px brand count badge when
      * the sidebar receives a positive count, and stay hidden until then.
+     *
+     * The Sales Desk's counts arrive keyed by path instead, so the sidebar
+     * falls back to `path` when this is absent (see `useSalesDeskBadges`).
      */
     badgeKey?: string;
+    /**
+     * Match the path exactly instead of by prefix. Only a subtree's index
+     * route needs this: without it "/sales-desk" would read as active on
+     * every screen inside the desk.
+     */
+    end?: boolean;
 }
 
 export type NavItem =
@@ -49,6 +67,10 @@ export type NavItem =
          * somewhere" next to the groups whose down chevron means "opens here".
          */
         leavesShell?: boolean;
+        /**
+         * Match the path exactly instead of by prefix — see `NavChild.end`.
+         */
+        end?: boolean;
     }
     | { label: string; icon?: NavIcon; children: NavChild[]; path?: never; moduleKey?: never }
 
@@ -128,6 +150,54 @@ export const navItems: NavItem[] = [
 ];
 
 /**
+ * Sales Desk navigation.
+ *
+ * The desk is its own shell, but it is the same piece of furniture: it renders
+ * through `Sidebar` with this tree instead of `navItems`, so collapsing,
+ * badges and the active pill behave identically on both sides.
+ *
+ * These entries were a separate flat list (`sales-desk-nav-items.tsx`) back
+ * when the desk had a sidebar of its own. Their counts arrive keyed by path,
+ * so they carry no badgeKey.
+ */
+export const salesDeskNavItems: NavItem[] = [
+    { label: "Dashboard", path: SALES_DESK_ROOT, icon: DeskDashboardIcon, end: true },
+    {
+        label: "Pipeline",
+        path: `${SALES_DESK_ROOT}/pipeline`,
+        icon: PipelineIcon,
+        moduleKey: "deals",
+    },
+    { label: "Companies", path: `${SALES_DESK_ROOT}/companies`, icon: CompaniesIcon },
+    {
+        label: "Future pipeline",
+        path: `${SALES_DESK_ROOT}/future-pipeline`,
+        icon: FuturePipelineIcon,
+        moduleKey: "nurture",
+    },
+    {
+        label: "Quotes & pricing",
+        path: `${SALES_DESK_ROOT}/quotes`,
+        icon: DeskQuotesIcon,
+        moduleKey: "quotes",
+    },
+    {
+        label: "Onboarding",
+        path: `${SALES_DESK_ROOT}/onboarding`,
+        icon: OnboardingIcon,
+        moduleKey: "onboarding",
+    },
+];
+
+/** Which shell the sidebar is rendering for. */
+export type NavSource = "main" | "sales-desk";
+
+const NAV_TREES: Record<NavSource, NavItem[]> = {
+    main: navItems,
+    "sales-desk": salesDeskNavItems,
+};
+
+/**
  * Filter the nav tree by the per-owner module entitlement map.
  *
  * Entries without a moduleKey are always visible; a null/undefined map
@@ -136,13 +206,14 @@ export const navItems: NavItem[] = [
  * children are ALL hidden disappear entirely.
  */
 export function visibleNavItems(
-    enabledModules: Record<string, boolean> | null | undefined
+    enabledModules: Record<string, boolean> | null | undefined,
+    source: NavSource = "main"
 ): NavItem[] {
     const isEnabled = (moduleKey?: string) =>
         !moduleKey || !enabledModules || enabledModules[moduleKey] !== false;
 
     const result: NavItem[] = [];
-    for (const item of navItems) {
+    for (const item of NAV_TREES[source]) {
         if (!item.children) {
             if (isEnabled(item.moduleKey)) {
                 result.push(item);
