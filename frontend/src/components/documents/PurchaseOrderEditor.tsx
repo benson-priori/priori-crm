@@ -20,6 +20,7 @@ import {
 import { CheckCircle, Download, Save, Send, Trash } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { ICON } from "../layout/sidebar-styles";
 import { Divider } from "../ui/Divider";
 import { Dropdown, type DropdownItem } from "../ui/Dropdown";
 import { Toggle } from "../ui/Toggle";
@@ -437,25 +438,25 @@ export function PurchaseOrderEditor({
     {
       key: "pdf",
       label: "Download as PDF",
-      icon: <Download size={16} />,
+      icon: <Download className={ICON} />,
       onClick: () => void runAction("pdf"),
     },
     {
       key: "mark-sent",
       label: "Mark as Sent",
-      icon: <CheckCircle size={16} />,
+      icon: <CheckCircle className={ICON} />,
       onClick: () => void runAction("mark-sent"),
     },
     {
       key: "send",
       label: "Send",
-      icon: <Send size={16} />,
+      icon: <Send className={ICON} />,
       onClick: () => void runAction("send"),
     },
     {
       key: "delete",
       label: "Delete",
-      icon: <Trash size={16} />,
+      icon: <Trash className={ICON} />,
       danger: true,
       onClick: () => void runAction("delete"),
     },

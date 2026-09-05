@@ -13,8 +13,11 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { Avatar } from "@/components/ui/Avatar";
+import { InlineSelect } from "@/components/ui/InlineSelect";
+import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingState } from "@/components/ui/LoadingState";
-import { Select } from "@/components/ui/Select";
+import { ProgressBar } from "@/components/ui/ProgressBar";
 import { Table, type Column } from "@/components/ui/Table";
 import { useSalesReps } from "@/hooks/useSalesReps";
 import { formatDate, plural } from "@/lib/utils";
@@ -32,10 +35,7 @@ import {
     type StagePipelineLine,
 } from "@/services/salesDeskApi";
 import { BookingsTrendChart } from "./components/BookingsTrendChart";
-import { Avatar } from "@/components/ui/Avatar";
-import { KpiCard } from "@/components/ui/KpiCard";
 import { DeskPanel } from "./components/DeskPanel";
-import { ProgressBar } from "@/components/ui/ProgressBar";
 
 const RECENT_COMPANY_LIMIT = 4;
 
@@ -176,20 +176,20 @@ const COMPANY_COLUMNS: Column<RecentCompany>[] = [
         header: "Company",
         className: CELL_CLASS,
         render: (company) => (
-            <span className="font-medium text-sd-ink">{company.name}</span>
+            <span className="font-medium text-sd-ink">{company.name ?? "-"}</span>
         ),
     },
     {
         key: "industry",
         header: "Industry",
         className: CELL_CLASS,
-        render: (company) => <span className="text-sd-muted">{company.industry}</span>,
+        render: (company) => <span className="text-sd-muted">{company.industry ?? "-"}</span>,
     },
     {
         key: "contact",
         header: "Primary contact",
         className: CELL_CLASS,
-        render: (company) => <span className="text-sd-muted">{company.contact}</span>,
+        render: (company) => <span className="text-sd-muted">{company.contact ?? "-"}</span>,
     },
     {
         key: "currency",
@@ -197,7 +197,7 @@ const COMPANY_COLUMNS: Column<RecentCompany>[] = [
         className: CELL_CLASS,
         render: (company) => (
             <span className="rounded-full bg-sd-info-bg px-2 py-0.5 text-xs font-semibold text-sd-info">
-                {company.billing_currency}
+                {company.billing_currency ?? "-"}
             </span>
         ),
     },
@@ -207,7 +207,7 @@ const COMPANY_COLUMNS: Column<RecentCompany>[] = [
         className: CELL_CLASS,
         render: (company) => (
             <span className="text-xs text-sd-muted">
-                {formatDate(company.registered_on, "table")}
+                {company.registered_on ? formatDate(company.registered_on, "table") : "-"}
             </span>
         ),
     },
@@ -220,8 +220,7 @@ function RecentCompaniesPanel({ companies }: Readonly<{ companies: RecentCompany
                 columns={COMPANY_COLUMNS}
                 data={companies}
                 rowKey={(company) => String(company.id)}
-                variant="sales-desk"
-                headerHidden
+                // headerHidden
                 emptyMessage="No companies registered yet."
             />
         </DeskPanel>
@@ -276,28 +275,29 @@ export default function SalesDeskDashboardPage() {
 
     return (
         <div className="flex flex-col gap-6">
-            <div className="flex flex-wrap items-center justify-end gap-3">
-                <div className="w-48">
-                    <Select
-                        aria-label="Filter by sales rep"
+            <div className="flex flex-col gap-4 xl:flex-row xl:items-center mb-4">
+                <div className="flex flex-col gap-4 sm:w-full sm:flex-row sm:items-center sm:justify-end-safe">
+                    <InlineSelect
                         options={repOptions}
                         value={ownerId}
-                        onChange={(event) => {
-                            setOwnerId(event.target.value);
+                        onChange={(value) => {
+                            setOwnerId(value);
                             setIsLoading(true);
                         }}
+                        aria-label="Filter by sales rep"
+                        triggerClassName="bg-white px-4 py-3 rounded-2xl"
                     />
-                </div>
-                <div className="w-28">
-                    <Select
-                        aria-label="Reporting currency"
+                    <InlineSelect
                         options={DESK_CURRENCY_OPTIONS}
                         value={currency}
-                        onChange={(event) => {
-                            setCurrency(event.target.value as BillingCurrency);
+                        onChange={(value) => {
+                            setCurrency(value as BillingCurrency);
                             setIsLoading(true);
                         }}
+                        aria-label="Reporting currency"
+                        triggerClassName="bg-white px-4 py-3 rounded-2xl"
                     />
+
                 </div>
             </div>
 

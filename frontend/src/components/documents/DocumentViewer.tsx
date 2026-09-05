@@ -90,27 +90,19 @@ export function DocumentViewer({ type, data }: Readonly<DocumentViewerProps>) {
       <div className="p-6">
         <div className="flex flex-col lg:flex-row lg:justify-between gap-12 items-start">
 
-          {/* Document To */}
-          <div className="flex flex-col gap-1">
+          {/*
+           * Addressee: name and postal address only, matching the PDF. Phone
+           * and email are not printed on the document, so showing them here
+           * would preview something the customer never receives.
+           */}
+          <div className="flex flex-col gap-2">
 
             <p className="text-sm text-gray-500 mb-1">To</p>
             <p className="text-base font-bold text-gray-800 truncate">
               {data.customer?.display_name ?? data.customerId}
             </p>
-            {data.customer && (
-              <>
-                {data.customer.address && (
-                  <p className="text-sm text-gray-600">
-                    {data.customer.address}
-                  </p>
-                )}
-                {data.customer.phone && (
-                  <p className="text-sm text-gray-600">{data.customer.phone}</p>
-                )}
-                {data.customer.email && (
-                  <p className="text-sm text-gray-600">{data.customer.email}</p>
-                )}
-              </>
+            {data.customer?.address && (
+              <p className="text-sm text-gray-600">{data.customer.address}</p>
             )}
           </div>
 

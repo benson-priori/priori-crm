@@ -10,7 +10,9 @@ import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
+import { CurrencyChip, StatusChip } from "@/components/ui/Chip";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table, type Column } from "@/components/ui/Table";
 import { formatDate } from "@/lib/utils";
@@ -22,8 +24,6 @@ import {
     type PriceListRow,
     type QuoteRow,
 } from "@/services/salesDeskApi";
-import { CurrencyChip } from "@/components/ui/Chip";
-import { StatusChip } from "@/components/ui/Chip";
 
 const CELL_CLASS = "";
 const PRICE_COLUMNS: Column<PriceListRow>[] = [
@@ -103,7 +103,7 @@ export default function SalesDeskQuotesPage() {
                 header: "Quote ID",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="font-mono font-bold text-sd-brand">
+                    <span className="font-medium text-gray-800 max-w-50 truncate block">
                         {quote.quote_number}
                     </span>
                 ),
@@ -113,7 +113,15 @@ export default function SalesDeskQuotesPage() {
                 header: "Company",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="text-sd-ink">{quote.company_name}</span>
+                    <span className="text-gray-500 truncate block">{quote.company_name}</span>
+                ),
+            },
+            {
+                key: "date",
+                header: "Date",
+                className: CELL_CLASS,
+                render: (quote) => (
+                    <span className="text-gray-800 font-medium">{formatDate(quote.issued_on, "chip")}</span>
                 ),
             },
             {
@@ -137,17 +145,9 @@ export default function SalesDeskQuotesPage() {
                 header: "Total (USD eq.)",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="font-bold text-sd-ink">
+                    <span className="text-gray-600 tabular-nums">
                         {formatQuoteMoney(quote.total_usd, "USD")}
                     </span>
-                ),
-            },
-            {
-                key: "date",
-                header: "Date",
-                className: CELL_CLASS,
-                render: (quote) => (
-                    <span className="text-sd-muted">{formatDate(quote.issued_on, "table")}</span>
                 ),
             },
             {
@@ -161,17 +161,7 @@ export default function SalesDeskQuotesPage() {
     );
 
     return (
-        <div className="flex flex-col gap-5">
-            {/* No filters on this screen, so the primary action holds the row. */}
-            <div className="flex justify-end">
-                <Button
-                    variant="primary"
-                    onClick={() => navigate("/sales-desk/quotes/new")}
-                >
-                    <Plus size={16} /> New Quote
-                </Button>
-            </div>
-
+        <div className="flex flex-col h-full space-y-6 font-sans"> 
             {error && (
                 <div
                     role="alert"
@@ -181,36 +171,47 @@ export default function SalesDeskQuotesPage() {
                 </div>
             )}
 
-            <section className="overflow-hidden rounded-2xl border border-sd-border bg-sd-card shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-                <h2 className="border-b border-sd-border px-5 py-4 text-dense-md font-semibold text-sd-ink">
-                    Active quotes
-                </h2>
-                {isLoading ? (
-                    <LoadingState message="Loading quotes..." className="h-40" />
+            <section className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
+                    <h2 className="text-[16px] font-semibold tracking-normal leading-7.5 text-content-primary">
+                        Active quotes
+                    </h2>
+                    <Button
+                        variant="primary"
+                        onClick={() => navigate("/sales-desk/quotes/new")}
+                    >
+                        <Plus className={ICON} /> New Quote
+                    </Button>
+                </div>
+                <div className="overflow-x-auto rounded-b-lg">
+                    {isLoading ? (
+                        <LoadingState message="Loading quotes..." />
                 ) : (
                     <Table
                         columns={quoteColumns}
                         data={quotes}
                         rowKey={(quote) => quote.id}
-                        onRowClick={() => navigate("/sales-desk/quotes/new")}
-                        variant="sales-desk"
+                            onRowClick={() => navigate("/sales-desk/quotes/new")}
                         emptyMessage="No quotes raised yet."
                     />
-                )}
+                    )}
+                </div>
             </section>
 
-            <section className="overflow-hidden rounded-2xl border border-sd-border bg-sd-card shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-                <h2 className="border-b border-sd-border px-5 py-4 text-dense-md font-semibold text-sd-ink">
-                    Product catalogue · list prices (USD/seat/month)
-                </h2>
+
+            <section className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
+                    <h2 className="text-[16px] font-semibold tracking-normal leading-7.5 text-content-primary">
+                        Product catalogue · list prices (USD/seat/month)
+                    </h2>
+                </div>
                 {isLoading ? (
                     <LoadingState message="Loading the price list..." className="h-40" />
                 ) : (
                     <Table
                         columns={PRICE_COLUMNS}
                         data={priceList}
-                        rowKey={(row) => row.name}
-                        variant="sales-desk"
+                            rowKey={(row) => row.name}
                         emptyMessage="No products in the catalogue."
                     />
                 )}

@@ -1,10 +1,12 @@
 import { DocumentEditor } from "@/components/documents/DocumentEditor";
+import { usePreselectedCustomer } from "@/hooks/use-preselected-party";
 import { useQuoteForm } from "@/hooks/use-quote-form";
 import { useNavigate } from "react-router-dom";
 
 export default function AddQuotePage() {
     const { handleSave, isLoading, error } = useQuoteForm();
     const navigate = useNavigate();
+    const initialData = usePreselectedCustomer();
 
     return (
         <>
@@ -14,7 +16,9 @@ export default function AddQuotePage() {
                 </div>
             )}
             <DocumentEditor
+                key={initialData?.customerId ?? "new"}
                 type="quote"
+                initialData={initialData}
                 onSave={handleSave}
                 isLoading={isLoading}
                 onPreview={() => navigate("/quote/preview")}

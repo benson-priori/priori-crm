@@ -3,6 +3,7 @@
  * Mirrors InvoicesPage structure exactly.
  */
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
@@ -27,13 +28,15 @@ import { CheckCircle, Download, Eye, FileText, Plus, Send, Trash } from "lucide-
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-const STATUS_MAP: Record<string, string | undefined> = {
-    all: undefined,
-    draft: "draft",
-    sent: "sent",
-    approved: "approved",
-    invoiced: "invoiced",
-    expired: "expired",
+// Each tab maps to the status filter the list request should carry. The Sent
+// tab spans two underlying statuses (sent + approved), so it sends `statuses`
+// rather than a single `status` — matching how its count is computed below.
+const TAB_FILTER: Record<string, { status?: string; statuses?: string[] }> = {
+    all: {},
+    draft: { status: "draft" },
+    sent: { statuses: ["sent", "approved"] },
+    invoiced: { status: "invoiced" },
+    expired: { status: "expired" },
 };
 
 export default function QuotesPage() {
@@ -58,10 +61,12 @@ export default function QuotesPage() {
         setIsLoading(true);
         setError(null);
         try {
+            const tabFilter = TAB_FILTER[activeTab] ?? {};
             const data = await getQuotes({
                 page: currentPage,
                 per_page: perPage,
-                status: STATUS_MAP[activeTab],
+                status: tabFilter.status,
+                statuses: tabFilter.statuses,
                 search: search || undefined,
             });
             setQuotes(data.items);
@@ -161,7 +166,7 @@ export default function QuotesPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => navigate(`/quotes/${quote.id}`),
             },
         ];
@@ -171,7 +176,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "send",
                 label: "Send",
-                icon: <Send size={16} />,
+                icon: <Send className={ICON} />,
                 onClick: () => navigate(`/quotes/${quote.id}`), // Navigate to detail page for sending
             });
         }
@@ -180,7 +185,7 @@ export default function QuotesPage() {
         actions.push({
             key: "download-pdf",
             label: "Download PDF",
-            icon: <Download size={16} />,
+            icon: <Download className={ICON} />,
             onClick: async () => {
                 try {
                     const blob = await downloadQuotePdf(quote.id);
@@ -196,7 +201,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "approve",
                 label: "Approve",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleApprove(quote),
             });
         }
@@ -206,7 +211,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "convert-to-invoice",
                 label: "Convert to Invoice",
-                icon: <FileText size={16} />,
+                icon: <FileText className={ICON} />,
                 onClick: () => handleConvertToInvoice(quote),
             });
         }
@@ -216,7 +221,7 @@ export default function QuotesPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: () => handleDelete(quote),
             });
@@ -239,7 +244,11 @@ export default function QuotesPage() {
         return <Badge variant={status}>{label[status] ?? item.status}</Badge>;
     };
 
-    // Tab config 
+    // Tab config
+    // The Sent tab intentionally spans sent + approved: an approved quote is
+    // still "out with the customer" until it is invoiced. Its count and its
+    // list filter (TAB_FILTER.sent) must stay in lockstep — both cover both
+    // statuses — or the tab number and the rows shown disagree.
     const TABS = [
         { key: "all", label: "All", count: counts.all },
         { key: "invoiced", label: "Invoiced", count: counts.invoiced },
@@ -312,8 +321,7 @@ export default function QuotesPage() {
 
     // Render 
     return (
-        <div className="flex flex-col h-full space-y-4 font-sans">
-
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
                 <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-danger">
                     {error}
@@ -340,7 +348,7 @@ export default function QuotesPage() {
                             variant="primary"
                             onClick={() => navigate("/quotes/add")}
                         >
-                            <Plus size={16} /> Create Quote
+                            <Plus className={ICON} /> Create Quote
                         </Button>
                     </div>
                 </div>

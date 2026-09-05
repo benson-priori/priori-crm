@@ -4,12 +4,13 @@
 
 import { DocumentViewer } from "@/components/documents/DocumentViewer";
 import { useHeaderOverride } from "@/components/layout/header-context";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { SendInvoiceModal } from "@/components/modals/SendInvoiceModal";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
@@ -169,8 +170,12 @@ export function InvoiceDetailPage() {
         return (
             <div className="flex flex-col items-center justify-center h-40 gap-4">
                 <p className="text-red-500">{error ?? "Invoice not found"}</p>
-                <Button variant="outline" onClick={() => navigate("/invoices")}>
-                    <ArrowLeft size={16} /> Back to Invoices
+
+                <Button variant={"outline"} onClick={() => navigate("/invoices")} >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+                    </svg>
+                    Back to invoices
                 </Button>
             </div>
         );
@@ -192,7 +197,7 @@ export function InvoiceDetailPage() {
         actions.push({
             key: "edit",
             label: "Edit",
-            icon: <Pencil size={16} />,
+            icon: <Pencil className={ICON} />,
             onClick: () => navigate(`/invoices/${invoice.id}/edit`),
         });
     }
@@ -201,7 +206,7 @@ export function InvoiceDetailPage() {
         actions.push({
             key: "mark-sent",
             label: "Mark as Sent",
-            icon: <CheckCircle size={16} />,
+            icon: <CheckCircle className={ICON} />,
             onClick: handleMarkSent,
         });
     }
@@ -210,7 +215,7 @@ export function InvoiceDetailPage() {
         actions.push({
             key: "send",
             label: "Send",
-            icon: <Send size={16} />,
+            icon: <Send className={ICON} />,
             onClick: () => setShowSendModal(true),
         });
     }
@@ -219,7 +224,7 @@ export function InvoiceDetailPage() {
         actions.push({
             key: "payment",
             label: "Record Payment",
-            icon: <CreditCard size={16} />,
+            icon: <CreditCard className={ICON} />,
             onClick: () => setShowPaymentModal(true),
         });
     }
@@ -227,14 +232,14 @@ export function InvoiceDetailPage() {
     actions.push({
         key: "pdf",
         label: "Download PDF",
-        icon: <Download size={16} />,
+        icon: <Download className={ICON} />,
         onClick: handleDownloadPdf,
     });
 
     actions.push({
         key: "duplicate",
         label: "Duplicate",
-        icon: <Copy size={16} />,
+        icon: <Copy className={ICON} />,
         onClick: handleDuplicate,
     });
 
@@ -242,7 +247,7 @@ export function InvoiceDetailPage() {
         actions.push({
             key: "delete",
             label: status === "draft" ? "Delete Invoice" : "Cancel Invoice",
-            icon: <Trash size={16} />,
+            icon: <Trash className={ICON} />,
             onClick: handleDelete,
             danger: true,
         });
@@ -316,7 +321,7 @@ export function InvoiceDetailPage() {
                         onClick={() => navigate("/invoices")}
                         aria-label="Back to invoices list"
                     >
-                        <ArrowLeft size={20} />
+                        <ArrowLeft className={ICON} />
                     </Button>
 
                     <div className="flex items-center gap-1 border-b border-gray-200">
@@ -400,7 +405,7 @@ export function InvoiceDetailPage() {
                             onClick={() => navigate(`/invoices/${invoice.id}/edit`)}
                             disabled={!invoice.is_editable}
                         >
-                            <Pencil size={16} /> Edit
+                            <Pencil className={ICON} /> Edit
                         </Button>
                     </div>
                 </>
@@ -474,20 +479,18 @@ export function InvoiceDetailPage() {
                     {/* Right Column: Stats Cards & Invoice Table */}
                     <div className="lg:col-span-7 space-y-6">
                         <div className="grid grid-cols-2 gap-6">
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3">Total</p>
-                                <p className="font-bold text-gray-800 text-2xl">
-                                    {formatCurrency(Number(total), currency ?? "")}
-                                </p>
-                            </Card>
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                    {isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                                </p>
-                                <p className={`font-bold text-2xl ${isOverpaid ? "text-priori-purple" : "text-gray-800"}`}>
-                                    {formatCurrency(Number(balanceDue), currency ?? "")}
-                                </p>
-                            </Card>
+                            <MetricCard
+                                label='Total'
+                                value={formatCurrency(Number(total), currency ?? "")}
+                                change={null}
+                            />
+                            <MetricCard
+                                label=
+                                {isOverpaid ? "Balance (Overpaid)" : "Balance"}
+                                value=
+                                {formatCurrency(Number(balanceDue), currency ?? "")}
+                                change={null}
+                            />
                         </div>
 
                         <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">

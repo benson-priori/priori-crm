@@ -21,6 +21,7 @@ import { Plus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
 import { StatusChip } from "@/components/ui/Chip";
 import { InlineSelect } from "@/components/ui/InlineSelect";
@@ -315,7 +316,6 @@ export default function SalesDeskQuoteBuilderPage() {
                         {/* Borderless per the design: reads as a heading, not a field. */}
                         <div className="min-w-55 flex-1">
                             <InlineSelect
-                                variant="sales-desk"
                                 aria-label="Deal to quote"
                                 placeholder="Select a deal…"
                                 value={dealId ?? ""}
@@ -422,7 +422,6 @@ export default function SalesDeskQuoteBuilderPage() {
                                         >
                                             <td className="px-5 py-3">
                                                 <InlineSelect
-                                                    variant="sales-desk"
                                                     aria-label={`Product for line ${index + 1}`}
                                                     value={line.product}
                                                     onChange={(product) =>
@@ -553,7 +552,7 @@ export default function SalesDeskQuoteBuilderPage() {
                             className="self-start px-0"
                             onClick={() => setLines((previous) => [...previous, newLine()])}
                         >
-                            <Plus size={16} /> Add line
+                            <Plus className={ICON} /> Add line
                         </Button>
 
                         <div

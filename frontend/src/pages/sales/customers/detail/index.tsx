@@ -1,5 +1,6 @@
 import ExcelSvg from "@/assets/icons/excel-document-svgrepo-com.svg?react";
 import { DocumentOwnerHeader } from "@/components/documents/DocumentOwnerHeader";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -7,6 +8,7 @@ import { Divider } from "@/components/ui/Divider";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { Table } from "@/components/ui/Table";
 import type { CustomerStatement } from "@/lib/types";
@@ -252,8 +254,11 @@ export default function CustomerDetailsPage() {
     return (
       <div className="p-8 text-center">
         <p className="text-red-500 mb-4">{error || "Customer not found"}</p>
-        <Button variant="primary" onClick={() => navigate("/customers")}>
-          Back to Customers
+        <Button variant={"outline"} onClick={() => navigate("/customers")} >
+          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+          </svg>
+          Back to customers
         </Button>
       </div>
     );
@@ -365,7 +370,7 @@ export default function CustomerDetailsPage() {
     actions.push({
       key: "download-pdf-customer-statement",
       label: "Download statement",
-      icon: <FileClock size={16} />,
+      icon: <FileClock className={ICON} />,
       onClick: handleDownloadPDFCustomerStatement,
     });
     // Export this payments to Excel.
@@ -528,24 +533,22 @@ export default function CustomerDetailsPage() {
           {/* Right Column: Stats Cards & Invoice Table */}
           <div className="lg:col-span-7 space-y-6">
             <div className="grid grid-cols-2 gap-6">
-              <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                <p className="text-gray-500 text-lg py-3">Total Unpaid</p>
-                <p className="font-bold text-gray-800 text-2xl">
-                  {formatCurrency(
-                    Number(financial_summary.total_unpaid),
-                    details.currency ?? ""
-                  )}
-                </p>
-              </Card>
-              <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                <p className="text-gray-500 text-lg py-3">Overdue</p>
-                <p className="font-bold text-gray-800 text-2xl">
-                  {formatCurrency(
-                    Number(financial_summary.overdue),
-                    details.currency ?? ""
-                  )}
-                </p>
-              </Card>
+              <MetricCard
+                label='Total Unpaid'
+                value={formatCurrency(
+                  Number(financial_summary.total_unpaid),
+                  details.currency ?? ""
+                )}
+                change={null}
+              />
+              <MetricCard
+                label='Overdue'
+                value={formatCurrency(
+                  Number(financial_summary.overdue),
+                  details.currency ?? ""
+                )}
+                change={null}
+              />
             </div>
 
             {/* Invoice Table */}

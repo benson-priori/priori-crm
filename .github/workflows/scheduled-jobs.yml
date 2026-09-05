@@ -7,14 +7,21 @@ name: Scheduled internal jobs
 #
 # Calls the API's internal endpoints (all POST, all gated by the
 # X-Internal-Secret header via app.common.dependencies.verify_internal_secret):
-#   - /api/v1/internal/email-outbox/drain          (frequent: every 5 min)
 #   - /api/v1/invoices/internal/transition-overdue (nightly)
 #   - /api/v1/quotes/internal/transition-expired   (nightly)
 #   - /api/v1/auth/internal/purge-otps             (nightly)
+#   - /api/v1/internal/email-outbox/drain          (nightly — folded into the
+#     same 02:00 run; no longer a separate every-5-minutes schedule)
 #
-# Required repository secrets (Settings > Secrets and variables > Actions):
+# Per-environment repository secrets (Settings > Secrets and variables >
+# Actions), production first, then the STAGING_-prefixed pair:
 #   - API_BASE_URL        e.g. https://priori-crm-api.onrender.com
 #   - INTERNAL_API_SECRET must equal the API's INTERNAL_API_SECRET env var
+#
+# ...and one repository VARIABLE per environment, PRODUCTION_PROVISIONED /
+# STAGING_PROVISIONED. Set it to 'true' when you add that environment's
+# secrets. It is what turns missing secrets from "not built yet, skip" into
+# "this broke, alert" — see the Validate configuration step.
 #
 # Alerting: any non-2xx response fails the step, so the scheduled run goes
 # red. Configure failed-run notifications so a missed/failing run pages
@@ -22,16 +29,16 @@ name: Scheduled internal jobs
 
 on:
   schedule:
-    # Outbox drain — every 5 minutes.
-    - cron: "*/5 * * * *"
-    # Nightly maintenance — 02:00 UTC.
+    # Nightly maintenance — 02:00 UTC. Also drains the outbox as its last
+    # step (see "Run internal job(s)" below); there is no separate
+    # every-5-minutes schedule anymore.
     - cron: "0 2 * * *"
   workflow_dispatch:
     inputs:
       task:
         description: "Which task to run"
         required: true
-        default: "drain"
+        default: "nightly-transitions"
         type: choice
         options:
           - drain
@@ -51,26 +58,26 @@ jobs:
           - environment: production
             base_url_secret: API_BASE_URL
             internal_secret: INTERNAL_API_SECRET
+            provisioned_var: PRODUCTION_PROVISIONED
           - environment: staging
             base_url_secret: STAGING_API_BASE_URL
             internal_secret: STAGING_INTERNAL_API_SECRET
+            provisioned_var: STAGING_PROVISIONED
     name: internal-jobs (${{ matrix.environment }})
     steps:
       - name: Resolve task
         id: task
-        # The 5-min cron runs the drain; the 02:00 cron runs the nightly set.
-        # workflow_dispatch uses the chosen input.
+        # Only one schedule remains (02:00 UTC), always the nightly set,
+        # which drains the outbox as its last step. workflow_dispatch can
+        # still request either task on demand.
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_TASK: ${{ github.event.inputs.task }}
-          SCHEDULE: ${{ github.event.schedule }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
             task="$INPUT_TASK"
-          elif [ "$SCHEDULE" = "0 2 * * *" ]; then
-            task="nightly-transitions"
           else
-            task="drain"
+            task="nightly-transitions"
           fi
           echo "task=$task" >> "$GITHUB_OUTPUT"
           echo "Resolved scheduled task: $task"
@@ -83,22 +90,32 @@ jobs:
           INTERNAL_API_SECRET: ${{ secrets[matrix.internal_secret] }}
           BASE_URL_SECRET_NAME: ${{ matrix.base_url_secret }}
           INTERNAL_SECRET_NAME: ${{ matrix.internal_secret }}
+          PROVISIONED_VAR_NAME: ${{ matrix.provisioned_var }}
+          PROVISIONED: ${{ vars[matrix.provisioned_var] }}
         run: |
           if [ -n "$API_BASE_URL" ] && [ -n "$INTERNAL_API_SECRET" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # Production must alert loudly: a missing secret there means the outbox
-          # is not draining and nobody would know. Staging is allowed to be
-          # unconfigured — it is provisioned after production, and failing every
-          # 5 minutes until then is 288 red runs a day that teach people to
-          # ignore this workflow.
-          if [ "$ENVIRONMENT" = "production" ]; then
-            echo "$BASE_URL_SECRET_NAME and $INTERNAL_SECRET_NAME must be set." >&2
+          # Once an environment exists, missing secrets must alert loudly: the
+          # outbox silently stops draining and nobody would know. Before it
+          # exists there is nothing to alert about, and failing every 5 minutes
+          # is 288 red runs a day that teach people to ignore this workflow.
+          #
+          # Which case we are in cannot be inferred from the secrets themselves
+          # — "absent because unprovisioned" and "absent because someone deleted
+          # them" look identical here. So it is declared explicitly: set the
+          # repository variable named below to 'true' when you provision the
+          # environment, at the same time as you add its secrets.
+          if [ "$PROVISIONED" = "true" ]; then
+            echo "$ENVIRONMENT is marked provisioned ($PROVISIONED_VAR_NAME=true)" >&2
+            echo "but $BASE_URL_SECRET_NAME and $INTERNAL_SECRET_NAME are not set." >&2
             exit 1
           fi
           echo "configured=false" >> "$GITHUB_OUTPUT"
-          echo "::notice::$ENVIRONMENT has no $BASE_URL_SECRET_NAME secret; skipping."
+          # A warning, not a notice: skipping is expected pre-provisioning but
+          # should stay visible, so this cannot quietly persist past go-live.
+          echo "::warning::$ENVIRONMENT is not provisioned ($PROVISIONED_VAR_NAME is not 'true'); skipping. Set that variable and the $BASE_URL_SECRET_NAME / $INTERNAL_SECRET_NAME secrets when the environment goes live."
 
       - name: Run internal job(s)
         if: steps.config.outputs.configured == 'true'

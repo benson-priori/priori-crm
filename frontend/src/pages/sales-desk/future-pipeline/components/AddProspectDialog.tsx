@@ -12,8 +12,8 @@ import { Dialog } from "@/components/ui/Dialog";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { addProspect } from "@/services/salesDeskApi";
 import { useSalesReps } from "@/hooks/useSalesReps";
+import { addProspect } from "@/services/salesDeskApi";
 
 interface AddProspectDialogProps {
     isOpen: boolean;
@@ -124,7 +124,6 @@ export function AddProspectDialog({
                 </div>
 
                 <InlineSelect
-                    variant="sales-desk"
                     id="prospect-owner"
                     label="Owner"
                     value={form.ownerId}

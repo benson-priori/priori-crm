@@ -59,6 +59,7 @@ export async function getQuotes(params?: {
   page?: number;
   per_page?: number;
   status?: string;
+  statuses?: string[];
   search?: string;
   customerId?: string;
   dateFrom?: string;

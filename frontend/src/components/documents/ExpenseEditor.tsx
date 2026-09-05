@@ -15,6 +15,7 @@ import { lineTaxValidationError } from "@/lib/taxUtils";
 import { formatCurrency, } from "@/lib/utils";
 import { PaperclipIcon, Plus, Save, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { ICON } from "../layout/sidebar-styles";
 import { Divider } from "../ui/Divider";
 import { DocumentOwnerHeader } from "./DocumentOwnerHeader";
 import { LineItemsTable } from "./layout/line-items-table";
@@ -443,7 +444,7 @@ export function ExpenseEditor({
               onClick={() => fileInputRef.current?.click()}
               disabled={isUploading}
             >
-              <Plus size={16} />{" "}
+              <Plus className={ICON} />{" "}
               {isUploading ? "Uploading..." : "Attach Document"}
             </Button>
           </div>

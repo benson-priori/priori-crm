@@ -41,6 +41,12 @@ export const organisationSchema = z.object({
     .string()
     .max(5000, "Address must be at most 5000 characters")
     .optional(),
+  // Optional: documents print "City, Country" when set and the country alone
+  // when not, so leaving it blank costs nothing.
+  city: z
+    .string()
+    .max(100, "City must be at most 100 characters")
+    .optional(),
   email: z
     .email("Please enter a valid email address")
     .max(255, "Email must be at most 255 characters")

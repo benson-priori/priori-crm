@@ -3,6 +3,7 @@
  * Handles item rows, tax rows, add/remove actions.
  */
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -70,7 +71,7 @@ export function LineItemsTable({
 
             {!restrictedMode && (
                 <Button variant="outline" onClick={onAddRow} className="w-max">
-                    <Plus size={20} /> Add an Item
+                    <Plus className={ICON} /> Add an Item
                 </Button>
             )}
         </div>
@@ -146,7 +147,14 @@ function LineItemRows({
                         placeholder="Detailed description"
                         disabled={restrictedMode}
                         rows={1}
-                        className="flex items-center w-full bg-transparent py-4 px-3 gap-3 rounded-lg border border-gray-300 focus-within:border-priori-purple focus-within:ring-priori-purple/10 resize-none transition-all"
+                        /*
+                         * py-3 rather than flex centring: a textarea lays its
+                         * own text out from the top, so `items-center` on it
+                         * does nothing and the placeholder sat against the top
+                         * edge. 12px top and bottom against h-control's 44px
+                         * leaves exactly one 20px line, centred.
+                         */
+                        className="h-control w-full bg-transparent px-3 py-3 text-sm rounded-lg border border-gray-300 focus:border-priori-purple focus:ring-priori-purple/10 resize-none transition-all outline-none"
                     />
                 </td>
 
@@ -180,7 +188,7 @@ function LineItemRows({
                 </td>
 
                 {/* Line Total */}
-                <td className="px-3 py-4 text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
+                <td className="px-3 h-control text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
                     {formatCurrency(lineTotal, "")}
                 </td>
 
@@ -225,7 +233,7 @@ function LineItemRows({
                     </td>
 
                     {/* Tax Amount */}
-                    <td className="px-3 py-4 text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
+                    <td className="px-3 h-control text-left border border-gray-100 bg-[#F8F9FA] text-gray-800 flex items-center font-bold rounded-lg">
                         {formatCurrency(taxAmount, "")}
                     </td>
 
@@ -264,7 +272,7 @@ function DeleteRowButton({ onClick }: { onClick: () => void }) {
                 aria-label="Remove row"
                 className="text-gray-400 hover:text-red-500 transition-colors"
             >
-                <Trash size={20} />
+                <Trash className={ICON} />
             </button>
         </div>
     );

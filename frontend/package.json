@@ -28,6 +28,9 @@
     "tailwindcss": "^4.3.0",
     "zod": "^4.4.3"
   },
+  "overrides": {
+    "browserslist": "^4.28.9"
+  },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@types/node": "^24.12.3",

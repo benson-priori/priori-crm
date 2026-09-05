@@ -32,6 +32,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
+import { ICON } from "../layout/sidebar-styles";
 
 interface VendorDetailsFormProps {
     /** Editing an existing vendor when set; capturing a new one when not. */
@@ -69,6 +70,7 @@ export function VendorDetailsForm({
             email: "",
             phone_primary: "",
             address: "",
+            city: "",
             country: DEFAULT_COUNTRY,
             currency: CURRENCY_OPTIONS[0].value,
         },
@@ -97,6 +99,7 @@ export function VendorDetailsForm({
                 phone_primary: data.phone_primary || "",
                 phone_secondary: data.phone_secondary || "",
                 address: data.address || "",
+                city: data.city || "",
                 country: data.country || DEFAULT_COUNTRY,
                 website: data.website || "",
                 vat_number: data.vat_number || "",
@@ -157,6 +160,7 @@ export function VendorDetailsForm({
                 phone_primary: data.phone_primary || undefined,
                 phone_secondary: data.phone_secondary || undefined,
                 address: data.address || undefined,
+                city: data.city || undefined,
                 country: data.country || undefined,
                 website: data.website || undefined,
                 vat_number: data.vat_number || undefined,
@@ -240,6 +244,28 @@ export function VendorDetailsForm({
                             )}
                         />
                     </div>
+
+                    {/* Optional: documents print "City, Country" when set. */}
+                    <div>
+                        <label className="block text-sm font-semibold text-gray-900 mb-2">
+                            City
+                        </label>
+                        <Controller
+                            name="city"
+                            control={control}
+                            render={({ field }) => (
+                                <>
+                                    <Input
+                                        {...field}
+                                        placeholder="Nairobi"
+                                        error={errors.city?.message}
+                                    />
+                                    {renderFieldError(errors.city)}
+                                </>
+                            )}
+                        />
+                    </div>
+
                     <div>
                         <label className="block text-sm font-semibold text-gray-900 mb-2">
                             Email
@@ -484,7 +510,7 @@ export function VendorDetailsForm({
                             disabled={isLoading}
                             className="flex-1 px-4 py-3 bg-priori-purple text-white font-semibold rounded-lg hover:bg-priori-purple/90 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                            <CheckCircle size={20} /> {isLoading ? "Saving..." : "Save Vendor"}
+                            <CheckCircle className={ICON} /> {isLoading ? "Saving..." : "Save Vendor"}
                         </Button>
                     </div>
                 </Card>

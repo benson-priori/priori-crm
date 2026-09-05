@@ -3,13 +3,12 @@ import { useHeaderOverride } from "@/components/layout/header-context";
 import { PurchaseOrderPaymentModal } from "@/components/modals/PurchaseOrderPaymentModal";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
 import { DEFAULT_CURRENCY } from "@/lib/constants";
-import { formatCurrency, formatDisplayDate, saveBlob } from "@/lib/utils";
+import { formatCurrency, formatDisplayDate, money, saveBlob } from "@/lib/utils";
 import type {
     PurchaseOrderLineItem,
     PurchaseOrderPayment,
@@ -43,6 +42,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import ExcelSvg from "@/assets/icons/excel-document-svgrepo-com.svg?react";
+import { ICON } from "@/components/layout/sidebar-styles";
+import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 
 
@@ -211,8 +212,11 @@ export default function PurchaseOrderDetailPage() {
         return (
             <div className="flex flex-col items-center justify-center h-40 gap-4">
                 <p className="text-red-500">{error ?? "Purchase order not found"}</p>
-                <Button variant="outline" onClick={() => navigate("/purchase-orders")}>
-                    <ArrowLeft size={16} /> Back to Purchase Orders
+                <Button variant={"outline"} onClick={() => navigate("/purchase-orders")} >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+                    </svg>
+                    Back to purchase orders
                 </Button>
             </div>
         );
@@ -245,7 +249,7 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "edit",
                 label: "Edit",
-                icon: <Pencil size={16} />,
+                icon: <Pencil className={ICON} />,
                 onClick: () => navigate(`/purchase-orders/${po.id}/edit`),
             });
         }
@@ -254,13 +258,13 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "send",
                 label: "Send",
-                icon: <Send size={16} />,
+                icon: <Send className={ICON} />,
                 onClick: handleSend,
             });
             actions.push({
                 key: "mark-as-sent",
                 label: "Mark as sent",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: handleMarkAsSent,
             });
         }
@@ -268,13 +272,13 @@ export default function PurchaseOrderDetailPage() {
         actions.push({
             key: "duplicate",
             label: "Duplicate",
-            icon: <Copy size={16} />,
+            icon: <Copy className={ICON} />,
             onClick: handleDuplicate,
         });
         actions.push({
             key: "download-po",
             label: "Download PO",
-            icon: <FileClock size={16} />,
+            icon: <FileClock className={ICON} />,
             onClick: handleDownloadPO,
         });
         // Delete: DRAFT only (SENT/PAID are protected records).
@@ -282,7 +286,7 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: handleDelete,
             });
@@ -295,7 +299,7 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "record-payment",
                 label: "Record payment",
-                icon: <CreditCard size={16} />,
+                icon: <CreditCard className={ICON} />,
                 onClick: () => setIsPaymentModalOpen(true),
             });
         }
@@ -303,7 +307,7 @@ export default function PurchaseOrderDetailPage() {
         actions.push({
             key: "download-statement",
             label: "Download statement",
-            icon: <FileClock size={16} />,
+            icon: <FileClock className={ICON} />,
             onClick: handleDownloadStatement,
         });
         // Export this PO's payments to Excel.
@@ -390,7 +394,7 @@ export default function PurchaseOrderDetailPage() {
             render: (payment: PurchaseOrderPayment) =>
                 hasDocument(payment) ? (
                     <span className="inline-flex items-center gap-1 text-priori-purple">
-                        <Paperclip size={16} /> Attached
+                        <Paperclip className={ICON} /> Attached
                     </span>
                 ) : (
                     <span className="text-gray-400">—</span>
@@ -455,7 +459,7 @@ export default function PurchaseOrderDetailPage() {
                         onClick={() => navigate("/purchase-orders")}
                         aria-label="Back to purchase orders"
                     >
-                        <ArrowLeft size={20} />
+                        <ArrowLeft className={ICON} />
                     </Button>
 
                     <div className="flex items-center gap-1 border-b border-gray-200">
@@ -537,28 +541,21 @@ export default function PurchaseOrderDetailPage() {
                         }}
                     />
                     <div className="grid grid-cols-3 gap-6">
-                        <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                            <p className="text-gray-500 text-lg py-3">Total</p>
-                            <p className="font-bold text-gray-800 text-2xl">
-                                {formatCurrency(Number(total), currency ?? "")}
-                            </p>
-                        </Card>
-                        <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                            <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                Paid
-                            </p>
-                            <p className="font-bold text-gray-800 text-2xl">
-                                {formatCurrency(Number(amountPaid), currency ?? "")}
-                            </p>
-                        </Card>
-                        <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                            <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                {isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                            </p>
-                            <p className={`font-bold text-2xl ${isOverpaid ? "text-priori-purple" : "text-gray-800"}`}>
-                                {formatCurrency(Number(balanceDue), currency ?? "")}
-                            </p>
-                        </Card>
+                        <MetricCard
+                            label='Total'
+                            value={formatCurrency(Number(total), currency ?? "")}
+                            change={null}
+                        />
+                        <MetricCard
+                            label='Paid'
+                            value={formatCurrency(Number(amountPaid), currency ?? "")}
+                            change={null}
+                        />
+                        <MetricCard
+                            label={isOverpaid ? "Balance (Overpaid)" : "Balance"}
+                            value={formatCurrency(Number(balanceDue), currency ?? "")}
+                            change={null}
+                        />
                     </div>
                 </>
             )}
@@ -594,28 +591,21 @@ export default function PurchaseOrderDetailPage() {
                         row to view the payment and its related document. */}
                     <div className="lg:col-span-7 space-y-6">
                         <div className="grid grid-cols-3 gap-6">
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3">Total</p>
-                                <p className="font-bold text-gray-800 text-2xl">
-                                    {formatCurrency(Number(total), currency ?? "")}
-                                </p>
-                            </Card>
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                    Paid
-                                </p>
-                                <p className="font-bold text-gray-800 text-2xl">
-                                    {formatCurrency(Number(amountPaid), currency ?? "")}
-                                </p>
-                            </Card>
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                    {isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                                </p>
-                                <p className={`font-bold text-2xl ${isOverpaid ? "text-priori-purple" : "text-gray-800"}`}>
-                                    {formatCurrency(Number(balanceDue), currency ?? "")}
-                                </p>
-                            </Card>
+                            <MetricCard
+                                label="Total"
+                                value={money(total)}
+                                change={null}
+                            />
+                            <MetricCard
+                                label='Paid'
+                                value={formatCurrency(Number(amountPaid), currency ?? "")}
+                                change={null}
+                            />
+                            <MetricCard
+                                label={isOverpaid ? "Balance (Overpaid)" : "Balance"}
+                                value={formatCurrency(Number(balanceDue), currency ?? "")}
+                                change={null}
+                            />
                         </div>
 
                         <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
@@ -630,9 +620,6 @@ export default function PurchaseOrderDetailPage() {
                                     emptyMessage="No payments recorded yet."
                                 />
 
-                                {/* Totals row: sum of the Amount column for the
-                                    rows currently displayed (respects the active
-                                    pagination window). */}
                                 {pagedPayments.length > 0 && (
                                     <div className="flex items-center justify-between border-t border-gray-200 px-3 py-3">
                                         <span className="text-sm font-semibold text-gray-700">
@@ -663,7 +650,8 @@ export default function PurchaseOrderDetailPage() {
                         )}
                     </div>
                 </div>
-            )}
+            )
+            }
 
             {/* Payment detail modal: view a recorded payment and attach its
                 related proof-of-payment document. */}
@@ -713,7 +701,7 @@ export default function PurchaseOrderDetailPage() {
 
             {/* Confirm Dialog */}
             {ConfirmDialog}
-        </div>
+        </div >
     );
 }
 

@@ -11,10 +11,13 @@ import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { SearchInput } from "@/components/ui/SearchInput";
+import { SyncPill } from "@/components/ui/SyncPill";
 import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import { cn } from "@/lib/utils";
@@ -28,8 +31,6 @@ import {
     type CompanyDetail,
     type CompanyRow,
 } from "@/services/salesDeskApi";
-import { Avatar } from "@/components/ui/Avatar";
-import { SyncPill } from "@/components/ui/SyncPill";
 import { CompanyDrawer } from "../components/CompanyDrawer";
 import { NewCompanyDialog } from "../components/NewCompanyDialog";
 
@@ -129,7 +130,6 @@ export default function SalesDeskCompaniesWorkspacePage() {
 
     const needsSyncCount = unsyncedTotal;
     const rows = tab === "needs_sync" ? unsyncedCompanies : allCompanies;
-    const rowsTotal = tab === "needs_sync" ? unsyncedTotal : allTotal;
 
     /** Push both profiles straight from the row, then re-read. */
     const syncRow = useCallback(
@@ -231,30 +231,25 @@ export default function SalesDeskCompaniesWorkspacePage() {
     );
 
     return (
-        // The drawer overlays the page, so nothing here reflows on selection.
-        <>
-            <div className="flex min-w-0 flex-col gap-4">
-                {error && (
-                    <div
-                        role="alert"
-                        className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-                    >
-                        {error}
-                    </div>
-                )}
+        <div className="flex flex-col h-full space-y-6 font-sans">
+            {error && (
+                <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                    {error}
+                </div>
+            )}
 
-                {/* Toolbar on the page, one line once there is room. */}
-                <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
+            <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
                     <FilterTabs
-                            variant="brand-outline"
-                            tabs={[
-                                { key: "all", label: "All", count: allTotal },
-                                {
-                                    key: "needs_sync",
-                                    label: "Needs sync",
-                                    count: needsSyncCount,
-                                },
-                            ]}
+                        variant="brand-outline"
+                        tabs={[
+                            { key: "all", label: "All", count: allTotal },
+                            {
+                                key: "needs_sync",
+                                label: "Needs sync",
+                                count: needsSyncCount,
+                            },
+                        ]}
                         activeTab={tab}
                         onTabChange={(key) => setTab(key as CompanyTabKey)}
                     />
@@ -274,11 +269,11 @@ export default function SalesDeskCompaniesWorkspacePage() {
                         className="shrink-0"
                         onClick={() => setIsCreating(true)}
                     >
-                        <Plus size={16} /> New Company
+                        <Plus className={ICON} /> New Company
                     </Button>
                 </div>
 
-                <div className="shrink-0 overflow-hidden rounded-2xl border border-sd-border bg-sd-card shadow-sd-card">
+                <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading && allCompanies.length === 0 ? (
                         <LoadingState message="Loading companies..." className="h-64" />
                     ) : (
@@ -287,7 +282,6 @@ export default function SalesDeskCompaniesWorkspacePage() {
                             data={rows}
                             rowKey={(company) => String(company.id)}
                             onRowClick={(company) => selectCompany(company.id)}
-                            variant="sales-desk"
                             className={TABLE_OVERRIDES}
                             selectedKey={
                                 selectedCompanyId === null
@@ -302,14 +296,6 @@ export default function SalesDeskCompaniesWorkspacePage() {
                         />
                     )}
                 </div>
-
-                {/* When the server matched more than the row limit returned. */}
-                {rowsTotal > rows.length && (
-                    <p className="text-xs text-sd-muted">
-                        Showing the {rows.length} most recently registered of{" "}
-                        {rowsTotal} companies — narrow the search to find the rest.
-                    </p>
-                )}
             </div>
 
             {/*
@@ -359,6 +345,6 @@ export default function SalesDeskCompaniesWorkspacePage() {
                     refresh();
                 }}
             />
-        </>
+        </div>
     );
 }

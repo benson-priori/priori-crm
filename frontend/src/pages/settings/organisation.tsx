@@ -40,6 +40,7 @@ const FIELDS: {
   { key: "fullName", label: "Business name", placeholder: "Enter full name" },
   { key: "locationWatermark", label: "Location", placeholder: "Watermark" },
   { key: "address", label: "Address", placeholder: "PO BOX 000, 10000" },
+  { key: "city", label: "City", placeholder: "Nairobi" },
   { key: "email", label: "Email", type: "email", placeholder: "email@example.com" },
   // No "+254" prefix decoration here: the API stores E.164 (+254700000000),
   // and this form deliberately seeds/saves that value verbatim (issue #63).
@@ -52,6 +53,7 @@ const EMPTY_FORM: OrganisationFormData = {
   fullName: "",
   locationWatermark: "",
   address: "",
+  city: "",
   email: "",
   phone: "",
   taxPin: "",
@@ -87,6 +89,7 @@ export default function OrganisationSettingsPage() {
         fullName: profile.fullName ?? "",
         locationWatermark: profile.locationWatermark ?? "",
         address: profile.address ?? "",
+        city: profile.city ?? "",
         email: profile.email ?? "",
         // Seed verbatim — the documented settingsSchema contract: the zod
         // phone rule is length-only, so a stored E.164 "+254700000000" must
@@ -139,6 +142,7 @@ export default function OrganisationSettingsPage() {
         fullName: data.fullName,
         locationWatermark: data.locationWatermark ?? "",
         address: data.address ?? "",
+        city: data.city ?? "",
         email: data.email ?? "",
         phone: data.phone ?? "",
         taxPin: data.taxPin ?? "",

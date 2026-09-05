@@ -19,6 +19,7 @@ import {
 } from "@/services/purchaseOrderApi";
 import { ArrowRightLeft, CreditCard, Paperclip, Plus, Trash2, X } from "lucide-react";
 import { startTransition, useEffect, useRef, useState } from "react";
+import { ICON } from "../layout/sidebar-styles";
 
 interface RecordPaymentModalProps {
     isOpen: boolean;
@@ -117,7 +118,7 @@ function PaymentUploader({
                             className="flex items-center justify-between gap-3 px-3 py-3 bg-gray-50 border border-gray-200 rounded-lg"
                         >
                             <span className="flex items-center gap-2 min-w-0 text-sm text-gray-700">
-                                <Paperclip size={16} className="shrink-0 text-gray-500" />
+                                <Paperclip className={`${ICON} text-gray-600`} />
                                 <span className="truncate" title={doc.filename}>{doc.filename}</span>
                             </span>
                             <button
@@ -126,7 +127,7 @@ function PaymentUploader({
                                 className="flex items-center gap-1.5 text-sm text-red-500 hover:text-red-700 transition-colors"
                                 aria-label={`Remove ${doc.filename}`}
                             >
-                                <Trash2 size={16} /> Remove
+                                <Trash2 className={ICON} /> Remove
                             </button>
                         </li>
                     ))}
@@ -158,7 +159,7 @@ function PaymentUploader({
                             className="flex items-center justify-between gap-3 px-3 py-3 bg-white border border-gray-200 rounded-lg"
                         >
                             <span className="flex items-center gap-2 min-w-0 text-sm text-gray-700">
-                                <Paperclip size={16} className="shrink-0 text-gray-500" />
+                                <Paperclip className={`${ICON} text-gray-600`} />
                                 <span className="truncate" title={file.name}>{file.name}</span>
                             </span>
                             <button

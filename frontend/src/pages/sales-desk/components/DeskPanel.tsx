@@ -27,7 +27,7 @@ export function DeskPanel({ title, children, className, bleed = false }: Readonl
         >
             <h2
                 className={cn(
-                    "text-dense-md font-semibold text-sd-ink",
+                    "text-sm font-semibold text-sd-ink leading-5",
                     bleed && "border-b border-sd-border px-5 py-4"
                 )}
             >

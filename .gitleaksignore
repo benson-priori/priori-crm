@@ -57,6 +57,11 @@ e13ed14e6fd077e15f0031886e835f174de3b965:web/src/modules/users/__tests__/users-a
 # flagged value out in a comment re-reports it against THIS commit.
 9ec30a74c561994d505466803bc12ce5ddc77851:api/tests/test_operator_mfa.py:generic-api-key:652
 9ec30a74c561994d505466803bc12ce5ddc77851:api/tests/test_operator_mfa.py:generic-api-key:666
+# An earlier revision of THIS file spelled the same #73 placeholder out in a
+# comment (it has since been reworded to avoid quoting the value). History is
+# scanned with fetch-depth: 0, so that old commit still re-reports the string
+# against .gitleaksignore itself. Ignore that historical finding by fingerprint.
+c4c418bdc7fe1a2da2db75216c9e04741200f8a1:.gitleaksignore:generic-api-key:53
 
 # #83 edge-authenticated context headers — the module-level EDGE_KEY constant
 # the HMAC skew/replay tests sign fake geo headers with (a fixed test string,

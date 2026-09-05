@@ -303,11 +303,12 @@ class PurchaseOrderLineItemCreate(BaseModel):
         alias="itemName",
         description="Product or service name",
     )
+    # Optional. Defaults to "" so the NOT NULL column and every str
+    # consumer are unaffected.
     description: str = Field(
-        ...,
-        min_length=1,
+        "",
         max_length=2000,
-        description="Detailed description of the line item",
+        description="Detailed description of the line item (optional)",
     )
     quantity: Decimal = Field(
         ...,

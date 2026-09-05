@@ -76,9 +76,7 @@ def list_customers(
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     status: Annotated[
         str | None,
-        Query(
-            description="Filter by status: all, active, inactive, suspended, deleted"
-        ),
+        Query(description="Filter by status: all, active, inactive, deleted"),
     ] = None,
     search: Annotated[
         str | None,
@@ -293,7 +291,7 @@ def sync_all_billing_profiles(
     "/{customer_id}/activate",
     status_code=status.HTTP_200_OK,
     summary="Activate customer account",
-    description="Change customer status from inactive/suspended to active.",
+    description="Change customer status from inactive to active.",
     responses={
         200: {"description": "Customer activated successfully"},
         400: {"description": "Customer cannot be activated (e.g., already deleted)"},

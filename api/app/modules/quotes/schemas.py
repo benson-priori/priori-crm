@@ -36,11 +36,13 @@ class QuoteLineItemCreate(BaseModel):
         alias="itemName",
     )
 
+    # Optional: item_name alone is often enough, and requiring this made
+    # operators type filler. Defaults to "" rather than None so the NOT NULL
+    # column is unchanged and every consumer keeps receiving a str.
     description: str = Field(
-        ...,
-        min_length=1,
+        "",
         max_length=2000,
-        description="Detailed line item description",
+        description="Detailed line item description (optional)",
         alias="description",
     )
 
@@ -693,6 +695,15 @@ class QuoteFilterParams(BaseModel):
     """Query parameters for filtering quotes."""
 
     status: QuoteStatus | None = Field(None, description="Filter by status")
+
+    statuses: list[QuoteStatus] | None = Field(
+        None,
+        description=(
+            "Filter by any of several statuses (OR). Takes precedence over "
+            "`status` when both are given. Lets one tab (e.g. Sent) cover "
+            "more than one underlying status."
+        ),
+    )
 
     customer_id: UUID | None = Field(
         None, description="Filter by customer", alias="customerId"

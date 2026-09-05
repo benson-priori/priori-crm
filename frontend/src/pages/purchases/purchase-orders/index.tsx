@@ -1,3 +1,4 @@
+import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -181,7 +182,7 @@ export default function PurchaseOrdersPage() {
             {
                 key: "view",
                 label: "View",
-                icon: <Eye size={16} />,
+                icon: <Eye className={ICON} />,
                 onClick: () => handleView(po),
             },
         ];
@@ -191,7 +192,7 @@ export default function PurchaseOrdersPage() {
             actions.push({
                 key: "edit",
                 label: "Edit",
-                icon: <Pencil size={16} />,
+                icon: <Pencil className={ICON} />,
                 onClick: () => handleEdit(po),
             });
         }
@@ -199,13 +200,13 @@ export default function PurchaseOrdersPage() {
             actions.push({
                 key: "send",
                 label: "Send",
-                icon: <Send size={16} />,
+                icon: <Send className={ICON} />,
                 onClick: () => handleSend(po),
             });
             actions.push({
                 key: "mark-as-sent",
                 label: "Mark as sent",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: () => handleMarkAsSent(po),
             });
         }
@@ -214,7 +215,7 @@ export default function PurchaseOrdersPage() {
         actions.push({
             key: "duplicate",
             label: "Duplicate",
-            icon: <Copy size={16} />,
+            icon: <Copy className={ICON} />,
             onClick: () => handleDuplicate(po),
         });
 
@@ -223,7 +224,7 @@ export default function PurchaseOrdersPage() {
             actions.push({
                 key: "record-payment",
                 label: "Record payment",
-                icon: <CreditCard size={16} />,
+                icon: <CreditCard className={ICON} />,
                 onClick: () => setPaymentTarget(po),
             });
         }
@@ -233,7 +234,7 @@ export default function PurchaseOrdersPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: () => handleDelete(po),
             });
@@ -334,7 +335,7 @@ export default function PurchaseOrdersPage() {
                     onClick={handleExport}
                     disabled={isExporting}
                 >
-                    <Download size={20} /> {isExporting ? "Exporting..." : "Export Excel"}
+                    <Download className={ICON} /> {isExporting ? "Exporting..." : "Export Excel"}
                 </Button>
             </div>
 
@@ -364,7 +365,7 @@ export default function PurchaseOrdersPage() {
                         <Button
                             variant="primary"
                             onClick={() => navigate('/purchase-orders/new')}>
-                            <Plus size={16} /> Create Purchase Order
+                            <Plus className={ICON} /> Create Purchase Order
                         </Button>
                     </div>
                 </div>

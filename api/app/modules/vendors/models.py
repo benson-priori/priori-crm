@@ -87,6 +87,12 @@ class Vendor(Base):
         comment="Primary email address. Unique across non-NULL values",
     )
 
+    city: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True,
+        comment="City / town, printed with the country on documents",
+    )
+
     country: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,

@@ -9,6 +9,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { CurrencyChip } from "@/components/ui/Chip";
@@ -79,7 +80,7 @@ export default function SalesDeskCompaniesPage() {
                     // for every row and push the table into a scroll.
                     <>
                         <span
-                            className="block max-w-[180px] truncate font-medium text-sd-ink"
+                            className="block max-w-45 truncate font-medium text-sd-ink"
                             title={company.name}
                         >
                             {company.name}
@@ -103,13 +104,13 @@ export default function SalesDeskCompaniesPage() {
                 render: (company) => (
                     <>
                         <span
-                            className="block max-w-[180px] truncate text-sd-ink"
+                            className="block max-w-45 truncate text-sd-ink"
                             title={company.contact ?? undefined}
                         >
                             {company.contact}
                         </span>
                         <span
-                            className="block max-w-[180px] truncate text-xs text-sd-muted"
+                            className="block max-w-45 truncate text-xs text-sd-muted"
                             title={company.email ?? undefined}
                         >
                             {company.email}
@@ -173,54 +174,50 @@ export default function SalesDeskCompaniesPage() {
     );
 
     return (
-        <div className="flex flex-col gap-5">
-            {/* No filters here, so search and the primary action hold the row. */}
-            <div className="flex justify-end">
-                <div className="flex w-full items-center gap-3 sm:w-auto">
-                    <SearchInput
-                        value={search}
-                        onSearchChange={setSearch}
-                        aria-label="Search companies"
-                        placeholder="Search companies…"
-                        className="h-control w-56 bg-sd-card px-3 [&_svg]:size-4"
-                    />
-                    {/*
-                     * `h-control` on both, so the button and the search box
-                     * are the same height by construction rather than by
-                     * padding that happens to add up.
-                     */}
-                    <Button
-                        variant="primary"
-                        className="h-control"
-                        onClick={() => setIsCreating(true)}
-                    >
-                        <Plus size={16} /> New Company
-                    </Button>
-                </div>
-            </div>
-
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
-                <div role="alert" className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     {error}
                 </div>
             )}
 
-            {isLoading ? (
-                <LoadingState message="Loading companies..." className="h-64" />
-            ) : (
-                <>
-                    <Table
-                        columns={columns}
-                        data={companies}
-                        rowKey={(company) => String(company.id)}
-                        onRowClick={openInWorkspace}
-                        variant="sales-desk"
-                        className="shadow-sd-card [&_table]:min-w-[1100px]"
-                        chevron={() => "Open the companies workspace"}
-                        emptyMessage="No companies match that search."
-                    />
-                </>
-            )}
+            <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-end items-start xl:items-center gap-4">
+                    <div className="flex items-center gap-4 w-full xl:w-auto">
+                        <SearchInput
+                            placeholder="Search companies"
+                            value={search}
+                            onSearchChange={setSearch}
+                            aria-label="Search companies"
+                            className="w-full sm:w-70 [&_svg]:size-4"
+                        />
+                        <Button
+                            variant="primary"
+                            onClick={() => setIsCreating(true)}>
+                            <Plus className={ICON} /> Add Company
+                        </Button>
+                    </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-b-lg border border-white">
+                    {isLoading ? (
+                        <LoadingState message="Loading companies..." className="h-64" />
+                    ) : (
+                        <>
+                            <Table
+                                columns={columns}
+                                data={companies}
+                                rowKey={(company) => String(company.id)}
+                                onRowClick={openInWorkspace}
+                                className="[&_table]:min-w-275"
+                                chevron={() => "Open the companies workspace"}
+                                emptyMessage="No companies match that search."
+                            />
+                        </>
+                    )}
+
+                </div>
+            </div>
 
             <NewCompanyDialog
                 isOpen={isCreating}
@@ -230,6 +227,6 @@ export default function SalesDeskCompaniesPage() {
                     setRevision((value) => value + 1);
                 }}
             />
-        </div>
+        </div >
     );
 }

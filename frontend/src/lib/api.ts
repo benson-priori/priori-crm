@@ -42,9 +42,11 @@ export interface ValidationErrorDetail {
 const GENERIC_VALIDATION_MESSAGE =
   "Please check the information you entered and try again.";
 
+type QueryValue = string | number | boolean | undefined | null;
+
 function buildUrl(
   path: string,
-  params?: Record<string, string | number | boolean | undefined | null>
+  params?: Record<string, QueryValue | QueryValue[]>
 ): string {
   if (!appConfig.apiUrl || appConfig.apiUrl.startsWith("undefined")) {
     throw new ApiError("Server is not responding", 0);
@@ -57,8 +59,13 @@ function buildUrl(
    */
   const url = new URL(path.replace(/^\/+/, ""), appConfig.apiUrl);
   if (params) {
+    const isSet = (v: QueryValue) => v !== undefined && v !== null && v !== "";
     Object.entries(params).forEach(([key, value]) => {
-      if (value !== undefined && value !== null && value !== "") {
+      if (Array.isArray(value)) {
+        // Repeat the key once per value (?statuses=sent&statuses=approved),
+        // which is how FastAPI reads a list query parameter.
+        value.filter(isSet).forEach((v) => url.searchParams.append(key, String(v)));
+      } else if (isSet(value)) {
         url.searchParams.set(key, String(value));
       }
     });
@@ -238,7 +245,7 @@ async function handleResponse<T>(response: Response): Promise<T> {
 
 export async function apiGet<T>(
   path: string,
-  params?: Record<string, string | number | boolean | undefined | null>
+  params?: Record<string, QueryValue | QueryValue[]>
 ): Promise<T> {
   const response = await authedFetch(buildUrl(path, params), { method: "GET" });
   return handleResponse<T>(response);

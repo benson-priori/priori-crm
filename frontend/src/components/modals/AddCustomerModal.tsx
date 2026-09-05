@@ -9,6 +9,7 @@ import { checkEmailDuplicate } from "@/services/vendorApi";
 import { CheckCircle, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
+import { ICON } from "../layout/sidebar-styles";
 import { Card } from "../ui/Card";
 import { Select } from "../ui/Select";
 
@@ -370,14 +371,14 @@ export function AddCustomerModal({ isOpen, onClose, onCustomerAdded }: AddCustom
                         variant="outline"
                         className="flex-1"
                     >
-                        <X size={20} /> Cancel
+                        <X className={ICON} /> Cancel
                     </Button>
                     <Button
                         type="submit"
                         disabled={isLoading}
                         className="flex-1"
                     >
-                        <CheckCircle size={20} /> {isLoading ? "Saving..." : "Save Customer"}
+                        <CheckCircle className={ICON} /> {isLoading ? "Saving..." : "Save Customer"}
                     </Button>
                 </div>
             </form>

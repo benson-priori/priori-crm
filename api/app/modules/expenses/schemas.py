@@ -52,11 +52,12 @@ class ExpenseLineItemCreate(BaseModel):
         alias="itemName",
         description="Product or service name",
     )
+    # Optional. Defaults to "" so the NOT NULL column and every str
+    # consumer are unaffected.
     description: str = Field(
-        ...,
-        min_length=1,
+        "",
         max_length=2000,
-        description="Detailed description of the line item",
+        description="Detailed description of the line item (optional)",
     )
     quantity: Decimal = Field(
         ...,
@@ -446,7 +447,7 @@ class ExpenseStatusCounts(BaseModel):
     all: int = 0
     pending: int = 0
     paid: int = 0
-    overdue: int = 0  # computed-overdue: stored OVERDUE + PENDING-past-due
+    overdue: int = 0  # stored OVERDUE status (matches the list's status filter)
     canceled: int = 0  # voided/soft-deleted expenses (excluded from `all`)
 
 

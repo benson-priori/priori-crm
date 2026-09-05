@@ -21,7 +21,6 @@ import { Dialog } from "@/components/ui/Dialog";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
-import { NewCompanyDialog } from "../../companies/components/NewCompanyDialog";
 import { useSalesReps } from "@/hooks/useSalesReps";
 import { plural } from "@/lib/utils";
 import {
@@ -35,6 +34,7 @@ import {
     type PipelineDeal,
     type PriceListRow,
 } from "@/services/salesDeskApi";
+import { NewCompanyDialog } from "../../companies/components/NewCompanyDialog";
 
 interface AddDealDialogProps {
     isOpen: boolean;
@@ -224,7 +224,6 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
             isOpen={isOpen}
             onClose={close}
             title="Add a deal"
-            description="The deal opens at Activation against a company already on the register, and joins the pipeline's activity and ageing counts straight away."
             confirmLabel="Add deal"
             onConfirm={() => void submit()}
             isLoading={isSaving}
@@ -242,7 +241,6 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
                  */}
                 <div className="sm:col-span-2">
                     <InlineSelect
-                        variant="sales-desk"
                         id="deal-company"
                         label="Company"
                         placeholder="Pick a company"
@@ -259,7 +257,6 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
                 </div>
 
                 <InlineSelect
-                    variant="sales-desk"
                     id="deal-owner"
                     label="Owner"
                     placeholder="Pick a rep"
@@ -308,7 +305,6 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
                 </div>
 
                 <InlineSelect
-                    variant="sales-desk"
                     id="deal-currency"
                     label="Currency"
                     placeholder={form.companyId ? "No billing profile" : "Pick a company first"}

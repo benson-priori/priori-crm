@@ -79,6 +79,15 @@ def list_quotes(
         str | None,
         Query(description="Filter by status: draft, sent, approved, invoiced, expired"),
     ] = None,
+    statuses: Annotated[
+        list[str] | None,
+        Query(
+            description=(
+                "Filter by any of several statuses (repeat the param). "
+                "Takes precedence over `status`."
+            ),
+        ),
+    ] = None,
     customer_id: Annotated[
         UUID | None,
         Query(description="Filter by customer ID", alias="customerId"),
@@ -121,6 +130,7 @@ def list_quotes(
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     filters = QuoteFilterParams(
         status=status,
+        statuses=statuses,
         customer_id=customer_id,
         date_from=date_from,
         date_to=date_to,

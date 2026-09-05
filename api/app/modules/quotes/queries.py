@@ -43,7 +43,12 @@ def apply_quote_filters(query, filters: QuoteFilterParams | None):
 
     if not filters:
         return query
-    if filters.status:
+    # `statuses` (OR over several) wins over the single `status` when both are
+    # given, so a tab that spans more than one status (e.g. Sent = sent +
+    # approved) filters the list the same way it counts.
+    if filters.statuses:
+        query = query.filter(Quote.status.in_(filters.statuses))
+    elif filters.status:
         query = query.filter(Quote.status == filters.status)
     if filters.customer_id:
         query = query.filter(Quote.customer_id == filters.customer_id)
@@ -83,41 +88,29 @@ class QuoteStatisticsRepository:
         """
         Get counts of quotes by status in a single SQL query.
 
-        The 'expired' bucket counts DRAFT/SENT quotes whose due_date has
-        passed; computed via CASE to avoid a second round-trip.
+        Every bucket is the stored ``status`` column: expiry is a real
+        transition (the internal transition-expired job sets status to
+        EXPIRED), not a due-date derivation, so it is counted like any
+        other status. Deriving it from ``due_date`` instead would both
+        double-count past-due sent/draft rows and miss the rows already
+        transitioned to EXPIRED — leaving ``all`` larger than the visible
+        tabs summed.
         """
         try:
-            today = reporting_date()
             rows = (
                 self._db.query(
                     Quote.status,
                     func.count(Quote.id).label("cnt"),
-                    func.sum(
-                        case(
-                            (
-                                and_(
-                                    Quote.status.in_(
-                                        [QuoteStatus.DRAFT, QuoteStatus.SENT]
-                                    ),
-                                    Quote.due_date < today,
-                                ),
-                                1,
-                            ),
-                            else_=0,
-                        )
-                    ).label("expired_cnt"),
                 )
                 .group_by(Quote.status)
                 .all()
             )
 
             counts_dict: dict[str, int] = {}
-            expired_count = 0
             total = 0
-            for status_val, cnt, exp_cnt in rows:
+            for status_val, cnt in rows:
                 counts_dict[status_val] = cnt
                 total += cnt
-                expired_count += exp_cnt or 0
 
             return QuoteStatusCounts(
                 all=total,
@@ -125,7 +118,7 @@ class QuoteStatisticsRepository:
                 sent=counts_dict.get(QuoteStatus.SENT, 0),
                 approved=counts_dict.get(QuoteStatus.APPROVED, 0),
                 invoiced=counts_dict.get(QuoteStatus.INVOICED, 0),
-                expired=expired_count,
+                expired=counts_dict.get(QuoteStatus.EXPIRED, 0),
             )
 
         except SQLAlchemyError as e:
