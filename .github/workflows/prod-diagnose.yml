@@ -3,12 +3,13 @@ name: Diagnose production (temporary)
 # TEMPORARY diagnostic workflow for the 2026-09-19 failed deploy (release
 # 64907a9f14f3eee8f7ca8615d1bba48d3833ba82): the health check never once
 # passed in the 60s cutover window. The priori-api journal shows uvicorn
-# starting cleanly and binding 127.0.0.1:8001 well inside that window, so
-# this is not an app crash — the break is between nginx and the app, or on
-# the public edge (DNS/TLS), which is why this now also pulls nginx's
-# journal, error log and effective config. This job is read-only — it only
-# prints diagnostics — and should be deleted once the cause is found. See
-# the incident thread for context.
+# starting cleanly and binding 127.0.0.1:8001 well inside that window, and
+# nginx never logged a problem either, so this was not an app or reverse-proxy
+# crash. A second deploy attempt also failed the same way, and a login
+# attempt against the live app failed too, so this also confirms the database
+# is reachable and has data via a read-only row-count query. This job is
+# read-only — it only prints diagnostics, never writes — and should be
+# deleted once the cause is found. See the incident thread for context.
 
 on:
   workflow_dispatch:
@@ -86,4 +87,64 @@ jobs:
           echo
           echo "### systemctl status nginx"
           systemctl status nginx --no-pager -l || true
+          EOF
+
+      - name: Verify database is reachable and holds data (read-only)
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          REL="$(readlink -f /srv/priori/current)"
+          PGPASSFILE="$(mktemp)"
+          export PGPASSFILE
+          trap 'rm -f "$PGPASSFILE"' EXIT
+
+          # Same extraction as deploy/production_release.sh: parse the shared
+          # .env with python-dotenv (it is not shell-safe to source), split the
+          # password into a throwaway pgpass file so it never appears in argv.
+          # The Python heredoc body must stay at column 0 — Python does not
+          # tolerate leading whitespace on top-level statements the way bash
+          # ignores it in an indented heredoc.
+          PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" - <<'PY'
+import os
+from urllib.parse import unquote, urlsplit, urlunsplit
+from dotenv import dotenv_values
+
+env_file = os.environ["ENV_FILE"]
+url = (dotenv_values(env_file).get("DATABASE_URL") or "").strip()
+if not url:
+    raise SystemExit(f"DATABASE_URL missing from {env_file}")
+scheme, sep, rest = url.partition("://")
+if not sep:
+    raise SystemExit(f"DATABASE_URL in {env_file} is not a URL")
+parts = urlsplit(scheme.partition("+")[0] + "://" + rest)
+password = unquote(parts.password or "")
+with open(os.environ["PGPASSFILE"], "w") as fh:
+    fh.write("*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n")
+netloc = parts.hostname or ""
+if parts.port:
+    netloc = f"{netloc}:{parts.port}"
+if parts.username:
+    netloc = f"{parts.username}@{netloc}"
+print(urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
+PY
+          )"
+          [ -n "$PG_URL" ] || { echo "FATAL: could not extract DATABASE_URL"; exit 1; }
+
+          echo "### alembic current (schema version actually applied)"
+          (cd "$REL/api" && "$REL/venv/bin/alembic" current) || true
+          echo
+          echo "### row counts (read-only)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT 'users' AS table, count(*) FROM users
+            UNION ALL SELECT 'customers', count(*) FROM customers
+            UNION ALL SELECT 'invoices', count(*) FROM invoices
+            UNION ALL SELECT 'deals', count(*) FROM deals;
+          "
+          echo
+          echo "### customers by status (confirms the migration result, no 'suspended' left)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT status, count(*) FROM customers GROUP BY status ORDER BY status;
+          "
           EOF
