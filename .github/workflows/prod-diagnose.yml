@@ -98,38 +98,44 @@ jobs:
           REL="$(readlink -f /srv/priori/current)"
           PGPASSFILE="$(mktemp)"
           export PGPASSFILE
-          trap 'rm -f "$PGPASSFILE"' EXIT
 
           # Same extraction as deploy/production_release.sh: parse the shared
           # .env with python-dotenv (it is not shell-safe to source), split the
           # password into a throwaway pgpass file so it never appears in argv.
-          # The Python heredoc body must stay at column 0 — Python does not
-          # tolerate leading whitespace on top-level statements the way bash
-          # ignores it in an indented heredoc.
-          PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" - <<'PY'
-import os
-from urllib.parse import unquote, urlsplit, urlunsplit
-from dotenv import dotenv_values
+          # Written to a real file rather than piped via a nested heredoc:
+          # a Python heredoc body must sit at column 0 (no leading whitespace
+          # on top-level statements), which conflicts with YAML's block-scalar
+          # rule that every line stay indented at least as much as the first.
+          # sed strips the 10-space indentation the lines carry here (needed
+          # so this whole block satisfies YAML's block-scalar indentation
+          # rule) before it reaches Python, which does not tolerate leading
+          # whitespace on top-level statements.
+          PYSCRIPT="$(mktemp)"
+          trap 'rm -f "$PGPASSFILE" "$PYSCRIPT"' EXIT
+          sed 's/^          //' > "$PYSCRIPT" <<'PY'
+          import os
+          from urllib.parse import unquote, urlsplit, urlunsplit
+          from dotenv import dotenv_values
 
-env_file = os.environ["ENV_FILE"]
-url = (dotenv_values(env_file).get("DATABASE_URL") or "").strip()
-if not url:
-    raise SystemExit(f"DATABASE_URL missing from {env_file}")
-scheme, sep, rest = url.partition("://")
-if not sep:
-    raise SystemExit(f"DATABASE_URL in {env_file} is not a URL")
-parts = urlsplit(scheme.partition("+")[0] + "://" + rest)
-password = unquote(parts.password or "")
-with open(os.environ["PGPASSFILE"], "w") as fh:
-    fh.write("*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n")
-netloc = parts.hostname or ""
-if parts.port:
-    netloc = f"{netloc}:{parts.port}"
-if parts.username:
-    netloc = f"{parts.username}@{netloc}"
-print(urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
-PY
-          )"
+          env_file = os.environ["ENV_FILE"]
+          url = (dotenv_values(env_file).get("DATABASE_URL") or "").strip()
+          if not url:
+              raise SystemExit(f"DATABASE_URL missing from {env_file}")
+          scheme, sep, rest = url.partition("://")
+          if not sep:
+              raise SystemExit(f"DATABASE_URL in {env_file} is not a URL")
+          parts = urlsplit(scheme.partition("+")[0] + "://" + rest)
+          password = unquote(parts.password or "")
+          with open(os.environ["PGPASSFILE"], "w") as fh:
+              fh.write("*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n")
+          netloc = parts.hostname or ""
+          if parts.port:
+              netloc = f"{netloc}:{parts.port}"
+          if parts.username:
+              netloc = f"{parts.username}@{netloc}"
+          print(urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
+          PY
+          PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" "$PYSCRIPT")"
           [ -n "$PG_URL" ] || { echo "FATAL: could not extract DATABASE_URL"; exit 1; }
 
           echo "### alembic current (schema version actually applied)"
