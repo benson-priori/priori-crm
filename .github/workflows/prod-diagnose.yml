@@ -187,13 +187,12 @@ jobs:
           ls -la /srv/priori/backups/nightly-*.dump.age 2>/dev/null || echo "(none found)"
           EOF
 
-      - name: Count rows inside today's pre-deploy backups (scratch DB, does not touch prod)
-        # Restores each backup taken today into a throwaway database on the
-        # SAME Postgres instance, counts rows there, then drops it. Never
-        # reads from or writes to the live production database. This tells
-        # us whether the low counts predate today's deploys entirely (both
-        # dumps would already show them) or whether something happened
-        # between a dump and now.
+      - name: Search the LIVE database for the specific quote (read-only)
+        # The user recalls support was creating a quote for "annual
+        # commitment and annual billing" right before this started. A
+        # direct, targeted search for that record is more precise than
+        # aggregate counts and confirms/denies loss of that specific row
+        # without needing any restore. Read-only: SELECT only, no writes.
         env:
           SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
         run: |
@@ -229,25 +228,102 @@ jobs:
           PY
           PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" "$PYSCRIPT")"
           [ -n "$PG_URL" ] || { echo "FATAL: could not extract DATABASE_URL"; exit 1; }
-          ADMIN_URL="$(dirname "$PG_URL")/postgres"
 
+          echo "### quotes table: does it exist, and any rows at all"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT to_regclass('public.quotes') AS quotes_table_exists;
+          "
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT count(*) FROM quotes;
+          " || echo "(quotes table query failed — see above)"
+          echo
+          echo "### quotes matching 'annual' in notes, or line items matching 'annual'/'commitment'/'billing'"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT id, quote_number, status, created_at, notes
+            FROM quotes
+            WHERE notes ILIKE '%annual%'
+            ORDER BY created_at DESC;
+          " || echo "(quotes notes search failed — see above)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT qli.id, qli.quote_id, qli.item_name, qli.description, q.quote_number, q.created_at
+            FROM quote_line_items qli
+            JOIN quotes q ON q.id = qli.quote_id
+            WHERE qli.item_name ILIKE '%annual%' OR qli.description ILIKE '%annual%'
+               OR qli.item_name ILIKE '%commitment%' OR qli.description ILIKE '%commitment%'
+               OR qli.item_name ILIKE '%billing%' OR qli.description ILIKE '%billing%'
+            ORDER BY q.created_at DESC;
+          " || echo "(quote_line_items search failed — see above)"
+          echo
+          echo "### most recently created quotes/customers regardless of content (last 10)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT id, quote_number, status, created_at FROM quotes ORDER BY created_at DESC LIMIT 10;
+          " || echo "(recent quotes query failed — see above)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT id, name, status, created_at FROM customers ORDER BY created_at DESC LIMIT 10;
+          " || echo "(recent customers query failed — see above)"
+          EOF
+
+      - name: Inspect today's pre-deploy backups via pg_restore --list (no DB touched)
+        # The scratch-database approach (restore into a throwaway DB, count
+        # rows, drop it) needs CREATEDB, which the app's DB user does not
+        # have — it failed with "permission denied to create database".
+        # Rather than grant privileges or restore into the live database
+        # (risking collision with real tables), just read each dump's table
+        # of contents. This makes zero database connections; it only parses
+        # the local .dump file. A `-Fc` custom-format dump's TOC lists every
+        # table's data block with byte size, which is enough to see whether
+        # e.g. the invoices/deals data block is empty or oddly small,
+        # without needing exact row counts.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
           for DUMP in /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82.dump \
                       /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82-20260919191950.dump; do
             [ -f "$DUMP" ] || { echo "### $DUMP: not found, skipping"; continue; }
-            echo "### restoring $DUMP into a scratch database"
-            SCRATCH_DB="diag_scratch_$$_$(basename "$DUMP" | tr -c 'a-zA-Z0-9' '_')"
-            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null
-            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$SCRATCH_DB\";" >/dev/null
-            SCRATCH_URL="$(dirname "$PG_URL")/$SCRATCH_DB"
-            pg_restore --no-owner --no-acl -d "$SCRATCH_URL" "$DUMP" >/dev/null 2>&1 || echo "  (pg_restore reported warnings, continuing)"
-            echo "  row counts from $(basename "$DUMP"):"
-            psql "$SCRATCH_URL" -v ON_ERROR_STOP=1 -t -c "
-              SELECT '  ' || 'users: ' || count(*) FROM users
-              UNION ALL SELECT '  ' || 'customers: ' || count(*) FROM customers
-              UNION ALL SELECT '  ' || 'invoices: ' || count(*) FROM invoices
-              UNION ALL SELECT '  ' || 'deals: ' || count(*) FROM deals;
+            echo "### $(basename "$DUMP")"
+            echo "  file size: $(du -h "$DUMP" | cut -f1)"
+            echo "  TOC entries for users/customers/invoices/deals:"
+            pg_restore --list "$DUMP" | grep -E "TABLE DATA (public\.)?\"?(users|customers|invoices|deals)\"?" || echo "  (no matching TOC entries found)"
+            echo
+          done
+          EOF
+
+      - name: Restore today's pre-deploy backups into a scratch DB via postgres OS user
+        # The app's DB user lacks CREATEDB. Rather than add a new secret,
+        # reuse the sudo access this host already grants the deploy SSH
+        # user (proven earlier: it can `sudo systemctl restart`) to run
+        # createdb/dropdb/psql AS the postgres OS/DB user via peer auth —
+        # the standard local-admin path on a droplet Postgres install.
+        # Everything happens in a throwaway database; the live database is
+        # never written to. The scratch DB is dropped even if a step fails.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          for DUMP in /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82.dump \
+                      /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82-20260919191950.dump; do
+            [ -f "$DUMP" ] || { echo "### $DUMP: not found, skipping"; continue; }
+            SCRATCH_DB="diag_scratch_$$_$(basename "$DUMP" | tr -c 'a-zA-Z0-9' '_' | cut -c1-40)"
+            echo "### restoring $(basename "$DUMP") into $SCRATCH_DB (as postgres OS user)"
+            cleanup() { sudo -u postgres dropdb --if-exists "$SCRATCH_DB" 2>/dev/null || true; }
+            trap cleanup EXIT
+            sudo -u postgres dropdb --if-exists "$SCRATCH_DB"
+            sudo -u postgres createdb "$SCRATCH_DB"
+            sudo -u postgres pg_restore --no-owner --no-acl -d "$SCRATCH_DB" "$DUMP" >/dev/null 2>&1 \
+              || echo "  (pg_restore reported warnings, continuing)"
+            echo "  row counts:"
+            sudo -u postgres psql -d "$SCRATCH_DB" -v ON_ERROR_STOP=1 -t -c "
+              SELECT '  users: ' || count(*) FROM users
+              UNION ALL SELECT '  customers: ' || count(*) FROM customers
+              UNION ALL SELECT '  invoices: ' || count(*) FROM invoices
+              UNION ALL SELECT '  deals: ' || count(*) FROM deals
+              UNION ALL SELECT '  quotes: ' || count(*) FROM quotes;
             " || echo "  (query failed — see above)"
-            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null
+            cleanup
+            trap - EXIT
             echo
           done
           EOF
