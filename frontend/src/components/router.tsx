@@ -599,7 +599,7 @@ const routes = [
                                     {
                                         index: true,
                                         element: lazyPage(
-                                            () => import("@/pages/sales-desk/quotes copy")
+                                            () => import("@/pages/sales-desk/products")
                                         ),
                                         handle: {
                                             header: {
