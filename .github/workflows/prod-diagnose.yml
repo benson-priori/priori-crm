@@ -58,19 +58,25 @@ jobs:
         # host entirely, confirm what this droplet's own public IP actually
         # is; a mismatch here would explain every health-check failure
         # regardless of the app/nginx being healthy locally.
+        #
+        # The previous version of this step printed the droplet's IP
+        # directly, and GitHub masked it in the log (it matches a secret,
+        # almost certainly PROD_SSH_HOST) — informative in itself, but it
+        # meant the actual value couldn't be read to compare. This version
+        # does the comparison on the runner instead and prints only
+        # MATCH/MISMATCH, never the IP itself.
         env:
           SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
         run: |
-          ssh "$SSH_TARGET" bash -s <<'EOF'
-          set -euo pipefail
-          echo "### this droplet's public IP (per a few independent lookups)"
-          curl -s --max-time 5 https://ifconfig.me || true
-          echo
-          curl -s --max-time 5 https://api.ipify.org || true
-          echo
-          echo "### hostname -I (all local interface IPs)"
-          hostname -I || true
-          EOF
+          DROPLET_IP="$(ssh "$SSH_TARGET" 'curl -s --max-time 5 https://ifconfig.me' || true)"
+          if [ -z "$DROPLET_IP" ]; then
+            echo "could not determine the droplet's public IP"
+          elif [ "$DROPLET_IP" = "209.42.21.74" ]; then
+            echo "MATCH: this droplet's public IP is 209.42.21.74, same as accounting.priori.co.ke's DNS target"
+          else
+            echo "MISMATCH: this droplet's public IP is NOT 209.42.21.74 (accounting.priori.co.ke's current DNS target)"
+            echo "accounting.priori.co.ke is routing somewhere other than this droplet."
+          fi
 
       - name: Print priori-api journal for the incident window
         env:
