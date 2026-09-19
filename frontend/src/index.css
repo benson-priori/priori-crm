@@ -153,6 +153,37 @@
   --shadow-sd-drawer: -8px 0 32px rgba(0, 0, 0, 0.1);
 }
 
+/* Stable FilterTabs-style controls used outside the tab component. */
+.sd-filter-button {
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.sd-filter-button[data-active="true"] {
+  border-color: var(--color-sd-brand);
+  background-color: var(--color-sd-brand-bg);
+  color: var(--color-sd-brand);
+  font-weight: 600;
+}
+
+.sd-filter-button[data-active="true"]:hover {
+  background-color: color-mix(in srgb, var(--color-sd-brand-bg) 70%, transparent);
+}
+
+.sd-filter-button[data-active="false"]:hover {
+  background-color: var(--color-sd-surface);
+  color: var(--color-sd-ink);
+}
+
+.sd-filter-button[data-tone="success"]:hover {
+  background-color: var(--color-sd-success-bg);
+  color: var(--color-sd-success);
+}
+
+.sd-filter-button[data-tone="danger"]:hover {
+  background-color: var(--color-sd-danger-bg);
+  color: var(--color-sd-danger);
+}
+
 ::marker {
   color: transparent;
   height: 0 !important;

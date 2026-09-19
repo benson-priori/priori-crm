@@ -68,7 +68,7 @@ const TABLE_OVERRIDES =
 /** Runtime list of the activity chips, for validating the URL param. */
 const ACTIVITY_KEYS: readonly ActivityFilterKey[] = [
     "all",
-    "active_this_week",
+    "active_week",
     "quiet_8_30",
     "no_activity_30",
     "open_45",
@@ -340,7 +340,8 @@ export default function SalesDeskPipelineWorkspacePage() {
                             aria-label="Reporting currency"
                             options={DESK_CURRENCY_OPTIONS}
                             value={currency}
-                            wrapperClassName="bg-sd-card py-2"
+                            // wrapperClassName="bg-sd-card py-2"
+                            wrapperClassName="px-4 py-3 rounded-2xl"
                             onChange={(event) =>
                                 setViewParam(
                                     "currency",
@@ -350,10 +351,11 @@ export default function SalesDeskPipelineWorkspacePage() {
                                 )
                             }
                         />
+
                     </div>
                     <Button
                         variant="outline-secondary"
-                        className="h-control"
+                        className="h-control font-normal"
                         onClick={() =>
                             // TODO(#45-wiring): swaps to the server export via
                             // GET /sales-desk/exports/pipeline inside
@@ -369,8 +371,8 @@ export default function SalesDeskPipelineWorkspacePage() {
                         <Download className={ICON} /> Export CSV
                     </Button>
                     <Button
-                        variant="sd-primary"
-                        size="sd"
+                        // variant="sd-primary"
+                        // size="sd"
                         className="h-control"
                         onClick={() => setIsAddingDeal(true)}
                     >

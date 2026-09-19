@@ -237,7 +237,7 @@ export interface ClosedSummary {
 /** Named activity filters over the open pipeline, with live counts. */
 export type ActivityFilterKey =
     | "all"
-    | "active_this_week"
+    | "active_week"
     | "quiet_8_30"
     | "no_activity_30"
     | "open_45";
@@ -367,7 +367,7 @@ function toPipelineDeal(record: Schema<"DealResponse">): PipelineDeal {
 
 const ACTIVITY_LABELS: Record<ActivityFilterKey, string> = {
     all: "All deals",
-    active_this_week: "Active this week",
+    active_week: "Active this week",
     quiet_8_30: "8-30 days quiet",
     no_activity_30: "No activity 30d+",
     open_45: "Open 45d+",
@@ -526,7 +526,7 @@ export async function getPipelineOverview(
     /** Hygiene counts arrive keyed by the server's names, not the filter keys. */
     const counts: Record<ActivityFilterKey, number> = {
         all: data.hygiene.all,
-        active_this_week: data.hygiene.active_week,
+        active_week: data.hygiene.active_week,
         quiet_8_30: data.hygiene.quiet_8_30,
         no_activity_30: data.hygiene.no_activity_30,
         open_45: data.hygiene.open_45,
@@ -904,7 +904,7 @@ function toCompanyRowFromServer(record: Schema<"DeskCompanyRow">): CompanyRow {
         primary_currency: record.primary_currency as BillingCurrency,
         registered_on: record.registered_on,
         owner_id: record.owner?.id ?? "",
-        owner_name: record.owner?.name ?? "Unassigned",
+        owner_name: record.owner?.name ?? "—",
         owner_initials: record.owner?.initials ?? "—",
         owner_color: avatarColor(record.owner?.id ?? ""),
         profiles: record.profiles.map((profile) => ({
@@ -1163,7 +1163,7 @@ function toProspectRow(record: Schema<"NurtureProspectResponse">): ProspectRow {
         due_label: record.due_state.label,
         estimated_arr: money(record.est_arr),
         owner_id: owner?.id ?? "",
-        owner_name: owner?.name ?? "Unassigned",
+        owner_name: owner?.name ?? "—",
         owner_initials: owner?.initials ?? "—",
         owner_color: avatarColor(owner?.id ?? ""),
     };

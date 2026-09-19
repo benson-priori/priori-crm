@@ -13,6 +13,7 @@ export const MODULE_LABELS: Record<string, string> = {
   invoices: "Invoices",
   deals: "Deals",
   nurture: "Nurture (Future Pipeline)",
+  products: "Products",
   onboarding: "Onboarding",
   vendors: "Vendors",
   expenses: "Expenses",

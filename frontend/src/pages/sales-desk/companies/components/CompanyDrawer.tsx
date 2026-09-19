@@ -17,9 +17,9 @@ import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { CurrencyChip } from "@/components/ui/Chip";
 import { Drawer, DrawerSection, MicroLabel } from "@/components/ui/Drawer";
-import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { Select } from "@/components/ui/Select";
 import { StagePath } from "@/components/ui/StagePath";
 import { SyncPill } from "@/components/ui/SyncPill";
 import { cn, formatDate } from "@/lib/utils";
@@ -53,7 +53,7 @@ function Fact({ label, value }: Readonly<{ label: string; value: string }>) {
     return (
         <div className="min-w-0">
             <MicroLabel>{label}</MicroLabel>
-            <p className="pt-0.5 text-xs break-words text-sd-ink">{value}</p>
+            <p className="pt-0.5 text-xs wrap-break-word text-sd-ink">{value}</p>
         </div>
     );
 }
@@ -170,9 +170,9 @@ export function CompanyDrawer({
              */}
             <DrawerSection>
                 <div className="grid grid-cols-2 gap-4">
-                <Fact label="Contact" value={company.contact} />
-                <Fact label="Email" value={company.email} />
-                <Fact label="Phone" value={company.phone} />
+                    <Fact label="Contact" value={company.contact} />
+                    <Fact label="Email" value={company.email} />
+                    <Fact label="Phone" value={company.phone} />
                     <div className="min-w-0">
                         <MicroLabel>Tenant</MicroLabel>
                         <p className="pt-0.5 font-mono text-xs break-all text-sd-ink">
@@ -186,7 +186,7 @@ export function CompanyDrawer({
                 <div
                     role="tablist"
                     aria-label="Billing profile currency"
-                    className="flex gap-2 pt-2"
+                    className="flex gap-2"
                 >
                     {BILLING_CURRENCIES.map((code) => {
                         const entry = company.profiles.find((item) => item.currency === code);
@@ -199,10 +199,10 @@ export function CompanyDrawer({
                                 aria-selected={isActive}
                                 onClick={() => setCurrency(code)}
                                 className={cn(
-                                    "flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs font-semibold transition-colors",
+                                    "flex flex-1 items-center justify-center gap-2 rounded-xl px-3 py-2 text-xs border font-semibold transition-colors",
                                     isActive
-                                        ? "bg-sd-brand text-white"
-                                        : "border border-sd-border text-sd-ink hover:bg-sd-surface"
+                                        ? "bg-sd-brand-bg text-priori-purple border-priori-purple "
+                                        : " border-sd-border text-sd-ink hover:bg-sd-surface"
                                 )}
                             >
                                 {code} profile
@@ -221,7 +221,7 @@ export function CompanyDrawer({
                     })}
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-3">
+                <div className="flex items-center justify-between gap-2">
                     <span className="flex items-center gap-2">
                         <span className="font-mono text-dense-md font-bold text-sd-ink">
                             {profile.code}
@@ -235,68 +235,76 @@ export function CompanyDrawer({
                     <SyncPill synced={profile.synced} />
                 </div>
 
-                <div className="flex flex-col gap-3 pt-3">
-                    <InlineSelect
+                <div className="flex flex-col gap-2">
+                    <Label htmlFor="profile-terms" className="text-sm font-semibold leading-6 text-gray-900">Payment terms </Label>
+                    <Select
                         id="profile-terms"
-                        label="Payment terms"
                         value={profile.terms}
                         disabled={isSaving}
-                        onChange={(terms) => void run(() => onEditProfile(currency, { terms }))}
+                        onChange={(event) =>
+                            void run(() =>
+                                onEditProfile(currency, { terms: event.target.value })
+                            )
+                        }
                         options={PAYMENT_TERMS.map((term) => ({ value: term, label: term }))}
+                        placeholder="Select payment terms"
+                        error={error ?? undefined}
                     />
+                </div>
 
-                    <InlineSelect
+                <div className="flex flex-col gap-2">
+                    <Label htmlFor="profile-tax" className="text-sm font-semibold leading-6 text-gray-900">Tax treatment </Label>
+                    <Select
                         id="profile-tax"
-                        label="Tax treatment"
                         value={profile.tax}
                         disabled={isSaving}
-                        onChange={(tax) => void run(() => onEditProfile(currency, { tax }))}
+                        onChange={(event) =>
+                            void run(() => onEditProfile(currency, { tax: event.target.value }))
+                        }
                         options={TAX_TREATMENTS.map((tax) => ({
                             value: tax,
-                            // #53 item 3: "Zero-rated (export)" displays as
-                            // "VAT 0%"; the wire value stays the enum member.
                             label: taxTreatmentLabel(tax),
                         }))}
+                        placeholder="Select tax treatment"
+                        error={error ?? undefined}
                     />
+                </div>
 
-                    <div>
-                        <Label htmlFor="profile-credit">Credit limit ({currency})</Label>
-                        <Input
-                            id="profile-credit"
-                            type="number"
-                            inputMode="numeric"
-                            min={0}
-                            step={1000}
-                            value={creditDraft}
-                            onChange={(event) => setCreditDraft(event.target.value)}
-                            onBlur={commitCreditLimit}
-                            error={error ?? undefined}
-                            wrapperClassName="h-control bg-white"
-                            className="py-2 text-xs"
-                        />
-                    </div>
+                <div className="flex flex-col gap-2">
+                    <Label htmlFor="profile-credit" className="text-sm font-semibold leading-6 text-gray-900">Credit limit ({currency})</Label>
+                    <Input
+                        id="profile-credit"
+                        type="number"
+                        inputMode="numeric"
+                        min={0}
+                        step={1000}
+                        value={creditDraft}
+                        onChange={(event) => setCreditDraft(event.target.value)}
+                        onBlur={commitCreditLimit}
+                        error={error ?? undefined}
+                    />
                 </div>
 
                 <p className="pt-2 text-dense-sm text-sd-muted" role="note">
                     Editing a profile marks it out of sync until you push it again.
                 </p>
 
-                <div className="flex items-center gap-2 pt-3">
+                <div className="flex items-center justify-between gap-5 pt-3">
                     <Button
                         variant="primary"
                         loading={isSaving}
                         disabled={profile.synced}
                         title={profile.synced ? "This profile is already in accounting" : undefined}
                         onClick={() => void run(() => onSyncProfile(currency))}
-                        className="flex-1"
+                        className="w-1/2"
                     >
                         Re-sync {currency} profile
                     </Button>
                     <Button
                         variant="outline-secondary"
-                        className="h-control"
                         disabled={isSaving}
                         onClick={() => void run(onSyncBoth)}
+                        className="w-1/2"
                     >
                         Sync both
                     </Button>

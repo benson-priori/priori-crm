@@ -304,8 +304,6 @@ export default function CustomersPage() {
                             <Plus className={ICON} /> Add Customer
                         </Button>
                     </div>
-
-
                 </div>
 
                 {/* Table */}

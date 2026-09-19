@@ -593,6 +593,24 @@ const routes = [
                                 ],
                             },
                             {
+                                path: "products",
+                                element: <RequireModule moduleKey="products" redirectTo="/sales-desk" />,
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(
+                                            () => import("@/pages/sales-desk/quotes copy")
+                                        ),
+                                        handle: {
+                                            header: {
+                                                title: "Products",
+                                                description: "Manage the products and prices used in quotes.",
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                            {
                                 path: "quotes",
                                 element: <RequireModule moduleKey="quotes" redirectTo="/sales-desk" />,
                                 children: [
