@@ -9,22 +9,28 @@
 
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
-import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { StageChip } from "@/components/ui/Chip";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table, type Column } from "@/components/ui/Table";
 import {
+    advanceDeal,
+    closeDeal,
     formatDeskMoney,
+    getDealDetail,
     getPipelineDeals,
+    logDealActivity,
+    moveDealToFuturePipeline,
+    type DealDetail,
     type DealStatus,
     type PipelineDeal,
 } from "@/services/salesDeskApi";
 import { AddDealDialog } from "./components/AddDealDialog";
+import { DealDrawer } from "./components/DealDrawer";
 
 /** Tab keys are strings because FilterTabs is key-agnostic. */
 type StatusTabKey = "all" | DealStatus;
@@ -46,9 +52,11 @@ const firstNameOf = (name: string) => name.split(" ")[0];
 const CELL_CLASS = "";
 
 export default function SalesDeskPipelinePage() {
-    const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const selectedDealId = searchParams.get("deal");
 
     const [deals, setDeals] = useState<PipelineDeal[]>([]);
+    const [detail, setDetail] = useState<DealDetail | null>(null);
     const [tab, setTab] = useState<StatusTabKey>("all");
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -78,13 +86,39 @@ export default function SalesDeskPipelinePage() {
         };
     }, [revision]);
 
-    /*
-     * A row leads to the workspace, where deals are actually worked. The deal
-     * is not carried across: opening a drawer the user has not asked for hides
-     * the list they arrived to read, so the workspace opens on its own list and
-     * they pick a row there.
-     */
-    const openInWorkspace = () => navigate("/sales-desk/pipeline/workspace");
+    useEffect(() => {
+        if (selectedDealId === null) {
+            setDetail(null);
+            return;
+        }
+
+        let active = true;
+        getDealDetail(selectedDealId)
+            .then((next) => {
+                if (active) setDetail(next);
+            })
+            .catch(() => {
+                if (active) setDetail(null);
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [selectedDealId, revision]);
+
+    const selectDeal = useCallback(
+        (dealId: string | null) => {
+            setSearchParams(
+                (params) => {
+                    if (dealId === null) params.delete("deal");
+                    else params.set("deal", dealId);
+                    return params;
+                },
+                { replace: dealId === null }
+            );
+        },
+        [setSearchParams]
+    );
 
     const tabs = STATUS_TAB_LABELS.map((entry) => ({
         ...entry,
@@ -150,67 +184,61 @@ export default function SalesDeskPipelinePage() {
                 key: "owner",
                 header: "Owner",
                 className: CELL_CLASS,
-                render: (deal) => (
-                    <span className="flex items-center gap-2">
-                        <Avatar
-                            name={deal.owner_name}
-                            initials={deal.owner_initials}
-                            color={deal.owner_color}
-                            size={24}
-                        />
-                        <span className="text-sd-muted">
-                            {firstNameOf(deal.owner_name)}
-                        </span>
-                    </span>
-                ),
+                render: (deal) => <span className="text-sd-muted">{firstNameOf(deal.owner_name)}</span>
             },
         ],
         []
     );
 
-    return (
-        <div className="flex flex-col gap-5">
-            {/*
-             * The status tabs and the add action share a row: this view is
-             * read-first, so creating sits beside the filters rather than
-             * above the table competing with them.
-             */}
-            <div className="flex flex-wrap items-center gap-3">
-                <FilterTabs
-                    variant="brand-outline"
-                    tabs={tabs}
-                    activeTab={tab}
-                    onTabChange={(key) => setTab(key as StatusTabKey)}
-                />
-                <Button
-                    variant="sd-primary"
-                    size="sd"
-                    className="ml-auto h-control"
-                    onClick={() => setIsAddingDeal(true)}
-                >
-                    <Plus className={ICON} /> Add deal
-                </Button>
-            </div>
+    /** Run a write, then re-read the page from the mutated store. */
+    const afterWrite = useCallback(
+        async (action: Promise<unknown>) => {
+            await action;
+            refresh();
+        },
+        [refresh]
+    );
 
+    return (
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
                 <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
                     {error}
                 </div>
             )}
 
-            {isLoading ? (
-                <LoadingState message="Loading the pipeline..." className="h-64" />
-            ) : (
-                <Table
-                    columns={columns}
-                    data={rows}
-                    rowKey={(deal) => String(deal.id)}
-                        onRowClick={openInWorkspace}
-                    className="shadow-sd-card"
-                    chevron={() => "Open the pipeline workspace"}
-                    emptyMessage="No deals match this filter."
-                />
-            )}
+            <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
+                    <FilterTabs
+                        tabs={tabs}
+                        activeTab={tab}
+                        onTabChange={(key) => setTab(key as StatusTabKey)}
+                    />
+                    <Button
+                        className="ml-auto h-control"
+                        variant="primary"
+                        onClick={() => setIsAddingDeal(true)}
+                    >
+                        <Plus className={ICON} /> Add deal
+                    </Button>
+                </div>
+
+                <div className="overflow-x-auto rounded-b-lg border border-white">
+                    {isLoading ? (
+                        <LoadingState message="Loading the pipeline..." />
+                    ) : (
+                        <Table
+                            columns={columns}
+                            data={rows}
+                            rowKey={(deal) => String(deal.id)}
+                                onRowClick={(deal) => selectDeal(deal.id)}
+                                className="shadow-sd-card"
+                            emptyMessage="No deals match this filter."
+                        />
+
+                    )}
+                </div>
+            </div>
 
             <AddDealDialog
                 isOpen={isAddingDeal}
@@ -225,6 +253,33 @@ export default function SalesDeskPipelinePage() {
                     refresh();
                 }}
             />
+
+            {detail && selectedDealId && (
+                <DealDrawer
+                    // Keep the current panel visible while the next detail
+                    // loads, then remount so draft state cannot cross deals.
+                    key={detail.deal.id}
+                    detail={detail}
+                    onClose={() => selectDeal(null)}
+                    onLogActivity={(note) => afterWrite(logDealActivity(detail.deal.id, note))}
+                    onAdvance={(note) => afterWrite(advanceDeal(detail.deal.id, note))}
+                    onCloseDeal={(outcome, reason, note) =>
+                        afterWrite(closeDeal(detail.deal.id, outcome, reason, note))
+                    }
+                    onMoveToFuture={async (note) => {
+                        /*
+                         * Parking goes through the same afterWrite re-read
+                         * closing uses (finding 08: the stage strip and rep
+                         * cards kept pre-park figures). The refresh is issued
+                         * before the drawer-closing navigation rather than
+                         * behind it, so the scoreboard re-fetch can never be
+                         * lost to the URL transition that unmounts the drawer.
+                         */
+                        await afterWrite(moveDealToFuturePipeline(detail.deal.id, note));
+                        selectDeal(null);
+                    }}
+                />
+            )}
         </div>
     );
 }

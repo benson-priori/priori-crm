@@ -90,55 +90,42 @@ class ExpenseStatisticsRepository:
         """
         Single-query status counts for the filter-tab bar.
 
-        The overdue bucket captures both:
-        - Rows already stored as OVERDUE
-        - PENDING rows whose due_date has passed but the nightly job
-          has not yet run (computed via SQL CASE — no second round-trip).
+        Every bucket is the stored ``status`` column. Overdue is a real
+        transition (the internal transition-overdue job sets status to
+        OVERDUE), so it is counted like any other status rather than as
+        stored-OVERDUE plus past-due PENDING. The list's Overdue filter
+        returns ``status = 'overdue'`` only, so a superset count would
+        show a bigger tab number than the rows behind it, and pending +
+        overdue would then exceed ``all``. A past-due PENDING expense
+        stays under Pending until the job transitions it — exactly as the
+        table shows it.
+
+        CANCELED is surfaced via its own count, not folded into ``all``,
+        which mirrors the list view: ``apply_expense_filters`` hides
+        CANCELED from the unfiltered (All) list too.
         """
         try:
-            today = reporting_date()
-
             rows = (
                 self._db.query(
                     Expense.status,
                     func.count(Expense.id).label("cnt"),
-                    func.sum(
-                        case(
-                            (
-                                and_(
-                                    Expense.status == ExpenseStatus.PENDING,
-                                    Expense.due_date < today,
-                                ),
-                                1,
-                            ),
-                            else_=0,
-                        )
-                    ).label("pending_past_due_cnt"),
                 )
                 .group_by(Expense.status)
                 .all()
             )
 
             counts: dict[str, int] = {}
-            pending_past_due = 0
-            # `all` and the active-status tabs cover live expenses only;
-            # CANCELED is surfaced via its own count, not folded into `all`.
             total = 0
-
-            for status_val, cnt, ppd_cnt in rows:
+            for status_val, cnt in rows:
                 counts[status_val] = cnt
                 if status_val != ExpenseStatus.CANCELED:
                     total += cnt
-                pending_past_due += ppd_cnt or 0
-
-            stored_overdue = counts.get(ExpenseStatus.OVERDUE, 0)
-            displayed_overdue = stored_overdue + pending_past_due
 
             return ExpenseStatusCounts(
                 all=total,
                 pending=counts.get(ExpenseStatus.PENDING, 0),
                 paid=counts.get(ExpenseStatus.PAID, 0),
-                overdue=displayed_overdue,
+                overdue=counts.get(ExpenseStatus.OVERDUE, 0),
                 canceled=counts.get(ExpenseStatus.CANCELED, 0),
             )
 

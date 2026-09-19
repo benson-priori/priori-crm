@@ -629,7 +629,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
       className: "font-normal whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
-          className="block max-w-30 truncate text-sm leading-6 text-gray-600"
+          className="block max-w-30 truncate text-sm leading-6 text-gray-600 capitalize"
           title={item.category ?? undefined}
         >
           {item.category ?? "\u2014"}

@@ -13,74 +13,45 @@ import { useNavigate } from "react-router-dom";
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
 import { CurrencyChip, StatusChip } from "@/components/ui/Chip";
+import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { Pagination } from "@/components/ui/Pagination";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { Table, type Column } from "@/components/ui/Table";
 import { formatDate } from "@/lib/utils";
 import {
-    formatDeskMoney,
     formatQuoteMoney,
-    getPriceList,
     getQuoteList,
-    type PriceListRow,
     type QuoteRow,
+    type QuoteStatus,
 } from "@/services/salesDeskApi";
 
 const CELL_CLASS = "";
-const PRICE_COLUMNS: Column<PriceListRow>[] = [
-    {
-        key: "name",
-        header: "Product",
-        className: CELL_CLASS,
-        render: (row) => <span className="text-sd-ink">{row.name}</span>,
-    },
-    {
-        key: "monthly",
-        header: "Monthly / seat",
-        className: CELL_CLASS,
-        render: (row) => (
-            <span className="text-sd-muted">
-                {formatQuoteMoney(row.monthly_per_seat, "USD")}
-            </span>
-        ),
-    },
-    {
-        key: "annual",
-        header: "Annual / seat",
-        className: CELL_CLASS,
-        render: (row) => (
-            <span className="text-sd-muted">
-                {formatQuoteMoney(row.annual_per_seat, "USD")}
-            </span>
-        ),
-    },
-    {
-        key: "arr",
-        header: "10-seat ARR",
-        className: CELL_CLASS,
-        render: (row) => (
-            <span className="font-bold text-sd-ink">{formatDeskMoney(row.ten_seat_arr)}</span>
-        ),
-    },
+const PER_PAGE_DEFAULT = 10;
+const QUOTE_STATUS_TABS: Array<{ key: "all" | QuoteStatus; label: string }> = [
+    { key: "all", label: "All" },
+    { key: "Draft", label: "Draft" },
+    { key: "Pending", label: "Pending" },
+    { key: "Synced", label: "Synced" },
 ];
-
 export default function SalesDeskQuotesPage() {
     const navigate = useNavigate();
 
     const [quotes, setQuotes] = useState<QuoteRow[]>([]);
-    const [priceList, setPriceList] = useState<PriceListRow[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
+    const [activeTab, setActiveTab] = useState<"all" | QuoteStatus>("all");
+    const [search, setSearch] = useState("");
+    const [currentPage, setCurrentPage] = useState(1);
+    const [perPage, setPerPage] = useState(PER_PAGE_DEFAULT);
 
-    // Both tables load together: the catalogue is the org's own price list, so
-    // it is read from the settings API rather than held as a reference table.
     useEffect(() => {
         let active = true;
 
-        Promise.all([getQuoteList(), getPriceList()])
-            .then(([quoteRows, priceRows]) => {
+        getQuoteList()
+            .then((quoteRows) => {
                 if (active) {
                     setQuotes(quoteRows);
-                    setPriceList(priceRows);
                     setError(null);
                 }
             })
@@ -96,6 +67,36 @@ export default function SalesDeskQuotesPage() {
         };
     }, []);
 
+    const tabs = useMemo(
+        () =>
+            QUOTE_STATUS_TABS.map((tab) => ({
+                ...tab,
+                count:
+                    tab.key === "all"
+                        ? quotes.length
+                        : quotes.filter((quote) => quote.status === tab.key).length,
+            })),
+        [quotes]
+    );
+
+    const filteredQuotes = useMemo(() => {
+        const query = search.trim().toLowerCase();
+        return quotes.filter((quote) => {
+            if (activeTab !== "all" && quote.status !== activeTab) return false;
+            if (!query) return true;
+            return [quote.quote_number, quote.company_name, quote.profile_code]
+                .join(" ")
+                .toLowerCase()
+                .includes(query);
+        });
+    }, [activeTab, quotes, search]);
+
+    const totalPages = Math.max(1, Math.ceil(filteredQuotes.length / perPage));
+    const paginatedQuotes = filteredQuotes.slice(
+        (currentPage - 1) * perPage,
+        currentPage * perPage
+    );
+
     const quoteColumns = useMemo<Column<QuoteRow>[]>(
         () => [
             {
@@ -103,7 +104,7 @@ export default function SalesDeskQuotesPage() {
                 header: "Quote ID",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="font-mono font-bold text-sd-brand">
+                    <span className="font-medium text-gray-800 max-w-50 truncate block">
                         {quote.quote_number}
                     </span>
                 ),
@@ -113,7 +114,15 @@ export default function SalesDeskQuotesPage() {
                 header: "Company",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="text-sd-ink">{quote.company_name}</span>
+                    <span className="text-gray-500 truncate block">{quote.company_name}</span>
+                ),
+            },
+            {
+                key: "date",
+                header: "Date",
+                className: CELL_CLASS,
+                render: (quote) => (
+                    <span className="text-gray-800 font-medium">{formatDate(quote.issued_on, "chip")}</span>
                 ),
             },
             {
@@ -137,17 +146,9 @@ export default function SalesDeskQuotesPage() {
                 header: "Total (USD eq.)",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="font-bold text-sd-ink">
+                    <span className="text-gray-600 tabular-nums">
                         {formatQuoteMoney(quote.total_usd, "USD")}
                     </span>
-                ),
-            },
-            {
-                key: "date",
-                header: "Date",
-                className: CELL_CLASS,
-                render: (quote) => (
-                    <span className="text-sd-muted">{formatDate(quote.issued_on, "table")}</span>
                 ),
             },
             {
@@ -161,58 +162,79 @@ export default function SalesDeskQuotesPage() {
     );
 
     return (
-        <div className="flex flex-col gap-5">
-            {/* No filters on this screen, so the primary action holds the row. */}
-            <div className="flex justify-end">
-                <Button
-                    variant="primary"
-                    onClick={() => navigate("/sales-desk/quotes/new")}
-                >
-                    <Plus className={ICON} /> New Quote
-                </Button>
-            </div>
-
+        <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
                 <div
                     role="alert"
-                    className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-                >
+                    className="p-4 bg-red-50 border border-red-200 rounded-lg text-danger">
                     {error}
                 </div>
             )}
 
-            <section className="overflow-hidden rounded-2xl border border-sd-border bg-sd-card shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-                <h2 className="border-b border-sd-border px-5 py-4 text-dense-md font-semibold text-sd-ink">
-                    Active quotes
-                </h2>
-                {isLoading ? (
-                    <LoadingState message="Loading quotes..." className="h-40" />
-                ) : (
-                    <Table
-                        columns={quoteColumns}
-                        data={quotes}
-                        rowKey={(quote) => quote.id}
-                            onRowClick={() => navigate("/sales-desk/quotes/new")}
-                        emptyMessage="No quotes raised yet."
-                    />
-                )}
-            </section>
+            {/* Main Table Card */}
+            <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
 
-            <section className="overflow-hidden rounded-2xl border border-sd-border bg-sd-card shadow-[0_1px_3px_rgba(0,0,0,0.06)]">
-                <h2 className="border-b border-sd-border px-5 py-4 text-dense-md font-semibold text-sd-ink">
-                    Product catalogue · list prices (USD/seat/month)
-                </h2>
-                {isLoading ? (
-                    <LoadingState message="Loading the price list..." className="h-40" />
-                ) : (
-                    <Table
-                        columns={PRICE_COLUMNS}
-                        data={priceList}
-                            rowKey={(row) => row.name}
-                        emptyMessage="No products in the catalogue."
+                {/* Actions Bar */}
+                <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
+                    <FilterTabs
+                        tabs={tabs}
+                        activeTab={activeTab}
+                        onTabChange={(key) => {
+                            setActiveTab(key as "all" | QuoteStatus);
+                            setCurrentPage(1);
+                        }}
                     />
-                )}
-            </section>
+                    <div className="flex items-center gap-4 w-full xl:w-auto">
+                        <SearchInput
+                            placeholder="Search quotes"
+                            value={search}
+                            onSearchChange={(value) => {
+                                setSearch(value);
+                                setCurrentPage(1);
+                            }}
+                            className="w-full sm:w-70"
+                        />
+                        {/* <Button
+                                        variant="outline-secondary"
+                                        onClick={() => void handleExport()}
+                                        disabled={isExporting}
+                                    >
+                                        <Download  className={ICON} /> {isExporting ? "Exporting..." : "Export Excel"}
+                                    </Button> */}
+                        <Button variant="primary" onClick={() => navigate("/sales-desk/quotes/new")}>
+                            <Plus className={ICON} /> Create Quote
+                        </Button>
+                    </div>
+                </div>
+
+                <div className="overflow-x-auto rounded-b-lg border border-white">
+                    {isLoading ? (
+                        <LoadingState message="Loading invoices..." />
+                    ) : (
+                        <Table
+                            columns={quoteColumns}
+                                data={paginatedQuotes}
+                                rowKey={(quote) => quote.id}
+                            onRowClick={() => navigate("/sales-desk/quotes/new")}
+                                emptyMessage="No quotes raised yet."
+                            />
+                    )}
+                </div>
+            </div>
+
+            {/* Pagination Footer */}
+            <div className="py-3 px-4 border border-gray-200 mt-auto bg-white rounded-2xl ">
+                <Pagination
+                    currentPage={currentPage}
+                    totalPages={totalPages}
+                    perPage={perPage}
+                    onPageChange={setCurrentPage}
+                    onPerPageChange={(value) => {
+                        setPerPage(value);
+                        setCurrentPage(1);
+                    }}
+                />
+            </div>
         </div>
     );
 }

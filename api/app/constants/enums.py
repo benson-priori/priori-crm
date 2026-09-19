@@ -58,6 +58,7 @@ class ModuleKey(StrEnum):
     INVOICES = "invoices"
     DEALS = "deals"
     NURTURE = "nurture"
+    PRODUCTS = "products"
     ONBOARDING = "onboarding"
     VENDORS = "vendors"
     EXPENSES = "expenses"

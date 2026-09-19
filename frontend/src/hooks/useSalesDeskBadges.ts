@@ -31,12 +31,17 @@ export interface SalesDeskBadgeState {
 
 const EMPTY: SalesDeskBadgeState = { badges: {}, notificationTotal: 0 };
 
-export function useSalesDeskBadges(): SalesDeskBadgeState {
+export function useSalesDeskBadges(enabled = true): SalesDeskBadgeState {
     const { pathname } = useLocation();
     const [state, setState] = useState<SalesDeskBadgeState>(EMPTY);
 
     const read = useCallback(() => {
         let active = true;
+
+        // One shell now serves both the desk and Business Central, where
+        // these counts mean nothing — so it asks for them only inside the
+        // desk rather than fetching on every page.
+        if (!enabled) return;
 
         getSalesDeskNotifications()
             .then((counts) => {
@@ -58,7 +63,7 @@ export function useSalesDeskBadges(): SalesDeskBadgeState {
         return () => {
             active = false;
         };
-    }, []);
+    }, [enabled]);
 
     /*
      * Re-read on navigation, and again whenever desk data changes. Navigation
@@ -71,5 +76,5 @@ export function useSalesDeskBadges(): SalesDeskBadgeState {
 
     useEffect(() => subscribeToDeskChanges(read), [read]);
 
-    return state;
+    return enabled ? state : EMPTY;
 }

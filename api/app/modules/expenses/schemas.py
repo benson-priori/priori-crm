@@ -447,7 +447,7 @@ class ExpenseStatusCounts(BaseModel):
     all: int = 0
     pending: int = 0
     paid: int = 0
-    overdue: int = 0  # computed-overdue: stored OVERDUE + PENDING-past-due
+    overdue: int = 0  # stored OVERDUE status (matches the list's status filter)
     canceled: int = 0  # voided/soft-deleted expenses (excluded from `all`)
 
 

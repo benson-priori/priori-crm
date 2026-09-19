@@ -44,11 +44,16 @@ export default function InvoicesPage() {
     const fetchInvoices = useCallback(async () => {
         setIsLoading(true);
         try {
+            // One tab per stored status, so each tab's filter is its own
+            // status and its count (TABS below) matches the rows returned.
             const statusMap: Record<string, string | undefined> = {
                 all: undefined,
-                pending: "draft",
+                draft: "draft",
+                sent: "sent",
+                partial: "partial",
                 paid: "paid",
                 overdue: "overdue",
+                canceled: "canceled",
             };
             const data = await getInvoices({
                 page: currentPage,
@@ -240,11 +245,17 @@ export default function InvoicesPage() {
         return <Badge variant={status}>{labelMap[status] ?? item.status}</Badge>;
     };
 
+    // One tab per stored status. Each count is that single status, and its
+    // filter (statusMap above) is the same status, so the tab number always
+    // matches the rows shown, and the buckets sum to All.
     const TABS = [
         { key: "all", label: "All", count: counts.all },
-        { key: "pending", label: "Pending", count: counts.draft },
+        { key: "draft", label: "Draft", count: counts.draft },
+        { key: "sent", label: "Sent", count: counts.sent },
+        { key: "partial", label: "Partial", count: counts.partial },
         { key: "paid", label: "Paid", count: counts.paid },
         { key: "overdue", label: "Overdue", count: counts.overdue },
+        { key: "canceled", label: "Canceled", count: counts.canceled },
     ];
 
     const columns = [

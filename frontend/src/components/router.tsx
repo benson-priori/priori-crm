@@ -11,17 +11,9 @@ import RequireModule from "./auth/RequireModule";
 import RequirePlatformOperator from "./auth/RequirePlatformOperator";
 import DefaultLayout from "./layout/default-layout";
 import PlatformLayout from "./layout/platform-layout";
-import SalesDeskLayout from "./layout/sales-desk-layout";
 import SettingsLayout from "./layout/settings-layout";
 
-// Route-based code splitting: every page below is fetched on demand, so the
-// initial bundle only ships the shell (router, auth guard, layout) and the
-// login page. This is the single biggest lever for first paint on slow
-// (3G) networks: heavy dependencies like recharts (dashboard/statements)
-// and react-pdf (document previews) stay out of the entry chunk entirely.
-// PageErrorBoundary sits inside the layout's <Outlet />, so a page that
-// throws — including a `lazy()` chunk that 404s after a deploy — renders the
-// error state with the sidebar and header still on screen.
+
 const lazyPage = (loader: () => Promise<{ default: ComponentType }>) => {
     const Page = lazy(loader);
     return (
@@ -486,172 +478,185 @@ const routes = [
                             },
                         ],
                     },
-                ],
-            },
-            /*
-             * Sales Desk, a sibling shell, not a section of DefaultLayout.
-             * The module owns the whole /sales-desk subtree and swaps in its
-             * own sidebar and header, so it mounts alongside the Business
-             * Central layout under the same auth guard.
-             */
-            {
-                path: "sales-desk",
-                element: <RequireModule moduleKey="sales_desk" />,
-                children: [
+                /*
+                 * Sales Desk. The module owns the whole /sales-desk subtree and
+                 * is gated as a whole, but it renders in the same shell as the
+                 * rest of the app — DefaultLayout swaps the rail to the desk's
+                 * nav for these paths.
+                 */
                     {
-                        element: <SalesDeskLayout />,
-                        children: [
-                    {
-                        index: true,
-                        element: lazyPage(() => import("@/pages/sales-desk")),
-                        handle: {
-                            header: {
-                                title: "Dashboard",
-                                description: "Pipeline health, bookings and quota attainment.",
-                            },
-                        },
-                    },
-                    /*
-                     * The desk's sub-destinations are backed by their own
-                     * gated routers (deals, nurture, quotes, onboarding), so
-                     * each group carries the matching route guard — the same
-                     * mechanism the Business Central routes use — landing a
-                     * disabled module's URLs on the desk dashboard instead of
-                     * the backend's 403 (finding 07). Dashboard and Companies
-                     * ride on the sales_desk gate around the whole subtree.
-                     */
-                    {
-                        path: "pipeline",
-                        element: <RequireModule moduleKey="deals" redirectTo="/sales-desk" />,
+                        path: "sales-desk",
+                        element: <RequireModule moduleKey="sales_desk" />,
                         children: [
                             {
                                 index: true,
-                                element: lazyPage(() => import("@/pages/sales-desk/pipeline")),
+                                element: lazyPage(() => import("@/pages/sales-desk")),
                                 handle: {
                                     header: {
-                                        title: "Pipeline",
-                                        description: "Every deal and what it is worth.",
+                                        title: "Dashboard",
+                                        description: "Pipeline health, bookings and quota attainment.",
                                     },
                                 },
                             },
+                            /*
+                             * The desk's sub-destinations are backed by their own
+                             * gated routers (deals, nurture, quotes, onboarding), so
+                             * each group carries the matching route guard — the same
+                             * mechanism the Business Central routes use — landing a
+                             * disabled module's URLs on the desk dashboard instead of
+                             * the backend's 403 (finding 07). Dashboard and Companies
+                             * ride on the sales_desk gate around the whole subtree.
+                             */
                             {
-                                path: "workspace",
-                                element: lazyPage(
-                                    () => import("@/pages/sales-desk/pipeline/workspace")
+                                path: "pipeline",
+                                element: <RequireModule moduleKey="deals" redirectTo="/sales-desk" />,
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(() => import("@/pages/sales-desk/pipeline")),
+                                        handle: {
+                                            header: {
+                                                title: "Pipeline",
+                                                description: "Every deal and what it is worth.",
+                                            },
+                                        },
+                                    },
+                                    {
+                                        path: "workspace",
+                                        element: lazyPage(
+                                            () => import("@/pages/sales-desk/pipeline/workspace")
+                                        ),
+                                        handle: {
+                                            header: {
+                                                title: "Pipeline",
+                                                description: "Work deals by owner, stage and activity.",
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                path: "companies",
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(() => import("@/pages/sales-desk/companies")),
+                                        handle: {
+                                            header: {
+                                                title: "Companies",
+                                                description: "Who we sell to and how to reach them.",
+                                            },
+                                        },
+                                    },
+                                    {
+                                        path: "workspace",
+                                        element: lazyPage(
+                                            () => import("@/pages/sales-desk/companies/workspace")
+                                        ),
+                                        handle: {
+                                            header: {
+                                                title: "Companies",
+                                                description: "Billing profiles and accounting sync.",
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                path: "future-pipeline",
+                                element: <RequireModule moduleKey="nurture" redirectTo="/sales-desk" />,
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(
+                                            () => import("@/pages/sales-desk/future-pipeline")
+                                        ),
+                                        handle: {
+                                            header: {
+                                                title: "Future pipeline",
+                                                description: "Prospects and why we are waiting.",
+                                            },
+                                        },
+                                    },
+                                    {
+                                        path: "workspace",
+                                        element: lazyPage(
+                                            () => import("@/pages/sales-desk/future-pipeline/workspace")
+                                        ),
+                                        handle: {
+                                            header: {
+                                                title: "Future pipeline",
+                                                description: "Planned prospects with engage-by dates.",
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                path: "products",
+                                element: <RequireModule moduleKey="products" redirectTo="/sales-desk" />,
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(
+                                            () => import("@/pages/sales-desk/products")
+                                        ),
+                                        handle: {
+                                            header: {
+                                                title: "Products",
+                                                description: "Manage the products and prices used in quotes.",
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                path: "quotes",
+                                element: <RequireModule moduleKey="quotes" redirectTo="/sales-desk" />,
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(() => import("@/pages/sales-desk/quotes")),
+                                        handle: {
+                                            header: {
+                                                title: "Quotes & pricing",
+                                                description:
+                                                    "Active quotes and the partner price list.",
+                                            },
+                                        },
+                                    },
+                                    {
+                                        path: "new",
+                                        element: lazyPage(() => import("@/pages/sales-desk/quotes/new")),
+                                        handle: {
+                                            header: {
+                                                title: "Quotes & pricing",
+                                                description:
+                                                    "Per-user pricing, billing period and currency.",
+                                            },
+                                        },
+                                    },
+                                ],
+                            },
+                            {
+                                path: "onboarding",
+                                element: (
+                                    <RequireModule moduleKey="onboarding" redirectTo="/sales-desk" />
                                 ),
-                                handle: {
-                                    header: {
-                                        title: "Pipeline",
-                                        description: "Work deals by owner, stage and activity.",
+                                children: [
+                                    {
+                                        index: true,
+                                        element: lazyPage(() => import("@/pages/sales-desk/onboarding")),
+                                        handle: {
+                                            header: {
+                                                title: "Onboarding",
+                                                description:
+                                                    "Post-sale delivery checklists for won deals.",
+                                            },
+                                        },
                                     },
-                                },
+                                ],
                             },
-                        ],
-                    },
-                    {
-                        path: "companies",
-                        children: [
-                            {
-                                index: true,
-                                element: lazyPage(() => import("@/pages/sales-desk/companies")),
-                                handle: {
-                                    header: {
-                                        title: "Companies",
-                                        description: "Who we sell to and how to reach them.",
-                                    },
-                                },
-                            },
-                            {
-                                path: "workspace",
-                                element: lazyPage(
-                                    () => import("@/pages/sales-desk/companies/workspace")
-                                ),
-                                handle: {
-                                    header: {
-                                        title: "Companies",
-                                        description: "Billing profiles and accounting sync.",
-                                    },
-                                },
-                            },
-                        ],
-                    },
-                    {
-                        path: "future-pipeline",
-                        element: <RequireModule moduleKey="nurture" redirectTo="/sales-desk" />,
-                        children: [
-                            {
-                                index: true,
-                                element: lazyPage(
-                                    () => import("@/pages/sales-desk/future-pipeline")
-                                ),
-                                handle: {
-                                    header: {
-                                        title: "Future pipeline",
-                                        description: "Prospects and why we are waiting.",
-                                    },
-                                },
-                            },
-                            {
-                                path: "workspace",
-                                element: lazyPage(
-                                    () => import("@/pages/sales-desk/future-pipeline/workspace")
-                                ),
-                                handle: {
-                                    header: {
-                                        title: "Future pipeline",
-                                        description: "Planned prospects with engage-by dates.",
-                                    },
-                                },
-                            },
-                        ],
-                    },
-                    {
-                        path: "quotes",
-                        element: <RequireModule moduleKey="quotes" redirectTo="/sales-desk" />,
-                        children: [
-                            {
-                                index: true,
-                                element: lazyPage(() => import("@/pages/sales-desk/quotes")),
-                                handle: {
-                                    header: {
-                                        title: "Quotes & pricing",
-                                        description:
-                                            "Active quotes and the partner price list.",
-                                    },
-                                },
-                            },
-                            {
-                                path: "new",
-                                element: lazyPage(() => import("@/pages/sales-desk/quotes/new")),
-                                handle: {
-                                    header: {
-                                        title: "Quotes & pricing",
-                                        description:
-                                            "Per-user pricing, billing period and currency.",
-                                    },
-                                },
-                            },
-                        ],
-                    },
-                    {
-                        path: "onboarding",
-                        element: (
-                            <RequireModule moduleKey="onboarding" redirectTo="/sales-desk" />
-                        ),
-                        children: [
-                            {
-                                index: true,
-                                element: lazyPage(() => import("@/pages/sales-desk/onboarding")),
-                                handle: {
-                                    header: {
-                                        title: "Onboarding",
-                                        description:
-                                            "Post-sale delivery checklists for won deals.",
-                                    },
-                                },
-                            },
-                        ],
-                    },
                         ],
                     },
                 ],

@@ -224,7 +224,6 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
             isOpen={isOpen}
             onClose={close}
             title="Add a deal"
-            description="The deal opens at Activation against a company already on the register, and joins the pipeline's activity and ageing counts straight away."
             confirmLabel="Add deal"
             onConfirm={() => void submit()}
             isLoading={isSaving}

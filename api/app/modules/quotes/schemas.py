@@ -696,6 +696,15 @@ class QuoteFilterParams(BaseModel):
 
     status: QuoteStatus | None = Field(None, description="Filter by status")
 
+    statuses: list[QuoteStatus] | None = Field(
+        None,
+        description=(
+            "Filter by any of several statuses (OR). Takes precedence over "
+            "`status` when both are given. Lets one tab (e.g. Sent) cover "
+            "more than one underlying status."
+        ),
+    )
+
     customer_id: UUID | None = Field(
         None, description="Filter by customer", alias="customerId"
     )

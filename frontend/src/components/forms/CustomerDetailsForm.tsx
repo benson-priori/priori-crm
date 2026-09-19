@@ -1,10 +1,10 @@
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
 import { Select } from "@/components/ui/Select";
 import { COUNTRIES, DEFAULT_COUNTRY } from "@/lib/countries";
 import { currencyOptions, customerTypeOptions } from "@/lib/enums";
-import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
 import { normalizeKenyanPhoneNumber } from "@/lib/utils";
 import { customerSchema, type CustomerFormData } from "@/validations/customerSchema";
 import { zodResolver } from "@hookform/resolvers/zod";
