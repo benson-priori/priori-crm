@@ -36,6 +36,7 @@ class _FakeInvoice:
         self.total_due = Decimal("116.00")
         self.rfq_number = None
         self.notes = None
+        self.terms_and_conditions = None
         self.status = InvoiceStatus.PAID
         self.line_items = [
             SimpleNamespace(
