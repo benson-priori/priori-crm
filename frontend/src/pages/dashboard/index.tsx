@@ -495,15 +495,12 @@ function TopSalesWidget({ currency }: TopSalesWidgetProps) {
       data={topSales?.items ?? []}
       rowKey={(item) => item.item_name}
       className="border border-gray-200 rounded-xl"
-      // Half-width card: the shared 600px floor would scroll here, and
-      // fixed layout is what gives the truncated product name a width to
-      // clamp against (auto layout sizes columns to content instead).
       tableClassName="min-w-0 table-fixed"
       emptyMessage="No sales available for the selected period."
     />
   )
 }
-    </Card >
+    </Card>
   );
 }
 
