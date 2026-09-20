@@ -45,6 +45,7 @@ export interface QuoteCreatePayload {
   lineItems: QuoteLineItemPayload[];
   // rfqRfpNumber?: string;
   notes?: string;
+  termsAndConditions?: string;
   discountType?: string;
   discountAmount?: number;
   discountPercentage?: number;

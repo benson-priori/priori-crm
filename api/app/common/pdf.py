@@ -560,6 +560,7 @@ class DocumentPDFGenerator:
             amount_paid=getattr(invoice, "amount_paid", Decimal("0.00")),
             balance_due=getattr(invoice, "balance_due", None),
             notes=invoice.notes,
+            terms_and_conditions=getattr(invoice, "terms_and_conditions", None),
             vat_enabled=getattr(invoice, "vat_enabled", False),
             vat_rate=getattr(invoice, "vat_rate", None),
             vat_compliance_ref=getattr(invoice, "vat_compliance_ref", None),
@@ -587,6 +588,7 @@ class DocumentPDFGenerator:
             amount_paid=Decimal("0.00"),
             balance_due=None,
             notes=quote.notes,
+            terms_and_conditions=getattr(quote, "terms_and_conditions", None),
             vat_enabled=getattr(quote, "vat_enabled", False),
             vat_rate=getattr(quote, "vat_rate", None),
             vat_compliance_ref=getattr(quote, "vat_compliance_ref", None),
@@ -1884,6 +1886,7 @@ class DocumentPDFGenerator:
         amount_paid: Decimal,
         balance_due: Decimal | None,
         notes: str | None,
+        terms_and_conditions: str | None = None,
         vat_enabled: bool = False,
         vat_rate: Decimal | None = None,
         vat_compliance_ref: str | None = None,
@@ -2030,16 +2033,20 @@ class DocumentPDFGenerator:
             )
         )
 
-        # Notes / Terms, in the same section style the purchase order uses.
-        if notes:
-            elements.append(Spacer(1, 10 * mm))
-            elements.append(Paragraph("Notes", _SECTION_LABEL_STYLE))
-            elements.append(Spacer(1, 3 * mm))
-            note_lines = _split_lines(notes)
-            for i, ln in enumerate(note_lines):
-                elements.append(Paragraph(ln, _BODY_STYLE))
-                if i < len(note_lines) - 1:
-                    elements.append(Spacer(1, 2 * mm))
+        # Terms then Notes, in the same section style the purchase order uses.
+        for title, content in [
+            ("Terms of Service", terms_and_conditions),
+            ("Notes", notes),
+        ]:
+            if content:
+                elements.append(Spacer(1, 10 * mm))
+                elements.append(Paragraph(title, _SECTION_LABEL_STYLE))
+                elements.append(Spacer(1, 3 * mm))
+                lines = _split_lines(content)
+                for i, ln in enumerate(lines):
+                    elements.append(Paragraph(ln, _BODY_STYLE))
+                    if i < len(lines) - 1:
+                        elements.append(Spacer(1, 2 * mm))
 
         doc.build(elements)
         pdf_bytes = buf.getvalue()

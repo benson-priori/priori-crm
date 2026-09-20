@@ -82,6 +82,7 @@ export function useQuoteForm(quoteId?: string): UseQuoteFormReturn {
                 })),
                 // rfqRfpNumber: payload.rfqNumber,
                 notes: payload.notes,
+                termsAndConditions: payload.termsAndConditions,
                 discountType: payload.discountType,
                 discountAmount: payload.discountAmount,
                 discountPercentage: payload.discountPercentage,
