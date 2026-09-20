@@ -119,6 +119,7 @@ export function PurchaseOrderPaymentModal({
             onClose={onClose}
             title="Payment Details"
             icon={<CreditCard size={24} />}
+            size="lg"
             confirmLabel={files.length > 0 ? "Attach & Save" : "Done"}
             cancelLabel="Close"
             onConfirm={handleSave}

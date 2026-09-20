@@ -1,6 +1,7 @@
 import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
+import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -9,6 +10,11 @@ import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
+import {
+    bulkResultMessage,
+    useTableSelection,
+    type BulkActionResult,
+} from "@/hooks/useTableSelection";
 import { formatCurrency, formatDisplayDate, saveBlob } from "@/lib/utils";
 import {
     deletePurchaseOrder,
@@ -25,6 +31,8 @@ import {
 import { CheckCircle, Copy, CreditCard, Download, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
+const purchaseOrderKey = (item: PurchaseOrderSummary) => item.id;
 
 export default function PurchaseOrdersPage() {
     const [activeTab, setActiveTab] = useState("all");
@@ -47,6 +55,10 @@ export default function PurchaseOrdersPage() {
     const [paymentTarget, setPaymentTarget] = useState<PurchaseOrderSummary | null>(null);
 
     const { showConfirm, ConfirmDialog } = useConfirm();
+    const selection = useTableSelection<PurchaseOrderSummary>({
+        rows: purchaseOrders,
+        rowKey: purchaseOrderKey,
+    });
     const navigate = useNavigate();
 
     const fetchPurchaseOrders = useCallback(async () => {
@@ -161,6 +173,52 @@ export default function PurchaseOrdersPage() {
         });
     };
 
+    const handleBulkComplete = (result: BulkActionResult) => {
+        refreshAll();
+        const message = bulkResultMessage(result, "purchase order");
+        if (message) setError(message);
+    };
+
+    const handleBulkMarkAsSent = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Mark as sent?",
+            description: `Are you sure you want to mark ${count} purchase order${count === 1 ? "" : "s"} as sent?`,
+            confirmLabel: "Yes, mark as sent",
+            onConfirm: async () => {
+                const result = await selection.runBulk((po) => markAsSentPurchaseOrder(po.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDuplicate = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Duplicate purchase orders?",
+            description: `Are you sure you want to duplicate ${count} purchase order${count === 1 ? "" : "s"}?`,
+            confirmLabel: "Yes, duplicate",
+            onConfirm: async () => {
+                const result = await selection.runBulk((po) => duplicatePurchaseOrder(po.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDelete = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Delete purchase orders?",
+            description: `Are you sure you want to delete ${count} purchase order${count === 1 ? "" : "s"}? This action cannot be undone.`,
+            confirmLabel: "Yes, delete them",
+            variant: "danger",
+            onConfirm: async () => {
+                const result = await selection.runBulk((po) => deletePurchaseOrder(po.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
     const [isExporting, setIsExporting] = useState(false);
     const handleExport = async () => {
         setIsExporting(true);
@@ -252,14 +310,6 @@ export default function PurchaseOrdersPage() {
 
     const columns = [
         {
-            key: "number",
-            header: "#.",
-            render: (_item: PurchaseOrderSummary, index: number) => (
-                <span className="text-content-primary ">{(currentPage - 1) * perPage + index + 1}.</span>
-            ),
-            className: "w-[50px]",
-        },
-        {
             key: "date",
             header: "Date",
             render: (item: PurchaseOrderSummary) => (
@@ -326,6 +376,35 @@ export default function PurchaseOrdersPage() {
         },
     ];
 
+    const sentSelected = selection.selectedRows.some((po) => po.status === "sent");
+    const nonDraftSelected = selection.selectedRows.some((po) => po.status !== "draft");
+
+    const bulkActions: BulkAction[] = [
+        {
+            key: "mark-as-sent",
+            label: "Mark as sent",
+            icon: <CheckCircle className={ICON} />,
+            onClick: handleBulkMarkAsSent,
+            disabled: sentSelected,
+            title: sentSelected ? "Purchase orders already sent cannot be marked as sent again" : undefined,
+        },
+        {
+            key: "duplicate",
+            label: "Duplicate",
+            icon: <Copy className={ICON} />,
+            onClick: handleBulkDuplicate,
+        },
+        {
+            key: "delete",
+            label: "Delete",
+            icon: <Trash className={ICON} />,
+            variant: "outline-danger",
+            onClick: handleBulkDelete,
+            disabled: nonDraftSelected,
+            title: nonDraftSelected ? "Only draft purchase orders can be deleted" : undefined,
+        },
+    ];
+
     return (
         <div className="flex flex-col h-full space-y-4 font-sans">
             {/* Top Header */}
@@ -370,6 +449,14 @@ export default function PurchaseOrdersPage() {
                     </div>
                 </div>
 
+                <BulkActionsBar
+                    selectedCount={selection.selectedCount}
+                    actions={bulkActions}
+                    onClear={selection.clear}
+                    isRunning={selection.isRunning}
+                    noun="purchase order"
+                />
+
                 {/* Table */}
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading ? (
@@ -378,8 +465,13 @@ export default function PurchaseOrdersPage() {
                         <Table
                             columns={columns}
                             data={purchaseOrders}
-                            rowKey={(item) => item.id}
+                            rowKey={purchaseOrderKey}
                             emptyMessage="No purchase orders found."
+                            selection={{
+                                selectedKeys: selection.selectedKeys,
+                                onChange: selection.setSelectedKeys,
+                                rowLabel: (item) => item.po_reference,
+                            }}
                         />
                     )}
                 </div>
