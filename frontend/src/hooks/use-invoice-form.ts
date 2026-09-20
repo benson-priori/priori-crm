@@ -73,6 +73,7 @@ export function useInvoiceForm(invoiceId?: string): UseInvoiceFormReturn {
                 })),
                 // rfqNumber: payload.rfqNumber,
                 notes: payload.notes,
+                termsAndConditions: payload.termsAndConditions,
                 discountType: payload.discountType,
                 discountAmount: payload.discountAmount,
                 discountPercentage: payload.discountPercentage,

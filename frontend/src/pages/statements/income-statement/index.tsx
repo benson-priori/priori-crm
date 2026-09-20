@@ -1,3 +1,4 @@
+import { Card } from "@/components/ui/Card";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table } from "@/components/ui/Table";
 import { useReportingDate } from "@/hooks/useReportingDate";
@@ -152,37 +153,65 @@ export default function IncomeStatementsPage() {
                     <LoadingState message="Loading income statement..." />
                ) : statement ? (
                     <>
-                         <div className="bg-white p-4 rounded-2xl border border-gray-200 overflow-hidden">
-                              <h3 className="font-bold py-3 leading-6 text-lg text-success-600">
-                                   Revenue
-                              </h3>
-                              <Table
-                                   columns={revenueColumns}
-                                   data={statement.operating_revenue.line_items}
-                                   rowKey={(item) => item.account_category}
-                                   onRowClick={(item) => handleRowClick(item, "income")}
-                                   rowClassName={() => "bg-green-25 hover:bg-success-50"}
-                                   footer={revenueFooter}
-                                   emptyMessage="No revenue found for the selected period."
-                                   className="border border-gray-200 rounded-xl"
-                              />
-                         </div>
+                              <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+                                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                                        <h4 className="text-sm leading-5 text-gray-900 font-semibold">Revenue</h4>
+                                   </div>
+                                   {error && (
+                                        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+                                             {error}
+                                        </div>
+                                   )
+                                   }
 
-                         <div className="bg-white p-4 rounded-2xl border border-gray-200 overflow-hidden">
-                              <h3 className="font-bold py-3 leading-6 text-lg text-red-600">
-                                   Expenses
-                              </h3>
-                              <Table
-                                   columns={expenseColumns}
-                                   data={statement.operating_expenses.line_items}
-                                   rowKey={(item) => item.account_category}
-                                   onRowClick={(item) => handleRowClick(item, "expense")}
-                                   rowClassName={() => "bg-red-25 hover:bg-error-50"}
-                                   footer={expenseFooter}
-                                   emptyMessage="No expenses found for the selected period."
-                                   className="border border-gray-200 rounded-xl"
-                              />
-                         </div>
+                                   {
+                                        isLoading ? (
+                                             <LoadingState message="Loading revenue..." />
+                                        ) : (
+                                             <Table
+                                                  columns={revenueColumns}
+                                                  data={statement.operating_revenue.line_items}
+                                                  rowKey={(item) => item.account_category}
+                                                  onRowClick={(item) => handleRowClick(item, "income")}
+                                                  rowClassName={() => "bg-green-25 hover:bg-success-50"}
+                                                  footer={revenueFooter}
+                                                  emptyMessage="No revenue found for the selected period."
+                                                  className="border border-gray-200 rounded-xl"
+                                             />
+                                        )
+                                   }
+                              </Card >
+
+
+                              <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+                                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                                        <h4 className="text-sm leading-5 text-gray-900 font-semibold">Expenses</h4>
+                                   </div >
+
+                                   {error && (
+                                        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+                                             {error}
+                                        </div>
+                                   )
+                                   }
+
+                                   {
+                                        isLoading ? (
+                                             <LoadingState message="Loading expenses..." />
+                                        ) : (
+                                             <Table
+                                                  columns={expenseColumns}
+                                                  data={statement.operating_expenses.line_items}
+                                                  rowKey={(item) => item.account_category}
+                                                  onRowClick={(item) => handleRowClick(item, "expense")}
+                                                  rowClassName={() => "bg-red-25 hover:bg-error-50"}
+                                                  footer={expenseFooter}
+                                                  emptyMessage="No expenses found for the selected period."
+                                                  className="border border-gray-200 rounded-xl"
+                                             />
+                                        )
+                                   }
+                              </Card >
                     </>
                ) : !error ? (
                     <div className="p-4 bg-white border border-gray-200 rounded-2xl text-gray-500">

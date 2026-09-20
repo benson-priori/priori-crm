@@ -2,6 +2,7 @@ import { cn } from "@/lib/utils";
 import { ChevronDown, ChevronRight, ChevronUp, ChevronsUpDown } from "lucide-react";
 import type { ReactNode } from "react";
 import { ICON } from "../layout/sidebar-styles";
+import { Checkbox } from "./Checkbox";
 
 export type SortDirection = "asc" | "desc";
 
@@ -75,7 +76,30 @@ interface TableProps<T> {
    * place, and each label clipped, so the row stays in flow at a hairline.
    */
   headerHidden?: boolean;
+  /**
+   * Row selection. Passing `selection` prepends a checkbox column whose
+   * header toggles every selectable row on the current page. Rows the
+   * caller marks unselectable render a disabled box and are excluded from
+   * the header toggle, so a page-wide tick never selects a row an action
+   * cannot be applied to.
+   */
+  selection?: TableSelection<T>;
 }
+
+export interface TableSelection<T> {
+  selectedKeys: ReadonlySet<string>;
+  onChange: (keys: Set<string>) => void;
+  isSelectable?: (item: T) => boolean;
+  /** Names the row in the checkbox's accessible label. */
+  rowLabel?: (item: T) => string;
+}
+
+/*
+ * Geometry for the selection column. Header and body cells otherwise take
+ * their padding from their own row (`p-3` vs `px-4`), which left the two
+ * checkboxes 4px out of line with each other.
+ */
+const SELECT_CELL = "w-10 px-4 align-middle";
 
 /**
  * Collapses a header cell to a clipped hairline while keeping it in table
@@ -119,8 +143,42 @@ export function Table<T>({
   selectedKey,
   chevron = false,
   headerHidden = false,
+  selection,
 }: Readonly<TableProps<T>>) {
   const isSalesDesk = variant === "sales-desk";
+
+  const selectableKeys = selection
+    ? data
+      .map((item, index) => ({ item, key: rowKey(item, index) }))
+      .filter(({ item }) => selection.isSelectable?.(item) ?? true)
+      .map(({ key }) => key)
+    : [];
+
+  const selectedOnPage = selectableKeys.filter((key) =>
+    selection?.selectedKeys.has(key)
+  ).length;
+  const allOnPageSelected =
+    selectableKeys.length > 0 && selectedOnPage === selectableKeys.length;
+
+  const toggleAllOnPage = () => {
+    if (!selection) return;
+    const next = new Set(selection.selectedKeys);
+    for (const key of selectableKeys) {
+      if (allOnPageSelected) next.delete(key);
+      else next.add(key);
+    }
+    selection.onChange(next);
+  };
+
+  const toggleRow = (key: string) => {
+    if (!selection) return;
+    const next = new Set(selection.selectedKeys);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    selection.onChange(next);
+  };
+
+  const selectionColSpan = selection ? 1 : 0;
 
   const handleHeaderClick = (col: Column<T>) => {
     if (!sortable || !onSort) return;
@@ -146,6 +204,25 @@ export function Table<T>({
               isSalesDesk ? "border-b border-sd-border" : "border-b border-border "
             )}
           >
+            {selection && (
+              <th
+                className={cn(
+                  SELECT_CELL,
+                  isSalesDesk
+                    ? "bg-sd-surface py-cell-y"
+                    : "bg-gray-50 border-b border-gray-100 py-3 first:rounded-tl-lg",
+                  headerHidden && HIDDEN_HEADER_CELL
+                )}
+              >
+                <Checkbox
+                  className="flex items-center"
+                  checked={allOnPageSelected}
+                  onChange={toggleAllOnPage}
+                  disabled={selectableKeys.length === 0}
+                  aria-label="Select all rows on this page"
+                />
+              </th>
+            )}
             {columns.map((col) => {
               const isSortable = sortable && onSort;
               const colSortKey = col.sortKey ?? col.key;
@@ -196,7 +273,7 @@ export function Table<T>({
           {data.length === 0 ? (
             <tr>
               <td
-                colSpan={columns.length + (chevron ? 1 : 0)}
+                colSpan={columns.length + (chevron ? 1 : 0) + selectionColSpan}
                 className="px-4 py-12 text-center text-content-secondary "
               >
                 {emptyMessage}
@@ -227,6 +304,25 @@ export function Table<T>({
                     rowClassName?.(item, index)
                   )}
                 >
+                  {selection && (
+                    <td
+                      className={cn(
+                        SELECT_CELL,
+                        isSalesDesk ? "h-13 py-cell-y" : "py-3"
+                      )}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Checkbox
+                        className="flex items-center"
+                        checked={selection.selectedKeys.has(key)}
+                        onChange={() => toggleRow(key)}
+                        disabled={!(selection.isSelectable?.(item) ?? true)}
+                        aria-label={
+                          selection.rowLabel?.(item) ?? "Select row"
+                        }
+                      />
+                    </td>
+                  )}
                   {columns.map((col) => (
                     <td
                       key={col.key}

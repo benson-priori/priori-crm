@@ -1,6 +1,7 @@
 import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
+import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -10,12 +11,18 @@ import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
 import { useReportingDate } from "@/hooks/useReportingDate";
+import {
+    bulkResultMessage,
+    useTableSelection,
+    type BulkActionResult,
+} from "@/hooks/useTableSelection";
 import { formatCurrency, formatDisplayDate, saveBlob } from "@/lib/utils";
 import {
     deleteExpense,
     exportExpensesExcel,
     getExpenseCounts,
     getExpenses,
+    markAsPaid,
     type ExpenseStatusCounts,
     type ExpenseSummary,
     type PaginatedExpenses,
@@ -23,6 +30,8 @@ import {
 import { CheckCircle, CreditCard, Download, Eye, Plus, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
+const expenseKey = (item: ExpenseSummary) => item.id;
 
 export default function ExpensesPage() {
     const [activeTab, setActiveTab] = useState("all");
@@ -41,6 +50,10 @@ export default function ExpensesPage() {
     const [paymentModalPrefillAmount, setPaymentModalPrefillAmount] = useState<number | undefined>(undefined);
 
     const { showConfirm, ConfirmDialog } = useConfirm();
+    const selection = useTableSelection<ExpenseSummary>({
+        rows: expenses,
+        rowKey: expenseKey,
+    });
     const navigate = useNavigate();
 
     const fetchExpenses = useCallback(async () => {
@@ -122,6 +135,39 @@ export default function ExpensesPage() {
         setIsPaymentModalOpen(true);
     };
 
+    const handleBulkComplete = (result: BulkActionResult) => {
+        refreshAll();
+        const message = bulkResultMessage(result, "expense");
+        if (message) setError(message);
+    };
+
+    const handleBulkMarkAsPaid = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Mark as paid?",
+            description: `Are you sure you want to mark ${count} expense${count === 1 ? "" : "s"} as paid?`,
+            confirmLabel: "Yes, mark as paid",
+            onConfirm: async () => {
+                const result = await selection.runBulk((expense) => markAsPaid(expense.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDelete = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Delete expenses?",
+            description: `Are you sure you want to delete ${count} expense${count === 1 ? "" : "s"}? This action cannot be undone.`,
+            confirmLabel: "Yes, delete them",
+            variant: "danger",
+            onConfirm: async () => {
+                const result = await selection.runBulk((expense) => deleteExpense(expense.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
     const [isExporting, setIsExporting] = useState(false);
     const reportingDate = useReportingDate();
     const handleExport = async () => {
@@ -185,12 +231,6 @@ export default function ExpensesPage() {
 
     const columns = [
         {
-            key: "number",
-            header: "#.",
-            render: (_item: ExpenseSummary, index: number) => <span className="text-content-primary ">{(currentPage - 1) * perPage + index + 1}.</span>,
-            className: "w-[50px]",
-        },
-        {
             key: "date",
             header: "Date",
             render: (item: ExpenseSummary) => (
@@ -248,6 +288,26 @@ export default function ExpensesPage() {
         },
     ];
 
+    const paidSelected = selection.selectedRows.some((expense) => expense.status === "paid");
+
+    const bulkActions: BulkAction[] = [
+        {
+            key: "mark-as-paid",
+            label: "Mark as paid",
+            icon: <CheckCircle className={ICON} />,
+            onClick: handleBulkMarkAsPaid,
+            disabled: paidSelected,
+            title: paidSelected ? "Paid expenses cannot be marked as paid again" : undefined,
+        },
+        {
+            key: "delete",
+            label: "Delete",
+            icon: <Trash className={ICON} />,
+            variant: "outline-danger",
+            onClick: handleBulkDelete,
+        },
+    ];
+
     return (
         <div className="flex flex-col h-full space-y-4 font-sans">
             {/* Top Header: both page-level actions, so the filter bar below
@@ -298,6 +358,14 @@ export default function ExpensesPage() {
                     </div>
                 </div>
 
+                <BulkActionsBar
+                    selectedCount={selection.selectedCount}
+                    actions={bulkActions}
+                    onClear={selection.clear}
+                    isRunning={selection.isRunning}
+                    noun="expense"
+                />
+
                 {/* Table */}
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading ? (
@@ -306,8 +374,13 @@ export default function ExpensesPage() {
                         <Table
                             columns={columns}
                             data={expenses}
-                            rowKey={(item) => item.id}
+                            rowKey={expenseKey}
                             emptyMessage="No expenses found."
+                            selection={{
+                                selectedKeys: selection.selectedKeys,
+                                onChange: selection.setSelectedKeys,
+                                rowLabel: (item) => item.expense_reference,
+                            }}
                         />
                     )}
                 </div>

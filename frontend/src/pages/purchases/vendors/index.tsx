@@ -1,6 +1,7 @@
 import { ICON } from "@/components/layout/sidebar-styles";
 import { VendorModal } from "@/components/modals/VendorModal";
 import { Badge } from "@/components/ui/Badge";
+import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -9,6 +10,11 @@ import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
+import {
+    bulkResultMessage,
+    useTableSelection,
+    type BulkActionResult,
+} from "@/hooks/useTableSelection";
 import { formatCurrency } from "@/lib/utils";
 import {
     activateVendor,
@@ -24,6 +30,8 @@ import { Ban, CheckCircle, Eye, Pencil, Plus, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+const vendorKey = (item: VendorSummary) => item.id;
+
 export default function VendorsPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
@@ -36,6 +44,10 @@ export default function VendorsPage() {
     const [error, setError] = useState<string | null>(null);
 
     const { showConfirm, ConfirmDialog } = useConfirm();
+    const selection = useTableSelection<VendorSummary>({
+        rows: vendors,
+        rowKey: vendorKey,
+    });
     const navigate = useNavigate();
 
     const fetchVendors = useCallback(async () => {
@@ -132,6 +144,52 @@ export default function VendorsPage() {
         });
     };
 
+    const handleBulkComplete = (result: BulkActionResult) => {
+        refreshAll();
+        const message = bulkResultMessage(result, "vendor");
+        if (message) setError(message);
+    };
+
+    const handleBulkActivate = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Activate vendors?",
+            description: `Are you sure you want to activate ${count} vendor${count === 1 ? "" : "s"}?`,
+            confirmLabel: "Yes, activate",
+            onConfirm: async () => {
+                const result = await selection.runBulk((vendor) => activateVendor(vendor.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDeactivate = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Deactivate vendors?",
+            description: `Are you sure you want to deactivate ${count} vendor${count === 1 ? "" : "s"}?`,
+            confirmLabel: "Yes, deactivate",
+            onConfirm: async () => {
+                const result = await selection.runBulk((vendor) => deactivateVendor(vendor.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDelete = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Delete vendors?",
+            description: `Are you sure you want to delete ${count} vendor${count === 1 ? "" : "s"}? This action cannot be undone.`,
+            confirmLabel: "Yes, delete them",
+            variant: "danger",
+            onConfirm: async () => {
+                const result = await selection.runBulk((vendor) => deleteVendor(vendor.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
     const getActions = (vendor: VendorSummary): DropdownItem[] => {
         const actions: DropdownItem[] = [
             {
@@ -184,12 +242,6 @@ export default function VendorsPage() {
     ];
 
     const columns = [
-        {
-            key: "number",
-            header: "#.",
-            render: (_item: VendorSummary, index: number) => <span className="text-content-primary ">{(currentPage - 1) * perPage + index + 1}.</span>,
-            className: "w-[50px]",
-        },
         {
             key: "name",
             header: "Vendor Name",
@@ -251,6 +303,35 @@ export default function VendorsPage() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [editVendorId, setEditVendorId] = useState<string | null>(null);
 
+    const activeSelected = selection.selectedRows.some((vendor) => vendor.status === "active");
+    const inactiveSelected = selection.selectedRows.some((vendor) => vendor.status === "inactive");
+
+    const bulkActions: BulkAction[] = [
+        {
+            key: "activate",
+            label: "Activate",
+            icon: <CheckCircle className={ICON} />,
+            onClick: handleBulkActivate,
+            disabled: activeSelected,
+            title: activeSelected ? "Only inactive vendors can be activated" : undefined,
+        },
+        {
+            key: "deactivate",
+            label: "Deactivate",
+            icon: <Ban className={ICON} />,
+            onClick: handleBulkDeactivate,
+            disabled: inactiveSelected,
+            title: inactiveSelected ? "Only active vendors can be deactivated" : undefined,
+        },
+        {
+            key: "delete",
+            label: "Delete",
+            icon: <Trash className={ICON} />,
+            variant: "outline-danger",
+            onClick: handleBulkDelete,
+        },
+    ];
+
     return (
         <div className="flex flex-col h-full space-y-4 font-sans">
             {error && (
@@ -292,6 +373,14 @@ export default function VendorsPage() {
                     </div>
                 </div>
 
+                <BulkActionsBar
+                    selectedCount={selection.selectedCount}
+                    actions={bulkActions}
+                    onClear={selection.clear}
+                    isRunning={selection.isRunning}
+                    noun="vendor"
+                />
+
                 {/* Table */}
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading ? (
@@ -300,8 +389,13 @@ export default function VendorsPage() {
                         <Table
                             columns={columns}
                             data={vendors}
-                            rowKey={(item) => item.id}
+                            rowKey={vendorKey}
                             emptyMessage="No vendors found."
+                            selection={{
+                                selectedKeys: selection.selectedKeys,
+                                onChange: selection.setSelectedKeys,
+                                rowLabel: (item) => item.vendor_name,
+                            }}
                         />
                     )}
                 </div>

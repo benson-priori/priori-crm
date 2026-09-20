@@ -221,6 +221,7 @@ class QuoteService(BaseDocumentService):
                 total_due=total_due,
                 rfq_rfp_number=data.rfq_rfp_number,
                 notes=data.notes,
+                terms_and_conditions=data.terms_and_conditions,
                 created_by=user_id,
             )
             self._db.add(quote)
@@ -864,6 +865,7 @@ class QuoteService(BaseDocumentService):
                     vat_rate=quote.vat_rate,
                     rfq_number=quote.rfq_rfp_number,
                     notes=quote.notes,
+                    terms_and_conditions=quote.terms_and_conditions,
                 )
 
                 try:

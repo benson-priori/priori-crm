@@ -142,7 +142,7 @@ export function AddCustomerModal({ isOpen, onClose, onCustomerAdded }: AddCustom
     }, [emailValue]);
 
     return (
-        <Dialog isOpen={isOpen} onClose={handleClose} title="Customer">
+        <Dialog isOpen={isOpen} onClose={handleClose} title="Customer" size="lg">
             {error && (
                 <div className="p-3 bg-red-50 border border-red-200 rounded-lg">
                     <p className="text-red-800 text-sm">{error}</p>

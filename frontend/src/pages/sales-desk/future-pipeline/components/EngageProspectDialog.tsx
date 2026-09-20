@@ -78,6 +78,7 @@ export function EngageProspectDialog({
             isOpen={prospect !== null}
             onClose={onClose}
             title={prospect ? `Engage ${prospect.company}` : "Engage"}
+            size="lg"
             description="Registers the company and opens a deal at Activation."
             confirmLabel={isSaving ? "Engaging..." : "Start engaging"}
             onConfirm={submit}

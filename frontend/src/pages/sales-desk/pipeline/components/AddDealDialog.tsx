@@ -224,6 +224,7 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
             isOpen={isOpen}
             onClose={close}
             title="Add a deal"
+            size="lg"
             confirmLabel="Add deal"
             onConfirm={() => void submit()}
             isLoading={isSaving}

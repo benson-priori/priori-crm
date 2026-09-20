@@ -238,6 +238,7 @@ class InvoiceService(BaseDocumentService):
                 balance_due=total_due,
                 rfq_number=data.rfq_number,
                 notes=data.notes,
+                terms_and_conditions=data.terms_and_conditions,
                 created_by=user_id,
             )
             self._db.add(invoice)
@@ -929,6 +930,7 @@ class InvoiceService(BaseDocumentService):
                 vat_rate=original.vat_rate,
                 rfq_number=original.rfq_number,
                 notes=original.notes,
+                terms_and_conditions=original.terms_and_conditions,
             ),
             user_id=user_id,
         )

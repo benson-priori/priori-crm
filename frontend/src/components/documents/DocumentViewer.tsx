@@ -7,7 +7,12 @@ import { formatCurrency, formatDisplayDate } from "@/lib/utils";
 import { Divider } from "../ui/Divider";
 import { DocumentOwnerHeader } from "./DocumentOwnerHeader";
 import { DocumentTotalsPanel } from "./layout/document-totals";
-import { buildVatLabel, type DocumentTotals } from "./utils";
+import {
+  buildVatLabel,
+  NOTES_LABEL,
+  TERMS_LABEL,
+  type DocumentTotals,
+} from "./utils";
 
 export interface DocumentViewerData {
   documentReference?: string;
@@ -25,6 +30,7 @@ export interface DocumentViewerData {
   currency?: string;
   // rfqNumber?: string;
   notes?: string;
+  termsAndConditions?: string;
   discountType?: "amount" | "percentage" | null;
   discountAmount?: number | null;
   discountPercentage?: number | null;
@@ -159,10 +165,10 @@ export function DocumentViewer({ type, data }: Readonly<DocumentViewerProps>) {
                   className="grid grid-cols-7 gap-4 pt-2 border-b border-gray-100 last:border-0"
                 >
                   <td className="col-span-4 px-3 py-4 flex flex-col gap-1">
-                    <span className="font-bold text-gray-800">
+                    <span className="text-sm font-bold text-gray-800">
                       {item.itemName ?? item.description.split("\n")[0] ?? ""}
                     </span>
-                    <span className="text-gray-600 text-sm whitespace-pre-wrap">
+                    <span className="text-xs leading-5 text-gray-600 whitespace-pre-wrap">
                       {item.description}
                     </span>
                   </td>
@@ -203,11 +209,30 @@ export function DocumentViewer({ type, data }: Readonly<DocumentViewerProps>) {
         />
       </div>
 
-      <div className="p-8 pt-6">
-        <p className="text-base font-bold text-gray-800 mb-3">Notes</p>
-        <div className="w-full px-3 py-4 text-base text-gray-700 rounded-xl min-h-15 whitespace-pre-wrap">
-          {data.notes ?? "No notes added."}
-        </div>
+      <div className="p-8 pt-6 flex flex-col gap-6">
+        {data.termsAndConditions && (
+          <DocumentTextBlock
+            label={TERMS_LABEL}
+            value={data.termsAndConditions}
+          />
+        )}
+        {data.notes && (
+          <DocumentTextBlock label={NOTES_LABEL} value={data.notes} />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function DocumentTextBlock({
+  label,
+  value,
+}: Readonly<{ label: string; value: string }>) {
+  return (
+    <div>
+      <p className="text-sm font-bold text-gray-800 mb-3">{label}</p>
+      <div className="w-full text-sm leading-5 text-gray-700 whitespace-pre-wrap">
+        {value}
       </div>
     </div>
   );

@@ -16,6 +16,8 @@ interface DialogProps {
   onConfirm?: () => void;
   variant?: "default" | "danger";
   isLoading?: boolean;
+  /** `sm` (default) suits confirms; `lg` gives form-bearing dialogs room. */
+  size?: "sm" | "lg";
 }
 
 export function Dialog({
@@ -30,6 +32,7 @@ export function Dialog({
   onConfirm,
   variant = "default",
   isLoading = false,
+  size = "sm",
 }: DialogProps) {
   useEffect(() => {
     if (isOpen) {
@@ -52,14 +55,15 @@ export function Dialog({
       />
       <div
         className={cn(
-          "relative w-full max-w-2xl mx-4 rounded-2xl bg-gray-100 p-6 shadow-xl overflow-hidden max-h-[calc(100vh-8rem)] overflow-y-auto",
+          "relative w-full mx-4 rounded-2xl bg-gray-100 p-5 shadow-xl overflow-hidden max-h-[calc(100vh-8rem)] overflow-y-auto",
+          size === "lg" ? "max-w-2xl" : "max-w-md",
           "animate-in fade-in zoom-in-95 duration-200"
         )}
       >
-        <div className="flex items-center justify-between border-b border-gray-300 mb-8 py-3">
+        <div className="flex items-center justify-between border-b border-gray-300 mb-4 py-3">
           <div className="flex items-center gap-2 text-gray-800">
             {icon || <SquarePen size={24} strokeWidth={1} />}
-            <h3 className="text-2xl font-bold">
+            <h3 className="text-lg font-bold">
               {title}
             </h3>
           </div>
@@ -68,13 +72,13 @@ export function Dialog({
             className="text-gray-500 hover:text-gray-600 transition-colors"
             aria-label="Close dialog"
           >
-            <X size={32} strokeWidth={2} />
+            <X size={20} strokeWidth={2} />
           </button>
         </div>
 
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-4">
           {description && (
-            <p className="text-[20px] text-gray-800 p-6 bg-white border border-gray-200 rounded-xl">
+            <p className="text-sm text-gray-800 p-4 bg-white border border-gray-200 rounded-xl">
               {description}
             </p>
           )}
@@ -82,7 +86,7 @@ export function Dialog({
           {children && <div className={onConfirm ? "mb-6" : ""}>{children}</div>}
 
           {onConfirm && (
-            <div className="flex items-center gap-8 justify-end">
+            <div className="flex items-center gap-4 justify-end">
               <Button
                 variant="outline-secondary"
                 onClick={onClose}
