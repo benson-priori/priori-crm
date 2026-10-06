@@ -29,10 +29,13 @@ list order becomes ``position``. Deal-desk quote lines whose item name
 equals a product name get that product linked (best effort; invoices and
 free-text lines stay unlinked).
 
-Settings cleanup (safe to re-run): the ``catalogue`` key is dropped from the
-``products`` and ``sales_desk`` sections, a stored
-``products.annual_billing_discount_pct`` moves into ``sales_desk`` when that
-section has none of its own, and sections left empty are deleted. Only the
+Seeding and the settings cleanup are both safe to re-run: an organisation
+that already owns products is left alone, so a second pass can never hand
+it the design SKUs after the stored catalogue it was seeded from has gone.
+The cleanup drops the ``catalogue`` key from the ``products`` and
+``sales_desk`` sections, moves a stored
+``products.annual_billing_discount_pct`` into ``sales_desk`` when that
+section has none of its own, and deletes sections left empty. Only the
 organisations whose resolved settings changed (the discount moved) get
 ``settings_version`` bumped.
 
@@ -205,33 +208,44 @@ def _seed_and_clean(bind) -> None:
     organisations = [
         row[0] for row in bind.execute(sa.text("SELECT id FROM owner_profiles"))
     ]
+    # An organisation that already owns products is never seeded again: its
+    # catalogue is its own data from here on, and the stored one this reads
+    # was dropped by the first run. Without this, a re-run would hand the
+    # design SKUs to every organisation whose catalogue it had consumed.
+    already_seeded = {
+        row[0]
+        for row in bind.execute(
+            sa.text("SELECT DISTINCT owner_profile_id FROM products")
+        )
+    }
     discount_moved: list = []
 
     for organisation in organisations:
         sections = stored.get(organisation, {})
 
-        entries: list[tuple[str, Decimal]] = []
-        for section in ("products", "sales_desk"):
-            entries = _usable_entries(
-                sections.get(section, {}).get("catalogue"), organisation
-            )
-            if entries:
-                break
-        if not entries:
-            entries = [(name, Decimal(price)) for name, price in _DESIGN_CATALOGUE]
+        if organisation not in already_seeded:
+            entries: list[tuple[str, Decimal]] = []
+            for section in ("products", "sales_desk"):
+                entries = _usable_entries(
+                    sections.get(section, {}).get("catalogue"), organisation
+                )
+                if entries:
+                    break
+            if not entries:
+                entries = [(name, Decimal(price)) for name, price in _DESIGN_CATALOGUE]
 
-        rows = [
-            {
-                "owner_profile_id": organisation,
-                "name": name,
-                "usd_per_seat_month": price,
-                "status": "active",
-                "position": position,
-                "version": 1,
-            }
-            for position, (name, price) in enumerate(entries, start=1)
-        ]
-        bind.execute(postgresql.insert(_products).on_conflict_do_nothing(), rows)
+            rows = [
+                {
+                    "owner_profile_id": organisation,
+                    "name": name,
+                    "usd_per_seat_month": price,
+                    "status": "active",
+                    "position": position,
+                    "version": 1,
+                }
+                for position, (name, price) in enumerate(entries, start=1)
+            ]
+            bind.execute(postgresql.insert(_products).on_conflict_do_nothing(), rows)
 
         # Settings cleanup: write a section only when its value changed.
         products = sections.get("products")
