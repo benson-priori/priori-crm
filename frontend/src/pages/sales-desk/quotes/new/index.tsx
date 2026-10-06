@@ -16,7 +16,7 @@
 
 import { Plus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
@@ -32,11 +32,9 @@ import {
     QUOTE_CURRENCIES,
     formatQuoteMoney,
     getPipelineDeals,
-    getQuoteList,
     getSalesPricing,
     isBillingCurrency,
     priceQuote,
-    pushQuoteToAccounting,
     saveQuote,
     taxTreatmentLabel,
     type BillingCurrency,
@@ -45,11 +43,9 @@ import {
     type PricedQuote,
     type QuoteCurrency,
     type QuoteLineInput,
-    type QuoteRow
 } from "@/services/salesDeskApi";
 
 export default function SalesDeskQuoteBuilderPage() {
-    const navigate = useNavigate();
 
     // Set when the builder is opened from the pipeline deal drawer (#47).
     // Absent, the builder opens on the first open deal and the picker moves.
@@ -61,8 +57,7 @@ export default function SalesDeskQuoteBuilderPage() {
     const [annualDiscount, setAnnualDiscount] = useState(0);
     const [dealId, setDealId] = useState<string | null>(linkedDealId);
 
-    // What the totals block is denominated in. USD and KES also decide what the
-    // server prices in; EUR and GBP only relabel the totals. Null follows the
+    // What the totals block is denominated in (USD or KES). Null follows the
     // deal's own currency, so switching deals moves the selection with it until
     // the rep overrides one.
     const [currencyChoice, setCurrencyChoice] = useState<QuoteCurrency | null>(null);
@@ -72,7 +67,6 @@ export default function SalesDeskQuoteBuilderPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [isPricing, setIsPricing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-    const [pushingQuoteId, setPushingQuoteId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [priceError, setPriceError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
@@ -107,17 +101,16 @@ export default function SalesDeskQuoteBuilderPage() {
         [products, newLine]
     );
 
-    // Open deals, the catalogue and the recent-quotes rail. Closed deals are
-    // excluded because the server refuses to quote against them.
+    // Open deals and the catalogue. Closed deals are excluded because the
+    // server refuses to quote against them.
     useEffect(() => {
         let active = true;
 
         Promise.all([
             getPipelineDeals({ includeClosed: false }),
-            getQuoteList(),
             getSalesPricing(),
         ])
-            .then(([openDeals, quoteRows, pricing]) => {
+            .then(([openDeals, pricing]) => {
                 if (!active) return;
                 setDeals(openDeals);
                 setProducts(pricing.catalog.map((row) => row.name));
@@ -246,31 +239,6 @@ export default function SalesDeskQuoteBuilderPage() {
             setError(err instanceof Error ? err.message : "Could not save that quote.");
         } finally {
             setIsSaving(false);
-        }
-    };
-
-    /**
-     * Issue a Draft quote from the rail. A profile accounting has never seen
-     * cannot take a posting, so the sync state on the builder's own profile
-     * hands the user to the company drawer's sync flow (#46) rather than to a
-     * dead end.
-     */
-    const pushToAccounting = async (quote: QuoteRow) => {
-        if (priced && quote.company_id === deal?.company_id && !priced.profile.synced) {
-            navigate(`/sales-desk/companies/workspace?company=${quote.company_id}`);
-            return;
-        }
-
-        setPushingQuoteId(quote.id);
-        setError(null);
-        setNotice(null);
-        try {
-            const sent = await pushQuoteToAccounting(quote.id);
-            setNotice(`Quote ${sent.quote_number} issued`);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not push that quote.");
-        } finally {
-            setPushingQuoteId(null);
         }
     };
 

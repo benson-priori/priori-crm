@@ -43,7 +43,6 @@ import {
 export {
     BILLING_CURRENCIES,
     QUOTE_CURRENCIES,
-    REFERENCE_CURRENCIES
 } from "./salesDeskVocabulary";
 export type { QuoteCurrency, QuoteStatus } from "./salesDeskVocabulary";
 
@@ -1548,8 +1547,7 @@ export interface PricedQuote {
     /** The profile the quote posts against. Always present when priced. */
     profile: BillingProfile;
     /**
-     * The total in every reference currency the server converts to. Drives
-     * both the "≈" line and what a reference-currency selection displays.
+     * The total in supported quote currencies (USD and KES). Drives the "≈" line.
      */
     conversions: Partial<Record<QuoteCurrency, number>>;
 }
@@ -1566,16 +1564,14 @@ const toLineInput = (line: QuoteLineInput) => ({
  * Price a set of lines against a deal.
  *
  * Every figure here is the server's: catalogue list price, the annual
- * billing discount, the extra discount, the VAT line and the reference
+ * billing discount, the extra discount, the VAT line and the currency
  * conversions all come back from `/deals/{id}/quotes/preview`, which shares
  * `calculate_totals` with the create path, so a preview can never disagree
  * with what saving would persist.
  *
  * Tax follows the *profile*, not the currency: a KES profile carries VAT at
  * 16%, a USD profile is a zero-rated export. `currency` may be left null to
- * take the deal's own billing currency. EUR and GBP are reference currencies
- * with no profile behind them, so they are never sent: the builder reads them
- * off `conversions` instead.
+ * take the deal's own billing currency.
  */
 export async function priceQuote(
     dealId: string,
@@ -1616,8 +1612,6 @@ export async function priceQuote(
         },
         conversions: {
             USD: money(preview.conversions.usd),
-            EUR: money(preview.conversions.eur),
-            GBP: money(preview.conversions.gbp),
             [preview.currency as BillingCurrency]: total,
         },
     };
