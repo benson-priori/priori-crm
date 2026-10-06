@@ -1,5 +1,6 @@
 import { ExpenseViewer } from "@/components/documents/ExpenseViewer";
 import { useHeaderOverride } from "@/components/layout/header-context";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
@@ -143,7 +144,7 @@ export default function ExpensesDetailPage() {
             <div className="flex flex-col items-center justify-center h-40 gap-4">
                 <p className="text-red-500">{error ?? "Expense not found"}</p>
                 <Button variant="outline" onClick={() => navigate("/expenses")}>
-                    <ArrowLeft size={16} /> Back to Expenses
+                    <ArrowLeft className={ICON} /> Back to Expenses
                 </Button>
             </div>
         );
@@ -156,7 +157,7 @@ export default function ExpensesDetailPage() {
         actions.push({
             key: "edit",
             label: "Edit",
-            icon: <Pencil size={16} />,
+            icon: <Pencil className={ICON} />,
             onClick: () => navigate(`/expenses/${expense.id}/edit`),
         });
     }
@@ -165,7 +166,7 @@ export default function ExpensesDetailPage() {
         actions.push({
             key: "payment",
             label: "Record Payment",
-            icon: <CreditCard size={16} />,
+            icon: <CreditCard className={ICON} />,
             onClick: () => setShowPaymentModal(true),
         });
     }
@@ -173,7 +174,7 @@ export default function ExpensesDetailPage() {
     actions.push({
         key: "delete",
         label: "Delete Expense",
-        icon: <Ban size={16} />,
+        icon: <Ban className={ICON} />,
         onClick: handleDelete,
         danger: true,
     });
@@ -189,7 +190,7 @@ export default function ExpensesDetailPage() {
                         onClick={() => navigate("/expenses")}
                         aria-label="Back to expenses"
                     >
-                        <ArrowLeft size={20} />
+                        <ArrowLeft className={ICON} />
                     </Button>
                 </div>
 
@@ -243,7 +244,7 @@ export default function ExpensesDetailPage() {
                         onClick={() => fileInputRef.current?.click()}
                         disabled={isUploading}
                     >
-                        <Plus size={16} /> {isUploading ? "Uploading..." : "Attach Document"}
+                        <Plus className={ICON} /> {isUploading ? "Uploading..." : "Attach Document"}
                     </Button>
                     <input
                         type="file"

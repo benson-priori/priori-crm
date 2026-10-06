@@ -14,6 +14,8 @@ import { ArrowRight, CalendarDays, Plus } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { formatDate, plural } from "@/lib/utils";
@@ -27,7 +29,6 @@ import {
     type ParkedDealRow,
     type ProspectRow,
 } from "@/services/salesDeskApi";
-import { Avatar } from "@/components/ui/Avatar";
 import { AddProspectDialog } from "./components/AddProspectDialog";
 import { DueBadge } from "./components/DueBadge";
 import { SuccessNotice } from "./components/SuccessNotice";
@@ -138,7 +139,7 @@ function ParkedDealCard({
                     onClick={onResume}
                     aria-label={`Resume the ${deal.company} deal at ${deal.resume_stage_label}`}
                 >
-                    Resume deal <ArrowRight size={16} />
+                    Resume deal <ArrowRight className={ICON} />
                 </Button>
             </div>
         </div>
@@ -243,7 +244,7 @@ export default function SalesDeskFuturePipelinePage() {
                 </div>
 
                 <Button variant="primary" onClick={() => setIsCreating(true)}>
-                    <Plus size={16} /> Add planned deal
+                    <Plus className={ICON} /> Add planned deal
                 </Button>
             </div>
 

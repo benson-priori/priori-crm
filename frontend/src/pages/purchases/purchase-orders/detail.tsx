@@ -42,6 +42,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import ExcelSvg from "@/assets/icons/excel-document-svgrepo-com.svg?react";
+import { ICON } from "@/components/layout/sidebar-styles";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 
@@ -211,8 +212,11 @@ export default function PurchaseOrderDetailPage() {
         return (
             <div className="flex flex-col items-center justify-center h-40 gap-4">
                 <p className="text-red-500">{error ?? "Purchase order not found"}</p>
-                <Button variant="outline" onClick={() => navigate("/purchase-orders")}>
-                    <ArrowLeft size={16} /> Back to Purchase Orders
+                <Button variant={"outline"} onClick={() => navigate("/purchase-orders")} >
+                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path>
+                    </svg>
+                    Back to purchase orders
                 </Button>
             </div>
         );
@@ -245,7 +249,7 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "edit",
                 label: "Edit",
-                icon: <Pencil size={16} />,
+                icon: <Pencil className={ICON} />,
                 onClick: () => navigate(`/purchase-orders/${po.id}/edit`),
             });
         }
@@ -254,13 +258,13 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "send",
                 label: "Send",
-                icon: <Send size={16} />,
+                icon: <Send className={ICON} />,
                 onClick: handleSend,
             });
             actions.push({
                 key: "mark-as-sent",
                 label: "Mark as sent",
-                icon: <CheckCircle size={16} />,
+                icon: <CheckCircle className={ICON} />,
                 onClick: handleMarkAsSent,
             });
         }
@@ -268,13 +272,13 @@ export default function PurchaseOrderDetailPage() {
         actions.push({
             key: "duplicate",
             label: "Duplicate",
-            icon: <Copy size={16} />,
+            icon: <Copy className={ICON} />,
             onClick: handleDuplicate,
         });
         actions.push({
             key: "download-po",
             label: "Download PO",
-            icon: <FileClock size={16} />,
+            icon: <FileClock className={ICON} />,
             onClick: handleDownloadPO,
         });
         // Delete: DRAFT only (SENT/PAID are protected records).
@@ -282,7 +286,7 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "delete",
                 label: "Delete",
-                icon: <Trash size={16} />,
+                icon: <Trash className={ICON} />,
                 danger: true,
                 onClick: handleDelete,
             });
@@ -295,7 +299,7 @@ export default function PurchaseOrderDetailPage() {
             actions.push({
                 key: "record-payment",
                 label: "Record payment",
-                icon: <CreditCard size={16} />,
+                icon: <CreditCard className={ICON} />,
                 onClick: () => setIsPaymentModalOpen(true),
             });
         }
@@ -303,7 +307,7 @@ export default function PurchaseOrderDetailPage() {
         actions.push({
             key: "download-statement",
             label: "Download statement",
-            icon: <FileClock size={16} />,
+            icon: <FileClock className={ICON} />,
             onClick: handleDownloadStatement,
         });
         // Export this PO's payments to Excel.
@@ -390,7 +394,7 @@ export default function PurchaseOrderDetailPage() {
             render: (payment: PurchaseOrderPayment) =>
                 hasDocument(payment) ? (
                     <span className="inline-flex items-center gap-1 text-priori-purple">
-                        <Paperclip size={16} /> Attached
+                        <Paperclip className={ICON} /> Attached
                     </span>
                 ) : (
                     <span className="text-gray-400">—</span>
@@ -455,7 +459,7 @@ export default function PurchaseOrderDetailPage() {
                         onClick={() => navigate("/purchase-orders")}
                         aria-label="Back to purchase orders"
                     >
-                        <ArrowLeft size={20} />
+                        <ArrowLeft className={ICON} />
                     </Button>
 
                     <div className="flex items-center gap-1 border-b border-gray-200">

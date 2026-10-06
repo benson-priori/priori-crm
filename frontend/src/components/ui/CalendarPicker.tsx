@@ -34,6 +34,7 @@ import { cn, focusInput, hasErrorInput } from "@/lib/utils";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { ICON } from "../layout/sidebar-styles";
 
 export interface CalendarPickerProps {
   value?: string;
@@ -283,8 +284,8 @@ export function CalendarPicker({
           {displayLabel}
         </span>
         <ChevronDown
-          size={16}
           className={cn(
+            ICON,
             "shrink-0 text-gray-400 transition-transform duration-150",
             isOpen && "rotate-180"
           )}
@@ -313,7 +314,7 @@ export function CalendarPicker({
               onClick={prevMonth}
               className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 transition-colors"
             >
-              <ChevronLeft size={16} />
+              <ChevronLeft className={ICON} />
             </button>
             <span className="text-sm font-semibold text-gray-800">
               {MONTH_NAMES[viewMonth - 1]} {viewYear}
@@ -323,7 +324,7 @@ export function CalendarPicker({
               onClick={nextMonth}
               className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 transition-colors"
             >
-              <ChevronRight size={16} />
+              <ChevronRight className={ICON} />
             </button>
           </div>
 

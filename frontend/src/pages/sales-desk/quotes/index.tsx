@@ -10,7 +10,9 @@ import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
+import { CurrencyChip, StatusChip } from "@/components/ui/Chip";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table, type Column } from "@/components/ui/Table";
 import { formatDate } from "@/lib/utils";
@@ -22,8 +24,6 @@ import {
     type PriceListRow,
     type QuoteRow,
 } from "@/services/salesDeskApi";
-import { CurrencyChip } from "@/components/ui/Chip";
-import { StatusChip } from "@/components/ui/Chip";
 
 const CELL_CLASS = "";
 const PRICE_COLUMNS: Column<PriceListRow>[] = [
@@ -168,7 +168,7 @@ export default function SalesDeskQuotesPage() {
                     variant="primary"
                     onClick={() => navigate("/sales-desk/quotes/new")}
                 >
-                    <Plus size={16} /> New Quote
+                    <Plus className={ICON} /> New Quote
                 </Button>
             </div>
 

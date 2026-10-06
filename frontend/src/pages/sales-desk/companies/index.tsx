@@ -9,6 +9,7 @@ import { Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import { ICON } from "@/components/layout/sidebar-styles";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
 import { CurrencyChip } from "@/components/ui/Chip";
@@ -194,7 +195,7 @@ export default function SalesDeskCompaniesPage() {
                         className="h-control"
                         onClick={() => setIsCreating(true)}
                     >
-                        <Plus size={16} /> New Company
+                        <Plus className={ICON} /> New Company
                     </Button>
                 </div>
             </div>
