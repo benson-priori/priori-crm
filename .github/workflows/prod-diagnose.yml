@@ -153,4 +153,101 @@ jobs:
           psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
             SELECT status, count(*) FROM customers GROUP BY status ORDER BY status;
           "
+          echo
+          echo "### which database and host are we actually querying"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT current_database(), inet_server_addr(), inet_server_port(), pg_postmaster_start_time();
+          "
+          echo
+          echo "### table sizes and last write activity (independent of row count)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT relname, n_live_tup, n_tup_ins, n_tup_upd, n_tup_del, last_autovacuum, last_autoanalyze
+            FROM pg_stat_user_tables
+            WHERE relname IN ('users','customers','invoices','deals')
+            ORDER BY relname;
+          "
+          EOF
+
+      - name: List all available backups (pre-deploy dumps and nightly age-encrypted)
+        # Just a directory listing — establishes how far back we can go.
+        # Nightly backups (deploy/db_backup.sh) are age-encrypted and the
+        # decrypting private identity is deliberately kept off the droplet
+        # (password manager / escrow), so they cannot be inspected from here
+        # without that key being supplied deliberately — this step only
+        # shows what exists and when, not their contents.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          echo "### pre-deploy dumps (deploy/production_release.sh, unencrypted)"
+          ls -la /srv/priori/backups/pre-*.dump 2>/dev/null || echo "(none found)"
+          echo
+          echo "### nightly backups (deploy/db_backup.sh, age-encrypted)"
+          ls -la /srv/priori/backups/nightly-*.dump.age 2>/dev/null || echo "(none found)"
+          EOF
+
+      - name: Count rows inside today's pre-deploy backups (scratch DB, does not touch prod)
+        # Restores each backup taken today into a throwaway database on the
+        # SAME Postgres instance, counts rows there, then drops it. Never
+        # reads from or writes to the live production database. This tells
+        # us whether the low counts predate today's deploys entirely (both
+        # dumps would already show them) or whether something happened
+        # between a dump and now.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          REL="$(readlink -f /srv/priori/current)"
+          PGPASSFILE="$(mktemp)"
+          export PGPASSFILE
+          PYSCRIPT="$(mktemp)"
+          trap 'rm -f "$PGPASSFILE" "$PYSCRIPT"' EXIT
+          sed 's/^          //' > "$PYSCRIPT" <<'PY'
+          import os
+          from urllib.parse import unquote, urlsplit, urlunsplit
+          from dotenv import dotenv_values
+
+          env_file = os.environ["ENV_FILE"]
+          url = (dotenv_values(env_file).get("DATABASE_URL") or "").strip()
+          if not url:
+              raise SystemExit(f"DATABASE_URL missing from {env_file}")
+          scheme, sep, rest = url.partition("://")
+          if not sep:
+              raise SystemExit(f"DATABASE_URL in {env_file} is not a URL")
+          parts = urlsplit(scheme.partition("+")[0] + "://" + rest)
+          password = unquote(parts.password or "")
+          with open(os.environ["PGPASSFILE"], "w") as fh:
+              fh.write("*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n")
+          netloc = parts.hostname or ""
+          if parts.port:
+              netloc = f"{netloc}:{parts.port}"
+          if parts.username:
+              netloc = f"{parts.username}@{netloc}"
+          print(urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
+          PY
+          PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" "$PYSCRIPT")"
+          [ -n "$PG_URL" ] || { echo "FATAL: could not extract DATABASE_URL"; exit 1; }
+          ADMIN_URL="$(dirname "$PG_URL")/postgres"
+
+          for DUMP in /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82.dump \
+                      /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82-20260919191950.dump; do
+            [ -f "$DUMP" ] || { echo "### $DUMP: not found, skipping"; continue; }
+            echo "### restoring $DUMP into a scratch database"
+            SCRATCH_DB="diag_scratch_$$_$(basename "$DUMP" | tr -c 'a-zA-Z0-9' '_')"
+            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null
+            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"$SCRATCH_DB\";" >/dev/null
+            SCRATCH_URL="$(dirname "$PG_URL")/$SCRATCH_DB"
+            pg_restore --no-owner --no-acl -d "$SCRATCH_URL" "$DUMP" >/dev/null 2>&1 || echo "  (pg_restore reported warnings, continuing)"
+            echo "  row counts from $(basename "$DUMP"):"
+            psql "$SCRATCH_URL" -v ON_ERROR_STOP=1 -t -c "
+              SELECT '  ' || 'users: ' || count(*) FROM users
+              UNION ALL SELECT '  ' || 'customers: ' || count(*) FROM customers
+              UNION ALL SELECT '  ' || 'invoices: ' || count(*) FROM invoices
+              UNION ALL SELECT '  ' || 'deals: ' || count(*) FROM deals;
+            " || echo "  (query failed — see above)"
+            psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -c "DROP DATABASE IF EXISTS \"$SCRATCH_DB\";" >/dev/null
+            echo
+          done
           EOF
