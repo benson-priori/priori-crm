@@ -79,9 +79,9 @@ class DealQuoteService(ServiceBase):
         """Prefill-create a quote from a deal via the existing quotes service.
 
         Customer comes from the deal; currency from the matching customer
-        billing profile (EUR/GBP reference currencies -> typed 400); line
-        tax treatment from the profile; reference/totals/VAT entirely from
-        ``QuoteService.create``.
+        billing profile (only USD and KES have one; any other currency is a
+        typed 400); line tax treatment from the profile; reference/totals/VAT
+        entirely from ``QuoteService.create``.
         """
         from app.modules.quotes.service import QuoteService
 

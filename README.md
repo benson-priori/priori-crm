@@ -132,7 +132,7 @@ erDiagram
         string last_name
         string email UK
         string phone
-        string currency "KES|USD|EUR|GBP"
+        string currency "KES|USD"
         numeric balance
         int version "optimistic lock"
     }
@@ -201,7 +201,7 @@ erDiagram
         uuid id PK
         string vendor_name
         string email "unique, nullable"
-        string currency "KES|USD|EUR|GBP"
+        string currency "KES|USD"
         string status "active|inactive"
         string vat_number "nullable"
         int version "optimistic lock"
