@@ -265,7 +265,6 @@ class TestQuoteLines:
         assert resp.status_code == 201, resp.text
         assert resp.json()["line_items"][0]["product_id"] == str(product.id)
 
-
     def test_the_api_keeps_a_product_sent_on_update_and_clears_it_when_omitted(
         self, client, db, actor
     ):

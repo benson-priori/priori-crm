@@ -109,7 +109,7 @@ def _sample(column: sa.Column):
     if isinstance(kind, sa.Numeric):
         return 0
     if isinstance(kind, sa.DateTime):
-        return dt.datetime.now(dt.timezone.utc)
+        return dt.datetime.now(dt.UTC)
     if isinstance(kind, sa.Date):
         return dt.date.today()
     if isinstance(kind, sa.JSON):
@@ -215,8 +215,9 @@ def test_every_buildable_tenant_table_is_isolated(db):
                     ),
                     {"org": org, "bypass": bypass},
                 )
+                # The name is a table of our own metadata, never input.
                 return connection.execute(
-                    sa.text(f'SELECT count(*) FROM "{name}"')
+                    sa.text(f'SELECT count(*) FROM "{name}"')  # noqa: S608
                 ).scalar_one()
 
             for name in built:

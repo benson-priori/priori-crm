@@ -108,9 +108,7 @@ class TestUsableEntries:
         assert entries == [("Good", Decimal("3.00"))]
 
     def test_accepts_the_camel_case_price_key(self):
-        entries = migration._usable_entries(
-            [{"name": "Camel", "usdPerSeatMonth": "4"}]
-        )
+        entries = migration._usable_entries([{"name": "Camel", "usdPerSeatMonth": "4"}])
         assert entries == [("Camel", Decimal("4.00"))]
 
     def test_not_a_list_is_empty(self):
@@ -250,9 +248,7 @@ class TestSeedAndClean:
 
     def test_an_unusable_stored_catalogue_falls_back_to_the_design_one(self, bind):
         org = _organisation(bind, "broken")
-        _store(
-            bind, org, "products", {"catalogue": _entries(("Free", "0"), ("", "3"))}
-        )
+        _store(bind, org, "products", {"catalogue": _entries(("Free", "0"), ("", "3"))})
         migration._seed_and_clean(bind)
         assert [row[1] for row in _catalogue(bind, org)] == [
             name for name, _ in DESIGN_CATALOGUE
@@ -374,8 +370,7 @@ class TestSeedAndClean:
         assert _version(bind, org) == first_version
         assert _section(bind, org, "sales_desk") == first_sales_desk
         assert (
-            bind.execute(sa.text("SELECT count(*) FROM products")).scalar_one()
-            == count
+            bind.execute(sa.text("SELECT count(*) FROM products")).scalar_one() == count
         )
 
     def test_each_organisation_is_seeded_on_its_own(self, bind):
