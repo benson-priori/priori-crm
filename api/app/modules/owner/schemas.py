@@ -46,6 +46,7 @@ class OwnerProfileUpdate(BaseModel):
         None, max_length=255, alias="locationWatermark"
     )
     address: str | None = Field(None, max_length=5000)
+    city: str | None = Field(None, max_length=100)
     email: EmailStr | None = Field(None, max_length=255)
     phone: str | None = Field(None, max_length=30)
     vat_enabled: bool = Field(False, alias="vatEnabled")
@@ -101,6 +102,7 @@ class OwnerProfileUpdate(BaseModel):
         "full_name",
         "location_watermark",
         "address",
+        "city",
         "vat_enabled",
         "vat_rate",
         "tax_pin",
@@ -221,6 +223,7 @@ class OwnerProfileResponse(BaseModel):
     full_name: str = Field(..., alias="fullName")
     location_watermark: str | None = Field(None, alias="locationWatermark")
     address: str | None = None
+    city: str | None = None
     email: str | None = None
     phone: str | None = None
     vat_enabled: bool = Field(False, alias="vatEnabled")
@@ -319,6 +322,7 @@ class OwnerInfo(BaseModel):
     full_name: str = Field(..., alias="fullName")
     location_watermark: str | None = Field(None, alias="locationWatermark")
     address: str | None = None
+    city: str | None = None
     email: str | None = None
     phone: str | None = None
     vat_enabled: bool = Field(False, alias="vatEnabled")

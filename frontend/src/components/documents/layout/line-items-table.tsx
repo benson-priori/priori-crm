@@ -146,7 +146,14 @@ function LineItemRows({
                         placeholder="Detailed description"
                         disabled={restrictedMode}
                         rows={1}
-                        className="flex items-center h-control w-full bg-transparent px-3 gap-3 rounded-lg border border-gray-300 focus-within:border-priori-purple focus-within:ring-priori-purple/10 resize-none transition-all"
+                        /*
+                         * py-3 rather than flex centring: a textarea lays its
+                         * own text out from the top, so `items-center` on it
+                         * does nothing and the placeholder sat against the top
+                         * edge. 12px top and bottom against h-control's 44px
+                         * leaves exactly one 20px line, centred.
+                         */
+                        className="h-control w-full bg-transparent px-3 py-3 text-sm rounded-lg border border-gray-300 focus:border-priori-purple focus:ring-priori-purple/10 resize-none transition-all outline-none"
                     />
                 </td>
 

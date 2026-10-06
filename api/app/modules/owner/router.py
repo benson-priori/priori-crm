@@ -41,6 +41,7 @@ def _to_response(profile, service) -> OwnerProfileResponse:
         full_name=profile.full_name,
         location_watermark=profile.location_watermark,
         address=profile.address,
+        city=profile.city,
         email=profile.email,
         phone=profile.phone,
         vat_enabled=profile.vat_enabled,

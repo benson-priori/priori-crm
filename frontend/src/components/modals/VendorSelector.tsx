@@ -188,20 +188,18 @@ export function VendorSelector({
             <p className="text-sm text-gray-500 mb-1">{label}</p>
 
             {restrictedMode ? (
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-2">
                     <p className="text-[16px] font-bold text-priori-purple">{vendorName || vendorId}</p>
                     {vendorDetails && (
                         <>
                             {vendorDetails.address && (
                                 <p className="text-sm text-gray-600">{vendorDetails.address}</p>
                             )}
-                            <p className="text-sm text-gray-600">{vendorDetails.phone}</p>
-                            <p className="text-sm text-gray-600">{vendorDetails.email}</p>
                         </>
                     )}
                 </div>
             ) : vendorId && vendorDetails ? (
-                <div className="flex flex-col gap-1">
+                <div className="flex flex-col gap-2">
                     <div className="relative">
                             {/* <button
                             type="button"
@@ -236,8 +234,6 @@ export function VendorSelector({
                     {vendorDetails.address && (
                         <p className="text-sm text-gray-600">{vendorDetails.address}</p>
                     )}
-                    <p className="text-sm text-gray-600">{vendorDetails.phone}</p>
-                    <p className="text-sm text-gray-600">{vendorDetails.email}</p>
                 </div>
             ) : (
                 <div className="relative">

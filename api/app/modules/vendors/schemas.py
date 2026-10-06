@@ -59,6 +59,7 @@ class VendorBase(BaseModel):
     vendor_name: str = Field(..., min_length=1, max_length=255, alias="vendorName")
     address: str | None = Field(None, max_length=5000)
     email: EmailStr | None = Field(None, max_length=320)
+    city: str | None = Field(None, max_length=100)
     country: str | None = Field(None, max_length=100)
     phone_primary: str | None = Field(None, max_length=50, alias="phonePrimary")
     phone_secondary: str | None = Field(None, max_length=50, alias="phoneSecondary")
@@ -76,6 +77,7 @@ class VendorBase(BaseModel):
     @field_validator(
         "vendor_name",
         "address",
+        "city",
         "country",
         "phone_primary",
         "phone_secondary",
@@ -196,6 +198,7 @@ class VendorResponse(BaseModel):
     vendor_name: str
     address: str | None = None
     email: str | None = None
+    city: str | None = None
     country: str | None = None
     phone_primary: str | None = None
     phone_secondary: str | None = None
@@ -541,6 +544,7 @@ class ContactSearchResult(BaseModel):
     email: str | None = None
     phone_primary: str | None = None
     address: str | None = None
+    city: str | None = None
     country: str | None = None
     website: str | None = None
     vat_number: str | None = None
