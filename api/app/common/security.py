@@ -2,9 +2,10 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
+import jwt
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+from jwt import PyJWTError
 
 from app.common.exceptions import UnauthorizedException
 from app.lib.config import settings
@@ -121,7 +122,7 @@ def decode_choice_token(token: str) -> dict:
         payload = jwt.decode(
             token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM]
         )
-    except JWTError as e:
+    except PyJWTError as e:
         raise UnauthorizedException(
             "Your sign-in has expired. Sign in again to choose an organisation."
         ) from e
@@ -145,7 +146,7 @@ def decode_access_token(
         if payload.get("type") != "access":
             raise UnauthorizedException("Invalid token type.")
         return payload
-    except JWTError as e:
+    except PyJWTError as e:
         raise UnauthorizedException("Invalid or expired token.") from e
 
 
@@ -158,5 +159,5 @@ def decode_refresh_token(token: str) -> dict:
         if payload.get("type") != "refresh":
             raise UnauthorizedException("Invalid token type.")
         return payload
-    except JWTError as e:
+    except PyJWTError as e:
         raise UnauthorizedException("Invalid or expired refresh token.") from e
