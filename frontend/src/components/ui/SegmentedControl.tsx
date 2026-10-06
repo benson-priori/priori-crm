@@ -14,8 +14,6 @@ interface SegmentedControlProps {
   options: SegmentedOption[];
   value: string;
   onChange: (value: string) => void;
-  /** Active-segment fill: `ink` (billing cycle) or `brand`. */
-  tone?: "ink" | "brand";
   className?: string;
   "aria-label"?: string;
 }
@@ -24,7 +22,6 @@ export function SegmentedControl({
   options,
   value,
   onChange,
-  tone = "ink",
   className,
   "aria-label": ariaLabel,
 }: Readonly<SegmentedControlProps>) {
@@ -51,9 +48,7 @@ export function SegmentedControl({
               "transition-colors duration-150 active:scale-[0.98]",
               "focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sd-brand",
               active
-                ? tone === "brand"
-                  ? "bg-sd-brand text-white"
-                  : "bg-sd-ink text-white"
+                ? "bg-sd-brand-bg text-sd-brand border-sd-brand hover:bg-sd-brand-bg/70"
                 : "text-sd-muted hover:bg-sd-card hover:text-sd-ink"
             )}
           >

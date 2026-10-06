@@ -9,7 +9,7 @@
 
 import { Plus } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
@@ -18,12 +18,19 @@ import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table, type Column } from "@/components/ui/Table";
 import {
+    advanceDeal,
+    closeDeal,
     formatDeskMoney,
+    getDealDetail,
     getPipelineDeals,
+    logDealActivity,
+    moveDealToFuturePipeline,
+    type DealDetail,
     type DealStatus,
     type PipelineDeal,
 } from "@/services/salesDeskApi";
 import { AddDealDialog } from "./components/AddDealDialog";
+import { DealDrawer } from "./components/DealDrawer";
 
 /** Tab keys are strings because FilterTabs is key-agnostic. */
 type StatusTabKey = "all" | DealStatus;
@@ -45,9 +52,11 @@ const firstNameOf = (name: string) => name.split(" ")[0];
 const CELL_CLASS = "";
 
 export default function SalesDeskPipelinePage() {
-    const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const selectedDealId = searchParams.get("deal");
 
     const [deals, setDeals] = useState<PipelineDeal[]>([]);
+    const [detail, setDetail] = useState<DealDetail | null>(null);
     const [tab, setTab] = useState<StatusTabKey>("all");
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -77,13 +86,39 @@ export default function SalesDeskPipelinePage() {
         };
     }, [revision]);
 
-    /*
-     * A row leads to the workspace, where deals are actually worked. The deal
-     * is not carried across: opening a drawer the user has not asked for hides
-     * the list they arrived to read, so the workspace opens on its own list and
-     * they pick a row there.
-     */
-    const openInWorkspace = () => navigate("/sales-desk/pipeline/workspace");
+    useEffect(() => {
+        if (selectedDealId === null) {
+            setDetail(null);
+            return;
+        }
+
+        let active = true;
+        getDealDetail(selectedDealId)
+            .then((next) => {
+                if (active) setDetail(next);
+            })
+            .catch(() => {
+                if (active) setDetail(null);
+            });
+
+        return () => {
+            active = false;
+        };
+    }, [selectedDealId, revision]);
+
+    const selectDeal = useCallback(
+        (dealId: string | null) => {
+            setSearchParams(
+                (params) => {
+                    if (dealId === null) params.delete("deal");
+                    else params.set("deal", dealId);
+                    return params;
+                },
+                { replace: dealId === null }
+            );
+        },
+        [setSearchParams]
+    );
 
     const tabs = STATUS_TAB_LABELS.map((entry) => ({
         ...entry,
@@ -155,6 +190,15 @@ export default function SalesDeskPipelinePage() {
         []
     );
 
+    /** Run a write, then re-read the page from the mutated store. */
+    const afterWrite = useCallback(
+        async (action: Promise<unknown>) => {
+            await action;
+            refresh();
+        },
+        [refresh]
+    );
+
     return (
         <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
@@ -187,9 +231,8 @@ export default function SalesDeskPipelinePage() {
                             columns={columns}
                             data={rows}
                             rowKey={(deal) => String(deal.id)}
-                            onRowClick={openInWorkspace}
-                            className="shadow-sd-card"
-                            chevron={() => "Open the pipeline workspace"}
+                                onRowClick={(deal) => selectDeal(deal.id)}
+                                className="shadow-sd-card"
                             emptyMessage="No deals match this filter."
                         />
 
@@ -210,6 +253,33 @@ export default function SalesDeskPipelinePage() {
                     refresh();
                 }}
             />
+
+            {detail && selectedDealId && (
+                <DealDrawer
+                    // Keep the current panel visible while the next detail
+                    // loads, then remount so draft state cannot cross deals.
+                    key={detail.deal.id}
+                    detail={detail}
+                    onClose={() => selectDeal(null)}
+                    onLogActivity={(note) => afterWrite(logDealActivity(detail.deal.id, note))}
+                    onAdvance={(note) => afterWrite(advanceDeal(detail.deal.id, note))}
+                    onCloseDeal={(outcome, reason, note) =>
+                        afterWrite(closeDeal(detail.deal.id, outcome, reason, note))
+                    }
+                    onMoveToFuture={async (note) => {
+                        /*
+                         * Parking goes through the same afterWrite re-read
+                         * closing uses (finding 08: the stage strip and rep
+                         * cards kept pre-park figures). The refresh is issued
+                         * before the drawer-closing navigation rather than
+                         * behind it, so the scoreboard re-fetch can never be
+                         * lost to the URL transition that unmounts the drawer.
+                         */
+                        await afterWrite(moveDealToFuturePipeline(detail.deal.id, note));
+                        selectDeal(null);
+                    }}
+                />
+            )}
         </div>
     );
 }

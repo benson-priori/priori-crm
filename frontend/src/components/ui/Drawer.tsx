@@ -27,7 +27,7 @@ export function MicroLabel({
     return (
         <p
             className={cn(
-                "text-dense-xs font-bold tracking-[1px] text-sd-muted uppercase",
+                "text-[14px] leading-5 font-semibold text-sd-muted capitalize",
                 className
             )}
         >
@@ -45,7 +45,7 @@ export function DrawerSection({
     return (
         <section
             className={cn(
-                "flex flex-col gap-2.5 border-b border-sd-border px-5 py-4 last:border-b-0",
+                "flex flex-col gap-3 border-b border-sd-border px-5 py-4 last:border-b-0",
                 className
             )}
         >
@@ -115,7 +115,7 @@ export function Drawer({
             tabIndex={-1}
             aria-label={label}
             className={cn(
-                "fixed inset-y-0 right-0 z-40 flex w-full max-w-[390px] flex-col overflow-y-auto",
+                "fixed inset-y-0 right-0 z-40 flex w-full max-w-120 flex-col overflow-y-auto",
                 "border-l border-sd-border bg-sd-card shadow-sd-drawer",
                 "focus:outline-none",
                 className

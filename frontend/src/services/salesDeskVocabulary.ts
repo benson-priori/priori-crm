@@ -37,18 +37,14 @@ export const BILLING_CURRENCIES: readonly BillingCurrency[] = ["USD", "KES"];
  * no posting profile behind them, so the server converts a quote into them for
  * display but refuses to price one in them.
  */
-export type QuoteCurrency = BillingCurrency | "EUR" | "GBP";
+export type QuoteCurrency = BillingCurrency;
 
-export const QUOTE_CURRENCIES: readonly QuoteCurrency[] = ["USD", "KES", "EUR", "GBP"];
+export const QUOTE_CURRENCIES: readonly QuoteCurrency[] = ["USD", "KES"];
 
-/** Conversion-only currencies, with no billing profile behind them. */
-export const REFERENCE_CURRENCIES: readonly QuoteCurrency[] = ["EUR", "GBP"];
 
 export const CURRENCY_SYMBOLS: Record<QuoteCurrency, string> = {
     USD: "$",
     KES: "KSh ",
-    EUR: "€",
-    GBP: "£",
 };
 
 /** How the desk labels a quote's lifecycle. Mirrors the API's QuoteDisplayStatus. */
