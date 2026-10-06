@@ -18,6 +18,7 @@
 
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { LoadingState } from "@/components/ui/LoadingState";
@@ -31,6 +32,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useReportingDate } from "@/hooks/useReportingDate";
 import { useTableSort } from "@/hooks/useTableSort";
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "@/lib/constants";
+import { defaultRowsPerPage } from "@/lib/formats";
 import { buildReportPeriodParams, defaultReportPeriod, isReportPeriodReady, type ReportPeriodFilter } from "@/lib/reportUtils";
 import { formatCurrency, formatDisplayDate } from "@/lib/utils";
 import {
@@ -49,7 +51,6 @@ import {
 } from "@/services/reportsApi";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { defaultRowsPerPage } from "@/lib/formats";
 
 type ActiveTab = "summary" | "ledger" | "aged";
 
@@ -272,25 +273,27 @@ export default function PurchasesReportPage() {
                   <MetricCard label="Outstanding Payables" value={fmt(summary.metrics.outstanding_payables)} change={null} />
                 </div>
 
-                <div className="bg-white rounded-2xl border border-gray-200 p-4 overflow-hidden">
-                  <h3 className="font-bold py-3 leading-6 text-lg text-gray-900">Top Vendors by Spend</h3>
-                  <div className="overflow-x-auto rounded-b-lg border border-white">
-                    <Table
-                      columns={[
-                        { key: "vendor_name", header: "Vendor" },
-                        {
-                          key: "amount",
-                          header: `Spend (${currency})`,
-                          className: "text-right",
-                          render: (r) => fmt((r as { amount: string }).amount),
-                        },
-                      ]}
-                      data={summary.spend_by_vendor}
-                      rowKey={(row) => row.vendor_id}
-                      emptyMessage="No vendor data for this period."
-                    />
+                <Card className="relative flex flex-col gap-4 rounded-2xl overflow-hidden">
+                  <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between pr-3">
+                    <h4 className="text-sm leading-5 text-gray-900 font-semibold">
+                      Top Vendors by Spend
+                    </h4>
                   </div>
-                </div>
+                  <Table
+                    columns={[
+                      { key: "vendor_name", header: "Vendor", className: "font-medium" },
+                      {
+                        key: "amount",
+                        header: `Spend (${currency})`,
+                        className: "text-right font-medium",
+                        render: (r) => fmt((r as { amount: string }).amount),
+                      },
+                    ]}
+                    data={summary.spend_by_vendor}
+                    rowKey={(row) => row.vendor_id}
+                    emptyMessage="No vendor data for this period."
+                  />
+                </Card>
               </div>
             ) : null
       )}
@@ -333,14 +336,22 @@ export default function PurchasesReportPage() {
                     {
                       key: "entry_date",
                       header: "Date",
+                      className: "font-medium",
                       sortKey: "entry_date",
                       render: (r) => formatDisplayDate(r.entry_date),
                     },
-                    { key: "reference", header: "Reference" },
-                    { key: "entity_name", header: "Vendor", sortKey: "entity_name" },
+                      {
+                        key: "reference", header: "Reference",
+                        className: "font-medium",
+                      },
+                      {
+                        key: "entity_name", header: "Vendor",
+                        className: "font-medium", sortKey: "entity_name"
+                      },
                     {
                       key: "source_type",
                       header: "Type",
+                      className: "font-medium",
                       render: (r) => {
                         return (
                           <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full capitalize">
@@ -352,9 +363,10 @@ export default function PurchasesReportPage() {
                     {
                       key: "status",
                       header: "Status",
+                      className: "font-medium",
                       render: (r) => {
                         return (
-                          <Badge variant={r.status as BadgeVariant}>
+                          <Badge variant={r.status as BadgeVariant} className="capitalize">
                             {r.status}
                           </Badge>
                         );
@@ -364,21 +376,21 @@ export default function PurchasesReportPage() {
                       key: "amount",
                       header: `Total (${currency})`,
                       sortKey: "amount",
-                      className: "text-right",
+                      className: "text-right font-medium",
                       render: (r) => fmt(r.amount),
                     },
                     {
                       key: "tax",
                       header: `Tax (${currency})`,
                       sortKey: "tax",
-                      className: "text-right",
+                      className: "text-right font-medium",
                       render: (r) => fmt(r.tax),
                     },
                     {
                       key: "balance_due",
                       header: `Balance (${currency})`,
                       sortKey: "balance_due",
-                      className: "text-right",
+                      className: "text-right font-medium",
                       render: (r) => fmt(r.balance_due),
                     },
                   ]}
@@ -453,13 +465,54 @@ export default function PurchasesReportPage() {
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                   <Table
                     columns={[
-                      { key: "vendor_name", header: "Vendor", sortKey: "vendor_name" },
-                      { key: "current", header: "Current", sortKey: "current", className: "text-right", render: (r) => fmt((r as AgedPayableRow).current) },
-                      { key: "days_1_30", header: "1-30 days", sortKey: "days_1_30", className: "text-right", render: (r) => fmt((r as AgedPayableRow).days_1_30) },
-                      { key: "days_31_60", header: "31-60 days", sortKey: "days_31_60", className: "text-right", render: (r) => fmt((r as AgedPayableRow).days_31_60) },
-                      { key: "days_61_90", header: "61-90 days", sortKey: "days_61_90", className: "text-right", render: (r) => fmt((r as AgedPayableRow).days_61_90) },
-                      { key: "days_90_plus", header: "90+ days", sortKey: "days_90_plus", className: "text-right", render: (r) => fmt((r as AgedPayableRow).days_90_plus) },
-                      { key: "total", header: `Total (${currency})`, sortKey: "total", className: "text-right font-semibold", render: (r) => fmt((r as AgedPayableRow).total) },
+                        {
+                          key: "vendor_name",
+                          header: "Vendor",
+                          sortKey: "vendor_name",
+                          className: "font-medium",
+                        },
+                        {
+                          key: "current",
+                          header: "Current",
+                          sortKey: "current",
+                          className: "text-right font-medium",
+                          render: (r) => fmt((r as AgedPayableRow).current)
+                        },
+                        {
+                          key: "days_1_30",
+                          header: "1-30 days",
+                          sortKey: "days_1_30",
+                          className: "text-right font-medium",
+                          render: (r) => fmt((r as AgedPayableRow).days_1_30)
+                        },
+                        {
+                          key: "days_31_60",
+                          header: "31-60 days",
+                          sortKey: "days_31_60",
+                          className: "text-right font-medium",
+                          render: (r) => fmt((r as AgedPayableRow).days_31_60)
+                        },
+                        {
+                          key: "days_61_90",
+                          header: "61-90 days",
+                          sortKey: "days_61_90",
+                          className: "text-right font-medium",
+                          render: (r) => fmt((r as AgedPayableRow).days_61_90)
+                        },
+                        {
+                          key: "days_90_plus",
+                          header: "90+ days",
+                          sortKey: "days_90_plus",
+                          className: "text-right font-medium",
+                          render: (r) => fmt((r as AgedPayableRow).days_90_plus)
+                        },
+                        {
+                          key: "total",
+                          header: `Total (${currency})`,
+                          sortKey: "total",
+                          className: "text-right font-medium",
+                          render: (r) => <span className="font-semibold">{fmt((r as AgedPayableRow).total)}</span>
+                        },
                     ]}
                     data={sortedAged}
                     rowKey={(r) => (r as AgedPayableRow).vendor_id}

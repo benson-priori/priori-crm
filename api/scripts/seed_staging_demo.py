@@ -63,6 +63,7 @@ from decimal import Decimal
 
 from sqlalchemy import text
 
+from app.common import tenancy
 from app.common.database import get_db_context
 from app.common.reporting_time import reporting_date
 from app.common.security import hash_password
@@ -96,6 +97,8 @@ from app.modules.customers.models import Customer
 from app.modules.deals.models import Deal
 from app.modules.expenses.models import Expense
 from app.modules.invoices.models import Invoice
+from app.modules.members.models import OrganisationMembership
+from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.quotes.models import Quote
 from app.modules.vendors.models import Vendor
@@ -199,6 +202,7 @@ def _seed_sales_reps(db) -> list[User]:
         email = f"{slug}@prioritech-staging.demo"
         existing = db.query(User).filter(User.email == email).first()
         if existing is not None:
+            _ensure_membership(db, existing)
             reps.append(existing)
             continue
         user = User(
@@ -210,9 +214,47 @@ def _seed_sales_reps(db) -> list[User]:
         )
         db.add(user)
         db.flush()
+        _ensure_membership(db, user)
         reps.append(user)
     logger.info("Sales reps ready: %d", len(reps))
     return reps
+
+
+def _ensure_default_organisation(db) -> None:
+    with tenancy.bypass(db):
+        profile = db.get(OwnerProfile, FIRST_ORGANISATION_ID)
+        any_profile = db.query(OwnerProfile.id).first()
+    if profile is not None:
+        return
+    if any_profile is not None:
+        raise RuntimeError(
+            "Cannot seed the default demo organisation because another "
+            "organisation already exists."
+        )
+
+    db.add(
+        OwnerProfile(
+            id=FIRST_ORGANISATION_ID,
+            slug="prioritech-demo",
+            full_name="PrioriTech Demo Ltd",
+        )
+    )
+    db.flush()
+
+
+def _ensure_membership(db, user: User) -> None:
+    if user.role not in {"admin", "manager", "member"}:
+        return
+    membership_id = (FIRST_ORGANISATION_ID, user.id)
+    if db.get(OrganisationMembership, membership_id) is None:
+        db.add(
+            OrganisationMembership(
+                owner_profile_id=FIRST_ORGANISATION_ID,
+                user_id=user.id,
+                role=user.role,
+                status="active" if user.is_active else "deactivated",
+            )
+        )
 
 
 # --------------------------------------------------------------------------
@@ -881,7 +923,8 @@ def seed_staging_demo() -> None:
             "This script is for development/staging only."
         )
 
-    with get_db_context() as db:
+    with tenancy.organisation_scope(FIRST_ORGANISATION_ID), get_db_context() as db:
+        _ensure_default_organisation(db)
         existing = db.query(Customer).filter(Customer.email == SENTINEL_EMAIL).first()
         if existing is not None:
             logger.info(
@@ -890,6 +933,10 @@ def seed_staging_demo() -> None:
                 SENTINEL_EMAIL,
             )
             return
+
+        developer = db.query(User).filter(User.email == "dev@example.com").first()
+        if developer is not None:
+            _ensure_membership(db, developer)
 
         TODAY = reporting_date()
 

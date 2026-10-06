@@ -23,15 +23,16 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { ReportPeriodPicker } from "@/components/ui/ReportPeriodPicker";
 import { Table } from "@/components/ui/Table";
 import { useTableSort } from "@/hooks/useTableSort";
+import { defaultRowsPerPage } from "@/lib/formats";
 import { buildReportPeriodParams, decimalSign, defaultReportPeriod, isReportPeriodReady, type ReportPeriodFilter } from "@/lib/reportUtils";
 import { formatCurrency, formatDisplayDate } from "@/lib/utils";
-import { defaultRowsPerPage } from "@/lib/formats";
 
 export default function TaxReportPage() {
   const navigate = useNavigate();
@@ -310,36 +311,40 @@ export default function TaxReportPage() {
               value={fmt(data.metrics.input_vat_estimate)}
               change={null}
             />
+
             <div
               className={[
                 "relative flex flex-col justify-between rounded-2xl border px-6 py-3",
+                  "relative flex flex-col justify-between rounded-2xl border p-5 gap-2 ",
                 netVatClass,
               ].join(" ")}
             >
-              <p className="text-gray-500 text-lg py-3">
-                {data.completeness.status === "partial"
-                  ? "Net VAT Estimate - KES documents only"
-                  : "Net VAT Estimate"}
-              </p>
-              <div className="py-3 flex items-center justify-between gap-3">
-                <p className="font-bold text-gray-800 text-2xl">
-                  {fmt(data.metrics.net_vat_estimate)}
-                </p>
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-gray-500 text-sm leading-4.5">
+                    {data.completeness.status === "partial"
+                      ? "Net VAT Estimate - KES documents only"
+                      : "Net VAT Estimate"}
+                  </p>
                 <span
                   className={
-                    `text-sm font-semibold px-2 py-1 rounded-full ${netVatBadgeClass}`
+                      `shrink-0 text-[12px] p-1 rounded-lg ${netVatBadgeClass}`
                   }
                 >
                   {netVatLabel}
                 </span>
               </div>
+                <p className="min-w-0 truncate whitespace-nowrap font-bold text-gray-800 leading-8 text-[clamp(0.875rem,1.35vw,1.5rem)]">
+                  {fmt(data.metrics.net_vat_estimate)}
+                </p>
             </div>
           </div>
 
           {/* Sales by Tax Type */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-4 overflow-hidden">
-            <h3 className="font-bold py-3 leading-6 text-lg text-gray-900">Sales VAT by Type</h3>
-            <div className="overflow-x-auto rounded-b-lg border border-white">
+            <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <h4 className="text-sm leading-5 text-gray-900 font-semibold">Sales VAT by Type</h4>
+              </div>
+
               <Table
                 columns={[
                   { key: "label", header: "Tax Type" },
@@ -347,21 +352,21 @@ export default function TaxReportPage() {
                     key: "taxable_value",
                     header: "Taxable Value (KES)",
                     sortKey: "taxable_value",
-                    className: "text-right",
+                    className: "text-right font-medium",
                     render: (r) => fmt(r.taxable_value),
                   },
                   {
                     key: "tax_amount",
                     header: "Tax Amount (KES)",
                     sortKey: "tax_amount",
-                    className: "text-right",
+                    className: "text-right font-medium",
                     render: (r) => fmt(r.tax_amount),
                   },
                   {
                     key: "document_count",
                     header: "Invoices",
                     sortKey: "document_count",
-                    className: "text-right",
+                    className: "text-right font-medium",
                     render: (r) => r.document_count,
                   },
                 ]}
@@ -373,13 +378,15 @@ export default function TaxReportPage() {
                 onSort={sHandleSort}
                 emptyMessage="No sales VAT for this period."
               />
-            </div>
-          </div>
+            </Card>
+
 
           {/* Purchases by Tax Type */}
-          <div className="bg-white rounded-2xl border border-gray-200 p-4 overflow-hidden">
-            <h3 className="font-bold py-3 leading-6 text-lg text-gray-900">Expense VAT by Type</h3>
-            <div className="overflow-x-auto rounded-b-lg border border-white">
+            <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                <h4 className="text-sm leading-5 text-gray-900 font-semibold">Expense VAT by Type</h4>
+              </div>
+
               <Table
                 columns={[
                   { key: "label", header: "Tax Type" },
@@ -387,21 +394,21 @@ export default function TaxReportPage() {
                     key: "taxable_value",
                     header: "Taxable Value (KES)",
                     sortKey: "taxable_value",
-                    className: "text-right",
+                    className: "text-right font-medium",
                     render: (r) => fmt(r.taxable_value),
                   },
                   {
                     key: "tax_amount",
                     header: "Tax Amount (KES)",
                     sortKey: "tax_amount",
-                    className: "text-right",
+                    className: "text-right font-medium",
                     render: (r) => fmt(r.tax_amount),
                   },
                   {
                     key: "document_count",
                     header: "Documents",
                     sortKey: "document_count",
-                    className: "text-right",
+                    className: "text-right font-medium",
                     render: (r) => r.document_count,
                   },
                 ]}
@@ -413,8 +420,7 @@ export default function TaxReportPage() {
                 onSort={pHandleSort}
                 emptyMessage="No purchase VAT for this period."
               />
-            </div>
-          </div>
+            </Card>
         </>
       ) : null}
     </div>

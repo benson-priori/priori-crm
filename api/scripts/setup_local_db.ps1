@@ -110,7 +110,8 @@ Write-Host "`n==> Seeding demo data" -ForegroundColor Cyan
 & $python -m scripts.seed_staging_demo
 if ($LASTEXITCODE -ne 0) { throw "seed failed." }
 
-& $python -m scripts.seed_user --email dev@example.com --password devpassword1 --first-name Local --last-name Dev
+Write-Host "`n==> Seeding local admin login" -ForegroundColor Cyan
+& $python -m scripts.seed_user --email dev@example.com --password devpassword1 --first-name Local --last-name Dev --role admin
 if ($LASTEXITCODE -ne 0) { throw "seed_user failed." }
 
 Write-Host "`nReady. Login: dev@example.com / devpassword1" -ForegroundColor Green

@@ -12,6 +12,7 @@
 
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { LoadingState } from "@/components/ui/LoadingState";
@@ -25,6 +26,7 @@ import { useDebounce } from "@/hooks/useDebounce";
 import { useReportingDate } from "@/hooks/useReportingDate";
 import { useTableSort } from "@/hooks/useTableSort";
 import { CURRENCY_OPTIONS, DEFAULT_CURRENCY } from "@/lib/constants";
+import { defaultRowsPerPage } from "@/lib/formats";
 import { buildReportPeriodParams, defaultReportPeriod, isReportPeriodReady, type ReportPeriodFilter } from "@/lib/reportUtils";
 import { formatCurrency, formatDisplayDate } from "@/lib/utils";
 import {
@@ -43,7 +45,6 @@ import {
 } from "@/services/reportsApi";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { defaultRowsPerPage } from "@/lib/formats";
 
 type ActiveTab = "summary" | "ledger" | "aged";
 
@@ -256,58 +257,59 @@ export default function SalesReportPage() {
                 </div>
 
                 <div className="grid gap-6 lg:grid-cols-2">
-                  <div className="bg-white rounded-2xl border border-gray-200 p-4 overflow-hidden">
-                    <h3 className="font-bold py-3 leading-6 text-lg text-gray-900">Top Customers by Revenue</h3>
-                    <div className="overflow-x-auto rounded-b-lg border border-white">
-                      <Table
-                        columns={[
-                          {
-                            key: "customer_name",
-                            header: "Customer",
-                            render: (r) => (
-                              <span
-                                className="block max-w-[170px] truncate"
-                                title={r.customer_name}
-                              >
-                                {r.customer_name}
-                              </span>
-                            ),
-                          },
-                          { key: "invoice_count", header: "Invoices", className: "text-right" },
-                          { key: "amount", header: `Revenue (${currency})`, className: "text-right", render: (r) => fmt(r.amount) },
-                        ]}
-                        data={summary.revenue_by_customer}
-                        rowKey={(r) => r.customer_id}
-                        // Half-width card: the shared 600px floor would scroll here.
-                        tableClassName="min-w-0"
-                        emptyMessage="No data for this period."
-                      />
+                  <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                      <h4 className="text-sm leading-5 text-gray-900 font-semibold">Sales VAT by Type</h4>
                     </div>
-                  </div>
-                  <div className="bg-white rounded-2xl border border-gray-200 p-4 overflow-hidden">
-                    <h3 className="font-bold py-3 leading-6 text-lg text-gray-900">Revenue by Category</h3>
-                    <div className="overflow-x-auto rounded-b-lg border border-white">
-                      <Table
-                        columns={[
-                          {
-                            key: "category",
-                            header: "Category",
-                            render: (r) => (
-                              <span className="block max-w-[170px] truncate" title={r.category}>
-                                {r.category}
-                              </span>
-                            ),
-                          },
-                          { key: "document_count", header: "Invoices", className: "text-right" },
-                          { key: "amount", header: `Revenue (${currency})`, className: "text-right", render: (r) => fmt(r.amount) },
-                        ]}
-                        data={summary.revenue_by_category}
-                        rowKey={(r) => r.category}
-                        tableClassName="min-w-0"
-                        emptyMessage="No data for this period."
-                      />
+                    <Table
+                      columns={[
+                        {
+                          key: "customer_name",
+                          header: "Customer",
+                          render: (r) => (
+                            <span
+                              className="block max-w-[170px] truncate font-medium"
+                              title={r.customer_name}
+                            >
+                              {r.customer_name}
+                            </span>
+                          ),
+                        },
+                        { key: "invoice_count", header: "Invoices", className: "text-right font-medium" },
+                        { key: "amount", header: `Revenue (${currency})`, className: "text-right font-medium", render: (r) => fmt(r.amount) },
+                      ]}
+                      data={summary.revenue_by_customer}
+                      rowKey={(r) => r.customer_id}
+                      // Half-width card: the shared 600px floor would scroll here.
+                      tableClassName="min-w-0"
+                      emptyMessage="No data for this period."
+                    />
+                  </Card>
+
+                  <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                      <h4 className="text-sm leading-5 text-gray-900 font-semibold">Sales VAT by Type</h4>
                     </div>
-                  </div>
+                    <Table
+                      columns={[
+                        {
+                          key: "category",
+                          header: "Category",
+                          render: (r) => (
+                            <span className="block max-w-[170px] truncate font-medium" title={r.category}>
+                              {r.category}
+                            </span>
+                          ),
+                        },
+                        { key: "document_count", header: "Invoices", className: "text-right font-medium" },
+                        { key: "amount", header: `Revenue (${currency})`, className: "text-right font-medium", render: (r) => fmt(r.amount) },
+                      ]}
+                      data={summary.revenue_by_category}
+                      rowKey={(r) => r.category}
+                      tableClassName="min-w-0"
+                      emptyMessage="No data for this period."
+                    />
+                  </Card>
                 </div>
               </div>
             ) : null
@@ -323,13 +325,17 @@ export default function SalesReportPage() {
           )}
 
           <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
-            <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
+
+            {/* Actions Bar */}
+            <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
               <FilterTabs
+                variant="brand-outline"
                 tabs={ledgerTabs}
                 activeTab={statusFilter}
                 onTabChange={(k) => setStatusFilter(k)}
               />
-              <div className="flex flex-col xl:flex-row items-center gap-4">
+
+              <div className="flex items-center gap-4 w-full xl:w-auto">
                 <SearchInput
                   placeholder="Search customer, reference..."
                   value={search}
@@ -344,24 +350,24 @@ export default function SalesReportPage() {
 
             <div className="overflow-x-auto rounded-b-lg border border-white">
               {ledgerLoading ? (
-                <LoadingState message="Loading ledger..." className="h-48" />
+                <LoadingState message="Loading ledger..." />
               ) : (
                 <Table
                   columns={[
                     { key: "date", header: "Date", sortKey: "date", render: (r) => formatDisplayDate(r.date) },
-                    { key: "reference", header: "Reference" },
-                    { key: "customer_name", header: "Customer", sortKey: "customer_name" },
+                      { key: "reference", header: "Reference", className: "text-right font-medium" },
+                      { key: "customer_name", header: "Customer", className: "text-right font-medium", sortKey: "customer_name" },
                     {
                       key: "status",
-                      header: "Status",
+                      header: "Status", className: "text-right font-medium",
                       render: (r) => {
                         return <Badge variant={r.status as BadgeVariant}>{r.status}</Badge>;
                       },
                     },
-                    { key: "net_revenue", header: `Net Revenue (${currency})`, sortKey: "net_revenue", className: "text-right", render: (r) => fmt(r.net_revenue) },
-                    { key: "tax", header: `Tax (${currency})`, sortKey: "tax", className: "text-right", render: (r) => fmt(r.tax) },
-                    { key: "amount", header: `Total (${currency})`, sortKey: "amount", className: "text-right", render: (r) => fmt(r.amount) },
-                    { key: "balance_due", header: `Balance (${currency})`, sortKey: "balance_due", className: "text-right", render: (r) => fmt(r.balance_due) },
+                      { key: "net_revenue", header: `Net Revenue (${currency})`, className: "text-right font-medium", sortKey: "net_revenue", render: (r) => fmt(r.net_revenue) },
+                      { key: "tax", header: `Tax (${currency})`, sortKey: "tax", className: "text-right font-medium", render: (r) => fmt(r.tax) },
+                      { key: "amount", header: `Total (${currency})`, sortKey: "amount", className: "text-right font-medium", render: (r) => fmt(r.amount) },
+                      { key: "balance_due", header: `Balance (${currency})`, sortKey: "balance_due", className: "text-right font-medium", render: (r) => fmt(r.balance_due) },
                   ]}
                   data={sortedLedger}
                   rowKey={(r) => r.id}
@@ -377,7 +383,7 @@ export default function SalesReportPage() {
           </div>
 
           {ledgerTotal != null && (
-            <div className="py-3 px-4 border border-gray-200 mt-auto bg-white rounded-2xl">
+            <div className="py-3 px-4 border border-gray-200 mt-auto bg-white rounded-2xl ">
               <Pagination
                 currentPage={page}
                 totalPages={Math.max(1, Math.ceil(ledgerTotal / perPage))}
@@ -426,13 +432,13 @@ export default function SalesReportPage() {
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                   <Table
                     columns={[
-                      { key: "customer_name", header: "Customer", sortKey: "customer_name" },
-                      { key: "current", header: "Current", sortKey: "current", className: "text-right", render: (r) => fmt((r as AgedReceivableRow).current) },
-                      { key: "days_1_30", header: "1-30 days", sortKey: "days_1_30", className: "text-right", render: (r) => fmt((r as AgedReceivableRow).days_1_30) },
-                      { key: "days_31_60", header: "31-60 days", sortKey: "days_31_60", className: "text-right", render: (r) => fmt((r as AgedReceivableRow).days_31_60) },
-                      { key: "days_61_90", header: "61-90 days", sortKey: "days_61_90", className: "text-right", render: (r) => fmt((r as AgedReceivableRow).days_61_90) },
-                      { key: "days_90_plus", header: "90+ days", sortKey: "days_90_plus", className: "text-right", render: (r) => fmt((r as AgedReceivableRow).days_90_plus) },
-                      { key: "total", header: `Total (${currency})`, sortKey: "total", className: "text-right font-semibold", render: (r) => fmt((r as AgedReceivableRow).total) },
+                        { key: "customer_name", header: "Customer", className: " font-medium", sortKey: "customer_name" },
+                        { key: "current", header: "Current", sortKey: "current", className: "text-right font-medium", render: (r) => fmt((r as AgedReceivableRow).current) },
+                        { key: "days_1_30", header: "1-30 days", sortKey: "days_1_30", className: "text-right font-medium", render: (r) => fmt((r as AgedReceivableRow).days_1_30) },
+                        { key: "days_31_60", header: "31-60 days", sortKey: "days_31_60", className: "text-right font-medium", render: (r) => fmt((r as AgedReceivableRow).days_31_60) },
+                        { key: "days_61_90", header: "61-90 days", sortKey: "days_61_90", className: "text-right font-medium", render: (r) => fmt((r as AgedReceivableRow).days_61_90) },
+                        { key: "days_90_plus", header: "90+ days", sortKey: "days_90_plus", className: "text-right font-medium", render: (r) => fmt((r as AgedReceivableRow).days_90_plus) },
+                        { key: "total", header: `Total (${currency})`, sortKey: "total", className: "text-right font-medium font-semibold", render: (r) => fmt((r as AgedReceivableRow).total) },
                     ]}
                     data={sortedAged as unknown as AgedReceivableRow[]}
                     rowKey={(r) => (r as AgedReceivableRow).customer_id}

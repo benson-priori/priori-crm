@@ -385,11 +385,11 @@ const SALES_COLUMNS = [
   {
     key: "product",
     header: "Product",
-    className: "font-normal w-[48%]",
+    className: "font-medium w-[48%]",
     render: (item: TopSaleLine) => (
       <div className="flex items-center space-x-3">
         <p
-          className={`h-10 w-10 shrink-0 flex items-center justify-center text-white ${badgeForName(item.item_name)
+          className={`h-10 w-10 shrink-0 flex items-center justify-center rounded-[8px] text-white ${badgeForName(item.item_name)
             }`}
         >
           {getNameInitials(item.item_name).slice(0, 1) || "?"}
@@ -412,7 +412,7 @@ const SALES_COLUMNS = [
   {
     key: "no_of_sales",
     header: "Sales No.",
-    className: "font-normal whitespace-nowrap w-[22%]",
+    className: "font-medium whitespace-nowrap w-[22%]",
     render: (item: TopSaleLine) => (
       <span className="text-sm leading-6 text-gray-600">
         {Number(item.units_sold)}
@@ -422,7 +422,7 @@ const SALES_COLUMNS = [
   {
     key: "total_sale_amount",
     header: "Amount",
-    className: "font-normal whitespace-nowrap w-[30%]",
+    className: "font-medium whitespace-nowrap w-[30%]",
     render: (item: TopSaleLine) => (
       <span className="font-medium text-sm leading-6 text-gray-800">
         {money(item.amount)}
@@ -479,27 +479,27 @@ function TopSalesWidget({ currency }: TopSalesWidgetProps) {
         <ReportPeriodPicker value={period} onChange={setPeriod} triggerClassName="bg-white" />
       </div >
 
-    { error && (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
-        {error}
-      </div>
-    )
-}
+      {error && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+          {error}
+        </div>
+      )
+      }
 
-{
-  isLoading ? (
-    <LoadingState message="Loading top sales..." />
-  ) : (
-    <Table
-      columns={SALES_COLUMNS}
-      data={topSales?.items ?? []}
-      rowKey={(item) => item.item_name}
-      className="border border-gray-200 rounded-xl"
-      tableClassName="min-w-0 table-fixed"
-      emptyMessage="No sales available for the selected period."
-    />
-  )
-}
+      {
+        isLoading ? (
+          <LoadingState message="Loading top sales..." />
+        ) : (
+          <Table
+            columns={SALES_COLUMNS}
+            data={topSales?.items ?? []}
+            rowKey={(item) => item.item_name}
+            className="border border-gray-200 rounded-xl"
+            tableClassName="min-w-0 table-fixed"
+            emptyMessage="No sales available for the selected period."
+          />
+        )
+      }
     </Card>
   );
 }
@@ -566,7 +566,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "number",
       header: "#",
-      className: "w-[64px] font-normal whitespace-nowrap",
+      className: "w-[64px] font-medium whitespace-nowrap",
       render: (_item: DashboardTransaction, index: number) => (
         <span className="text-sm leading-6 text-gray-800">{index + 1}.</span>
       ),
@@ -574,7 +574,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "date",
       header: "Date & Time",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span className="text-sm leading-6 text-gray-800">
           {formatDate(item.date)} - {formatTime(item.recorded_at)}
@@ -584,7 +584,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "id",
       header: "Reference",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-30 truncate text-sm leading-6 text-gray-600"
@@ -597,7 +597,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "product",
       header: "Product",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-37.5 truncate text-sm leading-6 text-gray-800"
@@ -610,7 +610,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "customer",
       header: "Customer",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-42.5 truncate text-sm leading-6 text-gray-800"
@@ -623,7 +623,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "category",
       header: "Category",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-30 truncate text-sm leading-6 text-gray-600 capitalize"
@@ -636,7 +636,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "amount",
       header: "Amount",
-      className: "text-right font-normal whitespace-nowrap",
+      className: "text-right font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="text-sm leading-6 text-gray-800"
@@ -659,26 +659,26 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
         </div >
       </div >
 
-    { error && (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
-        {error}
-      </div>
-    )
-}
+      {error && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+          {error}
+        </div>
+      )
+      }
 
-{
-  isLoading ? (
-    <LoadingState message="Loading transactions..." />
-  ) : (
-    <Table
-      columns={columns}
-      data={transactions?.items ?? []}
-      rowKey={(item) => item.id}
-      className="border border-gray-200 rounded-xl"
-      emptyMessage="No transactions available for the selected period."
-    />
-  )
-}
+      {
+        isLoading ? (
+          <LoadingState message="Loading transactions..." />
+        ) : (
+          <Table
+            columns={columns}
+            data={transactions?.items ?? []}
+            rowKey={(item) => item.id}
+            className="border border-gray-200 rounded-xl"
+            emptyMessage="No transactions available for the selected period."
+          />
+        )
+      }
     </Card >
   );
 }
