@@ -3,7 +3,7 @@
 - **Status:** In progress: phases 1 to 6 are built on the API; the platform console screen and some settings screens remain (see Progress)
 - **Date:** 2026-09-27
 - **Shared doc:** [Priori CRM: organisation settings, preferences and switcher](https://claude.ai/code/artifact/56ff6f6e-3157-4696-a204-715a20098ab2) (the version people comment on; this file is the copy implementation works from)
-- **Related:** ADR-0004, ADR-0006, ADR-0009, ADR-0011, ADR-0015 (tenancy), ADR-0016 (settings), ADR-0017 (products, on `feature/products`)
+- **Related:** ADR-0004, ADR-0006, ADR-0009, ADR-0011, ADR-0015 (tenancy), ADR-0016 (settings), ADR-0017 (products)
 
 priori-crm can have full organisation settings, personal preferences and an organisation switcher in six phases after a decision phase. Settings and preferences come first and work on today's single organisation. The switcher ships last, once every record carries its organisation, because switching earlier would show one organisation's customers and invoices under another's name.
 
@@ -17,6 +17,7 @@ Work through the phases in order. Each phase is its own branch and pull request 
 | 2026-09-28 | Same branch, phase 1b: Money and tax (exchange rates with a "checked on" date, new-customer billing defaults), Documents (invoice, quote and expense days) and Sales Desk (price list, annual discount, plus the profile's stage probabilities, rep targets and onboarding template on one screen). |
 | 2026-10-01 | The product catalogue is taken out of settings: products become their own module on `feature/products`, stacked on this branch. The annual discount stays in the Sales Desk section; until products land, the quote builder prices the seed catalogue. |
 | 2026-10-01 | Tenancy built (ADR-0015): every business table carries `owner_profile_id`, PostgreSQL row-level security, memberships with a role per organisation, sign-in choice step and `/auth/switch-organisation`, organisations created by the platform operator, per-organisation numbering and prefixes, `scripts/import_organisation.py` for the Veripay case. Exports now stamp `multi_tenant` and the organisation id. The code is the reference where this plan differs. |
+| 2026-10-01 | Branch `feature/products`: products are their own tenant-scoped module (`/api/v1/products`, ADR-0017). Existing organisations are seeded from their stored catalogue or the design SKUs; quote and invoice lines gain `product_id`; the quote builder, price list and nurture read the products table. The annual discount stays in Sales Desk. |
 
 Changes to the plan since it was written:
 
@@ -28,7 +29,7 @@ Changes to the plan since it was written:
 - **Document number prefixes are done.** Numbering runs through `reference_sequences` and database triggers, per organisation; the Documents section holds the invoice, quote, expense and purchase order prefixes, and numbers continue across a prefix change.
 - **Currencies are USD and KES only.** They are fixed by the billing-profile model (one USD and one KES profile per customer). EUR and GBP were removed (migration `5a1b2c3d4e5f`; the API rejects them).
 - **Sales Desk profile columns moved into the section.** Stage probabilities, rep targets and the onboarding template now live in the Sales Desk settings section (migration `7d8e9f0a1b2c`). `/owner` stays as a compatibility layer.
-- **Products are not a settings section.** The product catalogue becomes its own module (ADR-0017, branch `feature/products`). The annual discount is a Sales Desk setting.
+- **Products are not a settings section.** The product catalogue becomes its own module (ADR-0017). The annual discount is a Sales Desk setting.
 
 ## What XCODE does, and what to copy or fix
 

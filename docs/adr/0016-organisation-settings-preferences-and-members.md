@@ -3,7 +3,7 @@
 - **Status:** Accepted (refreshed 2026-10-02 to match the code)
 - **Date:** 2026-09-28
 - **Deciders:** Backend + frontend team
-- **Related:** ADR-0004 (auth), ADR-0006 (<1s budget), ADR-0009 (internal names stay), ADR-0011 (platform operator), ADR-0015 (tenancy), ADR-0017 (products, on `feature/products`), `docs/plans/organisation-settings-preferences-switcher.md`
+- **Related:** ADR-0004 (auth), ADR-0006 (<1s budget), ADR-0009 (internal names stay), ADR-0011 (platform operator), ADR-0015 (tenancy), ADR-0017 (products), `docs/plans/organisation-settings-preferences-switcher.md`
 
 ## Context
 Business Central was configured by constants and environment variables: the

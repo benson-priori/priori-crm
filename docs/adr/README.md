@@ -25,10 +25,10 @@ Each ADR follows [`0000-template.md`](0000-template.md): **Status · Context · 
 | [0014](0014-logical-dump-recovery-on-a-co-tenanted-cluster.md) | Database recovery by per-database logical dumps on a co-tenanted cluster | Accepted |
 | [0015](0015-organisations-as-tenants.md) | Organisations as tenants | Accepted |
 | [0016](0016-organisation-settings-preferences-and-members.md) | Organisation settings, personal preferences and members | Accepted |
+| [0017](0017-products-are-a-tenant-scoped-module.md) | Products are a tenant-scoped module | Accepted |
 
 > 0012 is reserved by `duo/feature/67-context-aware-access-control`
 > (context-aware access control / ABAC), not yet merged.
 >
-> ADR-0017 (products module) lives on branch `feature/products`, not yet merged.
 
 Related backlog: [`../work-items.md`](../work-items.md).

@@ -27,10 +27,17 @@ plus the cross-cutting models in `api/app/common/`.
 |-------|---------|-----------------|
 | `customers` | Customer master | `customer_type`, `status`, `currency` (single currency per customer), `balance` (denormalized, `>= 0`), `version` |
 | `quotes` | Sales quotations | `quote_number`/`quote_reference` (unique), `status` (`draft|sent|approved|invoiced|expired`), `related_invoice_id`, `owner_snapshot_id`, `version` |
-| `quote_line_items` | Quote lines | `line_number` (unique per quote), `quantity > 0`, `line_total`, `tax_type`, `tax_amount` |
+| `quote_line_items` | Quote lines | `line_number` (unique per quote), `quantity > 0`, `line_total`, `tax_type`, `tax_amount`, `product_id` (nullable; composite FK `(owner_profile_id, product_id)` to `products`, `ON DELETE RESTRICT`) |
 | `invoices` | Issued invoices | `invoice_number`/`invoice_reference` (unique), `status` (`draft|sent|partial|paid|overdue|canceled`), `total_due`, `amount_paid`, `balance_due` (signed), `owner_snapshot_id`, `version` |
-| `invoice_line_items` | Invoice lines | same shape as quote lines |
+| `invoice_line_items` | Invoice lines | same shape as quote lines, including `product_id` |
 | `payments` | Payments against an invoice | `amount > 0`, `payment_date`, `payment_method`, `reference` |
+
+
+### Catalogue
+
+| Table | Purpose | Notable columns |
+|-------|---------|-----------------|
+| `products` | Price catalogue, one row per product per organisation (ADR-0017) | `name` (unique per organisation, ignoring case and spaces), `description`, `usd_per_seat_month` (`> 0`, `numeric(12,2)`), `status` (`active|inactive`), `position` (1-based, `> 0`), `version`; row-level security |
 
 ### Purchases (payables)
 
