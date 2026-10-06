@@ -282,8 +282,7 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
                     <Table
                         columns={columns}
                         data={prospects}
-                        rowKey={(prospect) => String(prospect.id)}
-                        variant="sales-desk"
+                            rowKey={(prospect) => String(prospect.id)}
                         className={TABLE_OVERRIDES}
                         emptyMessage="No prospects planned."
                     />

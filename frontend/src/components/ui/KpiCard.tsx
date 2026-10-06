@@ -41,7 +41,7 @@ export function KpiCard({
         className
       )}
     >
-      <p className="text-xs font-semibold tracking-[0.3px] text-sd-muted uppercase">
+      <p className="text-gray-500 text-sm leading-4.5 capitalize">
         {label}
       </p>
       <p className={cn("text-2xl leading-tight font-bold", TONE_STYLES[tone])}>

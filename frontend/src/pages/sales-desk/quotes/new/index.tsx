@@ -316,7 +316,6 @@ export default function SalesDeskQuoteBuilderPage() {
                         {/* Borderless per the design: reads as a heading, not a field. */}
                         <div className="min-w-55 flex-1">
                             <InlineSelect
-                                variant="sales-desk"
                                 aria-label="Deal to quote"
                                 placeholder="Select a deal…"
                                 value={dealId ?? ""}
@@ -423,7 +422,6 @@ export default function SalesDeskQuoteBuilderPage() {
                                         >
                                             <td className="px-5 py-3">
                                                 <InlineSelect
-                                                    variant="sales-desk"
                                                     aria-label={`Product for line ${index + 1}`}
                                                     value={line.product}
                                                     onChange={(product) =>

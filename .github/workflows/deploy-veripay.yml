@@ -1,0 +1,171 @@
+name: Deploy veripay
+
+# Second production tenant of this same app, on the same droplet as
+# accounting.priori.co.ke but its own release tree, systemd unit (port
+# 8002), database and domain (veripay.crm.priori.co.ke). Mirrors
+# deploy-production.yml exactly except for target secrets and the
+# ROOT/SERVICE/HEALTH_URL passed into deploy/production_release.sh, which is
+# reused unmodified — see docs/operations/deployment.md §5 for the shared
+# design this follows.
+#
+# Same gate as production: workflow_dispatch only, human types "deploy".
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: 'Type "deploy" to confirm'
+        required: true
+        type: string
+
+concurrency:
+  group: deploy-veripay
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate and record what is being deployed
+        env:
+          CONFIRM: ${{ inputs.confirm }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          [ "$CONFIRM" = "deploy" ] || {
+            echo "confirm must be exactly \"deploy\" (got: \"$CONFIRM\")"
+            exit 1
+          }
+          [ "$REF_NAME" = "main" ] || {
+            echo "veripay deploys run from main only (got: \"$REF_NAME\")"
+            exit 1
+          }
+          {
+            echo "### Deploying to veripay"
+            echo ""
+            echo "- **commit:** \`$SHA\`"
+            echo "- **subject:** $(git log -1 --pretty=%s "$SHA")"
+            echo "- **author:** $(git log -1 --pretty='%an' "$SHA")"
+            echo "- **triggered by:** @$ACTOR"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  api-ci:
+    needs: guard
+    uses: ./.github/workflows/api-ci.yml
+    secrets: inherit
+
+  ui-ci:
+    needs: guard
+    uses: ./.github/workflows/ui-ci.yml
+    secrets: inherit
+
+  security:
+    needs: guard
+    uses: ./.github/workflows/security.yml
+    secrets: inherit
+
+  shell-ci:
+    needs: guard
+    uses: ./.github/workflows/shell-ci.yml
+    secrets: inherit
+
+  deploy:
+    needs: [api-ci, ui-ci, security, shell-ci]
+    runs-on: ubuntu-latest
+    environment:
+      name: veripay
+      url: https://veripay.crm.priori.co.ke
+    env:
+      VITE_API_BASE_URL: https://veripay.crm.priori.co.ke
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Download OpenAPI schema
+        uses: actions/download-artifact@v4
+        with:
+          name: openapi-schema
+          path: ${{ github.workspace }}/frontend
+
+      - name: Build SPA
+        working-directory: frontend
+        env:
+          VITE_OPENAPI_SCHEMA: ${{ github.workspace }}/frontend/openapi.json
+        run: |
+          test -n "$VITE_API_BASE_URL" || {
+            echo "VITE_API_BASE_URL is empty — the bundle would call undefined/api/v1/"
+            exit 1
+          }
+          npm ci
+          npm run build
+          test -f dist/index.html
+
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.VERIPAY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.VERIPAY_KNOWN_HOSTS }}
+          SSH_USER: ${{ secrets.VERIPAY_SSH_USER }}
+          SSH_HOST: ${{ secrets.VERIPAY_SSH_HOST }}
+        run: |
+          test -n "$SSH_KEY" || { echo "VERIPAY_SSH_KEY is not set"; exit 1; }
+          test -n "$KNOWN_HOSTS" || { echo "VERIPAY_KNOWN_HOSTS is not set"; exit 1; }
+          test -n "$SSH_USER" || { echo "VERIPAY_SSH_USER is not set"; exit 1; }
+          test -n "$SSH_HOST" || { echo "VERIPAY_SSH_HOST is not set"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Upload release
+        env:
+          SSH_TARGET: ${{ secrets.VERIPAY_SSH_USER }}@${{ secrets.VERIPAY_SSH_HOST }}
+          REL: /srv/veripay/releases/${{ github.sha }}
+        run: |
+          ssh "$SSH_TARGET" "mkdir -p '$REL/api' '$REL/frontend/dist'"
+          rsync -az --exclude '__pycache__/' --exclude '.venv/' --exclude 'tests/' \
+            api/ "$SSH_TARGET:$REL/api/"
+          rsync -az --delete frontend/dist/ "$SSH_TARGET:$REL/frontend/dist/"
+
+      - name: Back up, migrate, cut over
+        # Reuses deploy/production_release.sh unmodified — ROOT/SERVICE/
+        # HEALTH_URL point it at the veripay tree instead of /srv/priori.
+        env:
+          SSH_TARGET: ${{ secrets.VERIPAY_SSH_USER }}@${{ secrets.VERIPAY_SSH_HOST }}
+          SHA: ${{ github.sha }}
+        run: |
+          ssh "$SSH_TARGET" \
+            "CI_COMMIT_SHA='$SHA' ROOT='/srv/veripay' SERVICE='veripay-api' HEALTH_URL='https://veripay.crm.priori.co.ke/api/v1/health' bash -s" \
+            < deploy/production_release.sh
+
+      - name: Record outcome
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          if [ "$JOB_STATUS" = "success" ]; then
+            echo "veripay is running \`$SHA\`." >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo "### Deploy failed"
+              echo ""
+              echo "The release script rolls the symlink back automatically, but it"
+              echo "does **not** revert the migration. If the previous release cannot"
+              echo "run against the new schema, restore"
+              echo "\`/srv/veripay/backups/pre-$SHA.dump\` by hand."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

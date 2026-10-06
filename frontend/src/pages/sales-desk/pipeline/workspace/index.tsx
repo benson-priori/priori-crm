@@ -442,8 +442,7 @@ export default function SalesDeskPipelineWorkspacePage() {
                             columns={columns}
                             data={deals}
                             rowKey={(deal) => String(deal.id)}
-                            onRowClick={(deal) => selectDeal(deal.id)}
-                            variant="sales-desk"
+                                onRowClick={(deal) => selectDeal(deal.id)}
                             className={TABLE_OVERRIDES}
                             selectedKey={
                                 selectedDealId ?? undefined

@@ -13,6 +13,7 @@ import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
 import { Label } from "@/components/ui/Label";
+import { useSalesReps } from "@/hooks/useSalesReps";
 import { toInternationalKenyanPhone, toLocalKenyanDigits } from "@/lib/utils";
 import {
     BILLING_CURRENCIES,
@@ -21,7 +22,6 @@ import {
     type BillingCurrency,
     type CompanyRow,
 } from "@/services/salesDeskApi";
-import { useSalesReps } from "@/hooks/useSalesReps";
 
 interface NewCompanyDialogProps {
     isOpen: boolean;
@@ -112,7 +112,6 @@ export function NewCompanyDialog({
                 </div>
 
                 <InlineSelect
-                    variant="sales-desk"
                     id="company-industry"
                     label="Industry"
                     value={form.industry}
@@ -121,7 +120,6 @@ export function NewCompanyDialog({
                 />
 
                 <InlineSelect
-                    variant="sales-desk"
                     id="company-owner"
                     label="Owner"
                     value={form.ownerId}
@@ -184,7 +182,6 @@ export function NewCompanyDialog({
                 </div>
 
                 <InlineSelect
-                    variant="sales-desk"
                     id="company-currency"
                     label="Default billing currency"
                     value={form.primaryCurrency}

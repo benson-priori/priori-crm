@@ -192,8 +192,7 @@ export default function SalesDeskQuotesPage() {
                         columns={quoteColumns}
                         data={quotes}
                         rowKey={(quote) => quote.id}
-                        onRowClick={() => navigate("/sales-desk/quotes/new")}
-                        variant="sales-desk"
+                            onRowClick={() => navigate("/sales-desk/quotes/new")}
                         emptyMessage="No quotes raised yet."
                     />
                 )}
@@ -209,8 +208,7 @@ export default function SalesDeskQuotesPage() {
                     <Table
                         columns={PRICE_COLUMNS}
                         data={priceList}
-                        rowKey={(row) => row.name}
-                        variant="sales-desk"
+                            rowKey={(row) => row.name}
                         emptyMessage="No products in the catalogue."
                     />
                 )}

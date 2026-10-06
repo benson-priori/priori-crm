@@ -288,7 +288,6 @@ export default function SalesDeskCompaniesWorkspacePage() {
                             data={rows}
                             rowKey={(company) => String(company.id)}
                             onRowClick={(company) => selectCompany(company.id)}
-                            variant="sales-desk"
                             className={TABLE_OVERRIDES}
                             selectedKey={
                                 selectedCompanyId === null

@@ -13,10 +13,15 @@
 
 import { useState } from "react";
 
+import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
+import { CurrencyChip } from "@/components/ui/Chip";
+import { Drawer, DrawerSection, MicroLabel } from "@/components/ui/Drawer";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
+import { StagePath } from "@/components/ui/StagePath";
+import { SyncPill } from "@/components/ui/SyncPill";
 import { cn, formatDate } from "@/lib/utils";
 import {
     BILLING_CURRENCIES,
@@ -25,14 +30,9 @@ import {
     formatDeskMoneyCompact,
     taxTreatmentLabel,
     type BillingCurrency,
-    type CompanyDetail,
     type CompanyDealSummary,
+    type CompanyDetail,
 } from "@/services/salesDeskApi";
-import { Drawer, DrawerSection, MicroLabel } from "@/components/ui/Drawer";
-import { Avatar } from "@/components/ui/Avatar";
-import { SyncPill } from "@/components/ui/SyncPill";
-import { StagePath } from "@/components/ui/StagePath";
-import { CurrencyChip } from "@/components/ui/Chip";
 
 interface CompanyDrawerProps {
     detail: CompanyDetail;
@@ -237,7 +237,6 @@ export function CompanyDrawer({
 
                 <div className="flex flex-col gap-3 pt-3">
                     <InlineSelect
-                        variant="sales-desk"
                         id="profile-terms"
                         label="Payment terms"
                         value={profile.terms}
@@ -247,7 +246,6 @@ export function CompanyDrawer({
                     />
 
                     <InlineSelect
-                        variant="sales-desk"
                         id="profile-tax"
                         label="Tax treatment"
                         value={profile.tax}

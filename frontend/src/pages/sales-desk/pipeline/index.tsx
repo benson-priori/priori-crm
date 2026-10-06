@@ -205,8 +205,7 @@ export default function SalesDeskPipelinePage() {
                     columns={columns}
                     data={rows}
                     rowKey={(deal) => String(deal.id)}
-                    onRowClick={openInWorkspace}
-                    variant="sales-desk"
+                        onRowClick={openInWorkspace}
                     className="shadow-sd-card"
                     chevron={() => "Open the pipeline workspace"}
                     emptyMessage="No deals match this filter."

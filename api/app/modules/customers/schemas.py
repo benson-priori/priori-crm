@@ -372,7 +372,6 @@ class CustomerStatusCounts(BaseModel):
     all: int = 0
     active: int = 0
     inactive: int = 0
-    suspended: int = 0
     deleted: int = 0
 
 
