@@ -346,7 +346,7 @@ export function DocumentEditor({
         {/* Top Section */}
         <div className="p-6 flex justify-between">
           <DocumentOwnerHeader editable={!restrictedMode} />
-          <h2 className="text-[22px] font-black text-priori-purple tracking-wider mb-1 uppercase">
+          <h2 className="text-2xl font-black text-priori-purple tracking-wider mb-1 uppercase">
             {label}
           </h2>
         </div>
@@ -386,7 +386,7 @@ export function DocumentEditor({
               <div className="grid grid-cols-[max-content_minmax(0,1fr)] gap-4 items-center w-full max-w-130">
 
                 {/* Reference */}
-                <label className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap">
+                <label className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap">
                   {`${referenceLabel} No.`}
                 </label>
                 <Input
@@ -398,7 +398,7 @@ export function DocumentEditor({
                 {/* Transaction Date */}
                 <label
                   htmlFor="order-date"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   Transaction Date
                 </label>
@@ -419,7 +419,7 @@ export function DocumentEditor({
                 {/* Due Date */}
                 <label
                   htmlFor="due-date"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   Due Date
                 </label>
@@ -437,7 +437,7 @@ export function DocumentEditor({
                 {/* RFQ/RFP Number */}
                 {/* <label
                   htmlFor="rfq-input"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   RFQ/RFP Number
                 </label>
@@ -453,7 +453,7 @@ export function DocumentEditor({
                 {/* VAT Toggle */}
                 <label
                   htmlFor="vat-enabled"
-                  className="text-base font-bold leading-6 text-gray-800 text-right whitespace-nowrap"
+                  className="text-sm font-bold leading-5 text-gray-800 text-right whitespace-nowrap"
                 >
                   Add VAT
                 </label>
@@ -475,7 +475,7 @@ export function DocumentEditor({
 
         {/* Line Items */}
         <div className="p-6 flex flex-col gap-6">
-          <h3 className="text-[20px] leading-7 font-bold text-gray-800">
+          <h3 className="text-xl leading-7 font-bold text-gray-800">
             Item Details
           </h3>
           {errors.lineItems && (
@@ -516,7 +516,7 @@ export function DocumentEditor({
         <div className="px-8 py-6">
           <label
             htmlFor="notes-input"
-            className="block text-[16px] font-bold text-gray-800 mb-3"
+            className="block text-base font-bold text-gray-800 mb-3"
           >
             Notes
           </label>
@@ -527,7 +527,7 @@ export function DocumentEditor({
             placeholder="Add notes here"
             rows={2}
             disabled={restrictedMode}
-            className="w-full p-4 border border-gray-300 rounded-xl text-[16px] outline-none focus:border-priori-purple resize-none placeholder-gray-400 disabled:bg-gray-50"
+            className="w-full p-4 border border-gray-300 rounded-xl text-base outline-none focus:border-priori-purple resize-none placeholder-gray-400 disabled:bg-gray-50"
           />
         </div>
 
@@ -547,7 +547,6 @@ export function DocumentEditor({
             variant="outline"
             onClick={onPreview}
             disabled={!onPreview}
-            className="px-8 py-3"
           >
             Preview
           </Button>
@@ -558,7 +557,6 @@ export function DocumentEditor({
               variant="primary"
               onClick={handleSubmit}
               loading={isLoading}
-              className="px-8 py-3 flex items-center gap-2"
             >
               <Save size={18} /> Save &amp; Continue
             </Button>

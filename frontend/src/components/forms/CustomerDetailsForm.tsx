@@ -4,7 +4,8 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { COUNTRIES, DEFAULT_COUNTRY } from "@/lib/countries";
 import { currencyOptions, customerTypeOptions } from "@/lib/enums";
-import { formatKenyanPhoneInput, getKenyanPhoneGhostText, normalizeKenyanPhoneNumber } from "@/lib/utils";
+import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
+import { normalizeKenyanPhoneNumber } from "@/lib/utils";
 import { customerSchema, type CustomerFormData } from "@/validations/customerSchema";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronLeft, Save } from "lucide-react";
@@ -138,7 +139,7 @@ export function CustomerDetailsForm({
                 {/* First Name & Last Name */}
                 <div className="grid grid-cols-2 gap-6">
 
-                    <Field id="firstName" label="First Name" required>
+                    <Field id="firstName" label="First Name" required={customerType === "individual"}>
                         <Controller
                             name="firstName"
                             control={control}
@@ -153,7 +154,7 @@ export function CustomerDetailsForm({
                             )}
                         />
                     </Field>
-                    <Field id="lastName" label="Last Name" required>
+                    <Field id="lastName" label="Last Name" required={customerType === "individual"}>
                         <Controller
                             name="lastName"
                             control={control}
@@ -193,39 +194,17 @@ export function CustomerDetailsForm({
                         <Controller
                             name="phone"
                             control={control}
-                            render={({ field }) => {
-                                const formattedValue = formatKenyanPhoneInput(field.value ?? "");
-
-                                return (
-                                    <Input
-                                        id="phone"
-                                        prefix="+254"
-                                        type="tel"
-                                        name={field.name}
-                                        ref={field.ref}
-                                        value={formattedValue}
-                                        ghostText={getKenyanPhoneGhostText(formattedValue)}
-                                        onBlur={field.onBlur}
-                                        onChange={(event) => {
-                                            const digitsOnly = event.target.value.replace(/\D/g, "");
-
-                                            let localDigits = digitsOnly;
-
-                                            if (localDigits.startsWith("254")) {
-                                                localDigits = localDigits.slice(3);
-                                            }
-
-                                            if (localDigits.startsWith("0")) {
-                                                localDigits = localDigits.slice(1);
-                                            }
-
-                                            field.onChange(localDigits.slice(0, 9));
-                                        }}
-                                        placeholder=""
-                                        error={errors.phone?.message}
-                                    />
-                                );
-                            }}
+                            render={({ field }) => (
+                                <KenyanPhoneInput
+                                    id="phone"
+                                    name={field.name}
+                                    ref={field.ref}
+                                    value={field.value ?? ""}
+                                    onChange={field.onChange}
+                                    onBlur={field.onBlur}
+                                    error={errors.phone?.message}
+                                />
+                            )}
                         />
                     </Field>
                 </div>
@@ -377,14 +356,12 @@ export function CustomerDetailsForm({
                     onClick={onCancel}
                     disabled={isLoading}
                     variant="outline"
-                    className="flex-1 px-3 py-4 border border-priori-purple/50 text-priori-purple font-bold text-lg rounded-lg hover:bg-priori-purple/50 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     Cancel
                 </Button>
                 <Button
                     type="submit"
                     disabled={isLoading}
-                    className="flex-1 px-3 py-4 bg-priori-purple text-white font-bold text-lg rounded-lg hover:bg-priori-purple/90 transition-colors flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                     <Save className="w-5 h-5" />
                     {isLoading ? "Saving..." : "Save"}

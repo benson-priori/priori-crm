@@ -29,14 +29,14 @@ export default function PlatformLayout() {
             <ShieldCheck size={20} aria-hidden="true" />
           </span>
           <div className="min-w-0">
-            <h1 className="truncate text-base font-bold">
+            <h1 className="truncate text-[20px] leading-7.5 font-bold">
               Platform operator console
             </h1>
-            <p className="truncate text-xs text-slate-400">
+            <p className="truncate text-[12px] leading-4.5 text-slate-400">
               Module entitlements per owner organisation — not tenant data.
             </p>
           </div>
-          <span className="ml-2 hidden shrink-0 rounded-full border border-amber-400/50 bg-amber-400/10 px-2.5 py-0.5 text-[11px] font-semibold tracking-wide text-amber-300 uppercase sm:inline">
+          <span className="ml-2 hidden shrink-0 rounded-full border border-amber-400/50 bg-amber-400/10 px-2.5 py-0.5 text-dense-sm font-semibold tracking-wide text-amber-300 uppercase sm:inline">
             Platform operator
           </span>
         </div>
