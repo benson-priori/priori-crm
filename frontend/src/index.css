@@ -153,6 +153,37 @@
   --shadow-sd-drawer: -8px 0 32px rgba(0, 0, 0, 0.1);
 }
 
+/* Stable FilterTabs-style controls used outside the tab component. */
+.sd-filter-button {
+  transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.sd-filter-button[data-active="true"] {
+  border-color: var(--color-sd-brand);
+  background-color: var(--color-sd-brand-bg);
+  color: var(--color-sd-brand);
+  font-weight: 600;
+}
+
+.sd-filter-button[data-active="true"]:hover {
+  background-color: color-mix(in srgb, var(--color-sd-brand-bg) 70%, transparent);
+}
+
+.sd-filter-button[data-active="false"]:hover {
+  background-color: var(--color-sd-surface);
+  color: var(--color-sd-ink);
+}
+
+.sd-filter-button[data-tone="success"]:hover {
+  background-color: var(--color-sd-success-bg);
+  color: var(--color-sd-success);
+}
+
+.sd-filter-button[data-tone="danger"]:hover {
+  background-color: var(--color-sd-danger-bg);
+  color: var(--color-sd-danger);
+}
+
 ::marker {
   color: transparent;
   height: 0 !important;
@@ -369,4 +400,24 @@ legend {
 .no-scrollbar::-webkit-scrollbar {
   width: 0;
   height: 0;
+}
+
+/*
+ * My preferences (lib/appearance.ts sets these on <html>).
+ * Reduced motion turns animations and transitions off app-wide; compact
+ * density tightens table rows. Unlayered, so they win over utilities.
+ */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-density="compact"] table th,
+html[data-density="compact"] table td {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
 }

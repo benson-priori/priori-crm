@@ -221,6 +221,7 @@ export default function QuoteDetailPage() {
                     currency: quote.currency,
                     // rfqNumber: quote.rfq_rfp_number || undefined,
                     notes: quote.notes || undefined,
+                    termsAndConditions: quote.terms_and_conditions || undefined,
                     discountType: (quote.discount_type === "amount" || quote.discount_type === "percentage")
                         ? quote.discount_type
                         : null,

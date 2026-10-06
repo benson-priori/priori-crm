@@ -9,6 +9,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -23,6 +24,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.common.database import Base
 from app.common.financial import get_tax_rate
 from app.common.reporting_time import check_is_overdue, reporting_date
+from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -31,7 +33,7 @@ from app.constants.enums import (
 )
 
 
-class Quote(Base):
+class Quote(TenantScoped, Base):
     """
     Quote entity for sales quotations with financial calculations.
 
@@ -70,7 +72,7 @@ class Quote(Base):
             name="ck_quotes_total_non_negative",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD', 'EUR', 'GBP')",
+            "currency IN ('KES', 'USD')",
             name="ck_quotes_valid_currency",
         ),
         CheckConstraint(
@@ -92,9 +94,13 @@ class Quote(Base):
         Index("ix_quotes_status_due_date", "status", "due_date"),
         Index("ix_quotes_transaction_date", "transaction_date"),
         Index("ix_quotes_created_at", "created_at"),
-        # Unique constraints
-        UniqueConstraint("quote_number", name="uq_quotes_quote_number"),
-        UniqueConstraint("quote_reference", name="uq_quotes_quote_reference"),
+        # Numbers and references are unique within an organisation
+        UniqueConstraint(
+            "owner_profile_id", "quote_number", name="uq_quotes_quote_number"
+        ),
+        UniqueConstraint(
+            "owner_profile_id", "quote_reference", name="uq_quotes_quote_reference"
+        ),
     )
 
     # Primary Key
@@ -108,7 +114,6 @@ class Quote(Base):
     # Quote Identification
     quote_number: Mapped[str] = mapped_column(
         String(50),
-        unique=True,
         nullable=False,
         index=True,
         comment="System-generated quote number (e.g., QTE-20260315)",
@@ -245,6 +250,12 @@ class Quote(Base):
         Text,
         nullable=True,
         comment="Customer-facing notes/terms (appears on quote)",
+    )
+
+    terms_and_conditions: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Terms & conditions (max 2000 chars enforced in schema layer)",
     )
 
     # Timestamps
@@ -400,7 +411,7 @@ class Quote(Base):
         )
 
 
-class QuoteLineItem(Base):
+class QuoteLineItem(TenantScoped, Base):
     """
     Individual line item within a quote.
 
@@ -429,6 +440,21 @@ class QuoteLineItem(Base):
         UniqueConstraint(
             "quote_id", "line_number", name="uq_quote_line_items_quote_line_number"
         ),
+        # A line can only point at a product of its own organisation, and a
+        # product some line points at cannot be deleted (RESTRICT). The line
+        # keeps its own name and price, so a product change never alters a
+        # quote. No relationship(): nothing navigates from a line to a product.
+        ForeignKeyConstraint(
+            ["owner_profile_id", "product_id"],
+            ["products.owner_profile_id", "products.id"],
+            name="fk_quote_line_items_product",
+            ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_quote_line_items_product_id",
+            "product_id",
+            postgresql_where=text("product_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -445,8 +471,11 @@ class QuoteLineItem(Base):
         index=True,
     )
 
-    # TODO: Add product_id when Products module exists
-    # product_id: Mapped[uuid.UUID | None] = mapped_column(...)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        comment=("Catalogue product the line was priced from (NULL = free-text line)"),
+    )
 
     line_number: Mapped[int] = mapped_column(
         Integer,

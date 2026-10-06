@@ -132,7 +132,7 @@ erDiagram
         string last_name
         string email UK
         string phone
-        string currency "KES|USD|EUR|GBP"
+        string currency "KES|USD"
         numeric balance
         int version "optimistic lock"
     }
@@ -201,7 +201,7 @@ erDiagram
         uuid id PK
         string vendor_name
         string email "unique, nullable"
-        string currency "KES|USD|EUR|GBP"
+        string currency "KES|USD"
         string status "active|inactive"
         string vat_number "nullable"
         int version "optimistic lock"
@@ -404,6 +404,23 @@ docker compose up
 - UI: http://localhost:5173
 - API docs: http://localhost:8000/docs
 
+### Quick Start (native PostgreSQL, no Docker)
+
+If you have PostgreSQL installed locally rather than Docker, this one command
+creates the role and database, applies `init.sql`, runs migrations, and seeds
+demo data:
+
+```powershell
+cd api
+.\scripts\setup_local_db.ps1
+```
+
+It prompts once for the PostgreSQL **superuser** password (needed only to create
+the role/database and enable extensions); everything after that connects as the
+`priori` app user from `DATABASE_URL` in `api/.env`. Re-running is safe.
+
+Seeded local admin login: `dev@example.com` / `devpassword1`
+
 ### Manual Setup
 
 #### API
@@ -416,6 +433,9 @@ pip install -r requirements.txt
 alembic upgrade head
 uvicorn app.main:app --reload
 ```
+
+> `alembic upgrade head` assumes the `prioritech` database and `priori` role
+> already exist. Use `.\scripts\setup_local_db.ps1` (above) to create them.
 
 #### UI
 
@@ -492,4 +512,3 @@ actively maintained.
 ## License
 
 © 2026 Business Central - All Rights Reserved
-

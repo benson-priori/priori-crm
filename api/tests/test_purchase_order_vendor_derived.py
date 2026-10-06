@@ -116,7 +116,7 @@ class TestRemovedFieldsAreNotWritable:
         the persisted PO reflects the vendor, not the client input."""
         vendor = _vendor(
             db,
-            currency=Currency.EUR,
+            currency=Currency.USD,
             tax_id_pin="P059999999Z",
             email="override@acme.test",
         )
@@ -129,7 +129,7 @@ class TestRemovedFieldsAreNotWritable:
             isRecurring=True,  # ignored
         )
         po = PurchaseOrderService(db).create(payload)
-        assert po.currency == Currency.EUR
+        assert po.currency == Currency.USD
         assert po.compliance_ref == "P059999999Z"
         assert po.is_recurring is False
 

@@ -32,6 +32,17 @@ class UserRole(StrEnum):
         return self in PRIVILEGED_ROLES
 
 
+class OwnerStatus(StrEnum):
+    """Lifecycle of an organisation (owner profile).
+
+    A suspended organisation keeps its data but nobody can sign in to it or
+    use it; only the platform operator (super admin) changes this.
+    """
+
+    ACTIVE = "active"
+    SUSPENDED = "suspended"
+
+
 #: Single source of truth for the roles allowed to perform destructive /
 #: financial actions (hard-delete, record-payment, approve, convert, settle).
 #: Use this (or the require_privileged dependency) instead of repeating the
@@ -58,6 +69,7 @@ class ModuleKey(StrEnum):
     INVOICES = "invoices"
     DEALS = "deals"
     NURTURE = "nurture"
+    PRODUCTS = "products"
     ONBOARDING = "onboarding"
     VENDORS = "vendors"
     EXPENSES = "expenses"
@@ -106,20 +118,17 @@ class CustomerType(StrEnum):
 
 
 class Currency(StrEnum):
-    """Supported currencies (ISO 4217)."""
+    """Supported currencies (ISO 4217): Kenyan shillings and US dollars only."""
 
     KES = "KES"  # Kenyan Shilling
     USD = "USD"  # US Dollar
-    EUR = "EUR"  # Euro
-    GBP = "GBP"  # British Pound
 
 
 class BillingCurrency(StrEnum):
     """Currencies for which a customer billing profile exists in accounting.
 
-    Deliberately a strict subset of :class:`Currency`: every customer is
-    registered once with exactly one USD and one KES billing profile
-    (deal-desk parity). EUR/GBP remain display/conversion-only.
+    The same two as :class:`Currency`: every customer is registered once
+    with exactly one USD and one KES billing profile (deal-desk parity).
     """
 
     USD = "USD"
@@ -434,6 +443,16 @@ class BillingPeriod(StrEnum):
 
 
 class VendorStatus(StrEnum):
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
+class ProductStatus(StrEnum):
+    """Catalogue product lifecycle: active products can be quoted, inactive
+    ones stay on the documents they already priced but cannot be picked for
+    new ones. There is no deleted state: a product nothing refers to is
+    deleted outright, one that is referenced can only be deactivated."""
+
     ACTIVE = "active"
     INACTIVE = "inactive"
 

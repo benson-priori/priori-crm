@@ -28,6 +28,7 @@ export function VendorModal({ isOpen, onClose, vendorId, onSuccess }: VendorModa
             isOpen={isOpen}
             onClose={onClose}
             title={vendorId ? "Edit Vendor" : "Add Vendor"}
+            size="lg"
         >
             {/*
              * `Dialog` renders nothing while closed, so the form mounts fresh

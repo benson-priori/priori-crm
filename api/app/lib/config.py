@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     CORS_ORIGIN_REGEX: str | None = r"^https://priori-crm-ou38.*\.vercel\.app$"
     CORS_ALLOW_METHODS: str = "GET,POST,PUT,PATCH,DELETE,OPTIONS"
     CORS_ALLOW_HEADERS: str = (
-        "Authorization,Content-Type,X-Request-ID,X-Internal-Secret"
+        "Authorization,Content-Type,X-Request-ID,X-Internal-Secret,X-Organisation-Id"
     )
 
     # Rate Limiting

@@ -9,8 +9,6 @@ Covers:
   reference_sequence, per-line tax from the profile treatment;
 - linkage: the quote is visible from both sides (deal detail embed + quote
   list contract: billing-profile code, USD-equivalent total, display status);
-- currency rejection: EUR/GBP reference currencies -> typed
-  ReferenceCurrencyException (400);
 - unsynced-profile block: issuing (mark-sent/send) and finalizing
   (approve/convert) a deal-linked quote against an unsynced billing profile
   -> typed UnsyncedBillingProfileException (409); standalone quotes keep
@@ -41,7 +39,6 @@ from app.common.document_service import BaseDocumentService
 from app.common.exceptions import (
     BadRequestException,
     NotFoundException,
-    ReferenceCurrencyException,
 )
 from app.common.fx import reference_conversions, usd_equivalent
 from app.common.reporting_time import reporting_date
@@ -56,7 +53,6 @@ from app.constants.enums import (
 from app.constants.settings_defaults import (
     DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT,
     DEFAULT_FX_UNITS_PER_USD,
-    DEFAULT_PRODUCT_CATALOG,
 )
 from app.main import app
 from app.modules.auth.models import User
@@ -73,6 +69,7 @@ from app.modules.deals.schemas import (
 from app.modules.deals.service import DealService
 from app.modules.quotes.models import Quote
 from app.modules.quotes.service import QuoteService
+from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
 
 DEALS_API = "/api/v1/deals"
 QUOTES_API = "/api/v1/quotes"
@@ -178,40 +175,32 @@ def actor():
 # --------------------------------------------------------------------------
 
 
-def test_product_catalog_seeded_verbatim_from_design():
-    expected = [
-        ("Microsoft 365 Business Basic", "6.00"),
-        ("Microsoft 365 Business Standard", "12.50"),
-        ("Microsoft 365 Business Premium", "22.00"),
-        ("Microsoft 365 E3", "36.00"),
-        ("Microsoft 365 E5", "57.00"),
-        ("Exchange Online Plan 1", "4.00"),
-        ("Teams Phone Standard", "8.00"),
-        ("Copilot for Microsoft 365", "30.00"),
-    ]
-    assert [
-        (e["name"], e["usd_per_seat_month"]) for e in DEFAULT_PRODUCT_CATALOG
-    ] == expected
-    # Decimal strings, never floats: exact construction must round-trip.
-    for entry in DEFAULT_PRODUCT_CATALOG:
-        assert str(Decimal(entry["usd_per_seat_month"])) == entry["usd_per_seat_month"]
+@pytest.fixture(autouse=True)
+def catalogue(request):
+    """Every database test here prices from the design catalogue (the first organisation's)."""
+    if request.node.get_closest_marker("no_db"):
+        return None
+    return seed_design_catalogue(request.getfixturevalue("db"))
 
 
 def test_annual_discount_and_fx_conventions_seeded():
     assert DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT == "15"
-    assert set(DEFAULT_FX_UNITS_PER_USD) == {"USD", "KES", "EUR", "GBP"}
+    assert set(DEFAULT_FX_UNITS_PER_USD) == {"USD", "KES"}
     assert DEFAULT_FX_UNITS_PER_USD["USD"] == "1"
     for value in DEFAULT_FX_UNITS_PER_USD.values():
         Decimal(value)  # decimal strings, never floats
 
 
 def test_reference_conversions_match_design_totals_row():
-    # App__3_.svg totals row: KSh 192,882.48 = $1,489.44 = 1,370.28 EUR
-    # = 1,176.66 GBP.
+    # App__3_.svg totals row: KSh 192,882.48 = $1,489.44.
     row = reference_conversions(Decimal("192882.48"), "KES")
     assert row["USD"] == Decimal("1489.44")
-    assert row["EUR"] == Decimal("1370.28")
-    assert row["GBP"] == Decimal("1176.66")
+    assert row["KES"] == Decimal("192882.48")
+    # A USD amount converts the other way through the same rate.
+    assert reference_conversions(Decimal("1489.44"), "USD") == {
+        "USD": Decimal("1489.44"),
+        "KES": Decimal("192882.48"),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -323,7 +312,7 @@ def test_prefill_rejects_unknown_catalog_product(db):
     deal = _make_deal(db, owner, customer)
 
     body = _body(lines=[DealQuoteLineInput(product="Slack Enterprise Grid", seats=5)])
-    with pytest.raises(BadRequestException, match="not in the product catalog"):
+    with pytest.raises(BadRequestException, match="not an active product"):
         _quote_svc(db, owner).create_quote_for_deal(deal.id, body)
 
 
@@ -339,44 +328,6 @@ def test_prefill_missing_deal_404_and_past_due_date_rejected(db):
         _quote_svc(db, owner).create_quote_for_deal(
             deal.id, _body(due_date=reporting_date() - timedelta(days=1))
         )
-
-
-# --------------------------------------------------------------------------
-# Currency rejection (EUR/GBP are reference-only)
-# --------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("currency", ["EUR", "GBP"])
-def test_reference_currency_rejected_typed(db, currency):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)
-
-    with pytest.raises(ReferenceCurrencyException) as exc_info:
-        _quote_svc(db, owner).create_quote_for_deal(deal.id, _body(currency=currency))
-    assert exc_info.value.status_code == 400
-    assert exc_info.value.error_code == "ReferenceCurrencyException"
-    assert exc_info.value.extra["currency"] == currency
-    assert set(exc_info.value.extra["billable"]) == {"USD", "KES"}
-
-
-def test_reference_currency_rejected_over_http(db, client, actor):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)
-
-    resp = client.post(
-        f"{DEALS_API}/{deal.id}/quotes",
-        json={
-            "lines": [{"product": "Microsoft 365 E3", "seats": 4}],
-            "currency": "EUR",
-        },
-    )
-    assert resp.status_code == 400
-    payload = resp.json()
-    assert payload["error_code"] == "ReferenceCurrencyException"
-    assert payload["details"]["currency"] == "EUR"
-    assert db.query(Quote).count() == 0  # nothing persisted
 
 
 # --------------------------------------------------------------------------
@@ -571,8 +522,7 @@ def test_preview_calibrated_against_design_and_persists_nothing(db, client, acto
     # Conversions row mirrors the shared FX conventions exactly.
     expected = reference_conversions(Decimal(str(preview["total_due"])), "KES")
     assert Decimal(str(preview["conversions"]["usd"])) == expected["USD"]
-    assert Decimal(str(preview["conversions"]["eur"])) == expected["EUR"]
-    assert Decimal(str(preview["conversions"]["gbp"])) == expected["GBP"]
+    assert Decimal(str(preview["conversions"]["kes"])) == expected["KES"]
 
     # Profile banner data ("Posts to {code} · {terms} · {tax} · synced").
     banner = preview["billing_profile"]
@@ -736,7 +686,8 @@ def test_sales_pricing_settings_read(db, client, actor):
     assert payload["fx_units_per_usd"] == DEFAULT_FX_UNITS_PER_USD
 
     catalog = payload["catalog"]
-    assert [e["name"] for e in catalog] == [e["name"] for e in DEFAULT_PRODUCT_CATALOG]
+    assert [e["name"] for e in catalog] == [name for name, _ in DESIGN_CATALOGUE]
+    assert all(e["id"] for e in catalog)
     # Derived columns match Quotes___Pricing.svg: Annual/seat = monthly x 12,
     # 10-seat ARR = monthly x 12 x 10 (raw list-price maths, no discounts).
     basic = catalog[0]

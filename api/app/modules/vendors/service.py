@@ -930,7 +930,7 @@ class VendorService(StateMachineMixin, ServiceBase):
 
         # Live owner branding (a card is a fresh report, not an issued doc).
         owner_service = OwnerService(self._db)
-        source = owner_service.get_or_create()
+        source = owner_service.current_profile()
         owner_info = owner_service.to_owner_info(source)
         logo_bytes = owner_service.load_logo_bytes(source)
 

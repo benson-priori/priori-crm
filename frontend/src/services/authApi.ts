@@ -12,11 +12,33 @@
 import { apiPost, apiPostPublic } from "@/lib/api";
 import type { Schema } from "@/lib/apiTypes";
 import { clearTokens, getRefreshToken, setTokens, setAuthUser } from "@/lib/auth-storage";
+import { announce } from "@/lib/session-channel";
 
 export type AuthUser = Schema<"UserResponse">;
+/** An organisation the person can work in, with their role there. */
+export type OrganisationOption = Schema<"OrganisationOptionResponse">;
 
 type MessageResponse = Schema<"MessageResponse">;
 type TokenResponse = Schema<"TokenResponse">;
+type SignInResponse = Schema<"SignInResponse">;
+
+/**
+ * The end of the code step: signed in to one organisation, or (several and
+ * no default) asked to choose one with a short-lived choice token.
+ */
+export type SignInOutcome =
+  | { kind: "signed-in"; user: AuthUser; organisation: OrganisationOption | null }
+  | {
+      kind: "choose";
+      user: AuthUser;
+      choiceToken: string;
+      organisations: OrganisationOption[];
+    };
+
+function keepTokens(result: TokenResponse | SignInResponse): void {
+  setTokens(result.access_token as string, result.refresh_token as string);
+  setAuthUser(result.user);
+}
 
 /**
  * Step 1: validate credentials. The backend sends an OTP to the user's email
@@ -72,19 +94,63 @@ export async function resetPassword(
 
 
 /**
- * Step 2: verify the OTP. On success the access and refresh tokens are
- * persisted so every subsequent request carries the bearer header.
+ * Step 2: verify the OTP. With one organisation (or a default, or a link
+ * naming one with `organisation`) the tokens are kept and every later request
+ * carries them; with several, the caller shows the choice.
  */
 export async function verifyOtp(
   email: string,
-  code: string
-): Promise<AuthUser> {
-  const result = await apiPostPublic<TokenResponse>("auth/verify-otp", {
+  code: string,
+  organisation?: string | null
+): Promise<SignInOutcome> {
+  const result = await apiPostPublic<SignInResponse>("auth/verify-otp", {
     email,
     code,
+    organisation: organisation || null,
   });
-  setTokens(result.access_token, result.refresh_token);
-  setAuthUser(result.user);
+  if (result.choice_token && !result.access_token) {
+    return {
+      kind: "choose",
+      user: result.user,
+      choiceToken: result.choice_token,
+      organisations: result.organisations ?? [],
+    };
+  }
+  keepTokens(result);
+  return { kind: "signed-in", user: result.user, organisation: result.organisation ?? null };
+}
+
+/**
+ * Step 3 (several organisations): spend the choice token on one of them.
+ * `makeDefault` opens it at every later sign-in.
+ */
+export async function selectOrganisation(
+  choiceToken: string,
+  organisationId: string,
+  makeDefault: boolean
+): Promise<AuthUser> {
+  const result = await apiPostPublic<TokenResponse>("auth/select-organisation", {
+    choice_token: choiceToken,
+    organisation_id: organisationId,
+    make_default: makeDefault,
+  });
+  keepTokens(result);
+  return result.user;
+}
+
+/**
+ * Move this session to another of the person's organisations. The refresh
+ * token is spent for a pair in the target; tabs sharing the pair are told.
+ */
+export async function switchOrganisation(organisationId: string): Promise<AuthUser> {
+  const refreshToken = getRefreshToken();
+  if (!refreshToken) throw new Error("Sign in again to change organisation.");
+  const result = await apiPostPublic<TokenResponse>("auth/switch-organisation", {
+    organisation_id: organisationId,
+    refresh_token: refreshToken,
+  });
+  keepTokens(result);
+  announce({ type: "organisation-switched", organisationId });
   return result.user;
 }
 
@@ -103,5 +169,6 @@ export function logout(): void {
       /* ignore: local sign-out below is what matters */
     });
   }
+  announce({ type: "signed-out" });
   clearTokens();
 }

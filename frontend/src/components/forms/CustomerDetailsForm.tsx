@@ -1,11 +1,12 @@
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
 import { Select } from "@/components/ui/Select";
 import { COUNTRIES, DEFAULT_COUNTRY } from "@/lib/countries";
 import { currencyOptions, customerTypeOptions } from "@/lib/enums";
-import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
 import { normalizeKenyanPhoneNumber } from "@/lib/utils";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 import { customerSchema, type CustomerFormData } from "@/validations/customerSchema";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ChevronLeft, Save } from "lucide-react";
@@ -30,7 +31,7 @@ export function CustomerDetailsForm({
         handleSubmit,
         reset,
         watch,
-        formState: { errors },
+        formState: { errors, isDirty },
     } = useForm<CustomerFormData>({
         resolver: zodResolver(customerSchema),
         defaultValues: initialData || {
@@ -52,6 +53,8 @@ export function CustomerDetailsForm({
             postalCode: "",
         },
     });
+
+    useUnsavedChanges(isDirty);
 
     useEffect(() => {
         if (initialData) {

@@ -36,6 +36,13 @@ class DetailedHealthResponse(BaseModel):
     redis: dict | None = Field(
         default=None, description="Redis connectivity (if configured)"
     )
+    row_security: dict | None = Field(
+        default=None,
+        description=(
+            "Whether PostgreSQL row-level security binds the connected role "
+            "(``enforced``), and why not when it does not"
+        ),
+    )
 
 
 @router.get(
@@ -88,7 +95,9 @@ def check_redis_connection() -> bool:
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
-def detailed_health_check() -> DetailedHealthResponse:
+def detailed_health_check(
+    db: Annotated[Session, Depends(get_db)],
+) -> DetailedHealthResponse:
     """
     Detailed health check with dependency status.
 
@@ -96,9 +105,20 @@ def detailed_health_check() -> DetailedHealthResponse:
     - Application status
     - Database connectivity
     - Connection pool status
+    - Whether row-level security binds the application's database role
+      (ADR-0015); it does not for a superuser or a table owner without FORCE
     """
     db_connected = check_database_connection()
     pool_status = get_pool_status()
+    row_security = None
+    if db_connected:
+        from app.common import tenancy
+
+        try:
+            row_security = tenancy.row_security_status(db)
+        except Exception:
+            logger.warning("Row-level security status unavailable", exc_info=True)
+            row_security = {"enforced": False, "reason": "status unavailable"}
 
     redis_info = None
     if settings.RATE_LIMIT_BACKEND == "redis":
@@ -115,6 +135,7 @@ def detailed_health_check() -> DetailedHealthResponse:
         },
         pool=pool_status,
         redis=redis_info,
+        row_security=row_security,
     )
 
 

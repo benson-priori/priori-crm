@@ -12,18 +12,14 @@
  *  - Tax follows the billing profile, not the currency. A KES profile carries
  *    VAT at 16%, a USD profile is a zero-rated export.
  *
- * EUR and GBP have no profile to post against. Selecting one does not reprice
- * the quote: the lines stay in the billing currency and only the totals block
- * switches, reading the server's conversions row.
  */
 
 import { Plus, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
-import { StatusChip } from "@/components/ui/Chip";
 import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
@@ -34,15 +30,11 @@ import { cn, formatDate } from "@/lib/utils";
 import {
     MIN_SEATS,
     QUOTE_CURRENCIES,
-    REFERENCE_CURRENCIES,
-    formatDeskMoney,
     formatQuoteMoney,
     getPipelineDeals,
-    getQuoteList,
     getSalesPricing,
     isBillingCurrency,
     priceQuote,
-    pushQuoteToAccounting,
     saveQuote,
     taxTreatmentLabel,
     type BillingCurrency,
@@ -51,11 +43,9 @@ import {
     type PricedQuote,
     type QuoteCurrency,
     type QuoteLineInput,
-    type QuoteRow,
 } from "@/services/salesDeskApi";
 
 export default function SalesDeskQuoteBuilderPage() {
-    const navigate = useNavigate();
 
     // Set when the builder is opened from the pipeline deal drawer (#47).
     // Absent, the builder opens on the first open deal and the picker moves.
@@ -63,13 +53,11 @@ export default function SalesDeskQuoteBuilderPage() {
     const linkedDealId = searchParams.get("deal");
 
     const [deals, setDeals] = useState<PipelineDeal[]>([]);
-    const [recentQuotes, setRecentQuotes] = useState<QuoteRow[]>([]);
     const [products, setProducts] = useState<string[]>([]);
     const [annualDiscount, setAnnualDiscount] = useState(0);
     const [dealId, setDealId] = useState<string | null>(linkedDealId);
 
-    // What the totals block is denominated in. USD and KES also decide what the
-    // server prices in; EUR and GBP only relabel the totals. Null follows the
+    // What the totals block is denominated in (USD or KES). Null follows the
     // deal's own currency, so switching deals moves the selection with it until
     // the rep overrides one.
     const [currencyChoice, setCurrencyChoice] = useState<QuoteCurrency | null>(null);
@@ -78,8 +66,8 @@ export default function SalesDeskQuoteBuilderPage() {
     const [priced, setPriced] = useState<PricedQuote | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isPricing, setIsPricing] = useState(false);
+    const [ratesAsOf, setRatesAsOf] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
-    const [pushingQuoteId, setPushingQuoteId] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [priceError, setPriceError] = useState<string | null>(null);
     const [notice, setNotice] = useState<string | null>(null);
@@ -114,22 +102,21 @@ export default function SalesDeskQuoteBuilderPage() {
         [products, newLine]
     );
 
-    // Open deals, the catalogue and the recent-quotes rail. Closed deals are
-    // excluded because the server refuses to quote against them.
+    // Open deals and the catalogue. Closed deals are excluded because the
+    // server refuses to quote against them.
     useEffect(() => {
         let active = true;
 
         Promise.all([
             getPipelineDeals({ includeClosed: false }),
-            getQuoteList(),
             getSalesPricing(),
         ])
-            .then(([openDeals, quoteRows, pricing]) => {
+            .then(([openDeals, pricing]) => {
                 if (!active) return;
                 setDeals(openDeals);
-                setRecentQuotes(quoteRows);
                 setProducts(pricing.catalog.map((row) => row.name));
                 setAnnualDiscount(pricing.annual_discount_percent);
+                setRatesAsOf(pricing.rates_as_of);
                 setDealId((current) => current ?? openDeals[0]?.id ?? null);
                 setError(null);
             })
@@ -215,19 +202,16 @@ export default function SalesDeskQuoteBuilderPage() {
         setLines((previous) => previous.filter((_, position) => position !== index));
 
     const hasSellableSeats = lines.every((line) => line.seats >= MIN_SEATS);
-    const isReferenceDisplay = display !== null && REFERENCE_CURRENCIES.includes(display);
     const canSave =
         dealId !== null &&
         priced !== null &&
         hasSellableSeats &&
-        !isReferenceDisplay &&
         !isPricing &&
         !isSaving;
 
     const blockedReason = (() => {
         if (dealId === null) return "Pick a deal to quote against";
         if (!hasSellableSeats) return `Every line needs at least ${MIN_SEATS} seat`;
-        if (isReferenceDisplay) return "Switch to USD or KES to save this quote";
         if (priced === null) return priceError ?? "Waiting for pricing";
         return undefined;
     })();
@@ -257,32 +241,6 @@ export default function SalesDeskQuoteBuilderPage() {
             setError(err instanceof Error ? err.message : "Could not save that quote.");
         } finally {
             setIsSaving(false);
-        }
-    };
-
-    /**
-     * Issue a Draft quote from the rail. A profile accounting has never seen
-     * cannot take a posting, so the sync state on the builder's own profile
-     * hands the user to the company drawer's sync flow (#46) rather than to a
-     * dead end.
-     */
-    const pushToAccounting = async (quote: QuoteRow) => {
-        if (priced && quote.company_id === deal?.company_id && !priced.profile.synced) {
-            navigate(`/sales-desk/companies/workspace?company=${quote.company_id}`);
-            return;
-        }
-
-        setPushingQuoteId(quote.id);
-        setError(null);
-        setNotice(null);
-        try {
-            const sent = await pushQuoteToAccounting(quote.id);
-            setNotice(`Quote ${sent.quote_number} issued`);
-            setRecentQuotes(await getQuoteList());
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not push that quote.");
-        } finally {
-            setPushingQuoteId(null);
         }
     };
 
@@ -339,25 +297,18 @@ export default function SalesDeskQuoteBuilderPage() {
                         >
                             {QUOTE_CURRENCIES.map((code) => {
                                 const isActive = code === display;
-                                const isReference = REFERENCE_CURRENCIES.includes(code);
                                 return (
                                     <button
                                         key={code}
                                         type="button"
                                         role="radio"
                                         aria-checked={isActive}
-                                        title={
-                                            isReference
-                                                ? `${code} converts for reference. Quotes save in USD or KES.`
-                                                : undefined
-                                        }
                                         onClick={() => setCurrencyChoice(code)}
                                         className={cn(
                                             "px-3 py-1.5 text-xs font-semibold transition-colors",
                                             isActive
                                                 ? "bg-sd-brand text-white"
-                                                : "bg-sd-card text-sd-muted hover:text-sd-ink",
-                                            !isActive && isReference && "italic"
+                                                : "bg-sd-card text-sd-muted hover:text-sd-ink"
                                         )}
                                     >
                                         {code}
@@ -381,13 +332,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                     synced={priced.profile.synced}
                                     className="text-dense-sm"
                                 />
-                                {isReferenceDisplay && (
-                                    <span className="text-sd-warn">
-                                        {" "}
-                                        · {display} is a reference currency,
-                                        shown for conversion only
-                                    </span>
-                                )}
+
                             </>
                         ) : (
                             <span className={priceError ? "text-sd-warn" : undefined}>
@@ -420,7 +365,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                             key={index}
                                             className="border-b border-sd-border last:border-b-0"
                                         >
-                                            <td className="px-5 py-3">
+                                            <td className="px-5 py-3 flex">
                                                 <InlineSelect
                                                     aria-label={`Product for line ${index + 1}`}
                                                     value={line.product}
@@ -431,6 +376,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                                         value: name,
                                                         label: name,
                                                     }))}
+                                                    className="flex-1"
                                                 />
                                             </td>
                                             <td className="px-3 py-3">
@@ -481,8 +427,8 @@ export default function SalesDeskQuoteBuilderPage() {
                                                             %
                                                         </span>
                                                     }
-                                                    wrapperClassName="h-control bg-white w-24"
-                                                    className="py-1.5 text-xs"
+                                                    wrapperClassName="bg-white"
+                                                    className="text-xs"
                                                 />
                                             </td>
                                             <td className="px-3 py-3 text-right">
@@ -591,6 +537,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                             formatQuoteMoney(priced.conversions[code] ?? 0, code)
                                         )
                                         .join(" · ")}
+                                    {ratesAsOf && ` (rates of ${formatDate(ratesAsOf)})`}
                                 </p>
                             )}
                         </div>
@@ -607,59 +554,6 @@ export default function SalesDeskQuoteBuilderPage() {
                     </div>
                 </section>
 
-                {/* Recent quotes rail */}
-                <aside className="w-full shrink-0 xl:w-70">
-                    <h2 className="text-dense-xs font-bold tracking-[1px] text-sd-muted uppercase">
-                        Recent quotes
-                    </h2>
-                    <div className="flex flex-col gap-3 pt-3">
-                        {recentQuotes.length === 0 ? (
-                            <p className="text-dense-sm text-sd-muted">No quotes raised yet.</p>
-                        ) : (
-                            recentQuotes.map((quote) => (
-                                <div
-                                    key={quote.id}
-                                    className="rounded-2xl border border-sd-border bg-sd-card p-4 text-left transition-colors hover:border-sd-muted"
-                                >
-                                    <button
-                                        type="button"
-                                        onClick={() => navigate("/sales-desk/quotes")}
-                                        className="block w-full text-left"
-                                    >
-                                        <span className="flex items-center justify-between gap-2">
-                                            <span className="font-mono text-xs font-bold text-sd-brand">
-                                                {quote.quote_number}
-                                            </span>
-                                            <StatusChip status={quote.status} />
-                                        </span>
-                                        <span className="block pt-1.5 text-dense-md font-semibold text-sd-ink">
-                                            {quote.company_name}
-                                        </span>
-                                        <span className="block pt-0.5 text-dense-sm text-sd-muted">
-                                            <span className="font-mono">
-                                                {quote.profile_code}
-                                            </span>{" "}
-                                            · {formatDate(quote.issued_on)} ·{" "}
-                                            {formatDeskMoney(quote.total_usd)}
-                                        </span>
-                                    </button>
-                                    {quote.status === "Draft" && (
-                                        <button
-                                            type="button"
-                                            disabled={pushingQuoteId === quote.id}
-                                            onClick={() => void pushToAccounting(quote)}
-                                            className="block pt-1.5 text-dense-sm font-semibold text-sd-brand hover:underline disabled:opacity-50"
-                                        >
-                                            {pushingQuoteId === quote.id
-                                                ? "Pushing…"
-                                                : "Push to accounting"}
-                                        </button>
-                                    )}
-                                </div>
-                            ))
-                        )}
-                    </div>
-                </aside>
             </div>
         </div>
     );

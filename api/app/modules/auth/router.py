@@ -7,17 +7,45 @@ from app.modules.auth.schemas import (
     LoginRequest,
     LogoutRequest,
     MessageResponse,
+    OrganisationOptionResponse,
     RefreshResponse,
     RefreshTokenRequest,
     ResendOTPRequest,
     ResetPasswordRequest,
+    SelectOrganisationRequest,
+    SignInResponse,
+    SwitchOrganisationRequest,
     TokenResponse,
     UserResponse,
     VerifyOTPRequest,
 )
-from app.modules.auth.service import AuthService
+from app.modules.auth.service import AuthService, OrganisationOption, SignIn
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
+
+
+def _option(option: OrganisationOption) -> OrganisationOptionResponse:
+    return OrganisationOptionResponse(
+        id=option.id, slug=option.slug, name=option.name, role=option.role
+    )
+
+
+def _user(result: SignIn) -> UserResponse:
+    """The person, with the role they hold in the organisation signed in to."""
+    user = UserResponse.model_validate(result.user)
+    if result.organisation is not None:
+        user = user.model_copy(update={"role": result.organisation.role})
+    return user
+
+
+def _tokens(result: SignIn) -> TokenResponse:
+    return TokenResponse(
+        access_token=result.access_token,
+        refresh_token=result.refresh_token,
+        user=_user(result),
+        organisation=_option(result.organisation) if result.organisation else None,
+        organisations=[_option(o) for o in result.organisations],
+    )
 
 
 @router.post("/login", response_model=MessageResponse)
@@ -34,16 +62,51 @@ def login(body: LoginRequest, db: DbSession):
     )
 
 
-@router.post("/verify-otp", response_model=TokenResponse)
+@router.post("/verify-otp", response_model=SignInResponse)
 def verify_otp(body: VerifyOTPRequest, db: DbSession):
-    """Step 2: Verify OTP and return JWT tokens."""
-    auth_service = AuthService(db)
-    access_token, refresh_token, user = auth_service.verify_otp(body.email, body.code)
-    return TokenResponse(
-        access_token=access_token,
-        refresh_token=refresh_token,
-        user=UserResponse.model_validate(user),
+    """Step 2: Verify OTP and sign in to an organisation.
+
+    Returns tokens for the organisation named by ``organisation`` (a link's
+    ``?org=``) when the person belongs to it, else their only or default
+    organisation. With several and no default it returns a ``choice_token``
+    and the ``organisations`` instead; spend it at ``/select-organisation``.
+    """
+    result = AuthService(db).verify_otp(body.email, body.code, body.organisation)
+    return SignInResponse(
+        access_token=result.access_token,
+        refresh_token=result.refresh_token,
+        user=_user(result),
+        organisation=_option(result.organisation) if result.organisation else None,
+        organisations=[_option(o) for o in result.organisations],
+        choice_token=result.choice_token,
     )
+
+
+@router.post("/select-organisation", response_model=TokenResponse)
+def select_organisation(body: SelectOrganisationRequest, db: DbSession):
+    """Step 3 (several organisations): choose one and receive tokens for it.
+
+    The choice token works once. ``make_default`` saves the organisation as
+    the person's default so the next sign-in skips this step.
+    """
+    result = AuthService(db).select_organisation(
+        body.choice_token, body.organisation_id, make_default=body.make_default
+    )
+    return _tokens(result)
+
+
+@router.post("/switch-organisation", response_model=TokenResponse)
+def switch_organisation(body: SwitchOrganisationRequest, db: DbSession):
+    """Move the session to another of the person's organisations.
+
+    Spends the presented refresh token (like ``/refresh``) and returns a pair
+    for the target. The original sign-in time carries over, so the target's
+    maximum session length still counts from it.
+    """
+    result = AuthService(db).switch_organisation(
+        body.refresh_token, body.organisation_id
+    )
+    return _tokens(result)
 
 
 @router.post("/resend-otp", response_model=MessageResponse)

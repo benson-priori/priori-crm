@@ -63,7 +63,7 @@ def test_get_or_create_flushes_without_committing(db):
     storage = FakeStorage()
     service = OwnerService(db, storage=storage)
 
-    profile = service.get_or_create()
+    profile = service.current_profile()
     assert profile is not None
     # The row is visible in this session (flushed) but the transaction is
     # still open, so the caller / request owns the commit.
@@ -75,7 +75,7 @@ def test_update_does_not_commit(db):
     from app.modules.owner.schemas import OwnerProfileUpdate
 
     service = OwnerService(db, storage=FakeStorage())
-    service.get_or_create()
+    service.current_profile()
 
     service.update(OwnerProfileUpdate(full_name="Acme Ltd"))
     assert db.in_transaction()
@@ -83,7 +83,7 @@ def test_update_does_not_commit(db):
     # Rolling back the still-open transaction discards the change, proving the
     # service never committed it itself.
     db.rollback()
-    assert service.get_or_create().full_name != "Acme Ltd"
+    assert service.current_profile().full_name != "Acme Ltd"
 
 
 def test_upload_logo_defers_old_object_delete_until_commit(db):
@@ -161,7 +161,7 @@ def test_serve_logo_redirects_for_s3_backend(db):
 
 def test_serve_logo_raises_when_no_logo(db):
     service = OwnerService(db, storage=FakeStorage())
-    service.get_or_create()
+    service.current_profile()
     db.commit()
 
     with pytest.raises(NotFoundException):

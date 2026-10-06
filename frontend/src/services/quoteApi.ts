@@ -32,6 +32,7 @@ export interface QuoteLineItemPayload {
   quantity: number;
   unitPrice: number;
   taxType: string;
+  productId?: string | null;
 }
 
 export interface QuoteCreatePayload {
@@ -45,6 +46,7 @@ export interface QuoteCreatePayload {
   lineItems: QuoteLineItemPayload[];
   // rfqRfpNumber?: string;
   notes?: string;
+  termsAndConditions?: string;
   discountType?: string;
   discountAmount?: number;
   discountPercentage?: number;

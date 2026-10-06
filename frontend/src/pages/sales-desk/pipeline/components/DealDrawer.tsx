@@ -49,7 +49,7 @@ interface DealDrawerProps {
 
 function StatTile({ value, label }: Readonly<{ value: string; label: string }>) {
     return (
-        <div className="rounded-xl border border-sd-border px-3 py-2">
+        <div className="rounded-xl border border-sd-border px-3 py-2 bg-gray-50">
             <p className="text-dense-md font-bold text-sd-ink">{value}</p>
             <p className="pt-0.5 text-dense-sm leading-tight text-sd-muted">{label}</p>
         </div>
@@ -169,12 +169,12 @@ export function DealDrawer({
                 </div>
 
                 {/* Which profile this will invoice against */}
-                <p className="flex flex-wrap items-center gap-x-1 text-dense-sm text-sd-muted">
-                    Billing to{" "}
-                    <span className="font-mono font-semibold text-sd-ink">{profile.code}</span> ·{" "}
+                <div className="flex flex-wrap items-center justify-between gap-x-1 text-dense-sm text-sd-muted">
+                    <p className="">Billing to <span className="font-mono font-semibold text-sd-ink">{profile.code}</span> ·{" "}</p>
+
                     {profile.terms} · {taxTreatmentLabel(profile.tax)} ·
                     <SyncPill synced={profile.synced} className="text-dense-sm" />
-                </p>
+                </div>
             </DrawerSection>
 
             <DrawerSection label="Stage record">
@@ -188,14 +188,11 @@ export function DealDrawer({
                                 disabled={!isReached}
                                 title={isReached ? undefined : "Not reached yet"}
                                 onClick={() => setPickedStage(stage)}
+                                data-active={stage === activeStage && isReached}
                                 className={cn(
-                                    "rounded-lg px-1.5 py-1 text-dense-sm font-medium whitespace-nowrap transition-colors",
-                                    stage === activeStage && isReached
-                                        ? "bg-sd-ink text-white"
-                                        : "bg-sd-neutral-bg text-sd-muted",
-                                    isReached
-                                        ? "hover:text-sd-ink"
-                                        : "cursor-not-allowed opacity-60"
+                                    "sd-filter-button rounded-lg border border-transparent px-2 py-1 text-[12px] font-medium whitespace-nowrap",
+                                    stage !== activeStage && "border-sd-border bg-gray-50",
+                                    !isReached && "cursor-not-allowed opacity-60"
                                 )}
                             >
                                 {label}
@@ -226,55 +223,63 @@ export function DealDrawer({
                 <DrawerSection className="gap-3">
                     <label
                         htmlFor="deal-note"
-                        className="text-dense-xs font-bold tracking-[1px] text-sd-muted uppercase"
+                        className="text-[14px] leading-5 font-semibold text-sd-muted capitalize"
                     >
                         Log or move
                     </label>
-                        <textarea
-                            id="deal-note"
-                            rows={3}
-                            value={note}
-                            onChange={(event) => setNote(event.target.value)}
-                            aria-invalid={!!error}
-                            aria-describedby={error ? "deal-note-error" : undefined}
-                            placeholder={`What happened at ${deal.stage_label}? A note is required to advance or close.`}
-                            className="w-full resize-y rounded-xl border border-sd-border px-3 py-2 text-xs text-sd-ink placeholder:text-sd-muted"
-                        />
+                    <textarea
+                        id="deal-note"
+                        rows={3}
+                        value={note}
+                        onChange={(event) => setNote(event.target.value)}
+                        aria-invalid={!!error}
+                        aria-describedby={error ? "deal-note-error" : undefined}
+                        placeholder={`What happened at ${deal.stage_label}? A note is required to advance or close.`}
+                        className="w-full resize-y rounded-xl border border-sd-border px-3 py-2 text-xs text-sd-ink placeholder:text-sd-muted"
+                    />
 
-                        {error && (
-                            <p
-                                id="deal-note-error"
-                                role="alert"
-                                className="text-dense-sm text-sd-danger"
-                            >
-                                {error}
-                            </p>
-                        )}
+                    {error && (
+                        <p
+                            id="deal-note-error"
+                            role="alert"
+                            className="text-dense-sm text-sd-danger"
+                        >
+                            {error}
+                        </p>
+                    )}
 
-                        {closing === null ? (
-                            <>
-                                <div className="flex flex-wrap items-center gap-2">
+                    {closing === null ? (
+                        <>
+                            <div className="flex flex-col flex-wrap items-center gap-2">
+                                {nextStage && (
                                     <Button
-                                        variant="outline-secondary"
-                                        className="h-control"
+                                        variant="primary"
                                         loading={isSaving}
-                                        onClick={() => void submit(() => onLogActivity(note))}
+                                        onClick={() => void submit(() => onAdvance(note))}
+                                        className="w-full"
                                     >
-                                        Log activity
-                                    </Button>
-                                    {nextStage && (
-                                        <Button
-                                            variant="primary"
-                                            loading={isSaving}
-                                            onClick={() => void submit(() => onAdvance(note))}
-                                        >
                                         Advance to {nextStage} <ArrowRight className={ICON} />
-                                        </Button>
-                                    )}
+                                    </Button>
+                                )}
+                                <Button
+                                    variant="outline-secondary"
+                                    loading={isSaving}
+                                    onClick={() => void submit(() => onLogActivity(note))}
+                                    className="w-full"
+                                >
+                                    Log activity
+                                </Button>
+                                <div className="flex w-full items-center gap-3 text-dense-sm text-sd-muted">
+                                    <span className="h-px flex-1 bg-sd-border" aria-hidden="true" />
+                                    <span className="whitespace-nowrap">or close this deal</span>
+                                    <span className="h-px flex-1 bg-sd-border" aria-hidden="true" />
+                                </div>
+                                <div className="flex w-full items-center gap-2">
                                     <Button
                                         variant="outline-success"
-                                        className="h-control"
                                         disabled={isSaving}
+                                        data-tone="success"
+                                        className="sd-filter-button h-control flex-1"
                                         onClick={() => {
                                             setClosing("won");
                                             setError(null);
@@ -282,65 +287,66 @@ export function DealDrawer({
                                     >
                                         Close · Won
                                     </Button>
-                                </div>
-
-                                <Button
-                                    variant="outline-danger"
-                                    disabled={isSaving}
-                                    className="h-control w-full"
-                                    onClick={() => {
-                                        setClosing("lost");
-                                        setError(null);
-                                    }}
-                                >
-                                    Close · Lost
-                                </Button>
-
-                                <Button
-                                    variant="link"
-                                    loading={isSaving}
-                                    className="self-start px-0"
-                                    onClick={() => void submit(() => onMoveToFuture(note))}
-                                >
-                                Move to future pipeline <ArrowRight className={ICON} />
-                                </Button>
-                            </>
-                        ) : (
-                            <div className="flex flex-col gap-2">
-                                <InlineSelect
-                                    id="close-reason"
-                                    label={`Why was this deal ${closing}?`}
-                                    placeholder="Select a reason…"
-                                    value={reason}
-                                    onChange={setReason}
-                                    options={reasons.map((option) => ({
-                                        value: option,
-                                        label: option,
-                                    }))}
-                                />
-                                <div className="flex items-center gap-2">
                                     <Button
-                                        variant={closing === "won" ? "success" : "danger"}
-                                        loading={isSaving}
-                                        onClick={confirmClose}
-                                    >
-                                        Confirm · {closing === "won" ? "Won" : "Lost"}
-                                    </Button>
-                                    <Button
-                                        variant="outline-secondary"
-                                        className="h-control"
+                                        variant="outline-danger"
                                         disabled={isSaving}
+                                        data-tone="danger"
+                                        className="sd-filter-button h-control flex-1"
                                         onClick={() => {
-                                            setClosing(null);
-                                            setReason("");
+                                            setClosing("lost");
                                             setError(null);
                                         }}
                                     >
-                                        Cancel
+                                        Close · Lost
                                     </Button>
                                 </div>
                             </div>
-                        )}
+
+                            <Button
+                                variant="link"
+                                loading={isSaving}
+                                className="self-center px-0"
+                                onClick={() => void submit(() => onMoveToFuture(note))}
+                            >
+                                Move to future pipeline <ArrowRight className={ICON} />
+                            </Button>
+                        </>
+                    ) : (
+                        <div className="flex flex-col gap-2">
+                            <InlineSelect
+                                id="close-reason"
+                                label={`Why was this deal ${closing}?`}
+                                placeholder="Select a reason…"
+                                value={reason}
+                                onChange={setReason}
+                                options={reasons.map((option) => ({
+                                    value: option,
+                                    label: option,
+                                }))}
+                            />
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    variant={closing === "won" ? "success" : "danger"}
+                                    loading={isSaving}
+                                    onClick={confirmClose}
+                                >
+                                    Confirm · {closing === "won" ? "Won" : "Lost"}
+                                </Button>
+                                <Button
+                                    variant="outline-secondary"
+                                    className="h-control"
+                                    disabled={isSaving}
+                                    onClick={() => {
+                                        setClosing(null);
+                                        setReason("");
+                                        setError(null);
+                                    }}
+                                >
+                                    Cancel
+                                </Button>
+                            </div>
+                        </div>
+                    )}
                 </DrawerSection>
             )}
         </Drawer>

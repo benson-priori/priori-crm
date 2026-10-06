@@ -375,6 +375,8 @@ export function InvoiceDetailPage() {
                             currency: invoice.currency,
                             // rfqNumber: invoice.rfq_number ?? undefined,
                             notes: invoice.notes ?? undefined,
+                            termsAndConditions:
+                                invoice.terms_and_conditions ?? undefined,
                             discountType: invoice.discount_type as
                                 | "amount"
                                 | "percentage"

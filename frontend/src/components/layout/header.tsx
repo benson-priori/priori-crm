@@ -1,9 +1,21 @@
-import { Bell, ChevronDown, HelpCircle, LogOut, Search, Settings, Sun } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  HelpCircle,
+  LogOut,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sun,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
+import { useAvatarUrl } from "@/hooks/useAvatarUrl";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { useAuth, useCanEditOwner } from "@/hooks/auth-context";
+import { OrganisationSwitcher } from "./OrganisationSwitcher";
+import { ICON } from "./sidebar-styles";
 
 type HeaderProps = {
   title: string;
@@ -29,12 +41,19 @@ export function Header({
   searchPlaceholder = "Search companies, deals…",
 }: Readonly<HeaderProps>) {
   const { user, logout } = useAuth();
+  const avatarUrl = useAvatarUrl();
   const navigate = useNavigate();
   // Settings visibility mirrors the backend owner-profile write roles
   // (MANAGER/ADMIN), same gate the sidebar used before this moved here.
   const canEditOwner = useCanEditOwner();
 
   const profileItems: DropdownItem[] = [
+    {
+      key: "preferences",
+      label: "My preferences",
+      icon: <SlidersHorizontal className={ICON} />,
+      onClick: () => navigate("/preferences"),
+    },
     ...(canEditOwner
       ? [
           {
@@ -94,6 +113,8 @@ export function Header({
           </div>
         )}
 
+        <OrganisationSwitcher />
+
         <button className="relative p-2 text-gray-500 hover:text-content-primary transition-colors cursor-pointer rounded-full hover:bg-black/5">
           <Bell size={24} fill="#667085" />
           {notificationCount > 0 && (
@@ -124,6 +145,7 @@ export function Header({
                 <Avatar
                   name={`${user.first_name} ${user.last_name}`}
                   size={32}
+                  imageUrl={avatarUrl}
                   color="var(--color-sd-brand)"
                 />
               ) : (
@@ -138,6 +160,7 @@ export function Header({
                 <Avatar
                   name={`${user.first_name} ${user.last_name}`}
                   size={32}
+                  imageUrl={avatarUrl}
                   color="var(--color-priori-purple)"
                 />
                 <div className="min-w-0 leading-tight">

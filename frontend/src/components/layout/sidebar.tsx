@@ -1,5 +1,8 @@
 import { useAuth } from "@/hooks/auth-context";
+import { useOrganisation } from "@/hooks/organisation-context";
+import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { useEnabledModules } from "@/hooks/useModuleAccess";
+import { appConfig } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import {
     ArrowLeft,
@@ -10,6 +13,7 @@ import {
     PanelLeftOpen
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { savePreferences } from "@/services/settingsApi";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
@@ -82,6 +86,9 @@ export function Sidebar({
     const { pathname } = useLocation();
     const navigate = useNavigate();
     const { logout, user } = useAuth();
+    const { context, refresh } = useOrganisation();
+    const { logoUrl: brandLogo } = useOwnerProfile();
+    const brandName = context?.organisation.displayName ?? appConfig.appName;
 
     // Per-owner module entitlements: hide nav entries for disabled modules
     // (fail-open while the bootstrap loads). Groups whose children are all
@@ -108,7 +115,23 @@ export function Sidebar({
         badgeCounts?.[("badgeKey" in item && item.badgeKey) || item.path!];
 
     const [manualOpen, setManualOpen] = useState<Record<string, boolean>>({});
-    const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
+    // The person's saved preference (My preferences) decides; the local copy
+    // only covers the moment before the context has loaded.
+    const savedCollapsed = context?.preferences.sidebarCollapsed;
+    const [collapsed, setCollapsed] = useState<boolean>(savedCollapsed ?? readInitialCollapsed());
+    const [seenSaved, setSeenSaved] = useState(savedCollapsed);
+    if (savedCollapsed !== seenSaved) {
+        setSeenSaved(savedCollapsed);
+        if (savedCollapsed !== undefined) setCollapsed(savedCollapsed);
+    }
+
+    const toggleCollapsed = () => {
+        const next = !collapsed;
+        setCollapsed(next);
+        void savePreferences({ sidebarCollapsed: next })
+            .then(() => refresh())
+            .catch(() => undefined);
+    };
 
     // Persist the collapsed preference so it survives reloads.
     useEffect(() => {
@@ -149,14 +172,15 @@ export function Sidebar({
             >
                 {!collapsed && (
                     <div className="flex min-w-0 items-center gap-2.5 px-1">
+                        {/* The organisation's logo and display name (Settings › Branding). */}
                         <img
-                            src="/logo.svg"
-                            alt="Business Central logo"
-                            className="h-8 w-8 shrink-0"
+                            src={brandLogo ?? "/logo.svg"}
+                            alt={`${brandName} logo`}
+                            className={cn("h-8 shrink-0 object-contain", brandLogo ? "max-w-16" : "w-8")}
                         />
                         <div className="min-w-0 leading-tight">
                             <p className="truncate text-[13px] font-bold text-gray-900">
-                                Business Central
+                                {brandName}
                             </p>
                             <p className="truncate text-[10px] text-gray-600">
                                 {SHELL[source].subtitle}
@@ -166,7 +190,7 @@ export function Sidebar({
                 )}
                 <button
                     type="button"
-                    onClick={() => setCollapsed((prev) => !prev)}
+                    onClick={toggleCollapsed}
                     aria-expanded={!collapsed}
                     aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                     title={collapsed ? "Expand sidebar" : "Collapse sidebar"}

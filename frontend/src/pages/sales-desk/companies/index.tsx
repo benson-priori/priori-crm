@@ -140,12 +140,15 @@ export default function SalesDeskCompaniesPage() {
                 className: CELL_CLASS,
                 render: (company) => (
                     <span className="flex items-center gap-2">
-                        <Avatar
-                            name={company.owner_name}
-                            initials={company.owner_initials}
-                            color={company.owner_color}
-                            size={24}
-                        />
+                        {
+                            company.owner_initials !== "—" &&
+                            <Avatar
+                                name={company.owner_name}
+                                initials={company.owner_initials}
+                                color={company.owner_color}
+                                size={24}
+                            />
+                        }
                         <span className="text-xs text-sd-muted">
                             {firstNameOf(company.owner_name)}
                         </span>
@@ -210,7 +213,7 @@ export default function SalesDeskCompaniesPage() {
                                 rowKey={(company) => String(company.id)}
                                 onRowClick={openInWorkspace}
                                 className="[&_table]:min-w-275"
-                                chevron={() => "Open the companies workspace"}
+                                    // chevron={() => "Open the companies workspace"}
                                 emptyMessage="No companies match that search."
                             />
                         </>

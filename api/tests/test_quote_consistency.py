@@ -15,7 +15,7 @@ from app.common.exceptions import ConflictException
 from app.constants.enums import Currency, CustomerStatus, QuoteStatus
 from app.modules.customers.models import Customer
 from app.modules.quotes.models import Quote, QuoteLineItem
-from app.modules.quotes.schemas import QuoteUpdate
+from app.modules.quotes.schemas import QuoteLineItemCreate, QuoteUpdate
 from app.modules.quotes.service import QuoteService
 
 
@@ -123,3 +123,25 @@ class TestQuoteApprovalGate:
             QuoteStatus.INVOICED
             in QuoteService.ALLOWED_TRANSITIONS[QuoteStatus.APPROVED]
         )
+
+
+@pytest.mark.no_db
+class TestQuoteLineItemPricing:
+    def test_zero_unit_price_is_allowed(self):
+        item = QuoteLineItemCreate(
+            itemName="Included setup",
+            quantity=Decimal("1"),
+            unitPrice=Decimal("0"),
+            taxType="no_tax",
+        )
+
+        assert item.unit_price == Decimal("0.00")
+
+    def test_negative_unit_price_is_rejected(self):
+        with pytest.raises(ValueError):
+            QuoteLineItemCreate(
+                itemName="Invalid item",
+                quantity=Decimal("1"),
+                unitPrice=Decimal("-0.01"),
+                taxType="no_tax",
+            )

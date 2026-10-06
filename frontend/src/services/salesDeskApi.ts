@@ -43,7 +43,6 @@ import {
 export {
     BILLING_CURRENCIES,
     QUOTE_CURRENCIES,
-    REFERENCE_CURRENCIES
 } from "./salesDeskVocabulary";
 export type { QuoteCurrency, QuoteStatus } from "./salesDeskVocabulary";
 
@@ -237,7 +236,7 @@ export interface ClosedSummary {
 /** Named activity filters over the open pipeline, with live counts. */
 export type ActivityFilterKey =
     | "all"
-    | "active_this_week"
+    | "active_week"
     | "quiet_8_30"
     | "no_activity_30"
     | "open_45";
@@ -367,7 +366,7 @@ function toPipelineDeal(record: Schema<"DealResponse">): PipelineDeal {
 
 const ACTIVITY_LABELS: Record<ActivityFilterKey, string> = {
     all: "All deals",
-    active_this_week: "Active this week",
+    active_week: "Active this week",
     quiet_8_30: "8-30 days quiet",
     no_activity_30: "No activity 30d+",
     open_45: "Open 45d+",
@@ -526,7 +525,7 @@ export async function getPipelineOverview(
     /** Hygiene counts arrive keyed by the server's names, not the filter keys. */
     const counts: Record<ActivityFilterKey, number> = {
         all: data.hygiene.all,
-        active_this_week: data.hygiene.active_week,
+        active_week: data.hygiene.active_week,
         quiet_8_30: data.hygiene.quiet_8_30,
         no_activity_30: data.hygiene.no_activity_30,
         open_45: data.hygiene.open_45,
@@ -904,7 +903,7 @@ function toCompanyRowFromServer(record: Schema<"DeskCompanyRow">): CompanyRow {
         primary_currency: record.primary_currency as BillingCurrency,
         registered_on: record.registered_on,
         owner_id: record.owner?.id ?? "",
-        owner_name: record.owner?.name ?? "Unassigned",
+        owner_name: record.owner?.name ?? "—",
         owner_initials: record.owner?.initials ?? "—",
         owner_color: avatarColor(record.owner?.id ?? ""),
         profiles: record.profiles.map((profile) => ({
@@ -1163,7 +1162,7 @@ function toProspectRow(record: Schema<"NurtureProspectResponse">): ProspectRow {
         due_label: record.due_state.label,
         estimated_arr: money(record.est_arr),
         owner_id: owner?.id ?? "",
-        owner_name: owner?.name ?? "Unassigned",
+        owner_name: owner?.name ?? "—",
         owner_initials: owner?.initials ?? "—",
         owner_color: avatarColor(owner?.id ?? ""),
     };
@@ -1444,6 +1443,8 @@ export interface SalesPricing {
      * so reading it here keeps the label honest if an org changes it.
      */
     annual_discount_percent: number;
+    /** When the organisation last checked its exchange rates (ISO date), if it said. */
+    rates_as_of: string | null;
 }
 
 /**
@@ -1458,6 +1459,7 @@ export async function getSalesPricing(): Promise<SalesPricing> {
     );
     return {
         annual_discount_percent: money(settings.annual_billing_discount_pct),
+        rates_as_of: settings.rates_as_of ?? null,
         catalog: settings.catalog.map((entry) => ({
             name: entry.name,
             monthly_per_seat: money(entry.usd_per_seat_month),
@@ -1548,8 +1550,7 @@ export interface PricedQuote {
     /** The profile the quote posts against. Always present when priced. */
     profile: BillingProfile;
     /**
-     * The total in every reference currency the server converts to. Drives
-     * both the "≈" line and what a reference-currency selection displays.
+     * The total in supported quote currencies (USD and KES). Drives the "≈" line.
      */
     conversions: Partial<Record<QuoteCurrency, number>>;
 }
@@ -1566,16 +1567,14 @@ const toLineInput = (line: QuoteLineInput) => ({
  * Price a set of lines against a deal.
  *
  * Every figure here is the server's: catalogue list price, the annual
- * billing discount, the extra discount, the VAT line and the reference
+ * billing discount, the extra discount, the VAT line and the currency
  * conversions all come back from `/deals/{id}/quotes/preview`, which shares
  * `calculate_totals` with the create path, so a preview can never disagree
  * with what saving would persist.
  *
  * Tax follows the *profile*, not the currency: a KES profile carries VAT at
  * 16%, a USD profile is a zero-rated export. `currency` may be left null to
- * take the deal's own billing currency. EUR and GBP are reference currencies
- * with no profile behind them, so they are never sent: the builder reads them
- * off `conversions` instead.
+ * take the deal's own billing currency.
  */
 export async function priceQuote(
     dealId: string,
@@ -1616,8 +1615,6 @@ export async function priceQuote(
         },
         conversions: {
             USD: money(preview.conversions.usd),
-            EUR: money(preview.conversions.eur),
-            GBP: money(preview.conversions.gbp),
             [preview.currency as BillingCurrency]: total,
         },
     };

@@ -92,6 +92,7 @@ export function NewCompanyDialog({
             isOpen={isOpen}
             onClose={close}
             title="New company"
+            size="lg"
             description="Both USD and KES billing profiles are created unsynced. Push them to accounting once the commercial terms are agreed."
             confirmLabel="Register company"
             onConfirm={() => void submit()}

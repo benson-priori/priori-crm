@@ -30,7 +30,11 @@ from sqlalchemy.orm import Session
 
 from app.common.exceptions import BadRequestException, NotFoundException
 from app.common.fx import convert_from_usd, usd_equivalent
-from app.common.reporting_time import reporting_date, reporting_timezone
+from app.common.reporting_time import (
+    fiscal_quarter_start,
+    reporting_date,
+    reporting_timezone,
+)
 from app.constants.enums import Currency, DealLostReason, DealStage, DealStatus
 from app.lib.config import settings
 from app.modules.deals.schemas import DealFilterParams, DealOwnerResponse
@@ -114,8 +118,8 @@ def _org_local_date(instant: datetime) -> date:
 
 
 def _quarter_start(day: date) -> date:
-    month = ((day.month - 1) // 3) * 3 + 1
-    return date(day.year, month, 1)
+    """The financial quarter's first day (quarters follow the financial year)."""
+    return fiscal_quarter_start(day)
 
 
 def _add_months(year: int, month: int, delta: int) -> tuple[int, int]:

@@ -20,7 +20,9 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
+from app.common import tenancy
 from app.common.dependencies import (
+    DbSession,
     ExpenseServiceDep,
     require_privileged,
     verify_internal_secret,
@@ -29,6 +31,7 @@ from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
 from app.common.uploads import validate_upload
+from app.constants.enums import ModuleKey
 from app.lib.storage import storage_service
 from app.modules.expenses.schemas import (
     ExpenseCalculationResponse,
@@ -542,7 +545,7 @@ def attach_expense_document(
 
     unique_prefix = secrets.token_hex(8)
     filename = f"{unique_prefix}_{safe_basename}"
-    directory = f"expenses/{expense_id}"
+    directory = tenancy.storage_directory("expenses", expense_id)
 
     storage_key = storage_service.upload_file(file.file, directory, filename)
 
@@ -641,15 +644,25 @@ def delete_expense_document(
     include_in_schema=False,
     summary="Nightly overdue transition (internal)",
     description=(
-        "Bulk-transitions PENDING expenses past their due_date to OVERDUE. "
-        "Called by the nightly scheduler. Requires the X-Internal-Secret "
-        "header; not a public client endpoint."
+        "Bulk-transitions PENDING expenses past their due_date to OVERDUE in "
+        "every active organisation with Expenses on. Called by the nightly "
+        "scheduler. Requires the X-Internal-Secret header; not a public "
+        "client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
-def trigger_overdue_transition(service: ExpenseServiceDep) -> dict:
-    updated = service.bulk_transition_overdue()
+def trigger_overdue_transition(db: DbSession) -> dict:
+    from app.common.jobs import for_each_organisation, total
+    from app.modules.expenses.service import ExpenseService
+
+    results = for_each_organisation(
+        db,
+        lambda _profile: ExpenseService(db).bulk_transition_overdue(),
+        ModuleKey.EXPENSES,
+    )
+    updated = total(results)
     return {
         "transitioned": updated,
+        "organisations": results,
         "message": f"{updated} expense(s) transitioned to OVERDUE",
     }

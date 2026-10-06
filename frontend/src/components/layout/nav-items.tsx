@@ -3,6 +3,7 @@ import {
     ClipboardList,
     DollarSign,
     FileText,
+    Package,
     Receipt,
     ReceiptText,
     ShoppingCart,
@@ -180,6 +181,12 @@ export const salesDeskNavItems: NavItem[] = [
         path: `${SALES_DESK_ROOT}/quotes`,
         icon: DeskQuotesIcon,
         moduleKey: "quotes",
+    },
+    {
+        label: "Products",
+        path: `${SALES_DESK_ROOT}/products`,
+        icon: Package,
+        moduleKey: "products",
     },
     {
         label: "Onboarding",

@@ -35,7 +35,7 @@ class DocumentPdfRenderer:
         if entity.owner_snapshot_id is not None:
             source = self._db.get(OwnerProfileSnapshot, entity.owner_snapshot_id)
         else:
-            source = owner_service.get_or_create()
+            source = owner_service.current_profile()
         return (
             owner_service.to_owner_info(source),
             owner_service.load_logo_bytes(source),
@@ -91,7 +91,7 @@ class DocumentPdfRenderer:
         from app.modules.owner.service import OwnerService
 
         owner_service = OwnerService(self._db)
-        source = owner_service.get_or_create()
+        source = owner_service.current_profile()
         return (
             owner_service.to_owner_info(source),
             owner_service.load_logo_bytes(source),

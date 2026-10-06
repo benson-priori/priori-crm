@@ -5,6 +5,7 @@
 
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
+import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -13,6 +14,11 @@ import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
+import {
+    bulkResultMessage,
+    useTableSelection,
+    type BulkActionResult,
+} from "@/hooks/useTableSelection";
 import { formatCurrency, formatDate, saveBlob } from "@/lib/utils";
 import {
     approveQuote,
@@ -27,6 +33,7 @@ import {
 import { CheckCircle, Download, Eye, FileText, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 // Each tab maps to the status filter the list request should carry. The Sent
 // tab spans two underlying statuses (sent + approved), so it sends `statuses`
@@ -39,11 +46,16 @@ const TAB_FILTER: Record<string, { status?: string; statuses?: string[] }> = {
     expired: { status: "expired" },
 };
 
+const canApprove = (quote: QuoteSummary) =>
+    ["draft", "sent"].includes(quote.status.toLowerCase()) && !quote.is_expired;
+
+const quoteKey = (item: QuoteSummary) => item.id;
+
 export default function QuotesPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
 
     const [quotes, setQuotes] = useState<QuoteSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
@@ -53,6 +65,10 @@ export default function QuotesPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const { showConfirm, ConfirmDialog } = useConfirm();
+    const selection = useTableSelection<QuoteSummary>({
+        rows: quotes,
+        rowKey: quoteKey,
+    });
 
     const navigate = useNavigate();
 
@@ -160,6 +176,57 @@ export default function QuotesPage() {
         });
     };
 
+    const handleDownload = async (quote: QuoteSummary) => {
+        try {
+            const blob = await downloadQuotePdf(quote.id);
+            saveBlob(blob, `Quote_${quote.quote_number}.pdf`);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to download PDF");
+        }
+    };
+
+    const handleBulkComplete = (result: BulkActionResult) => {
+        refreshAll();
+        const message = bulkResultMessage(result, "quote");
+        if (message) setError(message);
+    };
+
+    const handleBulkDownload = async () => {
+        const result = await selection.runBulk((quote) => handleDownload(quote));
+        if (result.failed > 0) {
+            setError(
+                `${result.succeeded} quote${result.succeeded === 1 ? "" : "s"} downloaded, ${result.failed} failed.`
+            );
+        }
+    };
+
+    const handleBulkApprove = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Approve Quotes",
+            description: `Approve ${count} quote${count === 1 ? "" : "s"}?`,
+            confirmLabel: "Approve",
+            onConfirm: async () => {
+                const result = await selection.runBulk((quote) => approveQuote(quote.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDelete = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Delete Quotes",
+            description: `Permanently delete ${count} quote${count === 1 ? "" : "s"}? This action cannot be undone.`,
+            confirmLabel: "Delete",
+            variant: "danger",
+            onConfirm: async () => {
+                const result = await selection.runBulk((quote) => deleteQuote(quote.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
     const getActions = (quote: QuoteSummary): DropdownItem[] => {
         const status = quote.status.toLowerCase();
         const actions: DropdownItem[] = [
@@ -186,18 +253,11 @@ export default function QuotesPage() {
             key: "download-pdf",
             label: "Download PDF",
             icon: <Download className={ICON} />,
-            onClick: async () => {
-                try {
-                    const blob = await downloadQuotePdf(quote.id);
-                    saveBlob(blob, `Quote_${quote.quote_number}.pdf`);
-                } catch (err) {
-                    setError(err instanceof Error ? err.message : "Failed to download PDF");
-                }
-            },
+            onClick: () => void handleDownload(quote),
         });
 
         // Approve action - available for draft/sent quotes that aren't expired
-        if (["draft", "sent"].includes(status) && !quote.is_expired) {
+        if (canApprove(quote)) {
             actions.push({
                 key: "approve",
                 label: "Approve",
@@ -256,18 +316,8 @@ export default function QuotesPage() {
         { key: "sent", label: "Sent", count: (counts.sent ?? 0) + (counts.approved ?? 0) },
     ];
 
-    // Column definitions 
+    // Column definitions
     const columns = [
-        {
-            key: "number",
-            header: "#",
-            className: "w-[50px]",
-            render: (_: QuoteSummary, index: number) => (
-                <span className="text-gray-600">
-                    {(currentPage - 1) * perPage + index + 1}.
-                </span>
-            ),
-        },
         {
             key: "customer_name",
             header: "Customer Name",
@@ -319,7 +369,36 @@ export default function QuotesPage() {
         },
     ];
 
-    // Render 
+    const nonApprovableSelected = selection.selectedRows.some((quote) => !canApprove(quote));
+    const nonDraftSelected = selection.selectedRows.some((quote) => quote.status.toLowerCase() !== "draft");
+
+    const bulkActions: BulkAction[] = [
+        {
+            key: "download",
+            label: "Download",
+            icon: <Download className={ICON} />,
+            onClick: () => void handleBulkDownload(),
+        },
+        {
+            key: "approve",
+            label: "Approve",
+            icon: <CheckCircle className={ICON} />,
+            onClick: handleBulkApprove,
+            disabled: nonApprovableSelected,
+            title: nonApprovableSelected ? "Only draft or sent, unexpired quotes can be approved" : undefined,
+        },
+        {
+            key: "delete",
+            label: "Delete",
+            icon: <Trash className={ICON} />,
+            variant: "outline-danger",
+            onClick: handleBulkDelete,
+            disabled: nonDraftSelected,
+            title: nonDraftSelected ? "Only draft quotes can be deleted" : undefined,
+        },
+    ];
+
+    // Render
     return (
         <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
@@ -353,6 +432,14 @@ export default function QuotesPage() {
                     </div>
                 </div>
 
+                <BulkActionsBar
+                    selectedCount={selection.selectedCount}
+                    actions={bulkActions}
+                    onClear={selection.clear}
+                    isRunning={selection.isRunning}
+                    noun="quote"
+                />
+
                 <div className="overflow-x-auto rounded-b-lg">
                     {isLoading ? (
                         <LoadingState message="Loading quotes..." />
@@ -360,8 +447,13 @@ export default function QuotesPage() {
                         <Table
                             columns={columns}
                             data={quotes}
-                            rowKey={(item) => item.id}
+                            rowKey={quoteKey}
                             emptyMessage="No quotes found."
+                            selection={{
+                                selectedKeys: selection.selectedKeys,
+                                onChange: selection.setSelectedKeys,
+                                rowLabel: (item) => item.quote_number,
+                            }}
                         />
                     )}
                 </div>

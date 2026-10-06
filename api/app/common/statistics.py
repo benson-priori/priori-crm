@@ -31,7 +31,7 @@ def status_counts(
     db: Session,
     status_column: ColumnElement,
     id_column: ColumnElement,
-    *,
+    *filters,
     error_context: str,
 ) -> dict[str, int]:
     """Return ``{status_value: count}`` for one status-bucketed table.
@@ -46,9 +46,11 @@ def status_counts(
     the log line so failures are attributable to a specific entity.
     """
     try:
-        rows = (
-            db.query(status_column, func.count(id_column)).group_by(status_column).all()
-        )
+        query = db.query(status_column, func.count(id_column))
+        if filters:
+            query = query.filter(*filters)
+        rows = query.group_by(status_column).all()
+
         return {status: count for status, count in rows}
     except SQLAlchemyError as exc:
         logger.exception("Database error getting %s status counts", error_context)

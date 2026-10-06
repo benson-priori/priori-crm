@@ -4,6 +4,12 @@
  * Every request carries the bearer access token. On a 401 the client attempts
  * a single token refresh via /auth/refresh and retries the original request;
  * if the refresh fails the tokens are cleared and the user is sent to login
+ *
+ * Every request also names the organisation this tab is showing
+ * (X-Organisation-Id). The server refuses it with 409 when the tokens have
+ * moved to another organisation (another tab switched), and with 403
+ * ORGANISATION_UNAVAILABLE when the organisation was suspended or the person
+ * removed from it; the React layer registers what to do in each case.
  */
 
 import {
@@ -13,15 +19,86 @@ import {
   setTokens,
 } from "@/lib/auth-storage";
 import { appConfig } from "@/lib/constants";
+import { announce } from "@/lib/session-channel";
 import type { PaginatedApiResponse } from "@/lib/types";
 import { responseFilename } from "@/lib/utils";
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  /** 422 messages keyed by field path (e.g. "value.primary"), for forms. */
+  fieldErrors: Record<string, string>;
+  /** The API's `error_code` (e.g. "ORGANISATION_UNAVAILABLE"), when it sent one. */
+  code?: string;
+  constructor(
+    message: string,
+    status: number,
+    fieldErrors: Record<string, string> = {},
+    code?: string
+  ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.fieldErrors = fieldErrors;
+    this.code = code;
+  }
+}
+
+/**
+ * The organisation this tab is showing, sent as X-Organisation-Id. Set by the
+ * OrganisationProvider from the session context; unset while it loads.
+ */
+let requestOrganisationId: string | null = null;
+
+export function setRequestOrganisation(organisationId: string | null): void {
+  requestOrganisationId = organisationId;
+}
+
+type OrganisationHandlers = {
+  /** The tokens moved to another organisation (409): show that one. */
+  onMismatch: () => void;
+  /** This organisation is suspended, or the person left it (403). */
+  onUnavailable: (message: string) => void;
+};
+let organisationHandlers: OrganisationHandlers | null = null;
+
+export function setOrganisationHandlers(handlers: OrganisationHandlers | null): void {
+  organisationHandlers = handlers;
+}
+
+async function noteOrganisationRefusal(response: Response): Promise<void> {
+  if (!organisationHandlers || (response.status !== 409 && response.status !== 403)) return;
+  const body = await response
+    .clone()
+    .json()
+    .catch(() => null);
+  const code = body?.error_code;
+  if (response.status === 409 && code === "ORGANISATION_MISMATCH") {
+    organisationHandlers.onMismatch();
+  } else if (response.status === 403 && code === "ORGANISATION_UNAVAILABLE") {
+    organisationHandlers.onUnavailable(
+      typeof body?.error === "string" ? body.error : "This organisation is not available."
+    );
+  }
+}
+
+/**
+ * Organisation settings version, reported on every authenticated response
+ * (X-Settings-Version). The OrganisationProvider listens and refetches the
+ * session context when it moves, so a change saved by anyone reaches this
+ * tab on its next request.
+ */
+type SettingsVersionListener = (version: number) => void;
+let settingsVersionListener: SettingsVersionListener | null = null;
+
+export function setSettingsVersionListener(listener: SettingsVersionListener | null): void {
+  settingsVersionListener = listener;
+}
+
+function noteSettingsVersion(response: Response): void {
+  const raw = response.headers.get("X-Settings-Version");
+  if (raw && settingsVersionListener) {
+    const version = Number(raw);
+    if (Number.isFinite(version)) settingsVersionListener(version);
   }
 }
 
@@ -79,6 +156,9 @@ function withAuthHeaders(headers: HeadersInit = {}): Headers {
   if (token) {
     result.set("Authorization", `Bearer ${token}`);
   }
+  if (requestOrganisationId) {
+    result.set("X-Organisation-Id", requestOrganisationId);
+  }
   return result;
 }
 
@@ -110,6 +190,8 @@ async function refreshAccessToken(): Promise<boolean> {
         // token is revoked server-side, so persist the new pair or the next
         // refresh will be rejected.
         setTokens(data.access_token, data.refresh_token);
+        // Other tabs sharing the pair must not present the spent token.
+        announce({ type: "tokens-rotated" });
         return true;
       } catch {
         return false;
@@ -179,6 +261,8 @@ async function authedFetch(
         redirectToLogin();
       }
 
+      noteSettingsVersion(response);
+      await noteOrganisationRefusal(response);
       return response;
     } catch (error) {
       if (error instanceof TypeError && attempt < maxRetries) {
@@ -207,12 +291,19 @@ async function handleResponse<T>(response: Response): Promise<T> {
     // (which produced "body.password: string should have at least 8
     // characters" on the login screen).
     if (body.details?.errors && Array.isArray(body.details.errors)) {
-      const friendly = (body.details.errors as ValidationErrorDetail[])
+      const details = body.details.errors as ValidationErrorDetail[];
+      const friendly = details
         .map((err) => err.message)
         .filter((msg): msg is string => typeof msg === "string" && msg.length > 0);
+      const fieldErrors: Record<string, string> = {};
+      for (const err of details) {
+        if (typeof err.field === "string" && typeof err.message === "string") {
+          fieldErrors[err.field] ??= err.message;
+        }
+      }
 
       if (friendly.length > 0) {
-        throw new ApiError(friendly.join(" "), response.status);
+        throw new ApiError(friendly.join(" "), response.status, fieldErrors);
       }
       // An older API build without humanized messages: fall back to the
       // envelope summary rather than reconstructing text from `loc`/`msg`.
@@ -232,7 +323,12 @@ async function handleResponse<T>(response: Response): Promise<T> {
       (typeof body.error === "string" && body.error) ||
       response.statusText ||
       "An unexpected error occurred";
-    throw new ApiError(message, response.status);
+    throw new ApiError(
+      message,
+      response.status,
+      {},
+      typeof body.error_code === "string" ? body.error_code : undefined
+    );
   }
 
   // 204 No Content — return empty object

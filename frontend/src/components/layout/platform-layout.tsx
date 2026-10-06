@@ -34,7 +34,7 @@ export default function PlatformLayout() {
               Platform operator console
             </h1>
             <p className="truncate text-[12px] leading-4.5 text-slate-400">
-              Module entitlements per owner organisation — not tenant data.
+              Organisations, module entitlements and the platform audit trail — not tenant data.
             </p>
           </div>
           <span className="ml-2 hidden shrink-0 rounded-full border border-amber-400/50 bg-amber-400/10 px-2.5 py-0.5 text-dense-sm font-semibold tracking-wide text-amber-300 uppercase sm:inline">

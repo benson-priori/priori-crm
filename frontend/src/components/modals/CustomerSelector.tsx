@@ -73,18 +73,34 @@ function CustomerDropdown({
     );
 }
 
+export interface CustomerDetails {
+    address?: string;
+    // Optional on the customer record, so absent for anyone recorded
+    // without contact details.
+    phone?: string;
+    email?: string;
+}
+
+/**
+ * The chosen customer as the caller needs it for display. The selector
+ * already fetches this to render the card, so passing it back spares the
+ * caller a second lookup for a preview or summary.
+ */
+export interface SelectedCustomer {
+    id: string;
+    displayName: string;
+    currency?: string;
+    details: CustomerDetails | null;
+}
+
 export interface CustomerSelectorProps {
     label?: string;
     initialCustomerId?: string;
     initialCustomerName?: string;
-    initialCustomerDetails?: {
-        address?: string;
-        // Optional on the customer record, so absent for anyone recorded
-        // without contact details.
-        phone?: string;
-        email?: string;
-    } | null;
+    initialCustomerDetails?: CustomerDetails | null;
     onChange: (customerId: string, currency?: string) => void;
+    /** Fires alongside onChange with the full record for display. */
+    onCustomerChange?: (customer: SelectedCustomer) => void;
     restrictedMode?: boolean;
     error?: string;
 }
@@ -95,6 +111,7 @@ export function CustomerSelector({
     initialCustomerName,
     initialCustomerDetails,
     onChange,
+    onCustomerChange,
     restrictedMode = false,
     error,
 }: CustomerSelectorProps) {
@@ -127,20 +144,40 @@ export function CustomerSelector({
         setShowDropdown(false);
         setSearchQuery("");
         onChange(c.id, c.currency ?? undefined);
+        onCustomerChange?.({
+            id: c.id,
+            displayName: c.display_name,
+            currency: c.currency ?? undefined,
+            details: null,
+        });
 
         try {
             const customerData = await getCustomer(c.id);
-            setCustomerDetails({
+            const details: CustomerDetails = {
                 address: customerData.customer.address || undefined,
                 phone: customerData.customer.phone ?? undefined,
                 email: customerData.customer.email ?? undefined,
-            });
+            };
+            setCustomerDetails(details);
             onChange(c.id, customerData.customer.currency ?? undefined);
+            onCustomerChange?.({
+                id: c.id,
+                displayName: c.display_name,
+                currency: customerData.customer.currency ?? undefined,
+                details,
+            });
         } catch (err) {
             console.error("[CustomerSelector] Failed to fetch customer details:", err);
-            setCustomerDetails({
+            const details: CustomerDetails = {
                 phone: c.phone ?? undefined,
                 email: c.email ?? undefined,
+            };
+            setCustomerDetails(details);
+            onCustomerChange?.({
+                id: c.id,
+                displayName: c.display_name,
+                currency: c.currency ?? undefined,
+                details,
             });
         }
     };
@@ -149,15 +186,27 @@ export function CustomerSelector({
         setCustomerId(newCustomerId);
         setCustomerName(newCustomerName);
         onChange(newCustomerId);
+        onCustomerChange?.({
+            id: newCustomerId,
+            displayName: newCustomerName,
+            details: null,
+        });
 
         try {
             const customerData = await getCustomer(newCustomerId);
-            setCustomerDetails({
+            const details: CustomerDetails = {
                 address: customerData.customer.address || undefined,
                 phone: customerData.customer.phone ?? undefined,
                 email: customerData.customer.email ?? undefined,
-            });
+            };
+            setCustomerDetails(details);
             onChange(newCustomerId, customerData.customer.currency ?? undefined);
+            onCustomerChange?.({
+                id: newCustomerId,
+                displayName: newCustomerName,
+                currency: customerData.customer.currency ?? undefined,
+                details,
+            });
         } catch (err) {
             console.error("[CustomerSelector] Failed to fetch new customer details:", err);
         }

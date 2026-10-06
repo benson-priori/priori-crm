@@ -2,9 +2,10 @@
 
 Two tables, one bounded context:
 
-- ``OwnerProfile`` — the live, editable singleton that drives every *live*
-  document header (replaces the drifted ``COMPANY_INFO`` front-end constant
-  and the backend ``settings.APP_NAME``-only rendering).
+- ``OwnerProfile`` — an organisation (tenant): its identity, printed on every
+  *live* document header, plus its slug and status. Every business row
+  carries the ``owner_profile_id`` of the organisation it belongs to
+  (``app.common.tenancy``).
 - ``OwnerProfileSnapshot`` — an append-only, immutable copy of the profile
   as it was when a document was issued. Documents reference a snapshot, so
   editing the live profile never retroactively re-brands an issued document
@@ -17,7 +18,6 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import (
-    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -33,15 +33,19 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.common.database import Base
+from app.common.tenancy import TenantScoped
 
-# Fixed primary key for the singleton live profile row. A single, well-known
-# id keeps "there is exactly one live profile" simple and race-free (the
-# service upserts this row) without a separate "is_active" flag.
-SINGLETON_PROFILE_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+# Id of the first organisation. Before organisations were plural there was
+# one profile row with this fixed id; the tenancy migration assigned every
+# existing record to it. New organisations get random ids.
+FIRST_ORGANISATION_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
+
+#: Lower-case letters, digits and inner hyphens, 2 to 40 characters.
+SLUG_PATTERN = r"^[a-z0-9][a-z0-9-]{0,38}[a-z0-9]$"
 
 
 class OwnerProfile(Base):
-    """Live, editable organisation identity printed on documents."""
+    """One organisation: identity printed on documents, slug and status."""
 
     __tablename__ = "owner_profiles"
 
@@ -50,12 +54,28 @@ class OwnerProfile(Base):
             "char_length(full_name) > 0",
             name="ck_owner_profiles_full_name_not_blank",
         ),
+        CheckConstraint("status IN ('active', 'suspended')", name="status"),
+        CheckConstraint(f"slug ~ '{SLUG_PATTERN}'", name="slug_format"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
-        default=SINGLETON_PROFILE_ID,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    slug: Mapped[str] = mapped_column(
+        String(40),
+        nullable=False,
+        unique=True,
+        comment="Short name that addresses the organisation in links (?org=)",
+    )
+    status: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="active",
+        server_default=text("'active'"),
+        comment="active | suspended (platform operator only)",
     )
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     # "Location/Watermark": a short display string rendered as a subtle
@@ -73,79 +93,18 @@ class OwnerProfile(Base):
     # Opaque, sanitized storage key (not a servable path) for the logo, or
     # NULL when no logo is set. Served/streamed via StorageService.
     logo_storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    # App icon (browser tab favicon), same storage rules as the logo.
+    icon_storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
-    # Org-scoped document-settings defaults
-    # Stored once on the singleton (org scope), NOT per document. Applied to a
-    # Purchase Order at create time only, so editing a default never alters an
-    # existing PO. NULL means "use the built-in default" (see
-    # app.constants.settings_defaults), so a never-touched profile still yields
-    # the out-of-the-box values without a data migration backfill.
-    default_terms_and_conditions: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        comment=(
-            "Org default Terms & Conditions pre-filled on new POs "
-            "(<= 2000 chars, enforced in the schema layer)"
-        ),
-    )
-    default_send_message: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        comment="Org default Send-email body pre-filled in the PO Send modal",
-    )
-    # ISO 3166-1 alpha-2 jurisdiction driving the jurisdiction-aware
-    # compliance-reference label (PO-10). NULL falls back to the built-in
-    # DEFAULT_ORG_JURISDICTION.
-    jurisdiction: Mapped[str | None] = mapped_column(
-        String(2),
-        nullable=True,
-        comment="Org jurisdiction (ISO 3166-1 alpha-2), e.g. 'KE'",
-    )
-
-    # Onboarding task template (issue #41). Ordered list of task labels
-    # copied onto each new onboarding checklist at CREATE TIME ONLY. NULL
-    # means "use the built-in DEFAULT_ONBOARDING_TASKS", so a never-touched
-    # profile still yields the design's 7 seeded tasks without a backfill.
-    onboarding_task_template: Mapped[list | None] = mapped_column(
-        JSON,
-        nullable=True,
-        comment=(
-            "Org onboarding checklist template (ordered task labels); "
-            "NULL = built-in 7-task default"
-        ),
-    )
-    # Bumped every time the resolved template CHANGES (template versioning):
-    # each onboarding snapshots the version it was created from, so editing
-    # the template never mutates existing checklists and the provenance of
-    # every checklist stays auditable.
-    onboarding_template_version: Mapped[int] = mapped_column(
+    # Bumped by every organisation settings change (profile, branding,
+    # locale, logo, icon). Returned on every authenticated response as
+    # X-Settings-Version so open tabs refetch settings when it moves.
+    settings_version: Mapped[int] = mapped_column(
         Integer,
         nullable=False,
         default=1,
         server_default=text("1"),
-        comment="Monotonic version of the onboarding task template",
-    )
-
-    # Sales Desk analytics settings (issue #45). Both are org-scoped and
-    # resolved read-side with built-in fallbacks (see
-    # app.constants.settings_defaults), so a never-touched profile still
-    # yields the calibrated design values without a backfill.
-    deal_stage_probabilities: Mapped[dict | None] = mapped_column(
-        JSON,
-        nullable=True,
-        comment=(
-            "Per-stage win probabilities for the weighted pipeline "
-            "(stage value -> decimal string 0..1); NULL = built-in "
-            "0.10/0.25/0.50/0.75 defaults"
-        ),
-    )
-    rep_quarterly_targets: Mapped[dict | None] = mapped_column(
-        JSON,
-        nullable=True,
-        comment=(
-            "Per-rep quarterly won-value targets in USD (user id -> decimal "
-            "string); reps without an entry fall back to the built-in default"
-        ),
+        comment="Monotonic version of the organisation's settings",
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -221,7 +180,7 @@ class OwnerModuleSetting(Base):
         return f"<OwnerModuleSetting {self.module_key}={self.enabled}>"
 
 
-class OwnerProfileSnapshot(Base):
+class OwnerProfileSnapshot(TenantScoped, Base):
     """Immutable, append-only snapshot of the profile at issue time.
 
     Never updated after creation. ``content_hash`` is a digest of the
@@ -235,6 +194,12 @@ class OwnerProfileSnapshot(Base):
             "char_length(content_hash) > 0",
             name="ck_owner_snapshots_hash_not_blank",
         ),
+        # One snapshot per organisation and content.
+        UniqueConstraint(
+            "owner_profile_id",
+            "content_hash",
+            name="uq_owner_snapshots_content_hash",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -243,11 +208,10 @@ class OwnerProfileSnapshot(Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
-    # Content digest of all snapshotted fields; unique so identical profile
-    # state collapses to one row (re-issuing doesn't grow the table).
-    content_hash: Mapped[str] = mapped_column(
-        String(64), nullable=False, unique=True, index=True
-    )
+    # Content digest of all snapshotted fields; unique within the
+    # organisation so identical profile state collapses to one row
+    # (re-issuing doesn't grow the table).
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     location_watermark: Mapped[str | None] = mapped_column(String(255), nullable=True)
     address: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -259,12 +223,18 @@ class OwnerProfileSnapshot(Base):
     tax_pin: Mapped[str | None] = mapped_column(String(50), nullable=True)
     website: Mapped[str | None] = mapped_column(String(255), nullable=True)
     logo_storage_key: Mapped[str | None] = mapped_column(String(512), nullable=True)
-    # Snapshotted so the issued document's jurisdiction-aware compliance label
-    # is frozen at issue time and a later Settings change cannot re-label
-    # an already-sent document. The two PO-create defaults
-    # (default_terms_and_conditions / default_send_message) are NOT snapshotted:
-    # they are create-time inputs copied onto the PO row itself, not part of the rendered header.
+    # Snapshotted from Settings > Documents so the issued document's
+    # jurisdiction-aware compliance label is frozen at issue time and a later
+    # change cannot re-label an already-sent document.
     jurisdiction: Mapped[str | None] = mapped_column(String(2), nullable=True)
+
+    # The document's look at issue time, frozen with the header so a later
+    # Colours or Locale change never alters an issued document. NULL (every
+    # snapshot taken before settings existed) prints the original look.
+    date_style: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    currency_display: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    header_colour: Mapped[str | None] = mapped_column(String(7), nullable=True)
+    accent_colour: Mapped[str | None] = mapped_column(String(7), nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
