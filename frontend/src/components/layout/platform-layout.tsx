@@ -8,9 +8,12 @@
  * because the two authority axes are disjoint (the operator administers
  * entitlements and holds no tenant-data access).
  *
- * Tenant navigation never links here; the console is reachable only for a
+ * Tenant navigation never links here; these pages are reachable only for a
  * `platform_operator` user (RequirePlatformOperator wraps the route), and
- * RequireAuth routes operators here away from the tenant shells.
+ * RequireAuth routes operators here away from the tenant shells. They live
+ * under /settings/ so the system owner finds them where settings are; this
+ * shell is what makes that possible, since an operator has no organisation
+ * and the tenant header reads useOrganisation().
  */
 
 import { LogOut, ShieldCheck } from "lucide-react";

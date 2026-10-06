@@ -1,10 +1,12 @@
 /**
- * Route guard for the platform-operator console (/platform).
+ * Route guard for the platform-operator settings (/settings/organisations,
+ * /settings/platform-audit).
  *
  * Mirrors the backend's require_role(PLATFORM_OPERATOR) gate on every
- * /platform route: only a signed-in user whose bootstrap role is
- * `platform_operator` may render the console; everyone else is bounced to
- * the tenant dashboard. The guard is a convenience only — the server-side
+ * /api/v1/platform route: only a signed-in user whose bootstrap role is
+ * `platform_operator` may render these pages; everyone else is bounced to
+ * the tenant dashboard, which is what keeps them off the operator's
+ * sections of /settings. The guard is a convenience only — the server-side
  * gate remains the enforcement point (ADR-0011).
  */
 

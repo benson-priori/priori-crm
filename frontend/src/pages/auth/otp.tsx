@@ -75,12 +75,12 @@ export default function OTPPage() {
         });
         return;
       }
-      // Platform operators land on their own console, never the tenant
+      // Platform operators land on their own settings, never the tenant
       // shell (#62, ADR-0011); RequireAuth would redirect anyway, but going
       // straight there avoids a bounce through "/".
       const target =
         outcome.user.role?.toLowerCase() === "platform_operator"
-          ? "/platform"
+          ? "/settings/organisations"
           : redirectTo;
       navigate(target, { replace: true });
     } catch (err) {

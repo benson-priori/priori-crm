@@ -12,6 +12,7 @@ import RequireModule from "./auth/RequireModule";
 import RequirePlatformOperator from "./auth/RequirePlatformOperator";
 import DefaultLayout from "./layout/default-layout";
 import PlatformLayout from "./layout/platform-layout";
+import PlatformSettingsLayout from "./layout/platform-settings-layout";
 import SettingsLayout from "./layout/settings-layout";
 
 
@@ -759,28 +760,48 @@ const routes = [
                 ],
             },
             /*
-             * Platform-operator console (#62, ADR-0011): a third sibling
-             * shell with its own minimal chrome (no tenant sidebar). Gated
-             * on the platform_operator role, mirroring the backend's
-             * require_role(PLATFORM_OPERATOR) on every /platform route; the
-             * server-side gate remains authoritative. Tenant navigation
-             * never links here, and RequireAuth routes operators here away
-             * from the tenant shells.
+             * Platform-operator settings (#62, ADR-0011): a third sibling
+             * shell with its own minimal chrome (no tenant sidebar). Its
+             * pages sit under /settings/ so the system owner finds them
+             * where settings are, but in the operator shell, because an
+             * operator has no organisation and the tenant header reads
+             * useOrganisation().
+             *
+             * The paths cannot collide with the tenant Settings branch
+             * above: these are "organisations" and "platform-audit", and
+             * RequireAuth keeps an operator on them and everyone else off
+             * (RequirePlatformOperator mirrors the backend's
+             * require_role(PLATFORM_OPERATOR); the server-side gate stays
+             * authoritative). Tenant navigation never links here.
              */
             {
-                path: "platform",
+                path: "settings",
                 element: <RequirePlatformOperator />,
                 children: [
                     {
                         element: <PlatformLayout />,
                         children: [
                             {
-                                index: true,
-                                element: lazyPage(() => import("@/pages/platform")),
+                                element: <PlatformSettingsLayout />,
+                                children: [
+                                    {
+                                        path: "organisations",
+                                        element: lazyPage(() => import("@/pages/platform/organisations")),
+                                    },
+                                    {
+                                        path: "platform-audit",
+                                        element: lazyPage(() => import("@/pages/platform/audit")),
+                                    },
+                                ],
                             },
                         ],
                     },
                 ],
+            },
+            {
+                // Where the console used to live; keeps old links working.
+                path: "platform",
+                element: <Navigate to="/settings/organisations" replace />,
             },
         ],
     },
