@@ -34,8 +34,6 @@ import { defaultRowsPerPage } from "@/lib/formats";
 
 const expenseKey = (item: ExpenseSummary) => item.id;
 
-const expenseKey = (item: ExpenseSummary) => item.id;
-
 export default function ExpensesPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");

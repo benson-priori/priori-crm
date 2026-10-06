@@ -33,8 +33,6 @@ import { defaultRowsPerPage } from "@/lib/formats";
 
 const vendorKey = (item: VendorSummary) => item.id;
 
-const vendorKey = (item: VendorSummary) => item.id;
-
 export default function VendorsPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");

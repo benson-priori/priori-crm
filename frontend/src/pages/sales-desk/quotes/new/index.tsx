@@ -26,7 +26,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { SyncPill } from "@/components/ui/SyncPill";
 import { useDebounce } from "@/hooks/useDebounce";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import {
     MIN_SEATS,
     QUOTE_CURRENCIES,

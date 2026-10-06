@@ -33,8 +33,6 @@ import { defaultRowsPerPage } from "@/lib/formats";
 
 const invoiceKey = (item: InvoiceSummary) => item.id;
 
-const invoiceKey = (item: InvoiceSummary) => item.id;
-
 export default function InvoicesPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");

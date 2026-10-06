@@ -35,8 +35,6 @@ import { defaultRowsPerPage } from "@/lib/formats";
 
 const purchaseOrderKey = (item: PurchaseOrderSummary) => item.id;
 
-const purchaseOrderKey = (item: PurchaseOrderSummary) => item.id;
-
 export default function PurchaseOrdersPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
