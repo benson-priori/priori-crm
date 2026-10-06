@@ -63,6 +63,7 @@ export default function EditQuotePage() {
                                 quantity: Number(li.quantity),
                                 unitPrice: Number(li.unit_price),
                                 taxType: li.tax_type,
+                                productId: li.product_id ?? null,
                             })),
                         }
                         : undefined

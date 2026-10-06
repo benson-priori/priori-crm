@@ -70,6 +70,7 @@ export function useInvoiceForm(invoiceId?: string): UseInvoiceFormReturn {
                     quantity: li.quantity,
                     unitPrice: li.unitPrice,
                     taxType: li.taxType,
+                    productId: li.productId ?? null,
                 })),
                 // rfqNumber: payload.rfqNumber,
                 notes: payload.notes,

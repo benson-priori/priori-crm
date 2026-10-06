@@ -52,6 +52,7 @@ export interface DocumentLineItemPayload {
   quantity: number;
   unitPrice: number;
   taxType: string;
+  productId?: string | null;
 }
 
 export interface DocumentPayload {
@@ -102,6 +103,7 @@ export interface DocumentInitialData {
     quantity: number;
     unitPrice: number;
     taxType?: string;
+    productId?: string | null;
   }[];
 }
 
@@ -255,6 +257,7 @@ export function DocumentEditor({
         quantity: String(li.quantity),
         unitPrice: String(li.unitPrice),
         taxType: li.taxType ?? "no_tax",
+        productId: li.productId ?? null,
       }));
     }
     return [createEmptyRow()];
@@ -457,6 +460,7 @@ export function DocumentEditor({
       quantity: Number.parseFloat(r.quantity),
       unitPrice: Number.parseFloat(r.unitPrice),
       taxType: r.taxType || "no_tax",
+      productId: r.productId ?? null,
     }));
 
     const payload: DocumentPayload = {

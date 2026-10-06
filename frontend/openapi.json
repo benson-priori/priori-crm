@@ -2859,11 +2859,24 @@
             "title": "Extradiscountpct"
           },
           "product": {
-            "description": "Catalog product name (must match the org price list)",
+            "description": "Product name (must match an active product in the organisation's products catalogue)",
             "maxLength": 255,
             "minLength": 1,
             "title": "Product",
             "type": "string"
+          },
+          "productId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Catalog product id. When sent it wins over the name, so a product renamed since the builder loaded still resolves.",
+            "title": "Productid"
           },
           "seats": {
             "description": "Number of seats/licences",
@@ -2921,6 +2934,18 @@
           "product": {
             "title": "Product",
             "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
           },
           "seats": {
             "title": "Seats",
@@ -5281,6 +5306,19 @@
             "title": "Itemname",
             "type": "string"
           },
+          "productId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Catalogue product this line was priced from; omit for a free-text line. The line keeps its own name, description and price.",
+            "title": "Productid"
+          },
           "quantity": {
             "anyOf": [
               {
@@ -5352,6 +5390,18 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Line Total",
             "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
           },
           "quantity": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -6596,7 +6646,7 @@
                 "type": "null"
               }
             ],
-            "description": "Product being sold; defaults to the first entry of the org's sales-pricing catalog, since 'Start engaging' is a one-click action that collects nothing (#40, #48)",
+            "description": "Product being sold; defaults to the first active product of the org's products catalogue, since 'Start engaging' is a one-click action that collects nothing (#40, #48)",
             "title": "Product"
           },
           "seats": {
@@ -7624,6 +7674,26 @@
         "title": "PaginatedResponse[OnboardingResponse]",
         "type": "object"
       },
+      "PaginatedResponse_ProductResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ProductResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[ProductResponse]",
+        "type": "object"
+      },
       "PaginatedResponse_PurchaseOrderSummary_": {
         "properties": {
           "items": {
@@ -8329,6 +8399,259 @@
           "value"
         ],
         "title": "PreferencesUpdate",
+        "type": "object"
+      },
+      "ProductCreate": {
+        "description": "A new product. It is appended to the end of the catalogue, active.",
+        "example": {
+          "description": "Email, Office apps and device security",
+          "name": "Microsoft 365 Business Premium",
+          "usdPerSeatMonth": "22.00"
+        },
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Optional description; blank means none",
+            "title": "Description"
+          },
+          "name": {
+            "description": "Product name, unique within the organisation (ignoring case)",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "usdPerSeatMonth": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
+                "type": "string"
+              }
+            ],
+            "description": "List price per seat per month in US dollars",
+            "title": "Usdperseatmonth"
+          }
+        },
+        "required": [
+          "name",
+          "usdPerSeatMonth"
+        ],
+        "title": "ProductCreate",
+        "type": "object"
+      },
+      "ProductOrder": {
+        "description": "The whole catalogue in its new order.\n\nMust name every product of the organisation, active or not, exactly once;\nanything else means the list changed under the client, which is a 409.",
+        "properties": {
+          "productIds": {
+            "description": "Every product of the organisation, in the new order",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 100,
+            "title": "Productids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "productIds"
+        ],
+        "title": "ProductOrder",
+        "type": "object"
+      },
+      "ProductResponse": {
+        "description": "A product as the Products page and the pickers show it.\n\nThe two derived prices are computed on the server (clients never compute\nmoney): the price per seat per year and the 10-seat ARR, both in US\ndollars at list.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created By"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "position": {
+            "description": "Catalogue order, 1-based",
+            "title": "Position",
+            "type": "integer"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProductStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "updated_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated By"
+          },
+          "usd_per_seat_month": {
+            "description": "List price per seat per month in US dollars",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Usd Per Seat Month",
+            "type": "string"
+          },
+          "usd_per_seat_year": {
+            "description": "Monthly price x 12, in US dollars (derived)",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Usd Per Seat Year",
+            "type": "string"
+          },
+          "usd_ten_seat_arr": {
+            "description": "Monthly price x 12 x 10 seats, in US dollars (derived)",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Usd Ten Seat Arr",
+            "type": "string"
+          },
+          "version": {
+            "description": "Send back as expectedVersion when editing",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "usd_per_seat_month",
+          "usd_per_seat_year",
+          "usd_ten_seat_arr",
+          "status",
+          "position",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ProductResponse",
+        "type": "object"
+      },
+      "ProductStatus": {
+        "description": "Catalogue product lifecycle: active products can be quoted, inactive\nones stay on the documents they already priced but cannot be picked for\nnew ones. There is no deleted state: a product nothing refers to is\ndeleted outright, one that is referenced can only be deactivated.",
+        "enum": [
+          "active",
+          "inactive"
+        ],
+        "title": "ProductStatus",
+        "type": "string"
+      },
+      "ProductStatusCounts": {
+        "description": "Counts behind the All / Active / Inactive tabs.",
+        "properties": {
+          "active": {
+            "default": 0,
+            "title": "Active",
+            "type": "integer"
+          },
+          "all": {
+            "default": 0,
+            "title": "All",
+            "type": "integer"
+          },
+          "inactive": {
+            "default": 0,
+            "title": "Inactive",
+            "type": "integer"
+          }
+        },
+        "title": "ProductStatusCounts",
+        "type": "object"
+      },
+      "ProductUpdate": {
+        "description": "Partial update: only the fields sent are changed.\n\nAn omitted field is left alone; ``description`` may be cleared with\n``null`` or ``\"\"``. ``name`` and ``usdPerSeatMonth`` are required values,\nso sending them as ``null`` is refused.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "usdPerSeatMonth": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usdperseatmonth"
+          }
+        },
+        "title": "ProductUpdate",
         "type": "object"
       },
       "ProfileUpdate": {
@@ -10255,6 +10578,19 @@
             "title": "Itemname",
             "type": "string"
           },
+          "productId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Catalogue product this line was priced from; omit for a free-text line. The line keeps its own name, description and price.",
+            "title": "Productid"
+          },
           "quantity": {
             "anyOf": [
               {
@@ -10326,6 +10662,18 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Line Total",
             "type": "string"
+          },
+          "product_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Id"
           },
           "quantity": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -11773,8 +12121,14 @@
         "type": "object"
       },
       "SalesPriceListEntry": {
-        "description": "One product row of the Sales Desk price list (issue #44).\n\nRaw catalog value plus the two derived display columns of\n``Quotes___Pricing.svg`` (\"Annual / seat\" = monthly x 12 at list,\n\"10-seat ARR\" = monthly x 12 x 10), server-derived so the UI renders\nthem verbatim.",
+        "description": "One product row of the Sales Desk price list (issue #44).\n\nRaw catalogue value plus the two derived display columns of\n``Quotes___Pricing.svg`` (\"Annual / seat\" = monthly x 12 at list,\n\"10-seat ARR\" = monthly x 12 x 10), server-derived so the UI renders\nthem verbatim.",
         "properties": {
+          "id": {
+            "description": "Catalogue product id",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -11796,6 +12150,7 @@
           }
         },
         "required": [
+          "id",
           "name",
           "usd_per_seat_month",
           "usd_per_seat_year",
@@ -11805,7 +12160,7 @@
         "type": "object"
       },
       "SalesPricingSettings": {
-        "description": "Org sales pricing settings + derived price list (issue #44).\n\nThis settings read IS the documented price-list source for the Quotes\n& pricing UI (#49): the seeded product catalog with the derived\nAnnual/seat and 10-seat ARR columns, the annual billing discount\napplied by the quote builder, and the display-only FX conventions\n(units of currency per 1 USD) used for the USD-equivalent column and\nthe reference-currency conversions row.",
+        "description": "Org sales pricing settings + derived price list (issue #44).\n\nThis settings read IS the documented price-list source for the Quotes\n& pricing UI (#49): the organisation's active products (Products catalogue) with the derived\nAnnual/seat and 10-seat ARR columns, the annual billing discount\napplied by the quote builder, and the display-only FX conventions\n(units of currency per 1 USD) used for the USD-equivalent column and\nthe reference-currency conversions row.",
         "properties": {
           "annual_billing_discount_pct": {
             "description": "Discount (percentage points) applied to the per-user/month price when a quote line is billed annually",
@@ -17110,7 +17465,7 @@
     },
     "/api/v1/deals/{deal_id}/quotes": {
       "post": {
-        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (USD or KES, defaulting to the deal currency), line prices derived server-side from the org product catalog (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
+        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (USD or KES, defaulting to the deal currency), line prices derived server-side from the organisation's products catalogue (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
         "operationId": "create_deal_quote_api_v1_deals__deal_id__quotes_post",
         "parameters": [
           {
@@ -21185,7 +21540,7 @@
     },
     "/api/v1/owner/settings/sales-pricing": {
       "get": {
-        "description": "The documented price-list source for the Quotes & pricing UI (issue #44): the seeded product catalog with server-derived Annual/seat (monthly x 12 at list) and 10-seat ARR (monthly x 12 x 10) columns, the annual billing discount applied by the quote builder, and the display-only FX conventions (units per 1 USD) behind USD-equivalent totals and the conversions row. All values are decimal strings.",
+        "description": "The documented price-list source for the Quotes & pricing UI (issue #44): the organisation's active products (Products catalogue) with server-derived Annual/seat (monthly x 12 at list) and 10-seat ARR (monthly x 12 x 10) columns, the annual billing discount applied by the quote builder, and the display-only FX conventions (units per 1 USD) behind USD-equivalent totals and the conversions row. All values are decimal strings.",
         "operationId": "get_sales_pricing_settings_api_v1_owner_settings_sales_pricing_get",
         "responses": {
           "200": {
@@ -21583,6 +21938,580 @@
         "summary": "Grant or revoke one module for one owner (platform operator only)",
         "tags": [
           "Platform"
+        ]
+      }
+    },
+    "/api/v1/products": {
+      "get": {
+        "description": "Paginated catalogue in catalogue order (position, then name). Filter by status to drive the All / Active / Inactive tabs, and search the name and description.",
+        "operationId": "list_products_api_v1_products_get",
+        "parameters": [
+          {
+            "description": "Page number (1-indexed)",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "description": "Page number (1-indexed)",
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Rows per page (a catalogue holds 100)",
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "description": "Rows per page (a catalogue holds 100)",
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "active | inactive | all",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "default": "all",
+              "description": "active | inactive | all",
+              "enum": [
+                "all",
+                "active",
+                "inactive"
+              ],
+              "title": "Status",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Search the name and description",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search the name and description",
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_ProductResponse_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List products",
+        "tags": [
+          "Products"
+        ]
+      },
+      "post": {
+        "description": "Add an active product to the end of the catalogue. The name must be unique in the organisation, ignoring case; a catalogue holds at most 100 products.",
+        "operationId": "create_product_api_v1_products_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductResponse"
+                }
+              }
+            },
+            "description": "Product created"
+          },
+          "403": {
+            "description": "Admins and managers only"
+          },
+          "409": {
+            "description": "Duplicate name, or the catalogue is full"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create a product",
+        "tags": [
+          "Products"
+        ]
+      }
+    },
+    "/api/v1/products/counts": {
+      "get": {
+        "description": "Counts for the All / Active / Inactive tabs. They follow the search box, so the badges match the rows each tab would show.",
+        "operationId": "get_product_counts_api_v1_products_counts_get",
+        "parameters": [
+          {
+            "description": "Search the name and description",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search the name and description",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductStatusCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get product counts",
+        "tags": [
+          "Products"
+        ]
+      }
+    },
+    "/api/v1/products/order": {
+      "put": {
+        "description": "Set the catalogue order. The body must list every product of the organisation, active or not, exactly once; positions become 1..n. A list that does not match (a product was added or deleted since the client loaded it) is a 409: reload and try again.",
+        "operationId": "reorder_products_api_v1_products_order_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductOrder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProductResponse"
+                  },
+                  "title": "Response Reorder Products Api V1 Products Order Put",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "The catalogue in its new order"
+          },
+          "403": {
+            "description": "Admins and managers only"
+          },
+          "409": {
+            "description": "The product list has changed"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reorder the catalogue",
+        "tags": [
+          "Products"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}": {
+      "delete": {
+        "description": "Permanently delete a product. A product that a quote or invoice line refers to cannot be deleted (409): deactivate it instead.",
+        "operationId": "delete_product_api_v1_products__product_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Product deleted"
+          },
+          "403": {
+            "description": "Admins and managers only"
+          },
+          "404": {
+            "description": "Product not found"
+          },
+          "409": {
+            "description": "The product is used on quotes or invoices"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a product",
+        "tags": [
+          "Products"
+        ]
+      },
+      "get": {
+        "description": "Get a product by ID.",
+        "operationId": "get_product_api_v1_products__product_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Product not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get a product",
+        "tags": [
+          "Products"
+        ]
+      },
+      "put": {
+        "description": "Partial update: only the fields sent change. Send the version you loaded as expectedVersion; if the product changed since, the request is a 409.",
+        "operationId": "update_product_api_v1_products__product_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The version the client loaded (optimistic locking)",
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "description": "The version the client loaded (optimistic locking)",
+              "title": "Expectedversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Admins and managers only"
+          },
+          "404": {
+            "description": "Product not found"
+          },
+          "409": {
+            "description": "Stale version, or the name is taken"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Update a product",
+        "tags": [
+          "Products"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}/activate": {
+      "post": {
+        "description": "Make an inactive product available for new quotes again.",
+        "operationId": "activate_product_api_v1_products__product_id__activate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The product is already active"
+          },
+          "403": {
+            "description": "Admins and managers only"
+          },
+          "404": {
+            "description": "Product not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Activate a product",
+        "tags": [
+          "Products"
+        ]
+      }
+    },
+    "/api/v1/products/{product_id}/deactivate": {
+      "post": {
+        "description": "Stop offering a product on new quotes. Quotes and invoices that already carry it keep it unchanged.",
+        "operationId": "deactivate_product_api_v1_products__product_id__deactivate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "product_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Product Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The product is already inactive"
+          },
+          "403": {
+            "description": "Admins and managers only"
+          },
+          "404": {
+            "description": "Product not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Deactivate a product",
+        "tags": [
+          "Products"
         ]
       }
     },
