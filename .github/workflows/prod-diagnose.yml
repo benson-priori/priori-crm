@@ -1,0 +1,65 @@
+name: Diagnose production (temporary)
+
+# TEMPORARY diagnostic workflow for the 2026-09-19 failed deploy (release
+# 64907a9f14f3eee8f7ca8615d1bba48d3833ba82): the health check never once
+# passed in the 60s cutover window, which points at the app process failing
+# to start rather than a health-check logic bug. This job is read-only — it
+# only prints journalctl output — and should be deleted once the crash cause
+# is found. See the incident thread for context.
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "journalctl --since value"
+        required: true
+        default: "2026-09-19 11:01:00"
+      until:
+        description: "journalctl --until value"
+        required: true
+        default: "2026-09-19 11:10:00"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://accounting.priori.co.ke
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+          SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+        run: |
+          test -n "$SSH_KEY" || { echo "PROD_SSH_KEY is not set"; exit 1; }
+          test -n "$KNOWN_HOSTS" || { echo "PROD_KNOWN_HOSTS is not set"; exit 1; }
+          test -n "$SSH_USER" || { echo "PROD_SSH_USER is not set"; exit 1; }
+          test -n "$SSH_HOST" || { echo "PROD_SSH_HOST is not set"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Print priori-api journal for the incident window
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+        run: |
+          ssh "$SSH_TARGET" "SINCE='$SINCE' UNTIL='$UNTIL' bash -s" <<'EOF'
+          set -euo pipefail
+          echo "### journalctl -u priori-api --since \"$SINCE\" --until \"$UNTIL\""
+          journalctl -u priori-api --since "$SINCE" --until "$UNTIL" --no-pager
+          echo
+          echo "### systemctl status priori-api"
+          systemctl status priori-api --no-pager -l || true
+          echo
+          echo "### current release"
+          readlink -f /srv/priori/current || true
+          EOF
