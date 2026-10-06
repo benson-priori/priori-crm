@@ -26,6 +26,7 @@ import { Toggle } from "@/components/ui/Toggle";
 import { useAuth } from "@/hooks/auth-context";
 import { useOrganisation } from "@/hooks/organisation-context";
 import { useAvatarUrl } from "@/hooks/useAvatarUrl";
+import { useModuleEnabled } from "@/hooks/useModuleAccess";
 import { applyFieldErrors } from "@/hooks/useSettingsSection";
 import { ACCEPTED_IMAGE_TYPES } from "@/lib/constants";
 import { useUnsavedChanges } from "@/lib/unsaved-changes";
@@ -74,6 +75,23 @@ export default function PreferencesPage() {
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const seeded = useRef(false);
+
+  /*
+   * Only offer a notification this person can actually receive -- a switch
+   * that silently does nothing is worse than no switch.
+   *
+   * Deals live in the Sales Desk, and the assignment email links into its
+   * pipeline, so without that module there is nothing to be assigned.
+   * The overdue digest goes to recipients(..., (ADMIN, MANAGER)) in
+   * invoices/service.py, so a member would never receive one. user.role is
+   * the membership role for the organisation in the token (ADR-0015), which
+   * is the same role the digest filters on.
+   */
+  const { user } = useAuth();
+  const salesDeskEnabled = useModuleEnabled("sales_desk");
+  const role = user?.role?.toLowerCase();
+  const receivesOverdue = role === "admin" || role === "manager";
+  const showNotifications = salesDeskEnabled || receivesOverdue;
 
   const {
     handleSubmit,
@@ -336,10 +354,12 @@ export default function PreferencesPage() {
         )}
       </SettingsSection>
 
+      {showNotifications && (
       <SettingsSection
         title="Email notifications"
         description="Email sent to you by the app. Your organisation's other email is not affected."
       >
+        {salesDeskEnabled && (
         <Controller
           control={control}
           name="notifyDealAssigned"
@@ -351,6 +371,8 @@ export default function PreferencesPage() {
             />
           )}
         />
+        )}
+        {receivesOverdue && (
         <Controller
           control={control}
           name="notifyInvoiceOverdue"
@@ -362,7 +384,9 @@ export default function PreferencesPage() {
             />
           )}
         />
+        )}
       </SettingsSection>
+      )}
 
       <SaveRow saving={isSubmitting} saved={saved} error={error} label="Save preferences" />
     </form>
