@@ -39,8 +39,15 @@ down_revision: Union[str, None] = "5be14b8ea511"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
-CONSTRAINT_NAME = "ck_customers_valid_status"
 TABLE = "customers"
+
+# The metadata naming convention is "ck_%(table_name)s_%(constraint_name)s",
+# so create_check_constraint() takes the BARE suffix and expands it to
+# CONSTRAINT_NAME below. Passing the full name there would double the prefix
+# ("ck_customers_ck_customers_valid_status"). Raw SQL gets no such expansion,
+# so the DROP statements need the expanded name.
+CONSTRAINT_SUFFIX = "valid_status"
+CONSTRAINT_NAME = f"ck_{TABLE}_{CONSTRAINT_SUFFIX}"
 
 
 def upgrade() -> None:
@@ -49,11 +56,14 @@ def upgrade() -> None:
         f"UPDATE {TABLE} SET status = 'inactive' WHERE status = 'suspended'"  # noqa: S608 — no user input; TABLE is a module constant
     )
 
-    # 2. Then the constraint. Both deployed databases were created with the
-    #    permissive version, so it exists and can be dropped unconditionally.
-    op.drop_constraint(CONSTRAINT_NAME, TABLE, type_="check")
+    # 2. Then the constraint. It may or may not be there: no migration ever
+    #    created it (0001_initial defines status as a plain String), so a
+    #    freshly built database has no such constraint, while the deployed
+    #    ones were given it out of band. DROP IF EXISTS covers both without
+    #    assuming which case we are in.
+    op.execute(f"ALTER TABLE {TABLE} DROP CONSTRAINT IF EXISTS {CONSTRAINT_NAME}")
     op.create_check_constraint(
-        CONSTRAINT_NAME,
+        CONSTRAINT_SUFFIX,
         TABLE,
         "status IN ('active', 'inactive', 'deleted')",
     )
@@ -65,9 +75,9 @@ def downgrade() -> None:
     # It deliberately does NOT restore any row to 'suspended': the upgrade
     # folded those into 'inactive' and kept no record of which ones they were.
     # Reintroducing the value is possible; recovering the original data is not.
-    op.drop_constraint(CONSTRAINT_NAME, TABLE, type_="check")
+    op.execute(f"ALTER TABLE {TABLE} DROP CONSTRAINT IF EXISTS {CONSTRAINT_NAME}")
     op.create_check_constraint(
-        CONSTRAINT_NAME,
+        CONSTRAINT_SUFFIX,
         TABLE,
         "status IN ('active', 'inactive', 'suspended', 'deleted')",
     )
