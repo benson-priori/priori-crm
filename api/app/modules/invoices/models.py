@@ -254,6 +254,12 @@ class Invoice(Base):
         comment="Customer-facing notes (appears on invoice)",
     )
 
+    terms_and_conditions: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Terms & conditions (max 2000 chars enforced in schema layer)",
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

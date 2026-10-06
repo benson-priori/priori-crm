@@ -1,5 +1,6 @@
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Badge } from "@/components/ui/Badge";
+import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -8,6 +9,11 @@ import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
+import {
+    bulkResultMessage,
+    useTableSelection,
+    type BulkActionResult,
+} from "@/hooks/useTableSelection";
 import { formatCurrency } from "@/lib/utils";
 import {
     activateCustomer,
@@ -25,6 +31,8 @@ import { Ban, CheckCircle, Eye, Pencil, Plus, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+const customerKey = (item: CustomerSummary) => item.id;
+
 export default function CustomersPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
@@ -34,9 +42,13 @@ export default function CustomersPage() {
     const [totalPages, setTotalPages] = useState(1);
     const [counts, setCounts] = useState<StatusCounts>({ all: 0, active: 0, inactive: 0, deleted: 0 });
     const [isLoading, setIsLoading] = useState(true);
-    const [, setError] = useState<string | null>(null);
+    const [error, setError] = useState<string | null>(null);
 
     const { showConfirm, ConfirmDialog } = useConfirm();
+    const selection = useTableSelection<CustomerSummary>({
+        rows: customers,
+        rowKey: customerKey,
+    });
 
     const navigate = useNavigate();
 
@@ -156,6 +168,54 @@ export default function CustomersPage() {
         }
     };
 
+    const handleBulkComplete = (result: BulkActionResult) => {
+        refreshAll();
+        const message = bulkResultMessage(result, "customer");
+        if (message) setError(message);
+    };
+
+    const handleBulkActivate = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Activate Customers",
+            description: `Are you sure you want to activate ${count} customer${count === 1 ? "" : "s"}?`,
+            confirmLabel: "Activate",
+            onConfirm: async () => {
+                const result = await selection.runBulk((customer) => activateCustomer(customer.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDeactivate = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Deactivate Customers",
+            description: `Are you sure you want to deactivate ${count} customer${count === 1 ? "" : "s"}?`,
+            confirmLabel: "Deactivate",
+            onConfirm: async () => {
+                const result = await selection.runBulk((customer) => deactivateCustomer(customer.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDelete = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Delete Customers",
+            description: `Delete ${count} customer${count === 1 ? "" : "s"}? Any customer with linked records is archived instead of deleted.`,
+            confirmLabel: "Delete",
+            variant: "danger",
+            onConfirm: async () => {
+                const result = await selection.runBulk(async (customer) => {
+                    const check = await checkDeleteEligibility(customer.id);
+                    await deleteCustomer(customer.id, check.can_hard_delete);
+                });
+                handleBulkComplete(result);
+            },
+        });
+    };
 
     // Action menu items (contextual per customer status)
 
@@ -216,12 +276,6 @@ export default function CustomersPage() {
 
     const columns = [
         {
-            key: "number",
-            header: "#.",
-            render: (_item: CustomerSummary, index: number) => <span className="text-content-primary ">{(currentPage - 1) * perPage + index + 1}.</span>,
-            className: "w-[50px]",
-        },
-        {
             key: "name",
             header: "Customer Name",
             render: (item: CustomerSummary) => (
@@ -278,8 +332,43 @@ export default function CustomersPage() {
         },
     ];
 
+    const nonInactiveSelected = selection.selectedRows.some((customer) => customer.status !== "inactive");
+    const nonActiveSelected = selection.selectedRows.some((customer) => customer.status !== "active");
+
+    const bulkActions: BulkAction[] = [
+        {
+            key: "activate",
+            label: "Activate",
+            icon: <CheckCircle className={ICON} />,
+            onClick: handleBulkActivate,
+            disabled: nonInactiveSelected,
+            title: nonInactiveSelected ? "Only inactive customers can be activated" : undefined,
+        },
+        {
+            key: "deactivate",
+            label: "Deactivate",
+            icon: <Ban className={ICON} />,
+            onClick: handleBulkDeactivate,
+            disabled: nonActiveSelected,
+            title: nonActiveSelected ? "Only active customers can be deactivated" : undefined,
+        },
+        {
+            key: "delete",
+            label: "Delete",
+            icon: <Trash className={ICON} />,
+            variant: "outline-danger",
+            onClick: handleBulkDelete,
+        },
+    ];
+
     return (
         <div className="flex flex-col space-y-4">
+            {error && (
+                <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-danger">
+                    {error}
+                </div>
+            )}
+
             {/* Top Card / Container */}
             <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
 
@@ -306,6 +395,14 @@ export default function CustomersPage() {
                     </div>
                 </div>
 
+                <BulkActionsBar
+                    selectedCount={selection.selectedCount}
+                    actions={bulkActions}
+                    onClear={selection.clear}
+                    isRunning={selection.isRunning}
+                    noun="customer"
+                />
+
                 {/* Table */}
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading ? (
@@ -314,8 +411,13 @@ export default function CustomersPage() {
                         <Table
                             columns={columns}
                             data={customers}
-                            rowKey={(item) => item.id}
+                            rowKey={customerKey}
                             emptyMessage="No customers found."
+                            selection={{
+                                selectedKeys: selection.selectedKeys,
+                                onChange: selection.setSelectedKeys,
+                                rowLabel: (item) => item.display_name,
+                            }}
                         />
                     )}
                 </div>

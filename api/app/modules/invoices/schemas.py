@@ -27,6 +27,9 @@ from app.constants.enums import (
 )
 from app.modules.customers.schemas import CustomerSummary
 
+# TERMS & CONDITIONS length cap.
+MAX_TERMS_AND_CONDITIONS_LENGTH = 2000
+
 # LINE ITEM SCHEMAS
 
 
@@ -224,6 +227,13 @@ class InvoiceCreate(BaseModel):
         None, max_length=5000, description="Customer-facing notes", alias="notes"
     )
 
+    terms_and_conditions: str | None = Field(
+        None,
+        max_length=MAX_TERMS_AND_CONDITIONS_LENGTH,
+        alias="termsAndConditions",
+        description="Terms & conditions — max 2000 characters",
+    )
+
     # Discount (optional)
     discount_type: DiscountType | None = Field(
         None,
@@ -272,7 +282,7 @@ class InvoiceCreate(BaseModel):
         ),
     )
 
-    @field_validator("rfq_number", "notes", mode="before")
+    @field_validator("rfq_number", "notes", "terms_and_conditions", mode="before")
     @classmethod
     def empty_str_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None."""
@@ -355,6 +365,7 @@ class InvoiceCreate(BaseModel):
                 ],
                 "rfqNumber": "PO-2026-001",
                 "notes": "Thank you for your business",
+                "termsAndConditions": "Payment due within 30 days.",
                 "discountType": "percentage",
                 "discountPercentage": 10.0,
             }
@@ -378,6 +389,11 @@ class InvoiceUpdate(BaseModel):
 
     rfq_number: str | None = Field(None, max_length=100, alias="rfqNumber")
     notes: str | None = Field(None, max_length=5000)
+    terms_and_conditions: str | None = Field(
+        None,
+        max_length=MAX_TERMS_AND_CONDITIONS_LENGTH,
+        alias="termsAndConditions",
+    )
 
     discount_type: DiscountType | None = Field(None, alias="discountType")
     discount_amount: Decimal | None = Field(None, ge=0, alias="discountAmount")
@@ -391,7 +407,7 @@ class InvoiceUpdate(BaseModel):
     vat_enabled: bool | None = Field(None, alias="vatEnabled")
     vat_rate: Decimal | None = Field(None, ge=0, le=1, alias="vatRate")
 
-    @field_validator("rfq_number", "notes", mode="before")
+    @field_validator("rfq_number", "notes", "terms_and_conditions", mode="before")
     @classmethod
     def empty_str_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None."""
@@ -443,6 +459,7 @@ class InvoiceResponse(BaseModel):
 
     rfq_number: str | None = None
     notes: str | None = None
+    terms_and_conditions: str | None = None
 
     created_at: datetime
     updated_at: datetime

@@ -46,6 +46,7 @@ export function SendInvoiceModal({ isOpen, onClose, invoice, onSuccess }: SendIn
             onClose={onClose}
             title="Send Invoice"
             icon={<Send size={24} />}
+            size="lg"
             confirmLabel={isSending ? "Sending..." : "Send"}
             cancelLabel="Cancel"
             onConfirm={handleSend}
