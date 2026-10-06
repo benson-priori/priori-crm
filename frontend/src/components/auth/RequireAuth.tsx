@@ -40,6 +40,14 @@ export default function RequireAuth() {
     return <Navigate to="/platform" replace />;
   }
 
+  // An operator has no organisation, so the organisation and owner-profile
+  // providers would only fire /me/context and /owner/profile calls that are
+  // refused (403 NO_ORGANISATION). The console makes no organisation-scoped
+  // calls, so it mounts without them.
+  if (user?.role?.toLowerCase() === "platform_operator") {
+    return <Outlet />;
+  }
+
   // OrganisationProvider applies the organisation's settings and the
   // person's preferences to every authenticated screen (see its header).
   return (
