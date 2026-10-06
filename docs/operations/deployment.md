@@ -604,13 +604,24 @@ convention rather than Passenger itself:
 ### 4.2 Layout on the host
 
 ```
-~/staging.crm.priori.co.ke/          # docroot — SPA dist + .htaccess
+~/crm-staging/web/                   # docroot — SPA dist + .htaccess
 ~/apps/priori-api/                   # cPanel Python App root, Application URL = /api
     passenger_wsgi.py                # new — ASGI→WSGI shim
     app/ alembic/ requirements.txt   # rsync'd from api/
     tmp/restart.txt                  # touch to restart Passenger
 ~/virtualenv/apps/priori-api/3.12/   # cPanel-managed venv
 ```
+
+`~` above is the cPanel account's home (`/home/priori`), written short for
+readability. `STAGING_DOCROOT` and `STAGING_APP_DIR` hold the expanded form:
+`/home/priori/crm-staging/web` and `/home/priori/apps/priori-api`. The
+subdomain's document root is set in cPanel, so the docroot folder is named
+`crm-staging/web`, not after the subdomain.
+
+Setting those two from Git Bash needs `MSYS_NO_PATHCONV=1`, or the path is
+rewritten to `C:/Program Files/Git/home/...` before `gh` stores it and the
+deploy fails validation against a value it can only print as `***`. See
+`deployment-setup.md` §1.5.
 
 **`api/passenger_wsgi.py`** (new) — Passenger requires a WSGI callable and FastAPI is
 ASGI-only:
