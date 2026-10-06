@@ -14,6 +14,7 @@ import {
     useTableSelection,
     type BulkActionResult,
 } from "@/hooks/useTableSelection";
+import { defaultRowsPerPage } from "@/lib/formats";
 import { formatCurrency } from "@/lib/utils";
 import {
     activateCustomer,
@@ -37,7 +38,7 @@ export default function CustomersPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [customers, setCustomers] = useState<CustomerSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
     const [counts, setCounts] = useState<StatusCounts>({ all: 0, active: 0, inactive: 0, deleted: 0 });

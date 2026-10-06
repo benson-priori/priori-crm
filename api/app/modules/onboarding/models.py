@@ -25,9 +25,10 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.database import Base
+from app.common.tenancy import TenantScoped
 
 
-class Onboarding(Base):
+class Onboarding(TenantScoped, Base):
     """One delivery checklist for a won deal.
 
     ``plan_label`` is the display string the Onboarding screen renders
@@ -137,7 +138,7 @@ class Onboarding(Base):
         )
 
 
-class OnboardingTask(Base):
+class OnboardingTask(TenantScoped, Base):
     """One ordered checklist step (position, label, done, completed_at)."""
 
     __tablename__ = "onboarding_tasks"

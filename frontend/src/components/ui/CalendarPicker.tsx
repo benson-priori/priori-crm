@@ -30,11 +30,11 @@ import {
   preferredCalendarFocusDate,
   restoreTriggerFocus,
 } from "@/lib/dateUtils";
+import { weekStartIndex } from "@/lib/formats";
 import { cn, focusInput, hasErrorInput } from "@/lib/utils";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ICON } from "../layout/sidebar-styles";
 
 export interface CalendarPickerProps {
   value?: string;
@@ -67,8 +67,9 @@ function daysInMonth(y: number, m: number): number {
   return new Date(y, m, 0).getDate();
 }
 
-function firstDayOfWeek(y: number, m: number): number {
-  return new Date(y, m - 1, 1).getDay();
+/** How many cells of the previous month lead the grid, given the week start. */
+function leadingDays(y: number, m: number, weekStart: number): number {
+  return (new Date(y, m - 1, 1).getDay() - weekStart + 7) % 7;
 }
 
 function formatDisplay(iso: string): string {
@@ -170,7 +171,10 @@ export function CalendarPicker({
 
   // Build calendar cells
   const totalDays = daysInMonth(viewYear, viewMonth);
-  const startDow = firstDayOfWeek(viewYear, viewMonth);
+  // Weeks start on the organisation's day (Settings › Locale and formats).
+  const weekStart = weekStartIndex();
+  const dayNames = [...DAY_NAMES.slice(weekStart), ...DAY_NAMES.slice(0, weekStart)];
+  const startDow = leadingDays(viewYear, viewMonth, weekStart);
   const prevDays = daysInMonth(
     viewMonth === 1 ? viewYear - 1 : viewYear,
     viewMonth === 1 ? 12 : viewMonth - 1
@@ -250,7 +254,7 @@ export function CalendarPicker({
 
   // Trigger styles
   const toolbarTrigger = cn(
-    "flex items-center justify-between gap-2 px-3 h-control rounded-lg border border-gray-300 bg-gray-50",
+    "flex items-center justify-between gap-2 px-3 py-3 rounded-lg border border-gray-300 bg-gray-50",
     "text-sm w-full font-normal leading-5 transition-all cursor-pointer whitespace-nowrap",
     "hover:border-priori-purple/50",
     value ? "text-gray-900" : "text-gray-400",
@@ -259,7 +263,7 @@ export function CalendarPicker({
   );
 
   const formTrigger = cn(
-    "flex items-center w-full px-3 h-control gap-3 rounded-lg border bg-gray-50 transition-all",
+    "flex items-center w-full px-3 py-4 gap-3 rounded-lg border bg-gray-50 transition-all",
     error ? hasErrorInput : [focusInput, isOpen ? "border-priori-purple ring-1 ring-priori-purple/20" : "border-gray-300"],
     disabled && "opacity-50 cursor-not-allowed pointer-events-none"
   );
@@ -284,8 +288,8 @@ export function CalendarPicker({
           {displayLabel}
         </span>
         <ChevronDown
+          size={16}
           className={cn(
-            ICON,
             "shrink-0 text-gray-400 transition-transform duration-150",
             isOpen && "rotate-180"
           )}
@@ -314,7 +318,7 @@ export function CalendarPicker({
               onClick={prevMonth}
               className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 transition-colors"
             >
-              <ChevronLeft className={ICON} />
+              <ChevronLeft size={16} />
             </button>
             <span className="text-sm font-semibold text-gray-800">
               {MONTH_NAMES[viewMonth - 1]} {viewYear}
@@ -324,13 +328,13 @@ export function CalendarPicker({
               onClick={nextMonth}
               className="p-1.5 rounded-lg hover:bg-gray-100 text-gray-500 transition-colors"
             >
-              <ChevronRight className={ICON} />
+              <ChevronRight size={16} />
             </button>
           </div>
 
           {/* Day-of-week headers */}
           <div className="grid grid-cols-7 mb-1">
-            {DAY_NAMES.map((d) => (
+            {dayNames.map((d) => (
               <div key={d} className="text-center text-xs font-medium text-gray-400 py-1">
                 {d}
               </div>

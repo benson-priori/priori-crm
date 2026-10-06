@@ -132,7 +132,7 @@ erDiagram
         string last_name
         string email UK
         string phone
-        string currency "KES|USD|EUR|GBP"
+        string currency "KES|USD"
         numeric balance
         int version "optimistic lock"
     }
@@ -201,7 +201,7 @@ erDiagram
         uuid id PK
         string vendor_name
         string email "unique, nullable"
-        string currency "KES|USD|EUR|GBP"
+        string currency "KES|USD"
         string status "active|inactive"
         string vat_number "nullable"
         int version "optimistic lock"
@@ -419,7 +419,7 @@ It prompts once for the PostgreSQL **superuser** password (needed only to create
 the role/database and enable extensions); everything after that connects as the
 `priori` app user from `DATABASE_URL` in `api/.env`. Re-running is safe.
 
-Seeded login: `dev@example.com` / `devpassword1`
+Seeded local admin login: `dev@example.com` / `devpassword1`
 
 ### Manual Setup
 
@@ -512,4 +512,3 @@ actively maintained.
 ## License
 
 © 2026 Business Central - All Rights Reserved
-

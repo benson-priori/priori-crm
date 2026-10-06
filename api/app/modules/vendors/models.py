@@ -18,10 +18,11 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.common.database import Base
+from app.common.tenancy import TenantScoped
 from app.constants.enums import Currency, VendorStatus
 
 
-class Vendor(Base):
+class Vendor(TenantScoped, Base):
     """
     Vendor master record.
 
@@ -45,15 +46,17 @@ class Vendor(Base):
             name="ck_vendors_name_non_empty",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD', 'EUR', 'GBP')",
+            "currency IN ('KES', 'USD')",
             name="ck_vendors_valid_currency",
         ),
         Index("ix_vendors_status_name", "status", "vendor_name"),
         Index("ix_vendors_email", "email"),
         Index("ix_vendors_contact_id", "contact_id"),
         Index("ix_vendors_created_at", "created_at"),
+        # Unique within an organisation, when set
         Index(
             "uq_vendors_email_not_null",
+            "owner_profile_id",
             "email",
             unique=True,
             postgresql_where=text("email IS NOT NULL"),

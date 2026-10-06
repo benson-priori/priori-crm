@@ -13,9 +13,6 @@ import {
 } from "@/components/modals/CustomerSelector";
 import { Button } from "@/components/ui/Button";
 import { CalendarPicker } from "@/components/ui/CalendarPicker";
-import {
-  DEFAULT_DUE_DATE_DAYS,
-} from "@/lib/constants";
 import { lineTaxValidationError, vatRateValidationError } from "@/lib/taxUtils";
 import { ArrowLeft, Eye, Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,6 +37,8 @@ import {
   type LineItemRow,
 } from "./utils";
 
+import { useDocumentDays } from "@/hooks/organisation-context";
+import { useUnsavedWhenChanged } from "@/lib/unsaved-changes";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { addIsoDays, getDefaultDueDate, getTodayString } from "@/lib/dateUtils";
 import { currencyOptions, type Currency } from "@/lib/enums";
@@ -53,6 +52,7 @@ export interface DocumentLineItemPayload {
   quantity: number;
   unitPrice: number;
   taxType: string;
+  productId?: string | null;
 }
 
 export interface DocumentPayload {
@@ -103,6 +103,7 @@ export interface DocumentInitialData {
     quantity: number;
     unitPrice: number;
     taxType?: string;
+    productId?: string | null;
   }[];
 }
 
@@ -137,11 +138,15 @@ export function DocumentEditor({
     return initialData?.transactionDate ?? getTodayString(now);
   });
 
+  // New documents start with the organisation's terms (Settings › Documents).
+  const documentDays = useDocumentDays();
+  const termDays =
+    type === "invoice" ? documentDays.invoiceDueDays : documentDays.quoteValidDays;
+  const dueDateTouched = useRef(false);
+
   const [dueDate, setDueDate] = useState<string>(() => {
     const now = Date.now();
-    return (
-      initialData?.dueDate ?? getDefaultDueDate(DEFAULT_DUE_DATE_DAYS, now)
-    );
+    return initialData?.dueDate ?? getDefaultDueDate(termDays, now);
   });
 
   const [currency, setCurrency] = useState<Currency>(
@@ -191,8 +196,10 @@ export function DocumentEditor({
   useEffect(() => {
     if (isEditing || transactionDateTouched.current || !profile?.reportingDate) return;
     setTransactionDate(profile.reportingDate);
-    setDueDate(addIsoDays(profile.reportingDate, DEFAULT_DUE_DATE_DAYS));
-  }, [isEditing, profile?.reportingDate]);
+    if (!dueDateTouched.current) {
+      setDueDate(addIsoDays(profile.reportingDate, termDays));
+    }
+  }, [isEditing, profile?.reportingDate, termDays]);
 
   // Default new documents to the owner's (our own) VAT settings: the
   // toggle, the rate and the compliance ref all seed from the profile
@@ -205,11 +212,19 @@ export function DocumentEditor({
   useEffect(() => {
     if (isEditing || termsTouched.current || termsDefaulted.current) return;
     if (initialData?.termsAndConditions != null) return;
-    const orgTerms = profile?.defaultTermsAndConditions?.trim();
+    const orgTerms = (
+      type === "invoice" ? documentDays.invoiceTerms : documentDays.quoteTerms
+    )?.trim();
     if (!orgTerms) return;
     termsDefaulted.current = true;
     setTermsAndConditions(orgTerms);
-  }, [isEditing, initialData?.termsAndConditions, profile?.defaultTermsAndConditions]);
+  }, [
+    isEditing,
+    initialData?.termsAndConditions,
+    type,
+    documentDays.invoiceTerms,
+    documentDays.quoteTerms,
+  ]);
 
   const vatRefTouched = useRef(false);
   const vatDefaulted = useRef(false);
@@ -242,6 +257,7 @@ export function DocumentEditor({
         quantity: String(li.quantity),
         unitPrice: String(li.unitPrice),
         taxType: li.taxType ?? "no_tax",
+        productId: li.productId ?? null,
       }));
     }
     return [createEmptyRow()];
@@ -250,6 +266,12 @@ export function DocumentEditor({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // What the person has typed or picked; defaults seeded from Settings do not count on a new document.
+  useUnsavedWhenChanged({
+    customerId, currency, notes, discountType, discountValue,
+    lines: lineItems.map(({ itemName, description, quantity, unitPrice, taxType }) => ({ itemName, description, quantity, unitPrice, taxType })),
+    ...(isEditing ? { transactionDate, dueDate, termsAndConditions, vatEnabled, vatRatePct, vatComplianceRef } : {}),
+  });
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   // The selector owns the customer record; mirror it so the preview can
@@ -438,6 +460,7 @@ export function DocumentEditor({
       quantity: Number.parseFloat(r.quantity),
       unitPrice: Number.parseFloat(r.unitPrice),
       taxType: r.taxType || "no_tax",
+      productId: r.productId ?? null,
     }));
 
     const payload: DocumentPayload = {
@@ -602,7 +625,10 @@ export function DocumentEditor({
                   id="due-date"
                   variant="form"
                   value={dueDate}
-                  onChange={(d) => setDueDate(d)}
+                  onChange={(d) => {
+                    dueDateTouched.current = true;
+                    setDueDate(d);
+                  }}
                   disabled={restrictedMode}
                   error={errors.dueDate}
                   aria-label="Due date"

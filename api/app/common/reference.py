@@ -3,13 +3,24 @@ Deep module for generating unique, sequential reference numbers.
 
 Hides: advisory lock acquisition, count/max query, prefix formatting,
 and zero-padded numbering behind a single generate() method.
+
+Numbering is per organisation: every scope key (and the advisory lock that
+serialises it) starts with the organisation in scope, so two organisations
+each count their own INV-20260608-001 without waiting on each other.
 """
 
 from sqlalchemy import Integer, func, text
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from app.common import tenancy
 from app.common.reference_sequence import ReferenceSequence
 from app.common.reporting_time import reporting_date
+
+
+def organisation_scope_key(organisation_id, key: str) -> str:
+    """A numbering scope key within one organisation."""
+    return f"{organisation_id}:{key}"
+
 
 # Format regexes for parsing references in triggers or validation
 DATE_SCOPED_REGEX = r"^[A-Za-z0-9_]+-[0-9]{8}-[0-9]+$"
@@ -21,6 +32,9 @@ class ReferenceGenerator:
 
     def __init__(self, db: Session) -> None:
         self._db = db
+
+    def _scoped(self, key: str) -> str:
+        return organisation_scope_key(tenancy.require_organisation_id(self._db), key)
 
     def _advisory_lock(self, key: str) -> None:
         """Transaction-scoped PostgreSQL advisory lock."""
@@ -43,6 +57,7 @@ class ReferenceGenerator:
         start at 1 and are thereafter driven purely by the persisted
         high-water mark.
         """
+        scope_key = self._scoped(scope_key)
         if self._db.get_bind().dialect.name == "postgresql":
             self._advisory_lock(scope_key)
         return self._next_with_high_water_mark(scope_key, lambda: 0)
@@ -122,7 +137,8 @@ class ReferenceGenerator:
         if use_date_scope:
             today = reporting_date()
             full_prefix = f"{prefix}-{today.strftime('%Y%m%d')}"
-            self._advisory_lock(f"{lock_key}_{full_prefix}")
+            scope_key = self._scoped(f"{lock_key}_{full_prefix}")
+            self._advisory_lock(scope_key)
 
             if use_max_strategy:
                 # Numeric suffix follows "PREFIX-YYYYMMDD-".
@@ -144,9 +160,7 @@ class ReferenceGenerator:
                         .scalar()
                     ) or 0
 
-                next_value = self._next_with_high_water_mark(
-                    f"{lock_key}_{full_prefix}", _table_max
-                )
+                next_value = self._next_with_high_water_mark(scope_key, _table_max)
                 return f"{full_prefix}-{next_value:0{width}d}"
 
             # Legacy COUNT strategy (opt-out only).
@@ -158,7 +172,8 @@ class ReferenceGenerator:
             return f"{full_prefix}-{count + 1:0{width}d}"
 
         # Global (non-date-scoped) reference
-        self._advisory_lock(lock_key)
+        scope_key = self._scoped(lock_key)
+        self._advisory_lock(scope_key)
 
         if use_max_strategy:
             # Numeric suffix follows "PREFIX-".
@@ -183,7 +198,7 @@ class ReferenceGenerator:
                     .scalar()
                 ) or 0
 
-            next_value = self._next_with_high_water_mark(lock_key, _table_max)
+            next_value = self._next_with_high_water_mark(scope_key, _table_max)
             return f"{prefix}-{next_value:0{width}d}"
 
         # Legacy COUNT strategy (opt-out only).

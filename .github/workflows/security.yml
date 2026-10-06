@@ -86,15 +86,13 @@ jobs:
         with:
           python-version: "3.12"
 
-      # PYSEC-2026-1325 is the Minerva timing side-channel in `ecdsa`, pulled in
-      # transitively by python-jose. There is no fixed release, and it cannot be
-      # reached here: JWT_ALGORITHM is HS256 (HMAC, symmetric) and no EC key is
-      # ever signed with — see api/app/lib/config.py and api/requirements.txt.
-      # Drop this flag the day anything moves to ES256.
+      # No --ignore-vuln flags: the two advisories this job used to carry both
+      # came from python-jose (and its `ecdsa`), which PyJWT replaced. Prefer
+      # removing a dependency over suppressing its ID.
       - name: pip-audit (Python)
         run: |
           python -m pip install --disable-pip-version-check pip-audit==2.10.1
-          pip-audit -r api/requirements.txt --ignore-vuln PYSEC-2026-1325
+          pip-audit -r api/requirements.txt
 
       - uses: actions/setup-node@v4
         with:

@@ -29,6 +29,9 @@ import {
 import { Ban, CheckCircle, Eye, Pencil, Plus, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
+
+const vendorKey = (item: VendorSummary) => item.id;
 
 const vendorKey = (item: VendorSummary) => item.id;
 
@@ -36,7 +39,7 @@ export default function VendorsPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [vendors, setVendors] = useState<VendorSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
     const [counts, setCounts] = useState<VendorStatusCounts>({ all: 0, active: 0, inactive: 0 });

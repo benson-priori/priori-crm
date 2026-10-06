@@ -12,7 +12,7 @@ from sqlalchemy.orm import joinedload, lazyload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService
+from app.common.document_service import BaseDocumentService, document_settings
 from app.common.exceptions import (
     BadRequestException,
     DatabaseException,
@@ -30,7 +30,7 @@ from app.common.financial import (
 )
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
-from app.constants.enums import DiscountType, InvoiceStatus, TaxType
+from app.constants.enums import DiscountType, InvoiceStatus, TaxType, UserRole
 from app.modules.invoices.models import Invoice, InvoiceLineItem, Payment
 from app.modules.invoices.queries import (
     InvoiceExportQuery,
@@ -47,6 +47,7 @@ from app.modules.invoices.schemas import (
     InvoiceUpdate,
     PaymentCreate,
 )
+from app.modules.products.catalogue import attach_product_ids
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +200,9 @@ class InvoiceService(BaseDocumentService):
         line_items_data = build_line_items(
             data.line_items, tax_point_date=data.transaction_date
         )
+        # The shared builder knows nothing of products: record which
+        # catalogue product each line was priced from (checked to exist here).
+        attach_product_ids(self._db, line_items_data, data.line_items)
 
         if vat_enabled:
             # Document-level VAT replaces per-line tax (mirrors PO-level VAT).
@@ -216,6 +220,11 @@ class InvoiceService(BaseDocumentService):
                 subtotal - discount_value, vat_enabled, vat_rate
             )
         total_due = subtotal - discount_value + tax_total
+
+        # Left out entirely, a new invoice carries the organisation's terms.
+        terms_and_conditions = data.terms_and_conditions
+        if "terms_and_conditions" not in data.model_fields_set:
+            terms_and_conditions = document_settings(self._db).invoice_terms
 
         def _build() -> Invoice:
             invoice = Invoice(
@@ -238,7 +247,7 @@ class InvoiceService(BaseDocumentService):
                 balance_due=total_due,
                 rfq_number=data.rfq_number,
                 notes=data.notes,
-                terms_and_conditions=data.terms_and_conditions,
+                terms_and_conditions=terms_and_conditions,
                 created_by=user_id,
             )
             self._db.add(invoice)
@@ -538,6 +547,9 @@ class InvoiceService(BaseDocumentService):
             line_items_data = build_line_items(
                 line_items_raw, tax_point_date=effective_transaction_date
             )
+            # Lines are replaced wholesale, so the product links are too: a
+            # client keeps a link by sending productId again.
+            attach_product_ids(self._db, line_items_data, line_items_raw)
             if effective_vat_enabled:
                 # Document-level VAT replaces per-line tax (mirrors POs).
                 neutralize_line_tax(line_items_data)
@@ -651,6 +663,11 @@ class InvoiceService(BaseDocumentService):
         invoice.version += 1
 
         self._db.flush()
+
+        if line_items_replaced:
+            # The collection was loaded before the rows were replaced; expire
+            # it so the response reads the lines that now exist.
+            self._db.expire(invoice, ["line_items"])
 
         # An edit that changed the balance of a non-DRAFT invoice must resync
         # the denormalized Customer.balance in the same unit of work.
@@ -906,12 +923,15 @@ class InvoiceService(BaseDocumentService):
                 field="line_items",
             )
 
+        from app.modules.settings import cache
+
         new_transaction_date = reporting_date()
+        due_days = cache.load(self._db).documents.invoice_due_days
         duplicate = self.create(
             InvoiceCreate(
                 customer_id=original.customer_id,
                 transaction_date=new_transaction_date,
-                due_date=new_transaction_date + timedelta(days=30),
+                due_date=new_transaction_date + timedelta(days=due_days),
                 currency=original.currency,
                 line_items=[
                     {
@@ -920,6 +940,7 @@ class InvoiceService(BaseDocumentService):
                         "quantity": item.quantity,
                         "unit_price": item.unit_price,
                         "tax_type": item.tax_type,
+                        "product_id": item.product_id,
                     }
                     for item in original.line_items
                 ],
@@ -1200,6 +1221,76 @@ class InvoiceService(BaseDocumentService):
             logger.exception("Error in bulk overdue transition")
             raise DatabaseException("Failed to transition overdue invoices") from e
 
+    #: Invoices named in the overdue email; the rest are counted.
+    OVERDUE_DIGEST_LIMIT = 20
+
+    def transition_overdue_and_notify(self) -> int:
+        """Nightly: mark past-due invoices overdue, then email the digest.
+
+        Admins and managers who turned on "Invoice overdue" in their
+        preferences get one email listing the invoices that became overdue.
+        """
+        from app.modules.customers.models import Customer
+
+        today = reporting_date()
+        becoming_overdue = (
+            self._db.query(
+                Invoice.invoice_reference,
+                Invoice.currency,
+                Invoice.balance_due,
+                Invoice.due_date,
+                Customer.company_name,
+                Customer.first_name,
+                Customer.last_name,
+            )
+            .join(Customer, Customer.id == Invoice.customer_id)
+            .filter(
+                Invoice.status.in_([InvoiceStatus.SENT, InvoiceStatus.PARTIAL]),
+                Invoice.due_date < today,
+                Invoice.balance_due > 0,
+            )
+            .order_by(Invoice.due_date, Invoice.invoice_reference)
+            .all()
+        )
+        updated = self.bulk_transition_overdue()
+        if becoming_overdue:
+            self._send_overdue_digest(becoming_overdue)
+        return updated
+
+    def _send_overdue_digest(self, rows) -> None:
+        from app.common.notifications import notify, recipients
+
+        people = recipients(
+            self._db,
+            "notify_invoice_overdue",
+            (UserRole.ADMIN.value, UserRole.MANAGER.value),
+        )
+        if not people:
+            return
+        lines = []
+        for row in rows[: self.OVERDUE_DIGEST_LIMIT]:
+            customer = (
+                row.company_name
+                or f"{row.first_name or ''} {row.last_name or ''}".strip()
+            )
+            lines.append(
+                f"{row.invoice_reference} - {customer}: {row.currency} "
+                f"{row.balance_due:,.2f} due {row.due_date.strftime('%d %B %Y')}"
+            )
+        if len(rows) > self.OVERDUE_DIGEST_LIMIT:
+            lines.append(f"and {len(rows) - self.OVERDUE_DIGEST_LIMIT} more.")
+        count = len(rows)
+        subject = f"{count} invoice{'s' if count != 1 else ''} became overdue"
+        for person in people:
+            notify(
+                self._db,
+                person,
+                subject=subject,
+                lines=[f"{subject} today:", "\n".join(lines)],
+                path="/invoices",
+                link_label="Open invoices",
+            )
+
     def _generate_invoice_number(self) -> str:
         """Generate a unique invoice number via ReferenceGenerator."""
         return self._ref_gen().generate(
@@ -1216,7 +1307,7 @@ class InvoiceService(BaseDocumentService):
         return self._ref_gen().generate(
             model=Invoice,
             column=Invoice.invoice_reference,
-            prefix="IN",
+            prefix=document_settings(self._db).reference_prefix("invoice"),
             lock_key="invoice_reference_gen",
             width=4,
             use_date_scope=False,

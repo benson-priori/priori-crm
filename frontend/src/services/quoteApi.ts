@@ -32,6 +32,7 @@ export interface QuoteLineItemPayload {
   quantity: number;
   unitPrice: number;
   taxType: string;
+  productId?: string | null;
 }
 
 export interface QuoteCreatePayload {

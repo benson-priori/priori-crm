@@ -1,24 +1,23 @@
-"""Platform-operator API (ADR-0011).
+"""Platform-operator (super admin) API (ADR-0011, ADR-0015).
 
-Owner-id-scoped module entitlement administration, restricted to the
-PLATFORM_OPERATOR role. Entitlements are commercial grants made by the
-platform, not tenant preferences: the tenant-facing write
-(``PATCH /owner/modules/{module_key}``) was removed in favour of this
-surface, and the owner Settings screen renders entitlements read-only.
+Restricted to the PLATFORM_OPERATOR role:
 
-Deliberately owner-id-scoped even though today's deployment holds a single
-``owner_profiles`` row: when real multi-tenancy arrives, only owner
-resolution changes — this API contract does not.
+- organisations: list them with member counts, create one with its first
+  admin, rename it, change its slug, suspend or reactivate it;
+- module entitlements per organisation (commercial grants made by the
+  platform; organisations see them read-only);
+- the audit trail across organisations.
 
-No ``require_module`` gate: platform administration is infrastructure and
-must keep working even when every toggleable module is disabled.
+The operator never reads an organisation's business records. No
+``require_module`` gate: platform administration is infrastructure and must
+keep working even when every toggleable module is disabled.
 """
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query, status
 
-from app.common.dependencies import OwnerServiceDep, require_role
+from app.common.dependencies import OwnerServiceDep, PlatformServiceDep, require_role
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import ModuleKey, UserRole
 from app.modules.owner.schemas import (
@@ -26,6 +25,12 @@ from app.modules.owner.schemas import (
     ModuleSettingState,
     ModuleSettingUpdate,
     PlatformOwnersResponse,
+    PlatformOwnerSummary,
+)
+from app.modules.platform.schemas import (
+    OrganisationCreate,
+    OrganisationUpdate,
+    PlatformAuditPage,
 )
 
 router = APIRouter(
@@ -37,17 +42,75 @@ router = APIRouter(
 @router.get(
     "/owners",
     response_model=PlatformOwnersResponse,
-    summary="List every owner profile (platform operator only)",
+    response_model_by_alias=True,
+    summary="List every organisation (platform operator only)",
     description=(
-        "Identity-only listing (id + display name) of the owner profiles "
-        "whose module entitlements the platform operator administers. The "
-        "operator role carries no access to tenant business data."
+        "Name, slug, status and member and admin counts of every "
+        "organisation. The operator role carries no access to business data."
     ),
     responses={403: {"description": "Caller is not a platform operator"}},
 )
-def list_owners(service: OwnerServiceDep) -> PlatformOwnersResponse:
-    """Return every owner profile for the operator console."""
-    return PlatformOwnersResponse(owners=service.owner_profiles())
+def list_owners(service: PlatformServiceDep) -> PlatformOwnersResponse:
+    """Return every organisation for the operator console."""
+    return PlatformOwnersResponse(owners=service.organisations())
+
+
+@router.post(
+    "/owners",
+    response_model=PlatformOwnerSummary,
+    response_model_by_alias=True,
+    status_code=status.HTTP_201_CREATED,
+    summary="Create an organisation and invite its first admin",
+    description=(
+        "The admin is emailed an invitation (a sign-in link when the address "
+        "already has an account). 409 when the slug is taken."
+    ),
+    responses={
+        403: {"description": "Caller is not a platform operator"},
+        409: {"description": "Slug already taken, or the email cannot join"},
+    },
+)
+def create_owner(
+    body: OrganisationCreate, service: PlatformServiceDep
+) -> PlatformOwnerSummary:
+    return service.create(body)
+
+
+@router.patch(
+    "/owners/{owner_id}",
+    response_model=PlatformOwnerSummary,
+    response_model_by_alias=True,
+    summary="Rename, re-slug, suspend or reactivate an organisation",
+    description=(
+        "Suspending refuses the organisation's members at their next request "
+        "until it is reactivated. Every change is audited."
+    ),
+    responses={
+        403: {"description": "Caller is not a platform operator"},
+        404: {"description": "Unknown organisation"},
+        409: {"description": "Slug already taken"},
+    },
+)
+def update_owner(
+    owner_id: uuid.UUID, body: OrganisationUpdate, service: PlatformServiceDep
+) -> PlatformOwnerSummary:
+    return service.update(owner_id, body)
+
+
+@router.get(
+    "/audit",
+    response_model=PlatformAuditPage,
+    response_model_by_alias=True,
+    summary="List audited actions across organisations, newest first",
+    responses={403: {"description": "Caller is not a platform operator"}},
+)
+def list_audit(
+    service: PlatformServiceDep,
+    organisation_id: uuid.UUID | None = Query(None, alias="organisationId"),
+    page: int = Query(1, ge=1, le=10000),
+    per_page: int = Query(25, ge=1, le=100, alias="perPage"),
+) -> PlatformAuditPage:
+    return service.audit(organisation_id=organisation_id, page=page, per_page=per_page)
 
 
 @router.get(

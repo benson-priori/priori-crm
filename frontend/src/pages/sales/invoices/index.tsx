@@ -29,6 +29,9 @@ import {
 import { CheckCircle, CreditCard, Download, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
+
+const invoiceKey = (item: InvoiceSummary) => item.id;
 
 const invoiceKey = (item: InvoiceSummary) => item.id;
 
@@ -36,7 +39,7 @@ export default function InvoicesPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [invoices, setInvoices] = useState<InvoiceSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
     const [counts, setCounts] = useState<InvoiceStatusCounts>({

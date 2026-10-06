@@ -26,6 +26,7 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
+from app.common import tenancy
 from app.common.analytics import PurchaseOrderEvent, emit_event
 from app.common.dependencies import PurchaseOrderServiceDep, require_privileged
 from app.common.exceptions import BadRequestException
@@ -887,7 +888,7 @@ def upload_purchase_order_document(
 
     unique_prefix = secrets.token_hex(8)
     filename = f"{unique_prefix}_{safe_basename}"
-    directory = f"purchase_orders/{po_id}"
+    directory = tenancy.storage_directory("purchase_orders", po_id)
 
     storage_key = storage_service.upload_file(file.file, directory, filename)
 

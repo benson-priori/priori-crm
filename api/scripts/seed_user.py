@@ -15,10 +15,14 @@ import logging
 import os
 import sys
 
+from app.common import tenancy
 from app.common.database import get_db_context
 from app.common.security import hash_password
+from app.constants.enums import UserRole
 from app.lib.config import settings
 from app.modules.auth.models import User
+from app.modules.members.models import OrganisationMembership
+from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +32,7 @@ def seed_user(
     password: str,
     first_name: str = "Anthony",
     last_name: str = "Maina",
+    role: UserRole | None = None,
 ) -> None:
     """Create a user if one does not already exist. Development use only."""
     if settings.ENVIRONMENT == "production":
@@ -36,21 +41,42 @@ def seed_user(
             "This script is for development/staging only."
         )
 
-    with get_db_context() as db:
+    with tenancy.organisation_scope(FIRST_ORGANISATION_ID), get_db_context() as db:
         existing = db.query(User).filter(User.email == email).first()
         if existing is not None:
-            logger.info("User already exists, nothing to do: %s", email)
-            return
+            user = existing
+            if role is not None:
+                user.role = role
+            logger.info("User already exists: %s", email)
+        else:
+            user = User(
+                email=email,
+                password_hash=hash_password(password),
+                first_name=first_name,
+                last_name=last_name,
+                role=role or UserRole.MEMBER,
+            )
+            db.add(user)
+            db.flush()
+            logger.info("Seeded user: %s", email)
 
-        user = User(
-            email=email,
-            password_hash=hash_password(password),
-            first_name=first_name,
-            last_name=last_name,
-        )
-        db.add(user)
+        if user.role in (UserRole.ADMIN, UserRole.MANAGER, UserRole.MEMBER):
+            profile = db.get(OwnerProfile, FIRST_ORGANISATION_ID)
+            if profile is not None:
+                membership_id = (FIRST_ORGANISATION_ID, user.id)
+                membership = db.get(OrganisationMembership, membership_id)
+                if membership is None:
+                    db.add(
+                        OrganisationMembership(
+                            owner_profile_id=FIRST_ORGANISATION_ID,
+                            user_id=user.id,
+                            role=role.value if role is not None else str(user.role),
+                            status="active" if user.is_active else "deactivated",
+                        )
+                    )
+                elif role is not None:
+                    membership.role = role.value
         # get_db_context() owns the commit on successful exit.
-        logger.info("Seeded user: %s", email)
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -67,6 +93,11 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument("--first-name", default="Frank")
     parser.add_argument("--last-name", default="Degods")
+    parser.add_argument(
+        "--role",
+        choices=(UserRole.ADMIN.value, UserRole.MANAGER.value, UserRole.MEMBER.value),
+        help="Tenant role for a new user, or an explicit role update.",
+    )
     return parser.parse_args(argv)
 
 
@@ -85,6 +116,7 @@ def main(argv: list[str] | None = None) -> None:
         password=args.password,
         first_name=args.first_name,
         last_name=args.last_name,
+        role=UserRole(args.role) if args.role else None,
     )
 
 

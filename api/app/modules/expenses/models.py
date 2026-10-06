@@ -41,10 +41,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.common.database import Base
 from app.common.financial import get_tax_rate
 from app.common.reporting_time import calculate_days_overdue, check_is_overdue
+from app.common.tenancy import TenantScoped
 from app.constants.enums import Currency, DocumentSource, ExpenseStatus, TaxType
 
 
-class Expense(Base):
+class Expense(TenantScoped, Base):
     """
     Expense record payable to a vendor.
     """
@@ -83,7 +84,7 @@ class Expense(Base):
         # recordable and balance_due (= total_due - amount_paid) may go
         # negative to represent a credit owed back. See migration a6b7c8d9e0f1.
         CheckConstraint(
-            "currency IN ('KES', 'USD', 'EUR', 'GBP')",
+            "currency IN ('KES', 'USD')",
             name="ck_expenses_valid_currency",
         ),
         # Query-path indexes
@@ -91,9 +92,15 @@ class Expense(Base):
         Index("ix_expenses_status_due_date", "status", "due_date"),
         Index("ix_expenses_expense_date", "expense_date"),
         Index("ix_expenses_created_at", "created_at"),
-        # Unique references
-        UniqueConstraint("expense_number", name="uq_expenses_expense_number"),
-        UniqueConstraint("expense_reference", name="uq_expenses_expense_reference"),
+        # Numbers and references are unique within an organisation
+        UniqueConstraint(
+            "owner_profile_id", "expense_number", name="uq_expenses_expense_number"
+        ),
+        UniqueConstraint(
+            "owner_profile_id",
+            "expense_reference",
+            name="uq_expenses_expense_reference",
+        ),
     )
 
     # Primary key
@@ -107,7 +114,6 @@ class Expense(Base):
     # Identification
     expense_number: Mapped[str] = mapped_column(
         String(50),
-        unique=True,
         nullable=False,
         index=True,
         comment="Sortable system number e.g. EXP-20260519-001",
@@ -116,7 +122,6 @@ class Expense(Base):
     expense_reference: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
-        unique=True,
         index=True,
         comment="Short human-facing reference e.g. EXP-0042",
     )
@@ -319,7 +324,7 @@ class Expense(Base):
         )
 
 
-class ExpenseLineItem(Base):
+class ExpenseLineItem(TenantScoped, Base):
     """
     Individual line item within an expense.
 
@@ -456,7 +461,7 @@ class ExpenseLineItem(Base):
         )
 
 
-class ExpenseDocument(Base):
+class ExpenseDocument(TenantScoped, Base):
     """
     Supporting document attached to an expense.
 
@@ -561,7 +566,7 @@ class ExpenseDocument(Base):
         )
 
 
-class ExpensePayment(Base):
+class ExpensePayment(TenantScoped, Base):
     """
     Auditable payment record against an expense.
 

@@ -30,6 +30,29 @@ class VerifyOTPRequest(BaseModel):
 
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+    organisation: str | None = Field(
+        None,
+        max_length=40,
+        description=(
+            "Slug of the organisation to land in (from a link's ``?org=``); "
+            "ignored when the person is not a member."
+        ),
+    )
+
+
+class SelectOrganisationRequest(BaseModel):
+    """Spend the sign-in choice token on one of the person's organisations."""
+
+    choice_token: str = Field(..., min_length=1, max_length=4096)
+    organisation_id: UUID
+    make_default: bool = False
+
+
+class SwitchOrganisationRequest(BaseModel):
+    """Move the signed-in session to another of the person's organisations."""
+
+    organisation_id: UUID
+    refresh_token: str = Field(..., min_length=1, max_length=4096)
 
 
 class ResendOTPRequest(BaseModel):
@@ -107,13 +130,41 @@ class UserResponse(BaseModel):
         return str(v) if isinstance(v, UUID) else v
 
 
+class OrganisationOptionResponse(BaseModel):
+    """An organisation the person can work in, with their role there."""
+
+    id: UUID
+    slug: str
+    name: str
+    role: str
+
+
 class TokenResponse(BaseModel):
-    """JWT token pair returned after successful OTP verification."""
+    """A token pair for one organisation (none for a platform operator)."""
 
     access_token: str
     refresh_token: str
     token_type: str = "bearer"  # noqa: S105 — OAuth token_type label, not a secret
     user: UserResponse
+    organisation: OrganisationOptionResponse | None = None
+    organisations: list[OrganisationOptionResponse] = Field(default_factory=list)
+
+
+class SignInResponse(BaseModel):
+    """The outcome of OTP verification.
+
+    Tokens for one organisation; or, when the person belongs to several and
+    has no default, no tokens but a ``choice_token`` (valid ten minutes, used
+    once) and the ``organisations`` to choose from.
+    """
+
+    access_token: str | None = None
+    refresh_token: str | None = None
+    token_type: str = "bearer"  # noqa: S105 — OAuth token_type label, not a secret
+    user: UserResponse
+    organisation: OrganisationOptionResponse | None = None
+    organisations: list[OrganisationOptionResponse] = Field(default_factory=list)
+    choice_token: str | None = None
 
 
 class RefreshResponse(BaseModel):

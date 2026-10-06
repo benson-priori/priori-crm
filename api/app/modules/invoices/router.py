@@ -17,6 +17,7 @@ from app.common.dependencies import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
+from app.constants.enums import ModuleKey
 from app.modules.invoices.schemas import (
     InvoiceCalculationResponse,
     InvoiceCreate,
@@ -622,16 +623,25 @@ async def download_invoice_pdf(
     include_in_schema=False,
     summary="Nightly overdue transition (internal)",
     description=(
-        "Bulk-transitions past-due, unpaid SENT/PARTIAL invoices to OVERDUE. "
-        "Called by the nightly scheduler. Requires the X-Internal-Secret "
-        "header; not a public client endpoint."
+        "Bulk-transitions past-due, unpaid SENT/PARTIAL invoices to OVERDUE "
+        "in every active organisation with Invoices on, and emails each "
+        "organisation's opted-in admins and managers the list. Called by the "
+        "nightly scheduler. Requires the X-Internal-Secret header; not a "
+        "public client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
 def trigger_invoice_overdue_transition(db: DbSession) -> dict:
-    service = InvoiceService(db)
-    updated = service.bulk_transition_overdue()
+    from app.common.jobs import for_each_organisation, total
+
+    results = for_each_organisation(
+        db,
+        lambda _profile: InvoiceService(db).transition_overdue_and_notify(),
+        ModuleKey.INVOICES,
+    )
+    updated = total(results)
     return {
         "transitioned": updated,
+        "organisations": results,
         "message": f"{updated} invoice(s) transitioned to OVERDUE",
     }

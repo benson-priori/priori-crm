@@ -31,6 +31,8 @@ interface AvatarProps {
   /** Pin an exact background colour, bypassing the deterministic palette. */
   color?: string;
   className?: string;
+  /** A picture to show instead of the initials (see useAvatarUrl). */
+  imageUrl?: string | null;
 }
 
 export function Avatar({
@@ -39,7 +41,18 @@ export function Avatar({
   size = 28,
   color,
   className,
+  imageUrl,
 }: Readonly<AvatarProps>) {
+  if (imageUrl) {
+    return (
+      <img
+        src={imageUrl}
+        alt=""
+        title={name}
+        className={cn("shrink-0 rounded-full object-cover", SIZE_STYLES[size].split(" ").slice(0, 2).join(" "), className)}
+      />
+    );
+  }
   return (
     <span
       aria-hidden="true"

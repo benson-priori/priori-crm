@@ -50,6 +50,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.common.database import Base
 from app.common.financial import get_tax_rate
+from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     Currency,
     DocumentSource,
@@ -59,7 +60,7 @@ from app.constants.enums import (
 )
 
 
-class PurchaseOrder(Base):
+class PurchaseOrder(TenantScoped, Base):
     """
     Purchase Order raised against a vendor.
 
@@ -90,7 +91,7 @@ class PurchaseOrder(Base):
             name="ck_purchase_orders_total_non_negative",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD', 'EUR', 'GBP')",
+            "currency IN ('KES', 'USD')",
             name="ck_purchase_orders_valid_currency",
         ),
         CheckConstraint(
@@ -112,8 +113,15 @@ class PurchaseOrder(Base):
         Index("ix_purchase_orders_status_delivery_date", "status", "delivery_date"),
         Index("ix_purchase_orders_order_date", "order_date"),
         Index("ix_purchase_orders_created_at", "created_at"),
-        UniqueConstraint("po_number", name="uq_purchase_orders_po_number"),
-        UniqueConstraint("po_reference", name="uq_purchase_orders_po_reference"),
+        # Numbers and references are unique within an organisation
+        UniqueConstraint(
+            "owner_profile_id", "po_number", name="uq_purchase_orders_po_number"
+        ),
+        UniqueConstraint(
+            "owner_profile_id",
+            "po_reference",
+            name="uq_purchase_orders_po_reference",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -125,7 +133,6 @@ class PurchaseOrder(Base):
 
     po_number: Mapped[str] = mapped_column(
         String(50),
-        unique=True,
         nullable=False,
         index=True,
         comment="Sortable system number e.g. PO-20260616-001",
@@ -134,7 +141,6 @@ class PurchaseOrder(Base):
     po_reference: Mapped[str] = mapped_column(
         String(50),
         nullable=False,
-        unique=True,
         index=True,
         comment="Short human-facing reference e.g. PO-000042",
     )
@@ -388,7 +394,7 @@ class PurchaseOrder(Base):
         )
 
 
-class PurchaseOrderLineItem(Base):
+class PurchaseOrderLineItem(TenantScoped, Base):
     """
     Individual line item within a purchase order.
 
@@ -523,7 +529,7 @@ class PurchaseOrderLineItem(Base):
         )
 
 
-class PurchaseOrderDocument(Base):
+class PurchaseOrderDocument(TenantScoped, Base):
     """
     Supporting document attached to a purchase order.
 
@@ -662,7 +668,7 @@ class PurchaseOrderDocument(Base):
         )
 
 
-class PurchaseOrderPayment(Base):
+class PurchaseOrderPayment(TenantScoped, Base):
     """
     Auditable payment recorded against a purchase order.
 

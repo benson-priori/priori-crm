@@ -101,6 +101,9 @@ class _InvoiceEmail(DocumentEmailMixin):
         "closing": "Thank you for your business.",
     }
 
+    def __init__(self, db) -> None:
+        self._db = db
+
 
 class _QuoteEmail(DocumentEmailMixin):
     _email_terms: ClassVar[dict[str, str]] = {
@@ -108,6 +111,9 @@ class _QuoteEmail(DocumentEmailMixin):
         "date_label": "Valid until",
         "closing": "Thank you for considering our proposal.",
     }
+
+    def __init__(self, db) -> None:
+        self._db = db
 
 
 def _doc(reference_attr, reference_value):
@@ -123,23 +129,46 @@ def _doc(reference_attr, reference_value):
 
 
 class TestDocumentEmailMixin:
-    def test_invoice_subject_and_body_wording(self):
+    def test_invoice_subject_and_body_wording(self, db):
         doc = _doc("invoice_reference", "IN-0042")
-        svc = _InvoiceEmail()
+        svc = _InvoiceEmail(db)
         assert "Invoice IN-0042" in svc._generate_email_subject(doc)
         body = svc._generate_email_body(doc)
         assert "invoice IN-0042" in body
         assert "Due date: 30 June 2026" in body
         assert "Thank you for your business." in body
 
-    def test_quote_subject_and_body_wording(self):
+    def test_quote_subject_and_body_wording(self, db):
         doc = _doc("quote_reference", "QT-0007")
-        svc = _QuoteEmail()
+        svc = _QuoteEmail(db)
         assert "Quote QT-0007" in svc._generate_email_subject(doc)
         body = svc._generate_email_body(doc)
         assert "quote QT-0007" in body
         assert "Valid until: 30 June 2026" in body
         assert "Thank you for considering our proposal." in body
+
+    def test_the_organisation_signs_and_its_message_replaces_the_closing(self, db):
+        from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
+        from app.modules.settings import cache
+        from app.modules.settings.models import OrganisationSetting
+
+        db.get(OwnerProfile, FIRST_ORGANISATION_ID).full_name = "Acme Supplies Ltd"
+        db.add(
+            OrganisationSetting(
+                owner_profile_id=FIRST_ORGANISATION_ID,
+                section="documents",
+                value={"invoice_message": "Pay by M-Pesa to 123456."},
+            )
+        )
+        db.commit()
+        cache.invalidate()
+        doc = _doc("invoice_reference", "IN-0042")
+        svc = _InvoiceEmail(db)
+        assert svc._generate_email_subject(doc).endswith("from Acme Supplies Ltd")
+        body = svc._generate_email_body(doc)
+        assert "Pay by M-Pesa to 123456." in body
+        assert "Thank you for your business." not in body
+        assert body.rstrip().endswith("Acme Supplies Ltd")
 
 
 # Concrete services are wired onto the base

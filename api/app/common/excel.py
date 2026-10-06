@@ -18,6 +18,8 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from app.common.document_format import currency_label, excel_date_format
+
 logger = logging.getLogger(__name__)
 
 # Shared styles
@@ -334,8 +336,7 @@ class ExcelExporter:
         # Determine currency formatting (fallback to standard $ if unknown, though frontend formats as needed)
         # Using a simple formatting string to show symbol + amount.
         currency = getattr(purchase_order, "currency", "USD")
-        curr_map = {"USD": "$", "KES": "KES", "EUR": "€", "GBP": "£"}
-        sym = curr_map.get(currency, currency)
+        sym = currency_label(currency, {"USD": "$", "KES": "KES"})
         money_fmt = f'"{sym}" #,##0.00'
 
         thin_border = Border(
@@ -373,7 +374,7 @@ class ExcelExporter:
         po_total = purchase_order.total or Decimal("0.00")
 
         c_po_date = ws.cell(row=row_idx, column=1, value=po_date)
-        c_po_date.number_format = _DATE_FORMAT
+        c_po_date.number_format = excel_date_format(_DATE_FORMAT)
         _write_safe_cell(ws, row=row_idx, column=2, value=po_reference)
         c_po_amt = ws.cell(row=row_idx, column=3, value=po_total)
         c_po_amt.number_format = money_fmt
@@ -387,7 +388,7 @@ class ExcelExporter:
         total_payments = Decimal("0.00")
         for p in payments:
             c_p_date = ws.cell(row=row_idx, column=1, value=p.payment_date)
-            c_p_date.number_format = _DATE_FORMAT
+            c_p_date.number_format = excel_date_format(_DATE_FORMAT)
             _write_safe_cell(ws, row=row_idx, column=4, value=p.reference or "")
             c_p_amt = ws.cell(row=row_idx, column=5, value=p.amount)
             c_p_amt.number_format = money_fmt
@@ -560,7 +561,7 @@ class ExcelExporter:
 
         for row in (2, 3):
             ws.cell(row=row, column=1).font = Font(name="Calibri", bold=True)
-            ws.cell(row=row, column=2).number_format = _DATE_FORMAT
+            ws.cell(row=row, column=2).number_format = excel_date_format(_DATE_FORMAT)
 
         summary_start = 5
         summary_rows = [
@@ -599,7 +600,9 @@ class ExcelExporter:
             ws.cell(row=row_idx, column=4, value=float(get(tx, "payment", 0) or 0))
             ws.cell(row=row_idx, column=5, value=float(get(tx, "balance", 0) or 0))
 
-            ws.cell(row=row_idx, column=1).number_format = _DATE_FORMAT
+            ws.cell(row=row_idx, column=1).number_format = excel_date_format(
+                _DATE_FORMAT
+            )
 
             for col_idx in (3, 4, 5):
                 ws.cell(row=row_idx, column=col_idx).number_format = _MONEY_FORMAT
@@ -690,7 +693,7 @@ class ExcelExporter:
 
         for row in (2, 3):
             ws.cell(row=row, column=1).font = Font(name="Calibri", bold=True)
-            ws.cell(row=row, column=2).number_format = _DATE_FORMAT
+            ws.cell(row=row, column=2).number_format = excel_date_format(_DATE_FORMAT)
 
         summary_start = 5
         summary_rows = [
@@ -726,7 +729,9 @@ class ExcelExporter:
             ws.cell(row=row_idx, column=4, value=float(get(tx, "payment", 0) or 0))
             ws.cell(row=row_idx, column=5, value=float(get(tx, "balance", 0) or 0))
 
-            ws.cell(row=row_idx, column=1).number_format = _DATE_FORMAT
+            ws.cell(row=row_idx, column=1).number_format = excel_date_format(
+                _DATE_FORMAT
+            )
             for col_idx in (3, 4, 5):
                 ws.cell(row=row_idx, column=col_idx).number_format = _MONEY_FORMAT
                 ws.cell(row=row_idx, column=col_idx).alignment = Alignment(
@@ -1077,7 +1082,7 @@ class ExcelExporter:
                     cell.font = _BODY_FONT
                     cell.border = _THIN_BORDER
                     if col_idx == 4:
-                        cell.number_format = _DATE_FORMAT
+                        cell.number_format = excel_date_format(_DATE_FORMAT)
                     elif col_idx in (6, 7):
                         cell.number_format = _MONEY_FORMAT
 
@@ -1133,7 +1138,7 @@ class ExcelExporter:
                     cell.number_format = _MONEY_FORMAT
                     cell.alignment = Alignment(horizontal="right")
                 elif col_idx in date_cols:
-                    cell.number_format = _DATE_FORMAT
+                    cell.number_format = excel_date_format(_DATE_FORMAT)
                 cells.append(cell)
             ws.append(cells)
 
@@ -1177,7 +1182,7 @@ class ExcelExporter:
                     cell.number_format = _MONEY_FORMAT
                     cell.alignment = Alignment(horizontal="right")
                 elif col_idx in date_cols:
-                    cell.number_format = _DATE_FORMAT
+                    cell.number_format = excel_date_format(_DATE_FORMAT)
 
         # auto-fit column widths
         for col_idx in range(1, len(headers) + 1):

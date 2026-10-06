@@ -30,6 +30,11 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from app.common.document_format import (
+    currency_label,
+    current_document_format,
+    format_document_date,
+)
 from app.common.reporting_time import reporting_date
 from app.constants.countries import country_name
 from app.lib.config import settings
@@ -55,6 +60,45 @@ _HEADER_RULE = colors.HexColor("#D4D4D4")
 _LINK_BLUE = colors.HexColor("#1155CC")
 _PRIORI_LIGHT_PURPLE = colors.HexColor("#DAA3C8")
 _PRIORI_LIGHT_FILL = colors.HexColor("#F5EDF4")
+
+
+# The organisation's document colours (Settings > Colours). Each falls back to
+# the original palette above when the organisation kept the defaults, so an
+# untouched organisation renders exactly as before.
+
+
+def _mix_with_white(hex_colour: str, share: float) -> colors.Color:
+    base = colors.HexColor(hex_colour)
+    return colors.Color(
+        base.red * share + (1 - share),
+        base.green * share + (1 - share),
+        base.blue * share + (1 - share),
+    )
+
+
+def _brand_dark() -> colors.Color:
+    """Table header fill (white text on it)."""
+    header = current_document_format().header_colour
+    return colors.HexColor(header) if header else _PRIORI_BLUE
+
+
+def _brand_accent() -> colors.Color:
+    """Statement summary header fill (white text on it)."""
+    accent = current_document_format().accent_colour
+    return colors.HexColor(accent) if accent else _PRIORI_PURPLE
+
+
+def _brand_tint() -> colors.Color:
+    """Highlighted row fill."""
+    accent = current_document_format().accent_colour
+    return _mix_with_white(accent, 0.35) if accent else _PRIORI_LIGHT_PURPLE
+
+
+def _brand_fill() -> colors.Color:
+    """Light panel fill."""
+    accent = current_document_format().accent_colour
+    return _mix_with_white(accent, 0.08) if accent else _PRIORI_LIGHT_FILL
+
 
 # Page geometry, shared by every builder in this module so the documents
 # cannot drift apart. 12mm clears the printable margin of a typical printer.
@@ -359,7 +403,7 @@ def _recipient_block(label: str, name: str, party) -> list:
     return flow
 
 
-_CURRENCY_SYMBOLS = {"USD": "$", "KES": "Ksh", "EUR": "€", "GBP": "£"}
+_CURRENCY_SYMBOLS = {"USD": "$", "KES": "Ksh"}
 
 
 def _money_with_symbol(amount, currency: str | None) -> str:
@@ -370,7 +414,7 @@ def _money_with_symbol(amount, currency: str | None) -> str:
     leaving a bare number whose currency the reader has to infer.
     """
     code = (currency or "").upper()
-    symbol = _CURRENCY_SYMBOLS.get(code, code)
+    symbol = currency_label(code, _CURRENCY_SYMBOLS)
     joiner = "" if symbol and not symbol.isalpha() else " "
     return f"{symbol}{joiner}{amount:,.2f}".strip()
 
@@ -492,7 +536,7 @@ def _items_table(line_items, content_width: float) -> Table:
     table.setStyle(
         TableStyle(
             [
-                ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_BLUE),
+                ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
                 ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
                 # Heavier rule under the last item closes the list off, so the
                 # totals beneath read as a separate block.
@@ -701,8 +745,8 @@ class DocumentPDFGenerator:
         period_text = ""
         if period_start and period_end:
             period_text = (
-                f"{period_start.strftime('%b %d, %Y')} - "
-                f"{period_end.strftime('%b %d, %Y')}"
+                f"{format_document_date(period_start, '%b %d, %Y')} - "
+                f"{format_document_date(period_end, '%b %d, %Y')}"
             )
 
         rule_table = Table([[""]], colWidths=[content_width])
@@ -767,9 +811,9 @@ class DocumentPDFGenerator:
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
                     ("LEFTPADDING", (0, 0), (-1, -1), 6),
                     ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("BACKGROUND", (0, 0), (-1, 2), _PRIORI_PURPLE),
+                    ("BACKGROUND", (0, 0), (-1, 2), _brand_accent()),
                     ("LINEBELOW", (0, 0), (-1, 2), 0.5, colors.white),
-                    ("LINEABOVE", (0, -1), (-1, -1), 1, _PRIORI_BLUE),
+                    ("LINEABOVE", (0, -1), (-1, -1), 1, _brand_dark()),
                     ("TOPPADDING", (0, -1), (-1, -1), 8),
                 ]
             )
@@ -810,7 +854,7 @@ class DocumentPDFGenerator:
 
         for tx in transactions:
             tx_date = get(tx, "date")
-            date_str = tx_date.strftime("%b %d, %Y") if tx_date else "—"
+            date_str = format_document_date(tx_date, "%b %d, %Y")
 
             rows.append(
                 [
@@ -834,7 +878,7 @@ class DocumentPDFGenerator:
             repeatRows=1,
         )
         row_style = [
-            ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_BLUE),
+            ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
             ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("TOPPADDING", (0, 0), (-1, -1), 8),
@@ -845,7 +889,7 @@ class DocumentPDFGenerator:
 
         for i in range(1, len(rows)):
             if i % 2 == 0:
-                row_style.append(("BACKGROUND", (0, i), (-1, i), _PRIORI_LIGHT_PURPLE))
+                row_style.append(("BACKGROUND", (0, i), (-1, i), _brand_tint()))
         stmt_table.setStyle(TableStyle(row_style))
 
         elements.append(stmt_table)
@@ -978,8 +1022,8 @@ class DocumentPDFGenerator:
         period_text = ""
         if period_start and period_end:
             period_text = (
-                f"{period_start.strftime('%b %d, %Y')} - "
-                f"{period_end.strftime('%b %d, %Y')}"
+                f"{format_document_date(period_start, '%b %d, %Y')} - "
+                f"{format_document_date(period_end, '%b %d, %Y')}"
             )
 
         elements.extend(
@@ -1059,7 +1103,7 @@ class DocumentPDFGenerator:
         summary_header.setStyle(
             TableStyle(
                 [
-                    ("BACKGROUND", (0, 0), (-1, -1), _PRIORI_PURPLE),
+                    ("BACKGROUND", (0, 0), (-1, -1), _brand_accent()),
                     ("TOPPADDING", (0, 0), (-1, -1), 6),
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
                 ]
@@ -1075,9 +1119,9 @@ class DocumentPDFGenerator:
                     ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
                     ("LEFTPADDING", (0, 0), (-1, -1), 6),
                     ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("BACKGROUND", (0, 0), (-1, 2), _PRIORI_LIGHT_FILL),
+                    ("BACKGROUND", (0, 0), (-1, 2), _brand_fill()),
                     ("LINEBELOW", (0, 0), (-1, 2), 0.5, colors.white),
-                    ("LINEABOVE", (0, -1), (-1, -1), 1, _PRIORI_BLUE),
+                    ("LINEABOVE", (0, -1), (-1, -1), 1, _brand_dark()),
                     ("TOPPADDING", (0, -1), (-1, -1), 8),
                 ]
             )
@@ -1115,7 +1159,7 @@ class DocumentPDFGenerator:
 
         for tx in transactions:
             row_date = tx_date(tx)
-            date_str = row_date.strftime("%b %d, %Y") if row_date else "—"
+            date_str = format_document_date(row_date, "%b %d, %Y")
 
             rows.append(
                 [
@@ -1133,7 +1177,7 @@ class DocumentPDFGenerator:
             repeatRows=1,
         )
         row_style = [
-            ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_PURPLE),
+            ("BACKGROUND", (0, 0), (-1, 0), _brand_accent()),
             ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
             ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("TOPPADDING", (0, 0), (-1, -1), 8),
@@ -1144,7 +1188,7 @@ class DocumentPDFGenerator:
 
         for i in range(1, len(rows)):
             if i % 2 == 0:
-                row_style.append(("BACKGROUND", (0, i), (-1, i), _PRIORI_LIGHT_FILL))
+                row_style.append(("BACKGROUND", (0, i), (-1, i), _brand_fill()))
         stmt_table.setStyle(TableStyle(row_style))
 
         elements.append(stmt_table)
@@ -1245,8 +1289,8 @@ class DocumentPDFGenerator:
         elements.append(Paragraph(str(vendor_name), _LABEL_STYLE))
         if period_start and period_end:
             period = (
-                f"{period_start.strftime('%b %d, %Y')} — "
-                f"{period_end.strftime('%b %d, %Y')}"
+                f"{format_document_date(period_start, '%b %d, %Y')} — "
+                f"{format_document_date(period_end, '%b %d, %Y')}"
             )
             elements.append(Spacer(1, 1.5 * mm))
             elements.append(Paragraph(period, _SUB_STYLE))
@@ -1261,7 +1305,7 @@ class DocumentPDFGenerator:
         rows = [header_row]
         for it in items:
             row_date = getattr(it, "transaction_date", None)
-            date_str = row_date.strftime("%b %d, %Y") if row_date else "—"
+            date_str = format_document_date(row_date, "%b %d, %Y")
             amount = getattr(it, "amount", Decimal("0.00"))
             state = str(getattr(it, "payment_state", "")).capitalize()
             rows.append(
@@ -1286,7 +1330,7 @@ class DocumentPDFGenerator:
         list_table.setStyle(
             TableStyle(
                 [
-                    ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_BLUE),
+                    ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
                     ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("TOPPADDING", (0, 0), (-1, -1), 8),
@@ -1336,9 +1380,7 @@ class DocumentPDFGenerator:
         elements.append(totals_wrapper)
 
         elements.append(Spacer(1, 12 * mm))
-        footer_text = (
-            f"Generated by {owner_name} • {reporting_date().strftime('%d %b %Y')}"
-        )
+        footer_text = f"Generated by {owner_name} • {format_document_date(reporting_date(), '%d %b %Y')}"
         elements.append(Paragraph(footer_text, _SUB_STYLE))
 
         doc.build(elements)
@@ -1390,8 +1432,8 @@ class DocumentPDFGenerator:
         vendor_name = getattr(vendor, "vendor_name", str(po.vendor_id))
         vendor_cell = _recipient_block("Vendor Address:", vendor_name, vendor)
 
-        delivery = po.delivery_date.strftime("%b %d, %Y") if po.delivery_date else "—"
-        order_date = po.order_date.strftime("%b %d, %Y") if po.order_date else "—"
+        delivery = format_document_date(po.delivery_date, "%b %d, %Y")
+        order_date = format_document_date(po.order_date, "%b %d, %Y")
         meta_rows = [
             ["PO#", str(po.po_reference)],
             ["Order Date", order_date],
@@ -1467,7 +1509,7 @@ class DocumentPDFGenerator:
         items_table.setStyle(
             TableStyle(
                 [
-                    ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_BLUE),
+                    ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
                     ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
                     # Heavier rule under the last item: closes the list off, so
                     # the totals beneath read as a separate block rather than
@@ -1636,8 +1678,8 @@ class DocumentPDFGenerator:
                 if i < len(lines) - 1:
                     vendor_cell.append(Spacer(1, 1.2 * mm))
 
-        delivery = po.delivery_date.strftime("%b %d, %Y") if po.delivery_date else "—"
-        order_date = po.order_date.strftime("%b %d, %Y") if po.order_date else "—"
+        delivery = format_document_date(po.delivery_date, "%b %d, %Y")
+        order_date = format_document_date(po.order_date, "%b %d, %Y")
         meta_rows = [
             ["PO#", str(po.po_reference)],
             ["Order Date", order_date],
@@ -1779,7 +1821,7 @@ class DocumentPDFGenerator:
             )
             or "Purchase order billed"
         )
-        billed_date = po.order_date.strftime("%b %d, %Y") if po.order_date else "—"
+        billed_date = format_document_date(po.order_date, "%b %d, %Y")
         running_balance = total
         rows.append(
             [
@@ -1792,11 +1834,7 @@ class DocumentPDFGenerator:
 
         for payment in po.payments:
             running_balance -= payment.amount
-            pay_date = (
-                payment.payment_date.strftime("%b %d, %Y")
-                if payment.payment_date
-                else "—"
-            )
+            pay_date = format_document_date(payment.payment_date, "%b %d, %Y")
             detail = (
                 f"Payment ({payment.reference})"
                 if getattr(payment, "reference", None)
@@ -1820,7 +1858,7 @@ class DocumentPDFGenerator:
         stmt_table.setStyle(
             TableStyle(
                 [
-                    ("BACKGROUND", (0, 0), (-1, 0), _PRIORI_BLUE),
+                    ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
                     ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("TOPPADDING", (0, 0), (-1, -1), 8),
@@ -1921,8 +1959,8 @@ class DocumentPDFGenerator:
 
         meta_rows = [
             ("Document #", number),
-            ("Date", transaction_date.strftime("%d %b %Y")),
-            ("Due Date", due_date.strftime("%d %b %Y")),
+            ("Date", format_document_date(transaction_date, "%d %b %Y")),
+            ("Due Date", format_document_date(due_date, "%d %b %Y")),
             ("Currency", currency),
         ]
         meta_inner = Table(

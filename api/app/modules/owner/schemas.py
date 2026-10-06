@@ -6,23 +6,11 @@ normaliser) rather than re-implementing them.
 
 import re
 import uuid
-from datetime import datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date, datetime
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
-from app.common.validators import (
-    empty_str_to_none,
-    normalize_phone,
-    validate_country_code,
-)
-from app.constants.enums import DealStage
-from app.constants.settings_defaults import (
-    MAX_DEFAULT_SEND_MESSAGE_LENGTH,
-    MAX_DEFAULT_TERMS_LENGTH,
-    MAX_ONBOARDING_TASK_LABEL_LENGTH,
-    MAX_ONBOARDING_TEMPLATE_TASKS,
-)
+from app.common.validators import empty_str_to_none, normalize_phone
 
 _URL_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 
@@ -53,48 +41,6 @@ class OwnerProfileUpdate(BaseModel):
     vat_rate: float | None = Field(None, alias="vatRate")
     tax_pin: str | None = Field(None, max_length=50, alias="taxPin")
     website: str | None = Field(None, max_length=255)
-    # Org-scoped document-settings defaults
-    default_terms_and_conditions: str | None = Field(
-        None,
-        max_length=MAX_DEFAULT_TERMS_LENGTH,
-        alias="defaultTermsAndConditions",
-    )
-    default_send_message: str | None = Field(
-        None,
-        max_length=MAX_DEFAULT_SEND_MESSAGE_LENGTH,
-        alias="defaultSendMessage",
-    )
-    jurisdiction: str | None = Field(None, max_length=2)
-    # Onboarding task template (issue #41). Ordered list of task labels;
-    # null resets the org back to the built-in 7-task default. Applied to
-    # a checklist at create time only — editing the template never mutates
-    # existing checklists.
-    onboarding_task_template: list[str] | None = Field(
-        None,
-        min_length=1,
-        max_length=MAX_ONBOARDING_TEMPLATE_TASKS,
-        alias="onboardingTaskTemplate",
-    )
-    # Sales Desk analytics settings (issue #45). Null resets the org back
-    # to the built-in defaults; both are resolved read-side.
-    deal_stage_probabilities: dict[str, str] | None = Field(
-        None,
-        alias="dealStageProbabilities",
-        description=(
-            "Per-stage win probabilities (stage value -> decimal string "
-            "0..1). All four open stages required when set; null resets to "
-            "the built-in 0.10/0.25/0.50/0.75 defaults."
-        ),
-    )
-    rep_quarterly_targets: dict[str, str] | None = Field(
-        None,
-        alias="repQuarterlyTargets",
-        description=(
-            "Per-rep quarterly won-value targets in USD (user id -> "
-            "non-negative decimal string). Reps without an entry fall back "
-            "to the built-in default; null resets every rep to it."
-        ),
-    )
 
     model_config = {"populate_by_name": True}
 
@@ -106,96 +52,11 @@ class OwnerProfileUpdate(BaseModel):
         "vat_enabled",
         "vat_rate",
         "tax_pin",
-        "default_terms_and_conditions",
-        "default_send_message",
         mode="before",
     )
     @classmethod
     def _blank_to_none(cls, v: str | None) -> str | None:
         return empty_str_to_none(v)
-
-    @field_validator("onboarding_task_template")
-    @classmethod
-    def _validate_template_labels(cls, v: list[str] | None) -> list[str] | None:
-        """Strip labels; reject blank or over-long entries."""
-        if v is None:
-            return None
-        cleaned: list[str] = []
-        for label in v:
-            stripped = (label or "").strip()
-            if not stripped:
-                raise ValueError("Onboarding task labels cannot be blank")
-            if len(stripped) > MAX_ONBOARDING_TASK_LABEL_LENGTH:
-                raise ValueError(
-                    "Onboarding task labels must be at most "
-                    f"{MAX_ONBOARDING_TASK_LABEL_LENGTH} characters"
-                )
-            cleaned.append(stripped)
-        return cleaned
-
-    @field_validator("deal_stage_probabilities")
-    @classmethod
-    def _validate_stage_probabilities(
-        cls, v: dict[str, str] | None
-    ) -> dict[str, str] | None:
-        """Require all four open stages, each with a decimal in [0, 1]."""
-        if v is None:
-            return None
-        expected = {stage.value for stage in DealStage}
-        if set(v) != expected:
-            raise ValueError(
-                "Stage probabilities must cover exactly the open stages: "
-                f"{sorted(expected)}"
-            )
-        normalised: dict[str, str] = {}
-        for stage, raw in v.items():
-            try:
-                probability = Decimal(str(raw).strip())
-            except (InvalidOperation, ValueError) as e:
-                raise ValueError(
-                    f"Probability for stage '{stage}' is not a decimal number"
-                ) from e
-            if not Decimal("0") <= probability <= Decimal("1"):
-                raise ValueError(
-                    f"Probability for stage '{stage}' must be between 0 and 1"
-                )
-            normalised[stage] = str(probability)
-        return normalised
-
-    @field_validator("rep_quarterly_targets")
-    @classmethod
-    def _validate_rep_targets(cls, v: dict[str, str] | None) -> dict[str, str] | None:
-        """Keys must be user UUIDs; values non-negative USD decimals."""
-        if v is None:
-            return None
-        normalised: dict[str, str] = {}
-        for key, raw in v.items():
-            try:
-                user_id = uuid.UUID(str(key))
-            except ValueError as e:
-                raise ValueError(
-                    f"Rep target key '{key}' is not a valid user id"
-                ) from e
-            try:
-                target = Decimal(str(raw).strip())
-            except (InvalidOperation, ValueError) as e:
-                raise ValueError(
-                    f"Quarterly target for rep '{key}' is not a decimal number"
-                ) from e
-            if target < 0:
-                raise ValueError(
-                    f"Quarterly target for rep '{key}' must be non-negative"
-                )
-            normalised[str(user_id)] = str(target)
-        return normalised
-
-    @field_validator("jurisdiction", mode="before")
-    @classmethod
-    def _normalise_jurisdiction(cls, v: str | None) -> str | None:
-        # Reuse the shared ISO 3166-1 alpha-2 validator (uppercases, blank ->
-        # None, rejects non 2-letter codes) so the jurisdiction contract is
-        # identical wherever a country code is accepted.
-        return validate_country_code(v)
 
     @field_validator("email", mode="before")
     @classmethod
@@ -218,8 +79,15 @@ class OwnerProfileUpdate(BaseModel):
 
 
 class OwnerProfileResponse(BaseModel):
-    """The live owner profile returned by GET/PUT."""
+    """The organisation's profile returned by GET/PUT.
 
+    Document defaults and the Sales Desk settings are settings sections
+    (``/settings``).
+    """
+
+    id: uuid.UUID
+    slug: str
+    status: str
     full_name: str = Field(..., alias="fullName")
     location_watermark: str | None = Field(None, alias="locationWatermark")
     address: str | None = None
@@ -230,26 +98,6 @@ class OwnerProfileResponse(BaseModel):
     vat_rate: float | None = Field(None, alias="vatRate")
     tax_pin: str | None = Field(None, alias="taxPin")
     website: str | None = None
-    # Org-scoped document-settings defaults
-    # Returned as the resolved values (persisted value, or the built-in
-    # fallback when never set) so the frontend Settings screen and the PO
-    # create form read a single authoritative source.
-    default_terms_and_conditions: str | None = Field(
-        None, alias="defaultTermsAndConditions"
-    )
-    default_send_message: str | None = Field(None, alias="defaultSendMessage")
-    jurisdiction: str | None = None
-    # Resolved onboarding task template (persisted value, or the built-in
-    # 7-task default when never set) + its monotonic version (issue #41).
-    onboarding_task_template: list[str] = Field(alias="onboardingTaskTemplate")
-    onboarding_template_version: int = Field(alias="onboardingTemplateVersion")
-    # Sales Desk analytics settings (issue #45), resolved: probabilities are
-    # returned with the built-in defaults applied; targets are the persisted
-    # per-rep mapping (empty when never set) plus the default applied to any
-    # rep without an entry.
-    deal_stage_probabilities: dict[str, str] = Field(alias="dealStageProbabilities")
-    rep_quarterly_targets: dict[str, str] = Field(alias="repQuarterlyTargets")
-    default_rep_quarterly_target: str = Field(alias="defaultRepQuarterlyTarget")
     # True when a logo is set; the binary is served from a dedicated endpoint
     # so the JSON never carries a path.
     has_logo: bool = Field(False, alias="hasLogo")
@@ -294,14 +142,19 @@ class ModuleSettingUpdate(BaseModel):
 
 
 class PlatformOwnerSummary(BaseModel):
-    """One owner profile as listed on the platform-operator surface.
+    """One organisation as listed on the platform-operator (super admin) surface.
 
-    Deliberately identity-only (id + display name): the operator manages
-    entitlements, not tenant business data (ADR-0011).
+    Identity and counts only: the operator manages organisations and their
+    entitlements, never their business data (ADR-0011).
     """
 
     id: uuid.UUID
     full_name: str = Field(alias="fullName")
+    slug: str
+    status: str
+    members: int = 0
+    admins: int = 0
+    created_at: datetime | None = Field(None, alias="createdAt")
 
     model_config = {"populate_by_name": True, "from_attributes": True}
 
@@ -367,12 +220,13 @@ class PurchaseOrderSettingsDefaults(BaseModel):
 class SalesPriceListEntry(BaseModel):
     """One product row of the Sales Desk price list (issue #44).
 
-    Raw catalog value plus the two derived display columns of
+    Raw catalogue value plus the two derived display columns of
     ``Quotes___Pricing.svg`` ("Annual / seat" = monthly x 12 at list,
     "10-seat ARR" = monthly x 12 x 10), server-derived so the UI renders
     them verbatim.
     """
 
+    id: uuid.UUID = Field(description="Catalogue product id")
     name: str
     usd_per_seat_month: str = Field(
         description="List price per seat per month in USD (decimal string)"
@@ -389,7 +243,7 @@ class SalesPricingSettings(BaseModel):
     """Org sales pricing settings + derived price list (issue #44).
 
     This settings read IS the documented price-list source for the Quotes
-    & pricing UI (#49): the seeded product catalog with the derived
+    & pricing UI (#49): the organisation's active products (Products catalogue) with the derived
     Annual/seat and 10-seat ARR columns, the annual billing discount
     applied by the quote builder, and the display-only FX conventions
     (units of currency per 1 USD) used for the USD-equivalent column and
@@ -405,7 +259,9 @@ class SalesPricingSettings(BaseModel):
     )
     fx_units_per_usd: dict[str, str] = Field(
         description=(
-            "Display-only FX conventions: units of each currency per 1 "
-            "USD. EUR/GBP are reference (display-only) currencies."
+            "Display-only FX convention: units of each currency (USD, KES) per 1 USD."
         )
+    )
+    rates_as_of: date | None = Field(
+        None, description="When the organisation last checked the rates"
     )

@@ -11,6 +11,8 @@ export interface LineItemRow {
   quantity: string;
   unitPrice: string;
   taxType: string;
+  /** Catalogue product the line was priced from; absent on manual lines. */
+  productId?: string | null;
 }
 
 export interface DocumentTotals {

@@ -1443,6 +1443,8 @@ export interface SalesPricing {
      * so reading it here keeps the label honest if an org changes it.
      */
     annual_discount_percent: number;
+    /** When the organisation last checked its exchange rates (ISO date), if it said. */
+    rates_as_of: string | null;
 }
 
 /**
@@ -1457,6 +1459,7 @@ export async function getSalesPricing(): Promise<SalesPricing> {
     );
     return {
         annual_discount_percent: money(settings.annual_billing_discount_pct),
+        rates_as_of: settings.rates_as_of ?? null,
         catalog: settings.catalog.map((entry) => ({
             name: entry.name,
             monthly_per_seat: money(entry.usd_per_seat_month),

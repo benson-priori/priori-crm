@@ -9,17 +9,9 @@ from fastapi import APIRouter, Depends, File, UploadFile, status
 from fastapi.responses import RedirectResponse, StreamingResponse
 
 from app.common.dependencies import OwnerServiceDep, require_role
-from app.common.reporting_time import reporting_date
+from app.common.reporting_time import reporting_date, reporting_timezone
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import UserRole
-from app.constants.settings_defaults import (
-    DEFAULT_DEAL_STAGE_PROBABILITIES,
-    DEFAULT_ONBOARDING_TASKS,
-    DEFAULT_ORG_JURISDICTION,
-    DEFAULT_PURCHASE_ORDER_TERMS,
-    DEFAULT_REP_QUARTERLY_TARGET_USD,
-)
-from app.lib.config import settings
 from app.modules.owner.schemas import (
     ModuleSettingsResponse,
     OwnerProfileResponse,
@@ -33,10 +25,10 @@ _WRITE_ROLES = (UserRole.MANAGER, UserRole.ADMIN)
 
 
 def _to_response(profile, service) -> OwnerProfileResponse:
-    # Surface the org-scoped PO defaults as RESOLVED values (persisted value,
-    # or the built-in fallback when never set) so the Settings screen and the
-    # PO create form read a single authoritative source
     return OwnerProfileResponse(
+        id=profile.id,
+        slug=profile.slug,
+        status=profile.status,
         enabled_modules=service.enabled_modules_map(),
         full_name=profile.full_name,
         location_watermark=profile.location_watermark,
@@ -48,31 +40,17 @@ def _to_response(profile, service) -> OwnerProfileResponse:
         vat_rate=profile.vat_rate,
         tax_pin=profile.tax_pin,
         website=profile.website,
-        default_terms_and_conditions=(
-            profile.default_terms_and_conditions or DEFAULT_PURCHASE_ORDER_TERMS
-        ),
-        default_send_message=profile.default_send_message,
-        jurisdiction=profile.jurisdiction or DEFAULT_ORG_JURISDICTION,
-        onboarding_task_template=list(
-            profile.onboarding_task_template or DEFAULT_ONBOARDING_TASKS
-        ),
-        onboarding_template_version=profile.onboarding_template_version,
-        deal_stage_probabilities=dict(
-            profile.deal_stage_probabilities or DEFAULT_DEAL_STAGE_PROBABILITIES
-        ),
-        rep_quarterly_targets=dict(profile.rep_quarterly_targets or {}),
-        default_rep_quarterly_target=DEFAULT_REP_QUARTERLY_TARGET_USD,
         has_logo=bool(profile.logo_storage_key),
         updated_at=profile.updated_at,
-        reporting_timezone=settings.REPORTING_TIMEZONE,
+        reporting_timezone=reporting_timezone().key,
         reporting_date=reporting_date().isoformat(),
     )
 
 
 @router.get("", response_model=OwnerProfileResponse, summary="Get the owner profile")
 def get_owner_profile(service: OwnerServiceDep) -> OwnerProfileResponse:
-    """Return the live owner profile (seeded from settings on first use)."""
-    return _to_response(service.get_or_create(), service)
+    """Return the organisation's profile."""
+    return _to_response(service.current_profile(), service)
 
 
 @router.get(
@@ -81,7 +59,7 @@ def get_owner_profile(service: OwnerServiceDep) -> OwnerProfileResponse:
     summary="Get the Sales Desk pricing settings + price list",
     description=(
         "The documented price-list source for the Quotes & pricing UI "
-        "(issue #44): the seeded product catalog with server-derived "
+        "(issue #44): the organisation's active products (Products catalogue) with server-derived "
         "Annual/seat (monthly x 12 at list) and 10-seat ARR (monthly x 12 "
         "x 10) columns, the annual billing discount applied by the quote "
         "builder, and the display-only FX conventions (units per 1 USD) "

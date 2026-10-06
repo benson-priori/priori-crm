@@ -28,9 +28,10 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.database import Base
+from app.common.tenancy import TenantScoped
 
 
-class NurtureProspect(Base):
+class NurtureProspect(TenantScoped, Base):
     """One planned prospect on the future pipeline nurture list."""
 
     __tablename__ = "nurture_prospects"

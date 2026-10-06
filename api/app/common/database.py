@@ -34,6 +34,13 @@ class Base(DeclarativeBase):
     metadata = metadata
 
 
+# Organisation scoping: registers the session events, and installs the
+# row-level policies whenever the schema is created from the models.
+from app.common import tenancy  # noqa: E402
+
+event.listen(metadata, "after_create", tenancy.install_row_security)
+
+
 # Database engine with connection pooling
 engine = create_engine(
     str(settings.DATABASE_URL),

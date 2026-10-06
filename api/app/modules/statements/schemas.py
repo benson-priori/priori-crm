@@ -21,7 +21,11 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 from app.common.exceptions import BadRequestException
-from app.common.reporting_time import reporting_date
+from app.common.reporting_time import (
+    fiscal_quarter_start,
+    fiscal_year_start,
+    reporting_date,
+)
 from app.constants.enums import Currency
 
 #: Upper bound for a custom reporting window. Bounds the cost of the
@@ -60,8 +64,12 @@ class ResolvedPeriod(BaseModel):
         date_from: date | None = None,
         date_to: date | None = None,
         today: date | None = None,
+        fiscal_year_start_month: int | None = None,
     ) -> "ResolvedPeriod":
         """Resolve a preset (or custom dates) into concrete accounting windows.
+
+        "This quarter" and "This year" follow the organisation's financial
+        year (Settings > Locale and formats), January unless it says otherwise.
 
         Raises BadRequestException (400) for invalid custom ranges or for
         dates supplied alongside a non-custom preset, so behaviour is
@@ -100,10 +108,11 @@ class ResolvedPeriod(BaseModel):
                 end = today.replace(day=1) - timedelta(days=1)
                 start = end.replace(day=1)
             elif preset is RangePreset.THIS_QUARTER:
-                quarter_month = 3 * ((today.month - 1) // 3) + 1
-                start, end = date(today.year, quarter_month, 1), today
+                start = fiscal_quarter_start(today, fiscal_year_start_month)
+                end = today
             else:  # RangePreset.THIS_YEAR
-                start, end = date(today.year, 1, 1), today
+                start = fiscal_year_start(today, fiscal_year_start_month)
+                end = today
 
         length = (end - start).days + 1
         prev_to = start - timedelta(days=1)
