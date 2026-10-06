@@ -1,9 +1,9 @@
 # ADR-0016: Organisation settings, personal preferences and members
 
-- **Status:** Proposed
+- **Status:** Accepted (refreshed 2026-10-02 to match the code)
 - **Date:** 2026-09-28
 - **Deciders:** Backend + frontend team
-- **Related:** ADR-0004 (auth), ADR-0006 (<1s budget), ADR-0009 (internal names stay), ADR-0011 (platform operator), the tenancy strategy ADR on `duo/feature/71-tenancy-readiness` (to be renumbered 0015), `docs/plans/organisation-settings-preferences-switcher.md`
+- **Related:** ADR-0004 (auth), ADR-0006 (<1s budget), ADR-0009 (internal names stay), ADR-0011 (platform operator), ADR-0015 (tenancy), ADR-0017 (products, on `feature/products`), `docs/plans/organisation-settings-preferences-switcher.md`
 
 ## Context
 Business Central was configured by constants and environment variables: the
@@ -22,7 +22,7 @@ single organisation and do not depend on partitioning the business tables.
 
 ## Decision
 1. **Typed settings sections.** Organisation settings are sections (Branding,
-   Colours, Locale and formats, Money and tax, Documents, Sales Desk), each a
+   Colours, Locale and formats, Money and tax, Documents incl. number prefixes, Sales Desk), each a
    Pydantic model owning its fields, defaults and validation. Only the values
    an organisation changed are stored (`organisation_settings`, one row per
    organisation and section, as JSON values with decimals as strings). Every
@@ -50,10 +50,9 @@ single organisation and do not depend on partitioning the business tables.
 6. **Members are per organisation.** `organisation_memberships` holds each
    person's role and status per organisation. Admins invite (a set-password
    link valid 7 days), change roles, deactivate and reactivate. Nobody changes
-   themselves; the organisation always keeps an active admin. While there is
-   one organisation, `users.role` stays the enforced role and is kept equal to
-   the membership role; the tenancy phase switches role checks to the
-   membership.
+   themselves; the organisation always keeps an active admin. Role checks read
+   the membership of the organisation the request acts in (ADR-0015);
+   `users.role` only identifies the platform operator.
 
 ## What it does today
 - API: `api/app/modules/settings/` (sections, cache, service, router with
@@ -88,9 +87,9 @@ single organisation and do not depend on partitioning the business tables.
   rates carry legal date windows) and stay out of settings.
 - Billing defaults, the annual discount and due days apply to what is created
   afterwards; existing profiles, quotes and documents keep their values.
-- Stage probabilities, rep targets and the onboarding template stay on
-  `owner_profiles` (edited through `/owner` on the Sales Desk tab, recorded
-  under the Sales Desk history section); the template version rule is kept.
+- Stage probabilities, rep targets and the onboarding template live in the
+  Sales Desk section (migration `7d8e9f0a1b2c`; `/owner` remains as a
+  compatibility layer); the template version rule is kept.
 - An invitation to an email that already has an account adds a membership
   without revealing anything to the inviter beyond "already a member" for
   this organisation.
@@ -105,13 +104,11 @@ single organisation and do not depend on partitioning the business tables.
   membership role are duplicated until the tenancy phase.
 
 ## Improvements
-1. Document number prefixes, with per-organisation numbering — plan phase 4,
-   where `reference_sequences` gains the organisation.
-2. Role checks from the membership plus an organisation claim on the token,
-   then the switcher — plan phases 3 and 6.
-3. Move the Sales Desk profile columns into the Sales Desk section once
-   `/owner` is retired as a compatibility layer.
-4. A dark theme once designed; the preference is reserved but not offered.
+1. Retire `/owner` as a compatibility layer once the web uses only the
+   settings API.
+2. Screens for the settings extras that have an API and typed client but no
+   page yet.
+3. A dark theme once designed; the preference is reserved but not offered.
 
 ## Resilience & <1s response rules
 - The settings version read is a primary-key lookup; resolved settings are
