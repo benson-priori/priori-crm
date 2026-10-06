@@ -6,6 +6,7 @@ import {
   Search,
   Settings,
   SlidersHorizontal,
+  Sun,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
