@@ -523,6 +523,7 @@ class QuoteService(BaseDocumentService):
             )
 
         # Handle line items update (replace all)
+        line_items_replaced = False
         if "line_items" in update_data:
             self._db.query(QuoteLineItem).filter(
                 QuoteLineItem.quote_id == quote_id
@@ -545,6 +546,7 @@ class QuoteService(BaseDocumentService):
 
             update_data["subtotal"] = subtotal
             update_data["tax_total"] = tax_total
+            line_items_replaced = True
         elif "vat_enabled" in update_data:
             if effective_vat_enabled:
                 # VAT switched on without replacing line items: neutralise
@@ -606,6 +608,12 @@ class QuoteService(BaseDocumentService):
 
         quote.version += 1
         self._db.flush()
+
+        if line_items_replaced:
+            # get_by_id loaded the collection before the rows were replaced,
+            # so the caller would otherwise serialise the deleted lines --
+            # and a line that dropped its product would still show it.
+            self._db.expire(quote, ["line_items"])
 
         logger.info(
             f"Updated quote: {quote.quote_number}",

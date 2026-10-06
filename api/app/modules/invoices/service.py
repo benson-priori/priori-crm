@@ -664,6 +664,11 @@ class InvoiceService(BaseDocumentService):
 
         self._db.flush()
 
+        if line_items_replaced:
+            # The collection was loaded before the rows were replaced; expire
+            # it so the response reads the lines that now exist.
+            self._db.expire(invoice, ["line_items"])
+
         # An edit that changed the balance of a non-DRAFT invoice must resync
         # the denormalized Customer.balance in the same unit of work.
         if recompute_balance and invoice.status != InvoiceStatus.DRAFT:
