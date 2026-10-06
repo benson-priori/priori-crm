@@ -1,10 +1,12 @@
 import { DocumentEditor } from "@/components/documents/DocumentEditor";
 import { useInvoiceForm } from "@/hooks/use-invoice-form";
+import { usePreselectedCustomer } from "@/hooks/use-preselected-party";
 import { useNavigate } from "react-router-dom";
 
 export default function AddInvoicePage() {
     const { handleSave, isLoading, error } = useInvoiceForm();
     const navigate = useNavigate();
+    const initialData = usePreselectedCustomer();
 
     return (
         <>
@@ -14,7 +16,9 @@ export default function AddInvoicePage() {
                 </div>
             )}
             <DocumentEditor
+                key={initialData?.customerId ?? "new"}
                 type="invoice"
+                initialData={initialData}
                 onSave={handleSave}
                 isLoading={isLoading}
                 onPreview={() => navigate("/invoices/preview")}

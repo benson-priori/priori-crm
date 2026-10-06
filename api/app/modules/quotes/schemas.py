@@ -36,11 +36,13 @@ class QuoteLineItemCreate(BaseModel):
         alias="itemName",
     )
 
+    # Optional: item_name alone is often enough, and requiring this made
+    # operators type filler. Defaults to "" rather than None so the NOT NULL
+    # column is unchanged and every consumer keeps receiving a str.
     description: str = Field(
-        ...,
-        min_length=1,
+        "",
         max_length=2000,
-        description="Detailed line item description",
+        description="Detailed line item description (optional)",
         alias="description",
     )
 

@@ -1236,11 +1236,17 @@
             "title": "Email"
           },
           "firstName": {
-            "description": "First name",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Firstname",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First name (required for individual customers)",
+            "title": "Firstname"
           },
           "industry": {
             "anyOf": [
@@ -1254,11 +1260,17 @@
             "description": "Industry classification"
           },
           "lastName": {
-            "description": "Last name",
-            "maxLength": 100,
-            "minLength": 1,
-            "title": "Lastname",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Last name (required for individual customers)",
+            "title": "Lastname"
           },
           "ownerId": {
             "anyOf": [
@@ -1351,9 +1363,7 @@
           }
         },
         "required": [
-          "customerType",
-          "firstName",
-          "lastName"
+          "customerType"
         ],
         "title": "CustomerCreate",
         "type": "object"
@@ -1606,8 +1616,15 @@
             "title": "Email"
           },
           "first_name": {
-            "title": "First Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Name"
           },
           "id": {
             "format": "uuid",
@@ -1626,8 +1643,15 @@
             "title": "Industry"
           },
           "last_name": {
-            "title": "Last Name",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Name"
           },
           "owner_id": {
             "anyOf": [
@@ -1726,8 +1750,6 @@
           "id",
           "customer_type",
           "status",
-          "first_name",
-          "last_name",
           "currency",
           "balance",
           "created_at",
@@ -2481,7 +2503,8 @@
                 "type": "string"
               }
             ],
-            "description": "Annual deal value (ARR) in the deal currency",
+            "default": "0",
+            "description": "Annual deal value (ARR) in the deal currency; 0 when not yet priced",
             "title": "Value"
           }
         },
@@ -2490,7 +2513,6 @@
           "ownerId",
           "product",
           "seats",
-          "value",
           "currency"
         ],
         "title": "DealCreate",
@@ -3818,9 +3840,9 @@
         },
         "properties": {
           "description": {
-            "description": "Detailed description of the line item",
+            "default": "",
+            "description": "Detailed description of the line item (optional)",
             "maxLength": 2000,
-            "minLength": 1,
             "title": "Description",
             "type": "string"
           },
@@ -3867,7 +3889,6 @@
         },
         "required": [
           "itemName",
-          "description",
           "quantity",
           "unitPrice"
         ],
@@ -5060,9 +5081,9 @@
         },
         "properties": {
           "description": {
-            "description": "Line item description",
+            "default": "",
+            "description": "Line item description (optional)",
             "maxLength": 1000,
-            "minLength": 1,
             "title": "Description",
             "type": "string"
           },
@@ -5108,7 +5129,6 @@
         },
         "required": [
           "itemName",
-          "description",
           "quantity",
           "unitPrice"
         ],
@@ -7978,9 +7998,9 @@
         },
         "properties": {
           "description": {
-            "description": "Detailed description of the line item",
+            "default": "",
+            "description": "Detailed description of the line item (optional)",
             "maxLength": 2000,
-            "minLength": 1,
             "title": "Description",
             "type": "string"
           },
@@ -8027,7 +8047,6 @@
         },
         "required": [
           "itemName",
-          "description",
           "quantity",
           "unitPrice"
         ],
@@ -9511,9 +9530,9 @@
         },
         "properties": {
           "description": {
-            "description": "Detailed line item description",
+            "default": "",
+            "description": "Detailed line item description (optional)",
             "maxLength": 2000,
-            "minLength": 1,
             "title": "Description",
             "type": "string"
           },
@@ -9560,7 +9579,6 @@
         },
         "required": [
           "itemName",
-          "description",
           "quantity",
           "unitPrice"
         ],
@@ -13102,7 +13120,7 @@
   },
   "info": {
     "description": "Enterprise CRM and Accounting Platform",
-    "title": "Business Central",
+    "title": "Priori Technologies",
     "version": "1.0.0"
   },
   "openapi": "3.1.0",
