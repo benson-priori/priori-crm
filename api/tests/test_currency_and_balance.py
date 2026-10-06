@@ -83,11 +83,11 @@ class TestSingleCurrencyPolicy:
         assert invoice.currency == Currency.USD
 
     def test_matching_currency_accepted(self, db):
-        customer = _customer(db, currency=Currency.EUR, email="eur@acme.test")
+        customer = _customer(db, currency=Currency.USD, email="usd3@acme.test")
         service = InvoiceService(db)
-        data = _invoice_create(customer.id, currency=Currency.EUR)
+        data = _invoice_create(customer.id, currency=Currency.USD)
         invoice = service.create(data)
-        assert invoice.currency == Currency.EUR
+        assert invoice.currency == Currency.USD
 
 
 @pytest.mark.skipif(

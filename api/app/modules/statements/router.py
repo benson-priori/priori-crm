@@ -11,10 +11,9 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Query
 
-from app.common.dependencies import StatementsServiceDep
+from app.common.dependencies import ReportCurrency, StatementsServiceDep
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import Currency
 from app.modules.statements.schemas import (
     CashflowCounts,
     CashflowEntry,
@@ -41,10 +40,8 @@ DateToParam = Annotated[
     date | None,
     Query(alias="dateTo", description="Window end (range=custom only)"),
 ]
-CurrencyParam = Annotated[
-    Currency,
-    Query(description="ISO-4217 currency to report in (single-currency)"),
-]
+#: The ``currency`` query, else the organisation's reporting currency.
+CurrencyParam = ReportCurrency
 SearchParam = Annotated[
     str | None,
     Query(
@@ -81,11 +78,11 @@ AccountCategoryParam = Annotated[
     },
 )
 def get_overview(
+    currency: CurrencyParam,
     service: StatementsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> StatementOverviewResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_overview(period, currency)
@@ -106,11 +103,11 @@ def get_overview(
     },
 )
 def get_income_statement(
+    currency: CurrencyParam,
     service: StatementsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> IncomeStatementResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_income_statement(period, currency)
@@ -132,11 +129,11 @@ def get_income_statement(
     },
 )
 def list_cashflow(
+    currency: CurrencyParam,
     service: StatementsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     category: Annotated[
         Literal["all", "income", "expense"],
         Query(description="Filter-tab category"),
@@ -180,11 +177,11 @@ def list_cashflow(
     },
 )
 def get_cashflow_counts(
+    currency: CurrencyParam,
     service: StatementsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     account_category: AccountCategoryParam = None,
     search: SearchParam = None,
 ) -> CashflowCounts:

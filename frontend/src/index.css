@@ -401,3 +401,23 @@ legend {
   width: 0;
   height: 0;
 }
+
+/*
+ * My preferences (lib/appearance.ts sets these on <html>).
+ * Reduced motion turns animations and transitions off app-wide; compact
+ * density tightens table rows. Unlayered, so they win over utilities.
+ */
+html[data-reduced-motion="true"] *,
+html[data-reduced-motion="true"] *::before,
+html[data-reduced-motion="true"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+html[data-density="compact"] table th,
+html[data-density="compact"] table td {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}

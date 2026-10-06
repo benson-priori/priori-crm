@@ -26,6 +26,7 @@ from app.common.audit import AuditEvent
 from app.common.dependencies import get_current_user
 from app.common.exceptions import ConflictException, NotFoundException
 from app.common.pagination import PaginationParams
+from app.common.reference import organisation_scope_key
 from app.common.reference_sequence import ReferenceSequence
 from app.constants.enums import (
     BillingCurrency,
@@ -47,6 +48,7 @@ from app.modules.customers.schemas import (
     CustomerCreate,
 )
 from app.modules.customers.service import CustomerService
+from app.modules.owner.models import FIRST_ORGANISATION_ID
 
 API = "/api/v1/customers"
 
@@ -302,7 +304,7 @@ def test_backfill_creates_both_profiles_for_existing_customers(db):
     legacy_two = _raw_customer(db, "Nairobi Dental Group")
     assert _profiles_of(db, legacy_one.id) == {}
 
-    backfilled = backfill_billing_profiles(db.connection())
+    backfilled = backfill_billing_profiles(db.connection(), FIRST_ORGANISATION_ID)
     assert backfilled == 2
 
     for legacy in (legacy_one, legacy_two):
@@ -324,7 +326,10 @@ def test_backfill_creates_both_profiles_for_existing_customers(db):
     assert len(codes) == len(set(codes))
 
     # High-water mark advanced: one suffix per backfilled customer.
-    sequence = db.get(ReferenceSequence, PROFILE_CODE_SCOPE_KEY)
+    sequence = db.get(
+        ReferenceSequence,
+        organisation_scope_key(FIRST_ORGANISATION_ID, PROFILE_CODE_SCOPE_KEY),
+    )
     assert sequence is not None
     assert sequence.last_value == 2
 
@@ -334,14 +339,14 @@ def test_backfill_is_idempotent_and_skips_profiled_customers(db):
     svc.create(_create_payload())  # already owns both profiles
     _raw_customer(db, "Legacy Co")
 
-    assert backfill_billing_profiles(db.connection()) == 1
-    assert backfill_billing_profiles(db.connection()) == 0
+    assert backfill_billing_profiles(db.connection(), FIRST_ORGANISATION_ID) == 1
+    assert backfill_billing_profiles(db.connection(), FIRST_ORGANISATION_ID) == 0
     assert db.query(CustomerBillingProfile).count() == 4
 
 
 def test_live_generation_continues_after_backfill_without_reuse(db):
     _raw_customer(db, "Legacy Co")
-    backfill_billing_profiles(db.connection())
+    backfill_billing_profiles(db.connection(), FIRST_ORGANISATION_ID)
 
     svc = CustomerService(db)
     fresh = svc.create(_create_payload(company_name="Legacy Co"))
@@ -414,7 +419,7 @@ def test_stale_profile_version_rejected(db):
 def test_unknown_profile_currency_raises_not_found(db):
     svc = CustomerService(db)
     customer = svc.create(_create_payload())
-    # EUR is a reference currency only — no profile row exists for it.
+    # Only USD and KES profiles exist; any other code finds nothing.
     with pytest.raises(NotFoundException):
         svc.sync_profile(customer.id, "EUR")
 

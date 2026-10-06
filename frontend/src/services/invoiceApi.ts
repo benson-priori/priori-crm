@@ -28,6 +28,7 @@ export interface LineItemPayload {
   quantity: number;
   unitPrice: number;
   taxType: string;
+  productId?: string | null;
 }
 
 export interface InvoiceCreatePayload {

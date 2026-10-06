@@ -35,20 +35,14 @@ from app.common.document_service import ServiceBase
 from app.common.exceptions import (
     BadRequestException,
     NotFoundException,
-    ReferenceCurrencyException,
 )
 from app.common.financial import quantize_money
 from app.common.fx import reference_conversions, units_per_usd, usd_equivalent
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
-    BillingCurrency,
     BillingPeriod,
     QuoteDisplayStatus,
     TaxTreatment,
-)
-from app.constants.settings_defaults import (
-    DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT,
-    DEFAULT_PRODUCT_CATALOG,
 )
 from app.modules.customers.models import CustomerBillingProfile
 from app.modules.deals.models import Deal
@@ -61,12 +55,11 @@ from app.modules.deals.schemas import (
     DealQuotePreviewResponse,
     DealQuoteSummary,
 )
+from app.modules.products import catalogue
 from app.modules.quotes.models import Quote
+from app.modules.settings import cache
 
 logger = logging.getLogger(__name__)
-
-#: Days until a prefilled quote expires when the client sends no due date.
-DEFAULT_QUOTE_VALIDITY_DAYS = 30
 
 _PERIOD_MONTHS = {BillingPeriod.MONTHLY: 1, BillingPeriod.ANNUAL: 12}
 _PERIOD_LABELS = {BillingPeriod.MONTHLY: "per month", BillingPeriod.ANNUAL: "per year"}
@@ -86,9 +79,9 @@ class DealQuoteService(ServiceBase):
         """Prefill-create a quote from a deal via the existing quotes service.
 
         Customer comes from the deal; currency from the matching customer
-        billing profile (EUR/GBP reference currencies -> typed 400); line
-        tax treatment from the profile; reference/totals/VAT entirely from
-        ``QuoteService.create``.
+        billing profile (only USD and KES have one; any other currency is a
+        typed 400); line tax treatment from the profile; reference/totals/VAT
+        entirely from ``QuoteService.create``.
         """
         from app.modules.quotes.service import QuoteService
 
@@ -145,7 +138,8 @@ class DealQuoteService(ServiceBase):
         ):
             previews.append(
                 DealQuoteLinePreview(
-                    product=line.product,
+                    product=item["item_name"],
+                    product_id=item["product_id"],
                     seats=line.seats,
                     billing_period=line.billing_period,
                     extra_discount_pct=line.extra_discount_pct,
@@ -171,8 +165,7 @@ class DealQuoteService(ServiceBase):
             total_due=totals.total_due,
             conversions=DealQuoteConversionsRow(
                 usd=conversions["USD"],
-                eur=conversions["EUR"],
-                gbp=conversions["GBP"],
+                kes=conversions["KES"],
             ),
             billing_profile=DealBillingProfileResponse.model_validate(profile),
         )
@@ -229,13 +222,10 @@ class DealQuoteService(ServiceBase):
     ) -> CustomerBillingProfile:
         """Resolve the billing profile the quote bills against.
 
-        Defaults to the deal currency. EUR/GBP (any non-billing-profile
-        currency) raise the typed ReferenceCurrencyException.
+        Defaults to the deal currency; the customer has a profile in each
+        of USD and KES.
         """
         requested = str(currency) if currency is not None else deal.currency
-        billable = [m.value for m in BillingCurrency]
-        if requested not in billable:
-            raise ReferenceCurrencyException(requested, billable)
 
         profile = (
             self._db.query(CustomerBillingProfile)
@@ -264,9 +254,11 @@ class DealQuoteService(ServiceBase):
         """Assemble the QuoteCreate payload for the existing quotes service."""
         from app.modules.quotes.schemas import QuoteCreate
 
+        # With no due date sent, the quote expires after the organisation's
+        # quote validity (Settings > Documents).
         transaction_date = reporting_date()
         due_date = body.due_date or transaction_date + timedelta(
-            days=DEFAULT_QUOTE_VALIDITY_DAYS
+            days=cache.load(self._db).documents.quote_valid_days
         )
         if due_date < transaction_date:
             raise BadRequestException(
@@ -299,27 +291,26 @@ class DealQuoteService(ServiceBase):
         treatment; document totals/VAT are computed downstream by the
         existing quotes service.
         """
-        catalog = {
-            entry["name"]: Decimal(entry["usd_per_seat_month"])
-            for entry in DEFAULT_PRODUCT_CATALOG
-        }
-        annual_pct = Decimal(DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT)
+        annual_pct = cache.load(self._db).sales_desk.annual_billing_discount_pct
         fx_rate = units_per_usd(profile.currency)
         tax_type = TaxTreatment(profile.tax_treatment).tax_type
 
         items: list[dict] = []
         for line in lines:
-            usd_list = catalog.get(line.product)
-            if usd_list is None:
+            product = catalogue.find_active(
+                self._db, product_id=line.product_id, name=line.product
+            )
+            if product is None:
+                available = [p.name for p in catalogue.active_products(self._db)]
                 raise BadRequestException(
                     detail=(
-                        f"'{line.product}' is not in the product catalog. "
-                        f"Available products: {sorted(catalog)}"
+                        f"'{line.product}' is not an active product. "
+                        f"Available products: {available}"
                     ),
                     field="product",
                 )
 
-            list_per_user_month = quantize_money(usd_list * fx_rate)
+            list_per_user_month = product.price_in(profile.currency, fx_rate)
             multiplier = Decimal("1")
             if line.billing_period == BillingPeriod.ANNUAL:
                 multiplier *= Decimal("1") - annual_pct / Decimal("100")
@@ -341,7 +332,8 @@ class DealQuoteService(ServiceBase):
 
             items.append(
                 {
-                    "item_name": line.product,
+                    "item_name": product.name,
+                    "product_id": product.id,
                     "description": description,
                     "quantity": Decimal(line.seats),
                     "unit_price": unit_price,

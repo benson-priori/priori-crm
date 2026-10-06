@@ -17,6 +17,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.common.database import Base
+from app.common.tenancy import OrganisationStamped
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +33,7 @@ def status_value(status: Any) -> str:
     return getattr(status, "value", status)
 
 
-class AuditEvent(Base):
+class AuditEvent(OrganisationStamped, Base):
     """One immutable record of a financially significant mutation."""
 
     __tablename__ = "audit_events"

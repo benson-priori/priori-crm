@@ -55,12 +55,11 @@ from app.modules.deals.schemas import DealCreate
 from app.modules.deals.service import DealService
 from app.modules.nurture.schemas import NurtureProspectCreate
 from app.modules.nurture.service import NurtureService
-from app.modules.owner.schemas import OwnerProfileUpdate
-from app.modules.owner.service import OwnerService
 from app.modules.sales_desk.service import (
     PIPELINE_EXPORT_COLUMNS,
     SalesDeskService,
 )
+from app.modules.settings.service import SettingsService
 
 API = "/api/v1/sales-desk"
 
@@ -268,12 +267,7 @@ def test_won_lost_this_period_and_rep_quota(db):
     )
 
     # Configure a quarterly target for `owner`; `other` uses the default.
-    OwnerService(db).update(
-        OwnerProfileUpdate(
-            full_name="Priori Technologies",
-            rep_quarterly_targets={str(owner.id): "90000.00"},
-        )
-    )
+    _save_sales_desk(db, repTargets={str(owner.id): "90000.00"})
 
     dashboard = _svc(db).get_dashboard()
     assert dashboard.kpis.won_this_period.value == Decimal("136800.00")
@@ -292,21 +286,26 @@ def test_won_lost_this_period_and_rep_quota(db):
     assert lines[owner.id].user.initials == "TK"
 
 
+def _save_sales_desk(db, **value) -> None:
+    """Save Settings > Sales Desk as an admin (camelCase, like the API)."""
+    admin = SimpleNamespace(id=uuid4(), role=UserRole.ADMIN)
+    SettingsService(db, current_user=admin).save_section("sales_desk", value)
+    db.flush()
+
+
 def test_stage_probabilities_setting_drives_weighted_values(db):
     owner = _make_owner(db)
     customer = _make_customer(db)
     deal = _make_deal(db, owner, customer, value=Decimal("1000.00"))
 
-    OwnerService(db).update(
-        OwnerProfileUpdate(
-            full_name="Priori Technologies",
-            deal_stage_probabilities={
-                "activation": "0.20",
-                "qualification": "0.40",
-                "proposal_quote": "0.60",
-                "negotiation": "0.80",
-            },
-        )
+    _save_sales_desk(
+        db,
+        stageProbabilities={
+            "activation": "0.20",
+            "qualification": "0.40",
+            "proposal_quote": "0.60",
+            "negotiation": "0.80",
+        },
     )
 
     dashboard = _svc(db).get_dashboard()

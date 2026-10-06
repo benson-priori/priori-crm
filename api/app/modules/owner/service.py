@@ -6,25 +6,18 @@ import secrets
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import BinaryIO
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.common import tenancy
 from app.common.uploads import validate_upload
 from app.constants.enums import DealStage, ModuleKey
-from app.constants.settings_defaults import (
-    DEFAULT_DEAL_STAGE_PROBABILITIES,
-    DEFAULT_ONBOARDING_TASKS,
-    DEFAULT_ORG_JURISDICTION,
-    DEFAULT_PURCHASE_ORDER_TERMS,
-    DEFAULT_REP_QUARTERLY_TARGET_USD,
-)
 from app.lib.config import settings
 from app.lib.storage import StorageService, storage_service
 from app.modules.owner.models import (
-    SINGLETON_PROFILE_ID,
     OwnerModuleSetting,
     OwnerProfile,
     OwnerProfileSnapshot,
@@ -38,14 +31,14 @@ from app.modules.owner.schemas import (
     SalesPriceListEntry,
     SalesPricingSettings,
 )
+from app.modules.products import catalogue
 
 logger = logging.getLogger(__name__)
 
 # Fields that constitute the rendered header; the snapshot hash is computed
 # over exactly these so two profiles render-identically iff they hash-equal.
-# jurisdiction is included because it drives the jurisdiction-aware compliance
-# label printed on the document; the two PO-create defaults are NOT
-# part of the rendered header and so are deliberately absent here.
+# jurisdiction (Settings > Documents) is included because it drives the
+# jurisdiction-aware compliance label printed on the document.
 _SNAPSHOT_FIELDS = (
     "full_name",
     "location_watermark",
@@ -61,7 +54,64 @@ _SNAPSHOT_FIELDS = (
     "jurisdiction",
 )
 
-_LOGO_DIRECTORY = "owner/logo"
+
+def branding_directory(organisation_id, kind: str) -> str:
+    """Where an organisation's branding images are stored (``logo``, ``icon``).
+
+    Every organisation's files live under its own ``tenants/<id>/`` prefix.
+    """
+    return f"tenants/{organisation_id}/branding/{kind}"
+
+
+# Raster only: icons and pictures are shown to every member, and an SVG can
+# carry script.
+RASTER_IMAGE_TYPES = {
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "webp": "image/webp",
+}
+
+# Profile fields grouped by the settings history section they belong to.
+_HISTORY_GROUPS: dict[str, tuple[str, ...]] = {
+    "organisation": (
+        "full_name",
+        "location_watermark",
+        "address",
+        "city",
+        "email",
+        "phone",
+        "vat_enabled",
+        "vat_rate",
+        "tax_pin",
+        "website",
+    ),
+}
+
+
+def _comparable(value):
+    """Normalise a profile value so 16, 16.0 and Decimal('16.00') compare equal.
+
+    Empty text, lists and mappings count as unset, so saving "no rep
+    targets" over a never-set column is not a change. Mapping values are
+    decimal strings (probabilities, targets), so "0.5" equals "0.50".
+    """
+    if isinstance(value, (int, float, Decimal)) and not isinstance(value, bool):
+        return Decimal(str(value)).normalize()
+    if isinstance(value, dict):
+        return {k: _comparable_number(v) for k, v in value.items()} or None
+    if value in ("", []):
+        return None
+    return value
+
+
+def _comparable_number(value):
+    if isinstance(value, str):
+        try:
+            return Decimal(value).normalize()
+        except InvalidOperation:
+            return value
+    return _comparable(value)
 
 
 @dataclass(frozen=True)
@@ -79,7 +129,8 @@ class LogoDownload:
 
 
 class OwnerService:
-    """Manage the single live owner profile and its immutable snapshots."""
+    """Manage the organisation in scope, its module entitlements and its
+    immutable snapshots."""
 
     def __init__(
         self,
@@ -110,75 +161,73 @@ class OwnerService:
 
     # Live profile
 
-    def get_or_create(self) -> OwnerProfile:
-        """Return the live singleton, seeding it from settings on first use."""
-        profile = self._db.get(OwnerProfile, SINGLETON_PROFILE_ID)
-        if profile is not None:
-            return profile
+    def current_profile(self) -> OwnerProfile:
+        """The organisation in scope.
 
-        profile = OwnerProfile(
-            id=SINGLETON_PROFILE_ID,
-            full_name=settings.APP_NAME,
-        )
-        self._db.add(profile)
-        try:
-            # SAVEPOINT: a lost first-create race rolls back only this insert,
-            # leaving the surrounding transaction usable.
-            with self._db.begin_nested():
-                self._db.flush()
-        except IntegrityError:
-            # Concurrent first-create; fall back to the row that won.
-            profile = self._db.get(OwnerProfile, SINGLETON_PROFILE_ID)
+        Organisations are created by the platform operator, never on first
+        read; a request can only name one through its token, so a missing
+        row means it was removed underneath the session.
+        """
+        from app.common.exceptions import NotFoundException
+
+        profile = self._db.get(OwnerProfile, tenancy.require_organisation_id(self._db))
+        if profile is None:
+            raise NotFoundException(
+                detail="Organisation not found", resource="organisation"
+            )
         return profile
 
     def update(self, data: OwnerProfileUpdate) -> OwnerProfile:
-        """Apply validated profile fields to the live singleton."""
-        profile = self.get_or_create()
+        """Apply validated profile fields to the organisation.
+
+        Every changed field is recorded in the settings history, and the
+        settings version moves so open tabs pick it up.
+        """
+        profile = self.current_profile()
         updates = data.model_dump(exclude_unset=True)
-        template_sent = "onboarding_task_template" in updates
-        template = updates.pop("onboarding_task_template", None)
+        before = {field: getattr(profile, field) for field in updates}
         for field, value in updates.items():
             setattr(profile, field, value)
-        if template_sent:
-            self._apply_onboarding_template(profile, template)
         self._db.flush()
+        self._record_profile_changes(profile, before)
         logger.info("Owner profile updated")
         return profile
 
-    def _apply_onboarding_template(
-        self, profile: OwnerProfile, template: list[str] | None
-    ) -> None:
-        """Persist a new onboarding task template, bumping its version.
+    def _record_profile_changes(self, profile: OwnerProfile, before: dict) -> None:
+        from app.modules.settings.service import SettingsService
 
-        The version only advances when the RESOLVED template actually
-        changes (persisted value, or the built-in default when NULL), so
-        re-saving the settings screen unchanged never churns versions.
-        Existing checklists are never touched — they copied their tasks at
-        create time (template versioning, issue #41).
-        """
-        current = profile.onboarding_task_template or list(DEFAULT_ONBOARDING_TASKS)
-        new = template or list(DEFAULT_ONBOARDING_TASKS)
-        if new == current:
-            return
-        profile.onboarding_task_template = template
-        profile.onboarding_template_version += 1
-        logger.info(
-            "Onboarding task template updated",
-            extra={"template_version": profile.onboarding_template_version},
+        changes = []
+        for section, fields in _HISTORY_GROUPS.items():
+            changed = [
+                f
+                for f in fields
+                if f in before
+                and _comparable(before[f]) != _comparable(getattr(profile, f))
+            ]
+            if changed:
+                changes.append(
+                    (
+                        section,
+                        {f: before[f] for f in changed},
+                        {f: getattr(profile, f) for f in changed},
+                    )
+                )
+        SettingsService(self._db, current_user=self._current_user).record_changes(
+            changes
         )
 
     def onboarding_template(self) -> OnboardingTemplate:
-        """Resolve the org onboarding task template + version (issue #41).
+        """The onboarding tasks and their version (Settings > Sales Desk).
 
-        Falls back to the built-in ``DEFAULT_ONBOARDING_TASKS`` (the
-        design's 7 seeded tasks, verbatim and in order) when the org never
-        configured its own. The onboarding service copies these labels at
-        create time only.
+        Defaults to the design's 7 seeded tasks. The onboarding service
+        copies these labels at create time only.
         """
-        profile = self.get_or_create()
+        from app.modules.settings import cache
+
+        sales_desk = cache.load(self._db).sales_desk
         return OnboardingTemplate(
-            tasks=list(profile.onboarding_task_template or DEFAULT_ONBOARDING_TASKS),
-            version=profile.onboarding_template_version,
+            tasks=list(sales_desk.onboarding_tasks),
+            version=sales_desk.onboarding_template_version,
         )
 
     # Per-owner module entitlements (feature toggles)
@@ -212,7 +261,7 @@ class OwnerService:
 
     def module_settings(self) -> list[ModuleSettingState]:
         """Effective module states for the live owner (read-only settings screen)."""
-        return self._module_settings_for_profile(self.get_or_create())
+        return self._module_settings_for_profile(self.current_profile())
 
     def _get_owner_profile_or_404(self, owner_profile_id: uuid.UUID) -> OwnerProfile:
         """Resolve an owner profile by id — 404, never implicit creation.
@@ -314,10 +363,46 @@ class OwnerService:
 
     # Snapshots (immutable)
 
+    def _header_values(self, profile: OwnerProfile) -> dict:
+        """The rendered header: the profile's fields and the jurisdiction."""
+        from app.modules.settings import cache
+
+        values = {
+            f: getattr(profile, f) for f in _SNAPSHOT_FIELDS if f != "jurisdiction"
+        }
+        values["jurisdiction"] = cache.load(self._db, profile.id).documents.jurisdiction
+        return {f: values[f] for f in _SNAPSHOT_FIELDS}
+
+    def _document_look(self, profile: OwnerProfile) -> dict[str, str | None]:
+        """The organisation's document look, as stored on a snapshot.
+
+        Values left at their defaults are stored as NULL, which prints the
+        original look, so an organisation that never changed Colours or
+        Locale and formats keeps producing the same snapshots.
+        """
+        from app.common.document_format import DocumentFormat
+        from app.modules.settings import cache
+
+        fmt = DocumentFormat.from_settings(cache.load(self._db, profile.id))
+        return {
+            "date_style": None if fmt.date_style == "default" else fmt.date_style,
+            "currency_display": (
+                None if fmt.currency_display == "default" else fmt.currency_display
+            ),
+            "header_colour": fmt.header_colour,
+            "accent_colour": fmt.accent_colour,
+        }
+
     @staticmethod
-    def _content_hash(profile: OwnerProfile) -> str:
-        """Stable digest over the rendered fields of a profile."""
-        parts = [str(getattr(profile, f) or "") for f in _SNAPSHOT_FIELDS]
+    def _content_hash(header: dict, look: dict[str, str | None] | None = None) -> str:
+        """Stable digest over the rendered header values.
+
+        The document look joins the digest only when it differs from the
+        original, so existing snapshots keep matching unchanged profiles.
+        """
+        parts = [str(header.get(f) or "") for f in _SNAPSHOT_FIELDS]
+        if look and any(look.values()):
+            parts += [str(look[key] or "") for key in sorted(look)]
         joined = "\x1f".join(parts)
         return hashlib.sha256(joined.encode("utf-8")).hexdigest()
 
@@ -328,8 +413,10 @@ class OwnerService:
         row instead of creating a duplicate, so repeatedly issuing documents
         does not grow the table.
         """
-        profile = self.get_or_create()
-        content_hash = self._content_hash(profile)
+        profile = self.current_profile()
+        header = self._header_values(profile)
+        look = self._document_look(profile)
+        content_hash = self._content_hash(header, look)
 
         existing = (
             self._db.query(OwnerProfileSnapshot)
@@ -341,7 +428,8 @@ class OwnerService:
 
         snapshot = OwnerProfileSnapshot(
             content_hash=content_hash,
-            **{f: getattr(profile, f) for f in _SNAPSHOT_FIELDS},
+            **header,
+            **look,
         )
         self._db.add(snapshot)
         try:
@@ -360,58 +448,53 @@ class OwnerService:
     # Org-scoped Purchase Order settings defaults (PO-11)
 
     def purchase_order_defaults(self) -> PurchaseOrderSettingsDefaults:
-        """Resolve the org-scoped defaults applied when creating a PO.
+        """The defaults a new purchase order starts with (Settings > Documents).
 
-        Each field falls back to its built-in constant when the org has never
-        set it (the column is NULL), so a never-configured organisation still
-        gets the documented out-of-the-box values without a backfill. The PO
-        service applies these at create time only.
+        The PO service applies these at create time only.
         """
-        profile = self.get_or_create()
+        from app.modules.settings import cache
+
+        documents = cache.load(self._db).documents
         return PurchaseOrderSettingsDefaults(
-            terms_and_conditions=(
-                profile.default_terms_and_conditions or DEFAULT_PURCHASE_ORDER_TERMS
-            ),
-            send_message=profile.default_send_message,
-            jurisdiction=profile.jurisdiction or DEFAULT_ORG_JURISDICTION,
+            terms_and_conditions=documents.purchase_order_terms or "",
+            send_message=documents.purchase_order_message,
+            jurisdiction=documents.jurisdiction,
         )
 
     # Sales Desk pricing settings (issue #44)
 
-    @staticmethod
-    def sales_pricing_settings() -> SalesPricingSettings:
+    def sales_pricing_settings(self) -> SalesPricingSettings:
         """Resolve the org sales pricing settings + derived price list.
 
         The documented price-list source for the Quotes & pricing UI
-        (#49). Built from the seeded constants
-        (``app.constants.settings_defaults``); the derived Annual/seat
-        (monthly x 12 at list) and 10-seat ARR (monthly x 12 x 10) columns
-        match ``Quotes___Pricing.svg`` verbatim. Values are decimal
-        strings — no floats anywhere.
+        (#49). The catalogue is the organisation's active products (the
+        Products module, read through its named interface file); the annual
+        billing discount and the FX conventions come from its Sales Desk
+        and Money and tax settings. The derived Annual/seat (monthly x 12
+        at list) and 10-seat ARR (monthly x 12 x 10) columns match
+        ``Quotes___Pricing.svg`` verbatim. Values are decimal strings — no
+        floats anywhere.
         """
-        from decimal import Decimal
+        from app.modules.settings import cache
 
-        from app.constants.settings_defaults import (
-            DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT,
-            DEFAULT_FX_UNITS_PER_USD,
-            DEFAULT_PRODUCT_CATALOG,
-        )
-
-        entries = []
-        for item in DEFAULT_PRODUCT_CATALOG:
-            monthly = Decimal(item["usd_per_seat_month"])
-            entries.append(
-                SalesPriceListEntry(
-                    name=item["name"],
-                    usd_per_seat_month=str(monthly),
-                    usd_per_seat_year=str(monthly * 12),
-                    usd_ten_seat_arr=str(monthly * 12 * 10),
-                )
+        resolved = cache.load(self._db)
+        entries = [
+            SalesPriceListEntry(
+                id=product.id,
+                name=product.name,
+                usd_per_seat_month=str(product.usd_per_seat_month),
+                usd_per_seat_year=str(product.usd_per_seat_year),
+                usd_ten_seat_arr=str(product.usd_ten_seat_arr),
             )
+            for product in catalogue.active_products(self._db)
+        ]
         return SalesPricingSettings(
             catalog=entries,
-            annual_billing_discount_pct=DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT,
-            fx_units_per_usd=dict(DEFAULT_FX_UNITS_PER_USD),
+            annual_billing_discount_pct=str(
+                resolved.sales_desk.annual_billing_discount_pct
+            ),
+            fx_units_per_usd=resolved.money.fx_units_per_usd(),
+            rates_as_of=resolved.money.rates_as_of,
         )
 
     # Render DTO
@@ -467,12 +550,15 @@ class OwnerService:
         )
         unique = secrets.token_hex(8)
         stored_name = f"{unique}_{safe_basename}"
-        new_key = self._storage.upload_file(file_obj, _LOGO_DIRECTORY, stored_name)
+        profile = self.current_profile()
+        new_key = self._storage.upload_file(
+            file_obj, branding_directory(profile.id, "logo"), stored_name
+        )
 
-        profile = self.get_or_create()
         old_key = profile.logo_storage_key
         profile.logo_storage_key = new_key
         self._db.flush()
+        self._record_image_change("logo", old_key, new_key, safe_basename)
 
         # Delete the superseded object only once the outer transaction has
         # committed, so a later rollback never orphans the new key.
@@ -483,14 +569,95 @@ class OwnerService:
 
     def remove_logo(self) -> OwnerProfile:
         """Remove the current logo (clears the key and deletes the object)."""
-        profile = self.get_or_create()
+        profile = self.current_profile()
         old_key = profile.logo_storage_key
         profile.logo_storage_key = None
         self._db.flush()
         if old_key:
+            self._record_image_change("logo", old_key, None)
             self._schedule_object_cleanup(old_key)
         logger.info("Owner logo removed")
         return profile
+
+    def _record_image_change(
+        self,
+        section: str,
+        old_key: str | None,
+        new_key: str | None,
+        filename: str | None = None,
+    ) -> None:
+        """History keeps whether an image was set and its file name, never the image."""
+        from app.modules.settings.service import SettingsService
+
+        SettingsService(self._db, current_user=self._current_user).record_changes(
+            [
+                (
+                    section,
+                    {"set": bool(old_key)},
+                    {"set": bool(new_key), **({"file": filename} if filename else {})},
+                )
+            ]
+        )
+
+    # App icon (browser tab icon)
+
+    def upload_icon(
+        self, file_obj: BinaryIO, filename: str, content_type: str
+    ) -> OwnerProfile:
+        """Validate and store the app icon (PNG, JPEG or WebP), replacing any previous one."""
+        from app.common.exceptions import ValidationException
+
+        safe_basename, ext, _size = validate_upload(
+            file_obj, filename or "icon", content_type or "application/octet-stream"
+        )
+        if ext.lower().lstrip(".") not in RASTER_IMAGE_TYPES:
+            raise ValidationException(
+                detail="Upload the app icon as a PNG, JPEG or WebP image.",
+                errors=[{"field": "file", "reason": "unsupported_icon_type"}],
+            )
+        stored_name = f"{secrets.token_hex(8)}_{safe_basename}"
+        profile = self.current_profile()
+        new_key = self._storage.upload_file(
+            file_obj, branding_directory(profile.id, "icon"), stored_name
+        )
+
+        old_key = profile.icon_storage_key
+        profile.icon_storage_key = new_key
+        self._db.flush()
+        self._record_image_change("icon", old_key, new_key, safe_basename)
+        if old_key and old_key != new_key:
+            self._schedule_object_cleanup(old_key)
+        logger.info("App icon uploaded")
+        return profile
+
+    def remove_icon(self) -> OwnerProfile:
+        """Remove the app icon (clears the key and deletes the object)."""
+        profile = self.current_profile()
+        old_key = profile.icon_storage_key
+        profile.icon_storage_key = None
+        self._db.flush()
+        if old_key:
+            self._record_image_change("icon", old_key, None)
+            self._schedule_object_cleanup(old_key)
+        logger.info("App icon removed")
+        return profile
+
+    def serve_icon(self) -> LogoDownload:
+        """Serve the app icon; raises NotFoundException when none is set."""
+        from app.common.exceptions import NotFoundException
+
+        profile = self.current_profile()
+        key = profile.icon_storage_key
+        if not key:
+            raise NotFoundException(detail="No app icon set", resource="icon")
+        presigned = self._storage.presigned_url(key)
+        if presigned:
+            return LogoDownload(presigned_url=presigned)
+        extension = key.rsplit(".", 1)[-1].lower() if "." in key else ""
+        return LogoDownload(
+            stream=self._storage.download_stream(key),
+            media_type=RASTER_IMAGE_TYPES.get(extension, "application/octet-stream"),
+        )
 
     def serve_logo(self) -> LogoDownload:
         """Serve the current owner logo.
@@ -503,7 +670,7 @@ class OwnerService:
         """
         from app.common.exceptions import NotFoundException
 
-        profile = self.get_or_create()
+        profile = self.current_profile()
         key = profile.logo_storage_key
         if not key:
             raise NotFoundException(detail="No logo set", resource="logo")
@@ -518,27 +685,15 @@ class OwnerService:
 #
 # Module-level, read-only resolvers so read-side consumers (deal responses,
 # the Sales Desk dashboard under its READ ONLY snapshot transaction) can
-# resolve the org settings WITHOUT ever creating the singleton row.
+# resolve the organisation's settings without writing anything.
 
 
 def resolve_deal_stage_probabilities(db: Session) -> dict[DealStage, Decimal]:
-    """Per-stage win probabilities: persisted owner setting or the defaults.
+    """Per-stage win probabilities (Settings > Sales Desk)."""
+    from app.modules.settings import cache
 
-    Values are validated on write (OwnerProfileUpdate); any missing or
-    malformed persisted entry falls back to the built-in default for that
-    stage so a partial/legacy value can never break the read side.
-    """
-    profile = db.get(OwnerProfile, SINGLETON_PROFILE_ID)
-    raw = (profile.deal_stage_probabilities if profile else None) or {}
-    resolved: dict[DealStage, Decimal] = {}
-    for stage in DealStage:
-        value = raw.get(stage.value, DEFAULT_DEAL_STAGE_PROBABILITIES[stage.value])
-        try:
-            probability = Decimal(str(value))
-        except ArithmeticError:
-            probability = Decimal(DEFAULT_DEAL_STAGE_PROBABILITIES[stage.value])
-        resolved[stage] = probability
-    return resolved
+    sales_desk = cache.load(db).sales_desk
+    return {stage: sales_desk.probability(stage.value) for stage in DealStage}
 
 
 def resolve_rep_quarterly_targets(
@@ -546,17 +701,11 @@ def resolve_rep_quarterly_targets(
 ) -> tuple[dict[uuid.UUID, Decimal], Decimal]:
     """Per-rep quarterly won-value targets (USD) + the default for the rest.
 
-    Returns ``(targets, default)``: reps without an entry use ``default``
-    (DEFAULT_REP_QUARTERLY_TARGET_USD). Malformed persisted entries are
-    skipped (write-side validation makes them unreachable in practice).
+    Returns ``(targets, default)`` from Settings > Sales Desk: reps without
+    an entry use ``default``.
     """
-    profile = db.get(OwnerProfile, SINGLETON_PROFILE_ID)
-    raw = (profile.rep_quarterly_targets if profile else None) or {}
-    targets: dict[uuid.UUID, Decimal] = {}
-    for key, value in raw.items():
-        try:
-            targets[uuid.UUID(str(key))] = Decimal(str(value))
-        except (ValueError, ArithmeticError):
-            logger.warning("Skipping malformed rep quarterly target entry")
-            continue
-    return targets, Decimal(DEFAULT_REP_QUARTERLY_TARGET_USD)
+    from app.modules.settings import cache
+
+    sales_desk = cache.load(db).sales_desk
+    targets = {uuid.UUID(key): value for key, value in sales_desk.rep_targets.items()}
+    return targets, sales_desk.default_rep_target

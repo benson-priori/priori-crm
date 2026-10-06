@@ -102,7 +102,7 @@ function formatSignedMoney(
  */
 const CASHFLOW_COLORS = {
   income: "#717bbc",
-  expense: "#912b90",
+  expense: "#9d4d8f",
 } as const;
 
 /** Tooltip heading for a bucket, e.g. "Jan 3 - 2026". */
@@ -138,16 +138,16 @@ const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
      * the box down and to the right, leaving the pointer aimed at nothing.
      */
     <div className="relative z-50 -translate-x-1/2 -translate-y-[calc(100%+14px)]">
-      <div className="flex min-w-36 flex-col items-center justify-center rounded-2xl bg-[#f8f9fb] p-5 shadow-[0_8px_24px_rgba(16,24,40,0.12)]">
-        <p className="text-xs font-medium text-gray-600">{fullLabel}</p>
+      <div className="flex min-w-36 flex-col items-center justify-center rounded-3xl bg-[#f8f9fb] px-6 py-4 shadow-[0_8px_24px_rgba(16,24,40,0.12)]">
+        <p className="text-lg font-medium text-gray-600">{fullLabel}</p>
         <p
-          className="mt-2 text-xs font-light leading-5"
+          className="mt-2 text-xl font-bold leading-7"
           style={{ color: CASHFLOW_COLORS.income }}
         >
           {money(payload[0].value)}
         </p>
         <p
-          className="text-xs font-light leading-5"
+          className="text-xl font-bold leading-7"
           style={{ color: CASHFLOW_COLORS.expense }}
         >
           {money(payload[1]?.value ?? 0)}
@@ -317,7 +317,7 @@ function CashflowWidget({ currency }: CashflowWidgetProps) {
     <Card padding="lg" className="relative flex flex-col justify-between rounded-xl">
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-4">
         <div>
-          <h4 className="text-sm leading-5 text-gray-900 font-semibold">Cash Flow</h4>
+          <h4 className="text-sm leading-5 text-gray-900 font-medium">Cash Flow</h4>
           <p className="font-bold py-3 leading-6 text-lg text-gray-800">
             {money(series?.net_total)}
           </p>
@@ -385,11 +385,11 @@ const SALES_COLUMNS = [
   {
     key: "product",
     header: "Product",
-    className: "font-normal w-[48%]",
+    className: "font-medium w-[48%]",
     render: (item: TopSaleLine) => (
       <div className="flex items-center space-x-3">
         <p
-          className={`h-10 w-10 shrink-0 flex items-center justify-center text-white ${badgeForName(item.item_name)
+          className={`h-10 w-10 shrink-0 flex items-center justify-center rounded-[8px] text-white ${badgeForName(item.item_name)
             }`}
         >
           {getNameInitials(item.item_name).slice(0, 1) || "?"}
@@ -412,7 +412,7 @@ const SALES_COLUMNS = [
   {
     key: "no_of_sales",
     header: "Sales No.",
-    className: "font-normal whitespace-nowrap w-[22%]",
+    className: "font-medium whitespace-nowrap w-[22%]",
     render: (item: TopSaleLine) => (
       <span className="text-sm leading-6 text-gray-600">
         {Number(item.units_sold)}
@@ -422,7 +422,7 @@ const SALES_COLUMNS = [
   {
     key: "total_sale_amount",
     header: "Amount",
-    className: "font-normal whitespace-nowrap w-[30%]",
+    className: "font-medium whitespace-nowrap w-[30%]",
     render: (item: TopSaleLine) => (
       <span className="font-medium text-sm leading-6 text-gray-800">
         {money(item.amount)}
@@ -475,31 +475,31 @@ function TopSalesWidget({ currency }: TopSalesWidgetProps) {
   return (
     <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <h4 className="text-sm leading-5 text-gray-900 font-semibold">Top Sales</h4>
+        <h4 className="text-sm leading-5 text-gray-900 font-medium">Top Sales</h4>
         <ReportPeriodPicker value={period} onChange={setPeriod} triggerClassName="bg-white" />
       </div >
 
-    { error && (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
-        {error}
-      </div>
-    )
-}
+      {error && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+          {error}
+        </div>
+      )
+      }
 
-{
-  isLoading ? (
-    <LoadingState message="Loading top sales..." />
-  ) : (
-    <Table
-      columns={SALES_COLUMNS}
-      data={topSales?.items ?? []}
-      rowKey={(item) => item.item_name}
-      className="border border-gray-200 rounded-xl"
-      tableClassName="min-w-0 table-fixed"
-      emptyMessage="No sales available for the selected period."
-    />
-  )
-}
+      {
+        isLoading ? (
+          <LoadingState message="Loading top sales..." />
+        ) : (
+          <Table
+            columns={SALES_COLUMNS}
+            data={topSales?.items ?? []}
+            rowKey={(item) => item.item_name}
+            className="border border-gray-200 rounded-xl"
+            tableClassName="min-w-0 table-fixed"
+            emptyMessage="No sales available for the selected period."
+          />
+        )
+      }
     </Card>
   );
 }
@@ -566,7 +566,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "number",
       header: "#",
-      className: "w-[64px] font-normal whitespace-nowrap",
+      className: "w-[64px] font-medium whitespace-nowrap",
       render: (_item: DashboardTransaction, index: number) => (
         <span className="text-sm leading-6 text-gray-800">{index + 1}.</span>
       ),
@@ -574,7 +574,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "date",
       header: "Date & Time",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span className="text-sm leading-6 text-gray-800">
           {formatDate(item.date)} - {formatTime(item.recorded_at)}
@@ -584,7 +584,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "id",
       header: "Reference",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-30 truncate text-sm leading-6 text-gray-600"
@@ -597,7 +597,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "product",
       header: "Product",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-37.5 truncate text-sm leading-6 text-gray-800"
@@ -610,7 +610,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "customer",
       header: "Customer",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="block max-w-42.5 truncate text-sm leading-6 text-gray-800"
@@ -623,10 +623,10 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "category",
       header: "Category",
-      className: "font-normal whitespace-nowrap",
+      className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
-          className="block max-w-30 truncate text-sm leading-6 text-gray-600 capitalize"
+          className="block max-w-30 truncate text-sm leading-6 text-gray-600"
           title={item.category ?? undefined}
         >
           {item.category ?? "\u2014"}
@@ -636,7 +636,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
     {
       key: "amount",
       header: "Amount",
-      className: "text-right font-normal whitespace-nowrap",
+      className: "text-right font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
           className="text-sm leading-6 text-gray-800"
@@ -650,7 +650,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
   return (
     <Card className="relative flex flex-col gap-4 rounded-2xl overflow-hidden">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between pr-3">
-        <h4 className="text-sm leading-5 text-gray-900 font-semibold">
+        <h4 className="text-sm leading-5 text-gray-900 font-medium">
           Last Transactions
         </h4>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -659,26 +659,26 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
         </div >
       </div >
 
-    { error && (
-      <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
-        {error}
-      </div>
-    )
-}
+      {error && (
+        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
+          {error}
+        </div>
+      )
+      }
 
-{
-  isLoading ? (
-    <LoadingState message="Loading transactions..." />
-  ) : (
-    <Table
-      columns={columns}
-      data={transactions?.items ?? []}
-      rowKey={(item) => item.id}
-      className="border border-gray-200 rounded-xl"
-      emptyMessage="No transactions available for the selected period."
-    />
-  )
-}
+      {
+        isLoading ? (
+          <LoadingState message="Loading transactions..." />
+        ) : (
+          <Table
+            columns={columns}
+            data={transactions?.items ?? []}
+            rowKey={(item) => item.id}
+            className="border border-gray-200 rounded-xl"
+            emptyMessage="No transactions available for the selected period."
+          />
+        )
+      }
     </Card >
   );
 }

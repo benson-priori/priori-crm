@@ -26,7 +26,7 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
 import { SyncPill } from "@/components/ui/SyncPill";
 import { useDebounce } from "@/hooks/useDebounce";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import {
     MIN_SEATS,
     QUOTE_CURRENCIES,
@@ -66,6 +66,7 @@ export default function SalesDeskQuoteBuilderPage() {
     const [priced, setPriced] = useState<PricedQuote | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isPricing, setIsPricing] = useState(false);
+    const [ratesAsOf, setRatesAsOf] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [priceError, setPriceError] = useState<string | null>(null);
@@ -115,6 +116,7 @@ export default function SalesDeskQuoteBuilderPage() {
                 setDeals(openDeals);
                 setProducts(pricing.catalog.map((row) => row.name));
                 setAnnualDiscount(pricing.annual_discount_percent);
+                setRatesAsOf(pricing.rates_as_of);
                 setDealId((current) => current ?? openDeals[0]?.id ?? null);
                 setError(null);
             })
@@ -535,6 +537,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                             formatQuoteMoney(priced.conversions[code] ?? 0, code)
                                         )
                                         .join(" · ")}
+                                    {ratesAsOf && ` (rates of ${formatDate(ratesAsOf)})`}
                                 </p>
                             )}
                         </div>

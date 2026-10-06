@@ -2,6 +2,7 @@ import type { MetricChange } from "@/components/ui/MetricCard";
 import { type ClassValue, clsx } from "clsx";
 import { twMerge } from "tailwind-merge";
 import { DEFAULT_CURRENCY } from "./constants";
+import { calendarDay, currencyLabel, safeLocale, styledDate } from "./formats";
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
@@ -116,11 +117,15 @@ export const formatDate = (
     const day = String(date.getUTCDate()).padStart(2, "0");
     return `${date.getUTCFullYear()}-${month}-${day}`;
   }
-  return date.toLocaleDateString("en-KE", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
+  // Settings › Locale and formats: a chosen date style applies to chips too;
+  // the default keeps the locale's short form.
+  return styledDate(calendarDay(dateString, date), () =>
+    date.toLocaleDateString(safeLocale(), {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+    })
+  );
 };
 
 /**
@@ -134,16 +139,22 @@ export const formatDisplayDate = (dateString: string): string => {
   const day = d.getDate().toString().padStart(2, "0");
   const month = d.toLocaleString("en-US", { month: "short" });
   const year = d.getFullYear();
-  return `${day} ${month} ${year}`;
+  // Local calendar parts, restated in UTC for the shared date-style writer.
+  const calendar = new Date(Date.UTC(year, d.getMonth(), d.getDate()));
+  return styledDate(calendar, () => `${day} ${month} ${year}`);
 };
 
+/**
+ * "Ksh 1,234.50". Follows Settings › Locale and formats: the locale decides
+ * the separators and the currency display decides the label.
+ */
 export function formatCurrency(
   amount: number,
   currency: string = "KES"
 ): string {
-  const prefix = currency === "KES" ? "Ksh" : currency;
+  const prefix = currencyLabel(currency, currency === "KES" ? "Ksh" : currency);
 
-  return `${prefix} ${amount.toLocaleString("en-KE", {
+  return `${prefix} ${amount.toLocaleString(safeLocale(), {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

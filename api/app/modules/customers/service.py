@@ -34,7 +34,6 @@ from app.modules.customers.models import Customer, CustomerBillingProfile
 from app.modules.customers.profile_backfill import (
     PROFILE_CODE_SCOPE_KEY,
     build_profile_code,
-    default_profile_values,
     profile_code_slug,
 )
 from app.modules.customers.schemas import (
@@ -159,19 +158,24 @@ class CustomerService(ServiceBase):
         codes share it, differing only in the currency segment; the suffix
         (not the 3-letter slug) is what guarantees global code uniqueness.
         """
+        from app.modules.settings import cache
+
         suffix = ReferenceGenerator(self._db).next_suffix(PROFILE_CODE_SCOPE_KEY)
         slug = profile_code_slug(customer.display_name)
+        # Starting values come from Settings > Money and tax, whose defaults
+        # are the seed values the backfill migration used.
+        money = cache.load(self._db).money
 
         profiles: list[CustomerBillingProfile] = []
         for currency in BillingCurrency:
-            values = default_profile_values(currency.value)
+            values = money.billing_defaults(currency.value)
             profile = CustomerBillingProfile(
                 customer_id=customer.id,
                 currency=currency.value,
                 code=build_profile_code(slug, suffix, currency.value),
-                payment_terms=values["payment_terms"],
-                tax_treatment=values["tax_treatment"],
-                credit_limit=values["credit_limit"],
+                payment_terms=values.payment_terms.value,
+                tax_treatment=values.tax_treatment.value,
+                credit_limit=values.credit_limit,
                 synced=False,
             )
             self._db.add(profile)

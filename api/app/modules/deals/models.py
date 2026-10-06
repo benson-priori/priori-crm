@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.database import Base
+from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     BillingCurrency,
     DealLostReason,
@@ -45,7 +46,7 @@ _DEAL_CLOSE_REASON_CHECK_VALUES = ", ".join(
 )
 
 
-class Deal(Base):
+class Deal(TenantScoped, Base):
     """One pipeline deal for a customer.
 
     Lifecycle: OPEN (activation → qualification → proposal_quote →
@@ -267,7 +268,7 @@ class Deal(Base):
         )
 
 
-class DealActivity(Base):
+class DealActivity(TenantScoped, Base):
     """One append-only stage-record entry of a deal's history.
 
     Written on create, log-activity, stage advance, close, park and

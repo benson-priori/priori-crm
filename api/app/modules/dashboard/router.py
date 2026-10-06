@@ -15,7 +15,6 @@ from fastapi import APIRouter, Query
 
 from app.common.dependencies import DashboardServiceDep
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import Currency
 from app.modules.dashboard.schemas import (
     MAX_TOP_SALES_LIMIT,
     MAX_TRANSACTIONS_LIMIT,
@@ -66,11 +65,11 @@ GranularityParam = Annotated[
     },
 )
 def get_summary(
+    currency: CurrencyParam,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> DashboardSummaryResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_summary(period, currency)
@@ -91,11 +90,11 @@ def get_summary(
     },
 )
 def get_cashflow_series(
+    currency: CurrencyParam,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     granularity: GranularityParam = None,
 ) -> CashflowSeriesResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
@@ -117,11 +116,11 @@ def get_cashflow_series(
     },
 )
 def get_top_sales(
+    currency: CurrencyParam,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     limit: Annotated[
         int,
         Query(ge=1, le=MAX_TOP_SALES_LIMIT, description="Max rows to return"),
@@ -146,11 +145,11 @@ def get_top_sales(
     },
 )
 def get_recent_transactions(
+    currency: CurrencyParam,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     limit: Annotated[
         int,
         Query(ge=1, le=MAX_TRANSACTIONS_LIMIT, description="Max rows to return"),

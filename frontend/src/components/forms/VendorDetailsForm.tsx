@@ -20,6 +20,7 @@ import { KenyanPhoneInput } from "@/components/ui/KenyanPhoneInput";
 import { Select } from "@/components/ui/Select";
 import { CURRENCY_OPTIONS } from "@/lib/constants";
 import { COUNTRIES, DEFAULT_COUNTRY } from "@/lib/countries";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 import { cn, toInternationalKenyanPhone, toLocalKenyanDigits } from "@/lib/utils";
 import {
     checkEmailDuplicate,
@@ -62,7 +63,7 @@ export function VendorDetailsForm({
         handleSubmit,
         reset,
         control,
-        formState: { errors },
+        formState: { errors, isDirty },
     } = useForm<VendorFormData>({
         resolver: zodResolver(vendorSchema),
         defaultValues: {
@@ -75,6 +76,8 @@ export function VendorDetailsForm({
             currency: CURRENCY_OPTIONS[0].value,
         },
     });
+
+    useUnsavedChanges(isDirty);
 
     const emailValue = useWatch({ name: "email", control });
 

@@ -30,6 +30,7 @@ import {
 import { CheckCircle, CreditCard, Download, Eye, Plus, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 const expenseKey = (item: ExpenseSummary) => item.id;
 
@@ -37,7 +38,7 @@ export default function ExpensesPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [expenses, setExpenses] = useState<ExpenseSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
     const [counts, setCounts] = useState<ExpenseStatusCounts>({ all: 0, pending: 0, paid: 0, overdue: 0, canceled: 0 });

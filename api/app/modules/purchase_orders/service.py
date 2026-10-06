@@ -153,7 +153,7 @@ class PurchaseOrderService(BaseDocumentService):
         return self._ref_gen().generate(
             model=PurchaseOrder,
             column=PurchaseOrder.po_number,
-            prefix="PO",
+            prefix=self._prefix(),
             lock_key="po_number",
             width=3,
             use_date_scope=True,
@@ -169,13 +169,18 @@ class PurchaseOrderService(BaseDocumentService):
         return self._ref_gen().generate(
             model=PurchaseOrder,
             column=PurchaseOrder.po_reference,
-            prefix="PO",
+            prefix=self._prefix(),
             lock_key="po_reference_gen",
             width=6,
             use_date_scope=False,
             use_max_strategy=True,
-            strip_prefix_len=3,
         )
+
+    def _prefix(self) -> str:
+        """The organisation's purchase order prefix (Settings > Documents)."""
+        from app.common.document_service import document_settings
+
+        return document_settings(self._db).reference_prefix("purchase_order")
 
     def _owner_defaults(self):
         """Resolve the org-scoped PO Settings defaults.
@@ -228,7 +233,7 @@ class PurchaseOrderService(BaseDocumentService):
         """
         from app.modules.owner.service import OwnerService
 
-        owner = OwnerService(self._db).get_or_create()
+        owner = OwnerService(self._db).current_profile()
         return getattr(owner, "tax_pin", None)
 
     # CREATE
@@ -286,7 +291,7 @@ class PurchaseOrderService(BaseDocumentService):
         else:
             from app.modules.owner.service import OwnerService
 
-            _profile = OwnerService(self._db).get_or_create()
+            _profile = OwnerService(self._db).current_profile()
             vat_enabled = bool(_profile.vat_enabled) and _profile.vat_rate is not None
             vat_rate = Decimal(str(_profile.vat_rate)) if vat_enabled else None
 
@@ -599,9 +604,11 @@ class PurchaseOrderService(BaseDocumentService):
 
     def _generate_email_subject(self, purchase_order: PurchaseOrder) -> str:
         """Subject: 'Purchase Order {ref} from {Business Name}'."""
-        from app.lib.config import settings
+        from app.common.document_service import sender_name
 
-        return f"Purchase Order {purchase_order.po_reference} from {settings.APP_NAME}"
+        return (
+            f"Purchase Order {purchase_order.po_reference} from {sender_name(self._db)}"
+        )
 
     def _generate_email_body(
         self, purchase_order: PurchaseOrder, attached: bool = False
@@ -610,9 +617,10 @@ class PurchaseOrderService(BaseDocumentService):
 
         Overrides the customer-facing DocumentEmailMixin template, which
         references customer.display_name / due_date / total_due — none of
-        which apply to a vendor-facing PO.
+        which apply to a vendor-facing PO. The organisation's purchase order
+        email text replaces the closing line.
         """
-        from app.lib.config import settings
+        from app.common.document_service import sender_name
 
         vendor_name = getattr(purchase_order.vendor, "vendor_name", "")
         if attached:
@@ -637,10 +645,10 @@ Dear {vendor_name},
 
 {intro}
 {delivery_line}
-Thank you.
+{self._organisation_message() or "Thank you."}
 
 Best regards,
-{settings.APP_NAME}
+{sender_name(self._db)}
 """
 
     def mark_as_sent(self, po_id: uuid.UUID) -> PurchaseOrder:

@@ -22,6 +22,7 @@ import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { OverviewComponent } from "../components/OverviewComponent";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 const CATEGORY_VALUES: readonly CashflowCategory[] = ["all", "income", "expense"];
 
@@ -64,7 +65,7 @@ export default function CashflowPage() {
      const [search, setSearch] = useState("");
      const [debouncedSearch, setDebouncedSearch] = useState("");
      const [currentPage, setCurrentPage] = useState(1);
-     const [perPage, setPerPage] = useState(10);
+     const [perPage, setPerPage] = useState(defaultRowsPerPage);
 
      const [entries, setEntries] = useState<CashflowEntry[]>([]);
      const [totalPages, setTotalPages] = useState(1);

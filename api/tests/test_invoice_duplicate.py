@@ -45,6 +45,7 @@ class _FakeInvoice:
                 quantity=Decimal("1.00"),
                 unit_price=Decimal("100.00"),
                 tax_type="no_tax",
+                product_id=None,
             )
         ]
 

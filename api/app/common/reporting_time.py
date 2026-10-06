@@ -1,7 +1,8 @@
 """Organization-local accounting date helpers.
 
 Accounting cutoffs must not depend on the API host, worker, or database session
-timezone. Resolve the date once from the configured reporting timezone and pass
+timezone. Resolve the date once from the organisation's time zone (Settings >
+Locale and formats; ``REPORTING_TIMEZONE`` until it is changed there) and pass
 that concrete date through the complete reporting call chain.
 """
 
@@ -9,13 +10,17 @@ from datetime import UTC, date, datetime
 from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-from app.lib.config import settings
+
+@lru_cache(maxsize=16)
+def _zone(name: str) -> ZoneInfo:
+    return ZoneInfo(name)
 
 
-@lru_cache(maxsize=1)
 def reporting_timezone() -> ZoneInfo:
-    """Return the configured organization reporting timezone."""
-    return ZoneInfo(settings.REPORTING_TIMEZONE)
+    """Return the organisation's reporting time zone."""
+    from app.modules.settings import cache
+
+    return _zone(cache.current().locale.time_zone)
 
 
 def reporting_date(now: datetime | None = None) -> date:
@@ -28,6 +33,33 @@ def reporting_date(now: datetime | None = None) -> date:
     if instant.tzinfo is None:
         instant = instant.replace(tzinfo=UTC)
     return instant.astimezone(reporting_timezone()).date()
+
+
+def fiscal_year_start_month() -> int:
+    """First month of the organisation's financial year (1 = January)."""
+    from app.modules.settings import cache
+
+    return cache.current().locale.fiscal_year_start_month
+
+
+def fiscal_year_start(day: date, first_month: int | None = None) -> date:
+    """First day of the financial year that contains ``day``."""
+    first_month = first_month or fiscal_year_start_month()
+    year = day.year if day.month >= first_month else day.year - 1
+    return date(year, first_month, 1)
+
+
+def fiscal_quarter_start(day: date, first_month: int | None = None) -> date:
+    """First day of the financial quarter that contains ``day``.
+
+    Quarters are counted from the financial year's first month, so with a
+    July year the quarters start in July, October, January and April.
+    """
+    first_month = first_month or fiscal_year_start_month()
+    into_year = (day.month - first_month) % 12
+    month = (first_month - 1 + into_year - into_year % 3) % 12 + 1
+    year = day.year if month <= day.month else day.year - 1
+    return date(year, month, 1)
 
 
 # Overdue Status Calculation
@@ -79,5 +111,7 @@ def calculate_days_overdue(
 
 
 def clear_reporting_timezone_cache() -> None:
-    """Clear the cached ZoneInfo after tests override settings."""
-    reporting_timezone.cache_clear()
+    """Forget the cached organisation settings after tests override settings."""
+    from app.modules.settings import cache
+
+    cache.invalidate()

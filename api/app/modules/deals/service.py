@@ -105,7 +105,7 @@ class DealService(StateMachineMixin, ServiceBase):
                 ),
                 field="customer_id",
             )
-        self._validate_owner(data.owner_id)
+        owner = self._validate_owner(data.owner_id)
         self._validate_currency(customer, data.currency.value)
 
         deal = Deal(
@@ -133,6 +133,7 @@ class DealService(StateMachineMixin, ServiceBase):
             action="created",
             after=self._snapshot(deal),
         )
+        self._notify_assigned(deal, owner, customer.display_name, user_id)
 
         logger.info(
             "Created deal",
@@ -312,8 +313,13 @@ class DealService(StateMachineMixin, ServiceBase):
         if not updates:
             return deal
 
-        if "owner_id" in updates and updates["owner_id"] is not None:
-            self._validate_owner(updates["owner_id"])
+        new_owner = None
+        if (
+            "owner_id" in updates
+            and updates["owner_id"] is not None
+            and updates["owner_id"] != deal.owner_id
+        ):
+            new_owner = self._validate_owner(updates["owner_id"])
         if "currency" in updates and updates["currency"] is not None:
             new_currency = updates["currency"].value
             if new_currency != deal.currency:
@@ -326,7 +332,34 @@ class DealService(StateMachineMixin, ServiceBase):
 
         deal.version += 1
         self._db.flush()
+        if new_owner is not None:
+            self._notify_assigned(
+                deal, new_owner, deal.customer.display_name, self.actor_id
+            )
         return deal
+
+    def _notify_assigned(
+        self, deal: Deal, owner: User, company: str, actor_id: uuid.UUID | None
+    ) -> None:
+        """Email the new owner of a deal, unless they assigned it to themselves
+        or turned the notification off."""
+        from app.common.notifications import notify, wants
+
+        if owner.id == actor_id or not wants(
+            self._db, owner.id, "notify_deal_assigned"
+        ):
+            return
+        notify(
+            self._db,
+            owner,
+            subject=f"Deal assigned to you: {company}",
+            lines=[
+                f"You now own the {deal.product} deal with {company} "
+                f"({deal.seats} seats, {deal.currency} {deal.value:,.2f}).",
+            ],
+            path="/sales-desk/pipeline",
+            link_label="Open the pipeline",
+        )
 
     # DELETE
 
@@ -667,7 +700,9 @@ class DealService(StateMachineMixin, ServiceBase):
             )
 
     def _validate_owner(self, owner_id: uuid.UUID) -> User:
-        owner = self._db.query(User).filter(User.id == owner_id).first()
+        from app.modules.members.service import organisation_member
+
+        owner = organisation_member(self._db, owner_id)
         if not owner:
             raise NotFoundException(
                 detail=f"User with ID '{owner_id}' not found", resource="user"

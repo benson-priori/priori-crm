@@ -14,6 +14,7 @@ from pathlib import Path
 
 from fastapi import Request
 
+from app.common import tenancy
 from app.common.audit import record_audit_event
 from app.common.dependencies import CurrentUser, DbSession
 
@@ -40,6 +41,12 @@ def _filters(request: Request) -> dict[str, str | bool]:
     return filters
 
 
+def _organisation_stamp() -> str | None:
+    """The organisation in scope for the request, as text, for the stamp."""
+    organisation = tenancy.organisation_id()
+    return str(organisation) if organisation else None
+
+
 def _payload(
     request: Request,
     *,
@@ -54,7 +61,8 @@ def _payload(
         "export_type": export_type,
         "filters": _filters(request),
         "export_metrics": getattr(request.state, "sales_desk_export_metrics", None),
-        "deployment_boundary": "single_organization",
+        "deployment_boundary": "multi_tenant",
+        "owner_profile_id": _organisation_stamp(),
     }
 
 

@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.common.database import Base
+from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     BillingCurrency,
     BillingPaymentTerms,
@@ -38,7 +39,7 @@ _TAX_TREATMENT_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in TaxTreatment)
 _PAYMENT_TERMS_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in BillingPaymentTerms)
 
 
-class Customer(Base):
+class Customer(TenantScoped, Base):
     """Customer entity for the accounting platform."""
 
     __tablename__ = "customers"
@@ -54,7 +55,7 @@ class Customer(Base):
             name="ck_customers_valid_status",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD', 'EUR', 'GBP')",
+            "currency IN ('KES', 'USD')",
             name="ck_customers_valid_currency",
         ),
         CheckConstraint(
@@ -102,6 +103,15 @@ class Customer(Base):
                 "to_tsvector('english', coalesce(company_name, '') || ' ' || coalesce(first_name, '') || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, ''))"
             ),
             postgresql_using="gin",
+        ),
+        # Unique per organisation; the second index makes the check
+        # case-insensitive (emails are lower-cased on write as well).
+        UniqueConstraint("owner_profile_id", "email", name="uq_customers_email"),
+        Index(
+            "uq_customers_email_lower",
+            "owner_profile_id",
+            text("lower(email)"),
+            unique=True,
         ),
     )
 
@@ -167,7 +177,6 @@ class Customer(Base):
     # omit one.
     email: Mapped[str | None] = mapped_column(
         String(255),
-        unique=True,
         nullable=True,
         index=True,
         comment="Primary email address",
@@ -288,15 +297,7 @@ class Customer(Base):
     quotes = relationship(
         "Quote",
         back_populates="customer",
-        # Non-destructive cascade to match `invoices` and the DB-level
-        # FK ondelete=RESTRICT on Quote.customer_id. A destructive
-        # "all, delete-orphan" here would silently wipe quote history on
-        # customer hard-delete.
         cascade="save-update, merge",
-        # passive_deletes lets the database FK (ondelete=RESTRICT) reject the
-        # delete instead of SQLAlchemy first emitting UPDATE quotes SET
-        # customer_id=NULL (which violates the NOT NULL column). The RESTRICT
-        # then surfaces as a clean IntegrityError on the customers DELETE.
         passive_deletes="all",
         lazy="select",
     )
@@ -304,9 +305,6 @@ class Customer(Base):
     billing_profiles = relationship(
         "CustomerBillingProfile",
         back_populates="customer",
-        # Profiles are owned by the customer row: they carry no independent
-        # financial history, so they live and die with it (the DB-level
-        # ondelete=CASCADE mirrors this for out-of-ORM deletes).
         cascade="all, delete-orphan",
         passive_deletes=True,
         order_by="CustomerBillingProfile.currency",
@@ -372,7 +370,7 @@ class Customer(Base):
         return ", ".join(filter(None, parts))
 
 
-class CustomerBillingProfile(Base):
+class CustomerBillingProfile(TenantScoped, Base):
     """Per-currency (USD/KES) billing profile for a customer.
 
     Every customer carries exactly one profile per billing currency, created
@@ -389,6 +387,11 @@ class CustomerBillingProfile(Base):
             "customer_id",
             "currency",
             name="uq_customer_billing_profiles_customer_id_currency",
+        ),
+        UniqueConstraint(
+            "owner_profile_id",
+            "code",
+            name="uq_customer_billing_profiles_code",
         ),
         CheckConstraint(
             f"currency IN ({_BILLING_CURRENCY_CHECK_VALUES})",
@@ -440,7 +443,6 @@ class CustomerBillingProfile(Base):
 
     code: Mapped[str] = mapped_column(
         String(30),
-        unique=True,
         nullable=False,
         comment=(
             "Accounting profile code: name slug + monotonic reference-"

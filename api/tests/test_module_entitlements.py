@@ -49,7 +49,7 @@ def _auth(user: User) -> dict:
 def _seed_owner(db) -> uuid.UUID:
     """Create the owner profile row and return its id (the platform surface
     never creates owners implicitly)."""
-    profile = OwnerService(db).get_or_create()
+    profile = OwnerService(db).current_profile()
     db.commit()
     return profile.id
 

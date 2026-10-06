@@ -79,6 +79,7 @@ export function useQuoteForm(quoteId?: string): UseQuoteFormReturn {
                     quantity: li.quantity,
                     unitPrice: li.unitPrice,
                     taxType: li.taxType,
+                    productId: li.productId ?? null,
                 })),
                 // rfqRfpNumber: payload.rfqNumber,
                 notes: payload.notes,

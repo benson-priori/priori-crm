@@ -18,7 +18,7 @@ from app.common.dependencies import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import DiscountType
+from app.constants.enums import DiscountType, ModuleKey
 from app.modules.quotes.schemas import (
     QuoteApproveRequest,
     QuoteCalculationResponse,
@@ -528,15 +528,23 @@ async def download_quote_pdf(quote_id: UUID, service: QuoteServiceDep):
     summary="Nightly expired transition (internal)",
     description=(
         "Bulk-transitions past-due DRAFT/SENT quotes to EXPIRED and stamps "
-        "expired_at. Called by the nightly scheduler. Requires the "
-        "X-Internal-Secret header; not a public client endpoint."
+        "expired_at, in every active organisation with Quotes on. Called by "
+        "the nightly scheduler. Requires the X-Internal-Secret header; not a "
+        "public client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
 def trigger_quote_expired_transition(db: DbSession) -> dict:
-    service = QuoteService(db)
-    updated = service.bulk_transition_expired()
+    from app.common.jobs import for_each_organisation, total
+
+    results = for_each_organisation(
+        db,
+        lambda _profile: QuoteService(db).bulk_transition_expired(),
+        ModuleKey.QUOTES,
+    )
+    updated = total(results)
     return {
         "transitioned": updated,
+        "organisations": results,
         "message": f"{updated} quote(s) transitioned to EXPIRED",
     }

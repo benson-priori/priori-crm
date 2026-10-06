@@ -15,6 +15,8 @@ export default function ResetPasswordPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const token = useMemo(() => searchParams.get("token") ?? "", [searchParams]);
+  // Opened from a member invitation (Settings › Members): same flow, first password.
+  const isInvite = searchParams.get("invite") === "1";
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -101,12 +103,16 @@ export default function ResetPasswordPage() {
 
           <div className="text-center">
             <h1 className="text-2xl font-bold text-cocoa mb-2">
-              {done ? "Password reset" : "Set a new password"}
+              {done ? (isInvite ? "Password set" : "Password reset") : isInvite ? "Set your password" : "Set a new password"}
             </h1>
             <p className="text-gray-700 text-xl">
               {done
-                ? "Your password has been reset. Redirecting you to sign in..."
-                : "Choose a strong new password for your account."}
+                ? isInvite
+                  ? "You are all set. Redirecting you to sign in..."
+                  : "Your password has been reset. Redirecting you to sign in..."
+                : isInvite
+                  ? "You have been invited. Choose a password to finish joining."
+                  : "Choose a strong new password for your account."}
             </p>
           </div>
         </div>
@@ -114,8 +120,9 @@ export default function ResetPasswordPage() {
         {!hasToken ? (
           <div className="flex flex-col gap-8">
             <p role="alert" className="text-gray-700 text-base leading-6 text-center">
-              This reset link is missing or invalid. Request a new one to
-              continue.
+              {isInvite
+                ? "This invitation link is missing or invalid. Ask your admin to send a new one."
+                : "This reset link is missing or invalid. Request a new one to continue."}
             </p>
             <Button
               asChild
@@ -188,7 +195,7 @@ export default function ResetPasswordPage() {
               loading={submitting}
               className="w-full"
             >
-              Reset password
+              {isInvite ? "Set password" : "Reset password"}
             </Button>
 
             <Link
