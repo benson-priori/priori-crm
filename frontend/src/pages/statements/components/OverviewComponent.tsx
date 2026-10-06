@@ -1,18 +1,18 @@
+import { MetricCard } from "@/components/ui/MetricCard";
 import { ReportPeriodPicker } from "@/components/ui/ReportPeriodPicker";
-import { DEFAULT_CURRENCY } from "@/lib/constants";
-import { formatDelta, money } from "@/lib/utils";
 import { useReportingDate } from "@/hooks/useReportingDate";
+import { DEFAULT_CURRENCY } from "@/lib/constants";
 import {
      isReportPeriodReady,
      resolveReportPeriod,
      type ReportPeriodFilter,
 } from "@/lib/reportUtils";
+import { formatDelta, money } from "@/lib/utils";
 import {
      getStatementOverview,
      type StatementOverview,
 } from "@/services/statementsApi";
 import { useEffect, useRef, useState } from "react";
-import { MetricCard } from "@/components/ui/MetricCard";
 
 
 interface OverviewComponentProps {
@@ -76,11 +76,11 @@ export const OverviewComponent = ({
 
      return (
           <div className="space-y-4">
-               <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-                    <h2 className="text-xl font-bold text-gray-800">Overview</h2>
-                    <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+               <div className="flex flex-col gap-4 sm:w-full sm:flex-row sm:items-center sm:justify-end-safe">
+                    {/* <h2 className="text-xl font-bold text-gray-800">Overview</h2> */}
                          <ReportPeriodPicker value={period} onChange={onPeriodChange} />
-                    </div>
+                    {/* <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    </div> */}
                </div>
 
                {error && (
