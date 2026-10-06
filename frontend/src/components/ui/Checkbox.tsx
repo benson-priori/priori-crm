@@ -16,6 +16,7 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
         htmlFor={checkboxId}
         className={cn(
           "inline-flex items-center gap-2 cursor-pointer select-none",
+          props.disabled && "cursor-not-allowed",
           className
         )}
       >
@@ -29,8 +30,9 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(
           />
           <div
             className={cn(
-              "h-4 w-4 rounded border border-border flex items-center justify-center transition-colors",
+              "h-4 w-4 shrink-0 rounded border border-border flex items-center justify-center transition-colors",
               "peer-checked:bg-priori-purple peer-checked:border-primary",
+              "peer-disabled:opacity-40 peer-disabled:cursor-not-allowed",
               "peer-focus-visible:ring-2 peer-focus-visible:ring-primary/30",
               // The tick is a descendant of this box, not a sibling of the
               // input, so `peer-checked:` cannot target it directly.

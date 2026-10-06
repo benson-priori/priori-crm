@@ -92,6 +92,7 @@ export function AddProspectDialog({
             isOpen={isOpen}
             onClose={close}
             title="Plan a prospect"
+            size="lg"
             description="Prospects sit outside the pipeline until their engage-by date arrives, at which point they surface as due."
             confirmLabel="Add planned deal"
             onConfirm={() => void submit()}

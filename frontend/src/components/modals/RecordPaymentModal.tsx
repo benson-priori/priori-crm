@@ -440,6 +440,7 @@ export function RecordPaymentModal({
             onClose={onClose}
             title={isEditing ? "Edit Payment" : "Record Payment"}
             icon={<CreditCard size={24} />}
+            size="lg"
             confirmLabel={isEditing ? "Save changes" : "Save Payment"}
             cancelLabel="Cancel"
             onConfirm={handleRecord}

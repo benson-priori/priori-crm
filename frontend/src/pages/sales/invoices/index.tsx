@@ -1,6 +1,7 @@
 import { ICON } from "@/components/layout/sidebar-styles";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge } from "@/components/ui/Badge";
+import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
@@ -9,9 +10,15 @@ import { Pagination } from "@/components/ui/Pagination";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
-import { formatCurrency, formatDate } from "@/lib/utils";
+import {
+    bulkResultMessage,
+    useTableSelection,
+    type BulkActionResult,
+} from "@/hooks/useTableSelection";
+import { formatCurrency, formatDate, saveBlob } from "@/lib/utils";
 import {
     deleteInvoice,
+    downloadInvoicePdf,
     getInvoiceCounts,
     getInvoices,
     markAsSent,
@@ -19,9 +26,11 @@ import {
     type InvoiceStatusCounts,
     type InvoiceSummary
 } from "@/services/invoiceApi";
-import { CheckCircle, CreditCard, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
+import { CheckCircle, CreditCard, Download, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+
+const invoiceKey = (item: InvoiceSummary) => item.id;
 
 export default function InvoicesPage() {
     const [activeTab, setActiveTab] = useState("all");
@@ -38,6 +47,10 @@ export default function InvoicesPage() {
     const [paymentTarget, setPaymentTarget] = useState<InvoiceSummary | null>(null);
     // const [isExporting, setIsExporting] = useState(false);
     const { showConfirm, ConfirmDialog } = useConfirm();
+    const selection = useTableSelection<InvoiceSummary>({
+        rows: invoices,
+        rowKey: invoiceKey,
+    });
 
     const navigate = useNavigate();
 
@@ -146,6 +159,58 @@ export default function InvoicesPage() {
         });
     };
 
+    const handleDownload = async (invoice: InvoiceSummary) => {
+        try {
+            const blob = await downloadInvoicePdf(invoice.id);
+            saveBlob(blob, `Invoice_${invoice.invoice_number}.pdf`);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Failed to download PDF");
+        }
+    };
+
+    const handleBulkComplete = (result: BulkActionResult) => {
+        fetchInvoices();
+        fetchCounts();
+        const message = bulkResultMessage(result, "invoice");
+        if (message) setError(message);
+    };
+
+    const handleBulkDelete = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Delete invoices?",
+            description: `Are you sure you want to delete ${count} invoice${count === 1 ? "" : "s"}? This action cannot be undone.`,
+            confirmLabel: "Yes, delete them",
+            variant: "danger",
+            onConfirm: async () => {
+                const result = await selection.runBulk((invoice) => deleteInvoice(invoice.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkMarkAsSent = () => {
+        const count = selection.selectedCount;
+        showConfirm({
+            title: "Mark as sent?",
+            description: `Are you sure you want to mark ${count} invoice${count === 1 ? "" : "s"} as sent?`,
+            confirmLabel: "Yes, mark as sent",
+            onConfirm: async () => {
+                const result = await selection.runBulk((invoice) => markAsSent(invoice.id));
+                handleBulkComplete(result);
+            },
+        });
+    };
+
+    const handleBulkDownload = async () => {
+        const result = await selection.runBulk((invoice) => handleDownload(invoice));
+        if (result.failed > 0) {
+            setError(
+                `${result.succeeded} invoice${result.succeeded === 1 ? "" : "s"} downloaded, ${result.failed} failed.`
+            );
+        }
+    };
+
     // const handleExport = async () => {
     //     const statusMap: Record<string, string | undefined> = {
     //         all: undefined,
@@ -174,6 +239,12 @@ export default function InvoicesPage() {
                 label: "View",
                 icon: <Eye className={ICON} />,
                 onClick: () => navigate(`/invoices/${invoice.id}`),
+            },
+            {
+                key: "download",
+                label: "Download",
+                icon: <Download className={ICON} />,
+                onClick: () => void handleDownload(invoice),
             },
         ];
 
@@ -260,14 +331,6 @@ export default function InvoicesPage() {
 
     const columns = [
         {
-            key: "number",
-            header: "#",
-            render: (_item: InvoiceSummary, index: number) => (
-                <span className="text-gray-600">{(currentPage - 1) * perPage + index + 1}.</span>
-            ),
-            className: "w-[60px]",
-        },
-        {
             key: "customer_name",
             header: "Customer Name",
             render: (item: InvoiceSummary) => (
@@ -329,6 +392,34 @@ export default function InvoicesPage() {
         },
     ];
 
+    const nonDraftSelected = selection.selectedRows.some((invoice) => invoice.status !== "draft");
+
+    const bulkActions: BulkAction[] = [
+        {
+            key: "download",
+            label: "Download",
+            icon: <Download className={ICON} />,
+            onClick: () => void handleBulkDownload(),
+        },
+        {
+            key: "mark-as-sent",
+            label: "Mark as sent",
+            icon: <CheckCircle className={ICON} />,
+            onClick: handleBulkMarkAsSent,
+            disabled: nonDraftSelected,
+            title: nonDraftSelected ? "Only draft invoices can be marked as sent" : undefined,
+        },
+        {
+            key: "delete",
+            label: "Delete",
+            icon: <Trash className={ICON} />,
+            variant: "outline-danger",
+            onClick: handleBulkDelete,
+            disabled: nonDraftSelected,
+            title: nonDraftSelected ? "Only draft invoices can be deleted" : undefined,
+        },
+    ];
+
     return (
         <div className="flex flex-col h-full space-y-6 font-sans">
             {error && (
@@ -367,6 +458,14 @@ export default function InvoicesPage() {
                     </div>
                 </div>
 
+                <BulkActionsBar
+                    selectedCount={selection.selectedCount}
+                    actions={bulkActions}
+                    onClear={selection.clear}
+                    isRunning={selection.isRunning}
+                    noun="invoice"
+                />
+
                 {/* Table Area */}
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading ? (
@@ -375,8 +474,13 @@ export default function InvoicesPage() {
                         <Table
                             columns={columns}
                             data={invoices}
-                            rowKey={(item) => item.id}
+                            rowKey={invoiceKey}
                             emptyMessage="No invoices found."
+                            selection={{
+                                selectedKeys: selection.selectedKeys,
+                                onChange: selection.setSelectedKeys,
+                                rowLabel: (item) => item.invoice_number,
+                            }}
                         />
                     )}
                 </div>
