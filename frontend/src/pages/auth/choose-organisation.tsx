@@ -145,7 +145,7 @@ export default function ChooseOrganisationPage() {
         />
 
         {error && (
-          <p role="alert" className="text-sm text-red-600 -mt-4">
+          <p role="alert" className="text-xs text-red-500 -mt-4">
             {error}
           </p>
         )}

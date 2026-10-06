@@ -6,7 +6,7 @@
  * would throw that work away; closing the tab asks too.
  */
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 const dirtyForms = new Set<symbol>();
 
@@ -30,4 +30,15 @@ export function useUnsavedChanges(isDirty: boolean): void {
       if (dirtyForms.size === 0) window.removeEventListener("beforeunload", warnBeforeUnload);
     };
   }, [isDirty]);
+}
+
+/**
+ * Register a form that keeps its fields in plain state: it counts as having
+ * unsaved changes while `snapshot` (the fields a person types or picks)
+ * differs from what it was when the form first rendered.
+ */
+export function useUnsavedWhenChanged(snapshot: unknown): void {
+  const current = JSON.stringify(snapshot);
+  const [initial] = useState(current);
+  useUnsavedChanges(current !== initial);
 }

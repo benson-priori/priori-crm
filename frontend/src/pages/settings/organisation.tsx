@@ -22,9 +22,12 @@ import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { useOrganisation } from "@/hooks/organisation-context";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 import {
   organisationSchema,
   type OrganisationFormData,
@@ -61,6 +64,8 @@ const EMPTY_FORM: OrganisationFormData = {
 
 export default function OrganisationSettingsPage() {
   const { profile, loading, save } = useOwnerProfile();
+  const { context } = useOrganisation();
+  const slug = context?.organisation.slug;
 
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,11 +78,12 @@ export default function OrganisationSettingsPage() {
     register,
     handleSubmit,
     reset,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<OrganisationFormData>({
     resolver: zodResolver(organisationSchema),
     defaultValues: EMPTY_FORM,
   });
+  useUnsavedChanges(isDirty);
 
   useEffect(() => {
     if (profile && !seeded.current) {
@@ -131,6 +137,7 @@ export default function OrganisationSettingsPage() {
         taxPin: data.taxPin ?? "",
         website: data.website ?? "",
       });
+      reset(data);
       setSaved(true);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save settings.");
@@ -158,7 +165,16 @@ export default function OrganisationSettingsPage() {
               purchase orders.
             </p>
           </div>
-          <div className="flex flex-col gap-5 rounded-xl border border-gray-200 bg-white p-6">
+          <Card padding="lg" className="flex flex-col gap-5">
+            {slug && (
+              <label className="flex flex-col gap-1.5">
+                <span className="text-sm font-semibold text-gray-800">Organisation address</span>
+                <Input value={slug} readOnly disabled wrapperClassName="bg-white" />
+                <span className="text-xs text-gray-500">
+                  Used in links to this organisation (?org={slug}). Set by the platform operator.
+                </span>
+              </label>
+            )}
             {FIELDS.map(({ key, label, type, placeholder }) => (
               <label key={key} className="flex flex-col gap-1.5">
                 <span className="text-sm font-semibold text-gray-800">
@@ -173,7 +189,7 @@ export default function OrganisationSettingsPage() {
                 />
               </label>
             ))}
-          </div>
+          </Card>
         </section>
 
         {error && (

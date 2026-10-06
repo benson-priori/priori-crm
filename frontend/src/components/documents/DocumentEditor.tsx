@@ -38,6 +38,7 @@ import {
 } from "./utils";
 
 import { useDocumentDays } from "@/hooks/organisation-context";
+import { useUnsavedWhenChanged } from "@/lib/unsaved-changes";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { addIsoDays, getDefaultDueDate, getTodayString } from "@/lib/dateUtils";
 import { currencyOptions, type Currency } from "@/lib/enums";
@@ -262,6 +263,12 @@ export function DocumentEditor({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // What the person has typed or picked; defaults seeded from Settings do not count on a new document.
+  useUnsavedWhenChanged({
+    customerId, currency, notes, discountType, discountValue,
+    lines: lineItems.map(({ itemName, description, quantity, unitPrice, taxType }) => ({ itemName, description, quantity, unitPrice, taxType })),
+    ...(isEditing ? { transactionDate, dueDate, termsAndConditions, vatEnabled, vatRatePct, vatComplianceRef } : {}),
+  });
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   // The selector owns the customer record; mirror it so the preview can

@@ -25,6 +25,7 @@ import {
 import { Button } from "@/components/ui/Button";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { applyFieldErrors, useSettingsSection } from "@/hooks/useSettingsSection";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 import type { ColourSettings } from "@/services/settingsApi";
 import {
   contrastWithWhite,
@@ -79,7 +80,7 @@ export default function ColourSettingsPage() {
     setValue,
     setError: setFieldError,
     control,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<ColoursFormData>({
     resolver: zodResolver(coloursSchema),
     defaultValues: {
@@ -90,6 +91,7 @@ export default function ColourSettingsPage() {
       documentAccent: "",
     },
   });
+  useUnsavedChanges(isDirty);
   const values = useWatch({ control });
 
   useEffect(() => {
@@ -205,17 +207,18 @@ export default function ColourSettingsPage() {
                     className="h-10 w-40 rounded-lg border border-gray-300 px-3 font-mono text-sm outline-none focus:border-priori-purple disabled:bg-gray-50"
                   />
                   {canEdit && value !== defaults[key] && (
-                    <button
+                    <Button
                       type="button"
-                      className="text-sm text-priori-purple hover:underline"
+                      variant="link"
+                      className="h-auto p-0 text-sm font-normal"
                       onClick={() => setValue(key, defaults[key], { shouldValidate: true, shouldDirty: true })}
                     >
                       {optional ? optional : "Use default"}
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {errors[key]?.message && (
-                  <span className="text-sm text-red-600">{errors[key]?.message}</span>
+                  <span className="text-xs text-red-500">{errors[key]?.message}</span>
                 )}
               </FieldLabel>
             );

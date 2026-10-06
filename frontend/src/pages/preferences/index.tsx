@@ -8,7 +8,8 @@
  */
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useEffect, useRef, useState } from "react";
+import { Trash, UploadCloud } from "lucide-react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Controller, useForm } from "react-hook-form";
 
 import {
@@ -16,11 +17,18 @@ import {
   SaveRow,
   SettingsSection,
 } from "@/components/settings/SettingsSection";
+import { Avatar } from "@/components/ui/Avatar";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Select } from "@/components/ui/Select";
 import { Toggle } from "@/components/ui/Toggle";
+import { useAuth } from "@/hooks/auth-context";
 import { useOrganisation } from "@/hooks/organisation-context";
+import { useAvatarUrl } from "@/hooks/useAvatarUrl";
 import { applyFieldErrors } from "@/hooks/useSettingsSection";
+import { ACCEPTED_IMAGE_TYPES } from "@/lib/constants";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
 import {
   LANDING_PAGE_LABELS,
   LOCALE_OPTIONS,
@@ -28,17 +36,28 @@ import {
 } from "@/lib/locale-options";
 import {
   getPreferences,
+  removeAvatar,
   savePreferences,
+  updateProfile,
+  uploadAvatar,
   type PreferencesState,
   type UserPreferences,
 } from "@/services/settingsApi";
 import {
   preferencesSchema,
+  profileSchema,
   type PreferencesFormData,
+  type ProfileFormData,
 } from "@/validations/settingsSchema";
 
 const TEXT_SIZES = [100, 110, 125, 150] as const;
 const ROWS = [10, 20, 50, 100] as const;
+
+const CLOCK_OPTIONS = [
+  { value: "organisation", label: "Organisation default" },
+  { value: "12h", label: "12-hour (2:30 pm)" },
+  { value: "24h", label: "24-hour (14:30)" },
+] as const;
 
 const toForm = (value: UserPreferences): PreferencesFormData => ({
   ...value,
@@ -48,7 +67,8 @@ const toForm = (value: UserPreferences): PreferencesFormData => ({
 });
 
 export default function PreferencesPage() {
-  const { refresh } = useOrganisation();
+  const { context, refresh } = useOrganisation();
+  const organisations = context?.organisations ?? [];
   const [state, setState] = useState<PreferencesState | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -60,7 +80,7 @@ export default function PreferencesPage() {
     reset,
     control,
     setError: setFieldError,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<PreferencesFormData>({
     resolver: zodResolver(preferencesSchema),
     defaultValues: {
@@ -71,8 +91,14 @@ export default function PreferencesPage() {
       density: "comfortable",
       rowsPerPage: 10,
       landingPage: "/dashboard",
+      defaultOrganisationId: "",
+      clock: "organisation",
+      sidebarCollapsed: false,
+      notifyDealAssigned: true,
+      notifyInvoiceOverdue: true,
     },
   });
+  useUnsavedChanges(isDirty);
 
   useEffect(() => {
     getPreferences()
@@ -119,6 +145,11 @@ export default function PreferencesPage() {
           "density",
           "rowsPerPage",
           "landingPage",
+          "defaultOrganisationId",
+          "clock",
+          "sidebarCollapsed",
+          "notifyDealAssigned",
+          "notifyInvoiceOverdue",
         ])
       );
     }
@@ -129,11 +160,13 @@ export default function PreferencesPage() {
     state.organisation.locale;
 
   return (
+    <div className="max-w-3xl flex flex-col gap-8">
+    <ProfileSection />
     <form
       onSubmit={handleSubmit(onSubmit)}
       onChange={() => setSaved(false)}
       noValidate
-      className="max-w-3xl flex flex-col gap-8"
+      className="flex flex-col gap-8"
     >
       <SettingsSection
         title="Language and time"
@@ -188,6 +221,13 @@ export default function PreferencesPage() {
             )}
           />
         </FieldLabel>
+        <FieldLabel label="Clock" hint="12- or 24-hour times on your screen.">
+          <Controller
+            control={control}
+            name="clock"
+            render={({ field }) => <Select {...field} options={CLOCK_OPTIONS} />}
+          />
+        </FieldLabel>
       </SettingsSection>
 
       <SettingsSection title="Display" description="How the app looks for you.">
@@ -196,17 +236,12 @@ export default function PreferencesPage() {
             control={control}
             name="textSize"
             render={({ field }) => (
-              <select
-                value={field.value}
+              <Select
+                name={field.name}
+                value={String(field.value)}
                 onChange={(e) => field.onChange(Number(e.target.value))}
-                className="h-10 w-40 rounded-lg border border-gray-300 bg-white px-3 text-sm outline-none focus:border-priori-purple"
-              >
-                {TEXT_SIZES.map((size) => (
-                  <option key={size} value={size}>
-                    {size}%
-                  </option>
-                ))}
-              </select>
+                options={TEXT_SIZES.map((size) => ({ value: String(size), label: `${size}%` }))}
+              />
             )}
           />
         </FieldLabel>
@@ -236,6 +271,17 @@ export default function PreferencesPage() {
             />
           )}
         />
+        <Controller
+          control={control}
+          name="sidebarCollapsed"
+          render={({ field }) => (
+            <Toggle
+              checked={field.value}
+              onChange={field.onChange}
+              label="Keep the sidebar collapsed"
+            />
+          )}
+        />
       </SettingsSection>
 
       <SettingsSection title="Working" description="Where you start and how lists open.">
@@ -259,23 +305,169 @@ export default function PreferencesPage() {
             control={control}
             name="rowsPerPage"
             render={({ field }) => (
-              <select
-                value={field.value}
+              <Select
+                name={field.name}
+                value={String(field.value)}
                 onChange={(e) => field.onChange(Number(e.target.value))}
-                className="h-10 w-40 rounded-lg border border-gray-300 bg-white px-3 text-sm outline-none focus:border-priori-purple"
-              >
-                {ROWS.map((rows) => (
-                  <option key={rows} value={rows}>
-                    {rows}
-                  </option>
-                ))}
-              </select>
+                options={ROWS.map((rows) => ({ value: String(rows), label: String(rows) }))}
+              />
             )}
           />
         </FieldLabel>
+        {organisations.length > 1 && (
+          <FieldLabel
+            label="Default organisation"
+            hint="The organisation opened when you sign in. Leave on ask to choose each time."
+          >
+            <Controller
+              control={control}
+              name="defaultOrganisationId"
+              render={({ field }) => (
+                <Select
+                  {...field}
+                  options={[
+                    { value: "", label: "Ask me each time" },
+                    ...organisations.map((o) => ({ value: o.id, label: o.name })),
+                  ]}
+                />
+              )}
+            />
+          </FieldLabel>
+        )}
+      </SettingsSection>
+
+      <SettingsSection
+        title="Email notifications"
+        description="Email sent to you by the app. Your organisation's other email is not affected."
+      >
+        <Controller
+          control={control}
+          name="notifyDealAssigned"
+          render={({ field }) => (
+            <Toggle
+              checked={field.value}
+              onChange={field.onChange}
+              label="Email me when a deal is assigned to me"
+            />
+          )}
+        />
+        <Controller
+          control={control}
+          name="notifyInvoiceOverdue"
+          render={({ field }) => (
+            <Toggle
+              checked={field.value}
+              onChange={field.onChange}
+              label="Email me when an invoice becomes overdue"
+            />
+          )}
+        />
       </SettingsSection>
 
       <SaveRow saving={isSubmitting} saved={saved} error={error} label="Save preferences" />
     </form>
+    </div>
+  );
+}
+
+/** Name and picture: saved on their own, not with the preferences below. */
+function ProfileSection() {
+  const { user, updateUser } = useAuth();
+  const { context, refresh } = useOrganisation();
+  const avatarUrl = useAvatarUrl();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [imageError, setImageError] = useState<string | null>(null);
+  const [busyImage, setBusyImage] = useState(false);
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError: setFieldError,
+    formState: { errors, isSubmitting, isDirty },
+  } = useForm<ProfileFormData>({
+    resolver: zodResolver(profileSchema),
+    defaultValues: {
+      firstName: context?.user.firstName ?? "",
+      lastName: context?.user.lastName ?? "",
+    },
+  });
+  useUnsavedChanges(isDirty);
+
+  const fullName = `${context?.user.firstName ?? ""} ${context?.user.lastName ?? ""}`.trim();
+
+  const onSubmit = async (data: ProfileFormData) => {
+    setError(null);
+    try {
+      const next = await updateProfile(data.firstName.trim(), data.lastName.trim());
+      updateUser({ first_name: next.user.firstName, last_name: next.user.lastName });
+      reset({ firstName: next.user.firstName, lastName: next.user.lastName });
+      await refresh();
+      setSaved(true);
+    } catch (err) {
+      setError(applyFieldErrors(err, setFieldError, ["firstName", "lastName"]));
+    }
+  };
+
+  const runImage = async (action: () => Promise<unknown>) => {
+    setImageError(null);
+    setBusyImage(true);
+    try {
+      await action();
+      await refresh();
+    } catch (err) {
+      setImageError(err instanceof Error ? err.message : "Failed to update your picture.");
+    } finally {
+      setBusyImage(false);
+    }
+  };
+
+  const pickFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (file) await runImage(() => uploadAvatar(file));
+  };
+
+  return (
+    <>
+      <form
+        onSubmit={handleSubmit(onSubmit)}
+        onChange={() => setSaved(false)}
+        noValidate
+        className="flex flex-col gap-8"
+      >
+        <SettingsSection title="Profile" description="Your name and picture, shown to the people you work with.">
+          <div className="flex items-center justify-between gap-6">
+            <Avatar name={fullName || (user?.email ?? "")} size={36} imageUrl={avatarUrl} color="var(--color-priori-purple)" />
+            <div className="flex items-center gap-3">
+              <Button type="button" variant="outline-secondary" onClick={() => fileInput.current?.click()} loading={busyImage}>
+                <UploadCloud size={18} /> Upload
+              </Button>
+              <Button
+                type="button"
+                variant="outline-secondary"
+                onClick={() => void runImage(removeAvatar)}
+                disabled={busyImage || !avatarUrl}
+              >
+                <Trash size={18} /> Remove
+              </Button>
+            </div>
+            <input ref={fileInput} type="file" accept={ACCEPTED_IMAGE_TYPES} className="hidden" onChange={pickFile} />
+          </div>
+          {imageError && <p className="text-sm text-red-700">{imageError}</p>}
+          <div className="grid gap-5 md:grid-cols-2">
+            <FieldLabel label="First name">
+              <Input {...register("firstName")} error={errors.firstName?.message} wrapperClassName="bg-white" />
+            </FieldLabel>
+            <FieldLabel label="Last name">
+              <Input {...register("lastName")} error={errors.lastName?.message} wrapperClassName="bg-white" />
+            </FieldLabel>
+          </div>
+        </SettingsSection>
+        <SaveRow saving={isSubmitting} saved={saved} error={error} label="Save profile" />
+      </form>
+    </>
   );
 }

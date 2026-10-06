@@ -4,6 +4,7 @@ import { CalendarPicker } from "@/components/ui/CalendarPicker";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useDocumentDays } from "@/hooks/organisation-context";
+import { useUnsavedWhenChanged } from "@/lib/unsaved-changes";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { ACCEPTED_UPLOAD_TYPES, CURRENCY_OPTIONS } from "@/lib/constants";
 import {
@@ -151,6 +152,11 @@ export function ExpenseEditor({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  useUnsavedWhenChanged({
+    vendorId, currency, isRecurring, notes, queued: queuedFiles.length,
+    lines: lineItems.map(({ itemName, description, quantity, unitPrice, taxType }) => ({ itemName, description, quantity, unitPrice, taxType })),
+    ...(initialData?.expenseReference ? { expenseDate, dueDate } : {}),
+  });
 
   // Derived totals
   const totals = useMemo(

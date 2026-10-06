@@ -7,6 +7,8 @@ import { CheckCircle } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
+import { Input } from "@/components/ui/Input";
 
 export function SettingsSection({
   title,
@@ -28,9 +30,9 @@ export function SettingsSection({
         </div>
         {aside}
       </div>
-      <div className="flex flex-col gap-5 rounded-xl border border-gray-200 bg-white p-6">
+      <Card padding="lg" className="flex flex-col gap-5">
         {children}
-      </div>
+      </Card>
     </section>
   );
 }
@@ -82,15 +84,16 @@ export function SaveRow({
       )}
       <div className="flex flex-wrap items-center gap-4">
         {onNoteChange && (
-          <input
-            type="text"
-            value={note ?? ""}
-            onChange={(e) => onNoteChange(e.target.value)}
-            maxLength={500}
-            placeholder="Note for the history (optional)"
-            aria-label="Note for the history"
-            className="h-10 w-72 rounded-lg border border-gray-300 bg-white px-3 text-sm outline-none focus:border-priori-purple"
-          />
+          <div className="w-72">
+            <Input
+              type="text"
+              value={note ?? ""}
+              onChange={(e) => onNoteChange(e.target.value)}
+              maxLength={500}
+              placeholder="Note for the history (optional)"
+              aria-label="Note for the history"
+            />
+          </div>
         )}
         <Button type="submit" variant="primary" loading={saving}>
           <CheckCircle size={18} /> {label}

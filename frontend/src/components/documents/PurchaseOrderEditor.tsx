@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { CalendarPicker } from "@/components/ui/CalendarPicker";
 import { Input } from "@/components/ui/Input";
 import { useDocumentSettings } from "@/hooks/organisation-context";
+import { useUnsavedWhenChanged } from "@/lib/unsaved-changes";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { useConfirm } from "@/hooks/useConfirm";
 import {
@@ -209,6 +210,11 @@ export function PurchaseOrderEditor({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
+  useUnsavedWhenChanged({
+    vendorId, currency, notes,
+    lines: lineItems.map(({ itemName, description, quantity, unitPrice, taxType }) => ({ itemName, description, quantity, unitPrice, taxType })),
+    ...(isEditing ? { orderDate, deliveryDate, termsAndConditions, vatEnabled, vatRatePct, vatComplianceRef } : {}),
+  });
   // True while a dropdown action's save-then-act flow is running, so the
   // dropdown trigger can be disabled and the user can't double-submit.
   const [isActionRunning, setIsActionRunning] = useState(false);

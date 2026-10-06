@@ -28,10 +28,31 @@ import { useOrganisation } from "@/hooks/organisation-context";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { applyFieldErrors, useSettingsSection } from "@/hooks/useSettingsSection";
 import { ACCEPTED_IMAGE_TYPES } from "@/lib/constants";
-import { removeAppIcon, uploadAppIcon } from "@/services/settingsApi";
+import { useUnsavedChanges } from "@/lib/unsaved-changes";
+import { removeAppIcon, uploadAppIcon, type BrandingSettings } from "@/services/settingsApi";
 import { brandingSchema, type BrandingFormData } from "@/validations/settingsSchema";
 
 const ICON_TYPES = ".png,.jpg,.jpeg,.webp";
+
+const FIELDS = [
+  "displayName",
+  "emailSenderName",
+  "emailFooter",
+  "supportEmail",
+  "termsUrl",
+  "privacyUrl",
+] as const;
+
+function toForm(value: BrandingSettings): BrandingFormData {
+  return {
+    displayName: value.displayName ?? "",
+    emailSenderName: value.emailSenderName ?? "",
+    emailFooter: value.emailFooter ?? "",
+    supportEmail: value.supportEmail ?? "",
+    termsUrl: value.termsUrl ?? "",
+    privacyUrl: value.privacyUrl ?? "",
+  };
+}
 
 export default function BrandingSettingsPage() {
   const { section, settings, setSettings, loading, loadError, save } =
@@ -55,19 +76,24 @@ export default function BrandingSettingsPage() {
     handleSubmit,
     reset,
     setError: setFieldError,
-    formState: { errors, isSubmitting },
+    formState: { errors, isSubmitting, isDirty },
   } = useForm<BrandingFormData>({
     resolver: zodResolver(brandingSchema),
-    defaultValues: { displayName: "", emailSenderName: "" },
+    defaultValues: {
+      displayName: "",
+      emailSenderName: "",
+      emailFooter: "",
+      supportEmail: "",
+      termsUrl: "",
+      privacyUrl: "",
+    },
   });
+  useUnsavedChanges(isDirty);
 
   useEffect(() => {
     if (section && !seeded.current) {
       seeded.current = true;
-      reset({
-        displayName: section.value.displayName ?? "",
-        emailSenderName: section.value.emailSenderName ?? "",
-      });
+      reset(toForm(section.value));
     }
   }, [section, reset]);
 
@@ -81,17 +107,22 @@ export default function BrandingSettingsPage() {
   const onSubmit = async (data: BrandingFormData) => {
     setError(null);
     try {
-      await save(
+      const next = await save(
         {
           displayName: data.displayName.trim() || null,
           emailSenderName: data.emailSenderName.trim() || null,
+          emailFooter: data.emailFooter.trim() || null,
+          supportEmail: data.supportEmail.trim() || null,
+          termsUrl: data.termsUrl.trim() || null,
+          privacyUrl: data.privacyUrl.trim() || null,
         },
         note
       );
+      reset(toForm(next.value));
       setNote("");
       setSaved(true);
     } catch (err) {
-      setError(applyFieldErrors(err, setFieldError, ["displayName", "emailSenderName"]));
+      setError(applyFieldErrors(err, setFieldError, FIELDS));
     }
   };
 
@@ -156,6 +187,52 @@ export default function BrandingSettingsPage() {
               wrapperClassName="bg-white"
             />
           </FieldLabel>
+        </SettingsSection>
+        <SettingsSection
+          title="Email and links"
+          description="What recipients see at the foot of email from the app, and where they can reach you."
+        >
+          <label className="flex flex-col gap-1.5">
+            <span className="text-sm font-semibold text-gray-800">Email footer</span>
+            <textarea
+              {...register("emailFooter")}
+              rows={3}
+              maxLength={500}
+              disabled={!canEdit}
+              className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm outline-none focus:border-priori-purple resize-y disabled:bg-gray-50 disabled:text-gray-500"
+            />
+            <span className="text-xs text-gray-500">Printed at the foot of every email the organisation sends.</span>
+            {errors.emailFooter && <span className="text-xs text-red-500">{errors.emailFooter.message}</span>}
+          </label>
+          <FieldLabel label="Support email" hint="Where recipients can reach you with questions.">
+            <Input
+              {...register("supportEmail")}
+              type="email"
+              disabled={!canEdit}
+              error={errors.supportEmail?.message}
+              wrapperClassName="bg-white"
+            />
+          </FieldLabel>
+          <div className="grid gap-5 md:grid-cols-2">
+            <FieldLabel label="Terms link" hint="An https:// address, linked from email.">
+              <Input
+                {...register("termsUrl")}
+                placeholder="https://"
+                disabled={!canEdit}
+                error={errors.termsUrl?.message}
+                wrapperClassName="bg-white"
+              />
+            </FieldLabel>
+            <FieldLabel label="Privacy link" hint="An https:// address, linked from email.">
+              <Input
+                {...register("privacyUrl")}
+                placeholder="https://"
+                disabled={!canEdit}
+                error={errors.privacyUrl?.message}
+                wrapperClassName="bg-white"
+              />
+            </FieldLabel>
+          </div>
         </SettingsSection>
         {canEdit ? (
           <SaveRow saving={isSubmitting} saved={saved} error={error} note={note} onNoteChange={setNote} />

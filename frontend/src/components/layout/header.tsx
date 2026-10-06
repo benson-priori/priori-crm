@@ -10,6 +10,7 @@ import {
 import { useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
+import { useAvatarUrl } from "@/hooks/useAvatarUrl";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { useAuth, useCanEditOwner } from "@/hooks/auth-context";
 import { OrganisationSwitcher } from "./OrganisationSwitcher";
@@ -39,6 +40,7 @@ export function Header({
   searchPlaceholder = "Search companies, deals…",
 }: Readonly<HeaderProps>) {
   const { user, logout } = useAuth();
+  const avatarUrl = useAvatarUrl();
   const navigate = useNavigate();
   // Settings visibility mirrors the backend owner-profile write roles
   // (MANAGER/ADMIN), same gate the sidebar used before this moved here.
@@ -131,6 +133,7 @@ export function Header({
                 <Avatar
                   name={`${user.first_name} ${user.last_name}`}
                   size={32}
+                  imageUrl={avatarUrl}
                   color="var(--color-sd-brand)"
                 />
               ) : (
@@ -145,6 +148,7 @@ export function Header({
                 <Avatar
                   name={`${user.first_name} ${user.last_name}`}
                   size={32}
+                  imageUrl={avatarUrl}
                   color="var(--color-priori-purple)"
                 />
                 <div className="min-w-0 leading-tight">

@@ -3,7 +3,7 @@
  * or the dashboard when none is set or the chosen module is not enabled.
  */
 
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 
 import { useOrganisation } from "@/hooks/organisation-context";
 
@@ -21,8 +21,11 @@ const MODULE_FOR: Record<string, string> = {
 
 export default function LandingRedirect() {
   const { context } = useOrganisation();
+  // Keep the query (?org=<slug> from an invitation link) until the
+  // organisation provider has acted on it.
+  const { search } = useLocation();
   const landing = context?.preferences.landingPage ?? "/dashboard";
   const module = MODULE_FOR[landing];
   const enabled = !module || context?.enabledModules[module] !== false;
-  return <Navigate to={enabled ? landing : "/dashboard"} replace />;
+  return <Navigate to={{ pathname: enabled ? landing : "/dashboard", search }} replace />;
 }

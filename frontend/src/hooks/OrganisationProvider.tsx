@@ -39,6 +39,7 @@ import {
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 import { Button } from "@/components/ui/Button";
+import { Card } from "@/components/ui/Card";
 import { useAuth } from "@/hooks/auth-context";
 import {
   OrganisationContext,
@@ -55,6 +56,7 @@ import {
   readCachedSessionContext,
   writeCachedSessionContext,
 } from "@/lib/session-cache";
+import { tokenOrganisationId } from "@/lib/auth-storage";
 import { listen } from "@/lib/session-channel";
 import {
   fetchAppIcon,
@@ -98,7 +100,13 @@ export function OrganisationProvider({ children }: { children: ReactNode }) {
   const userId = user?.id ? String(user.id) : undefined;
 
   const [context, setContextState] = useState<SessionContext | null>(() => {
-    const cached = readCachedSessionContext(userId);
+    // The remembered context is only trusted when it is for the organisation
+    // the stored token acts in; after signing in to another organisation it is
+    // stale and the first request would be refused (409).
+    const remembered = readCachedSessionContext(userId);
+    const tokenOrg = tokenOrganisationId();
+    const cached =
+      remembered && (!tokenOrg || remembered.organisation.id === tokenOrg) ? remembered : null;
     configureFrom(cached);
     // Paint the remembered colours and name before the first frame, so a
     // reload never flashes the defaults while the context is fetched.
@@ -111,6 +119,7 @@ export function OrganisationProvider({ children }: { children: ReactNode }) {
   const [fetchedIconUrl, setIconUrl] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState<string | null>(null);
+  const [linkProblem, setLinkProblem] = useState<string | null>(null);
   const closeNotice = useCallback(() => setNotice(null), []);
 
   const versionRef = useRef<number | null>(context?.settingsVersion ?? null);
@@ -160,6 +169,9 @@ export function OrganisationProvider({ children }: { children: ReactNode }) {
     async (to = "/") => {
       setRequestOrganisation(null);
       setUnavailable(null);
+      // A request that was already in flight carries the old organisation and
+      // is about to fail; wait for it, then load the context afresh.
+      if (inFlight.current) await inFlight.current;
       await refresh();
       navigate(to, { replace: true });
     },
@@ -232,7 +244,10 @@ export function OrganisationProvider({ children }: { children: ReactNode }) {
     }
     const target = context.organisations?.find((o) => o.slug === linkedSlug);
     if (!target) {
-      setNotice("That link is for an organisation you are not a member of.");
+      // Unknown address or not a member: the server does not say which.
+      setLinkProblem(
+        `There is no organisation at "${linkedSlug}" that you belong to. The link may be mistyped, or it may be for an account you are not a member of.`
+      );
       clear();
       return;
     }
@@ -293,6 +308,24 @@ export function OrganisationProvider({ children }: { children: ReactNode }) {
     [context, loading, error, iconUrl, refresh, switchTo]
   );
 
+  if (linkProblem && context) {
+    return (
+      <OrganisationContext.Provider value={value}>
+        <OrganisationUnavailable
+          title="That organisation could not be opened"
+          message={linkProblem}
+          others={[]}
+          onChoose={() => undefined}
+          backLabel={`Back to ${context.organisation.displayName}`}
+          onBack={() => {
+            setLinkProblem(null);
+            navigate("/", { replace: true });
+          }}
+        />
+      </OrganisationContext.Provider>
+    );
+  }
+
   if (unavailable) {
     const others = (context?.organisations ?? []).filter((o) => !o.current);
     return (
@@ -332,34 +365,41 @@ function Notice({ message, onClose }: Readonly<{ message: string; onClose: () =>
     >
       <Building2 size={18} className="shrink-0 text-priori-purple" aria-hidden="true" />
       <span>{message}</span>
-      <button
+      <Button
         type="button"
+        variant="link"
         onClick={onClose}
-        className="ml-2 shrink-0 text-xs font-semibold text-priori-purple hover:underline cursor-pointer"
+        className="ml-2 h-auto shrink-0 p-0 text-xs"
       >
         Dismiss
-      </button>
+      </Button>
     </div>
   );
 }
 
 /** Shown instead of the app when this organisation cannot be used. */
 function OrganisationUnavailable({
+  title = "This organisation is not available",
   message,
   others,
   onChoose,
   onSignOut,
+  backLabel,
+  onBack,
 }: Readonly<{
+  title?: string;
   message: string;
   others: { id: string; name: string }[];
   onChoose: (id: string) => void;
-  onSignOut: () => void;
+  onSignOut?: () => void;
+  backLabel?: string;
+  onBack?: () => void;
 }>) {
   return (
     <div className="flex min-h-screen items-center justify-center bg-gray-50 p-6 font-sans">
-      <section className="flex w-full max-w-md flex-col gap-4 rounded-2xl border border-gray-200 bg-white p-6">
+      <Card padding="lg" className="flex w-full max-w-md flex-col gap-4">
         <h1 className="text-[16px] font-semibold leading-7.5 text-content-primary">
-          This organisation is not available
+          {title}
         </h1>
         <p className="text-sm text-content-secondary">{message}</p>
         {others.length > 0 && (
@@ -377,10 +417,17 @@ function OrganisationUnavailable({
             ))}
           </div>
         )}
-        <Button variant="primary" onClick={onSignOut}>
-          <LogOut size={16} aria-hidden="true" /> Sign out
-        </Button>
-      </section>
+        {onBack && (
+          <Button variant="primary" onClick={onBack}>
+            <Building2 size={16} aria-hidden="true" /> {backLabel ?? "Go back"}
+          </Button>
+        )}
+        {onSignOut && (
+          <Button variant="primary" onClick={onSignOut}>
+            <LogOut size={16} aria-hidden="true" /> Sign out
+          </Button>
+        )}
+      </Card>
     </div>
   );
 }

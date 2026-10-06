@@ -9,12 +9,16 @@
  */
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Mail, UserPlus } from "lucide-react";
+import { Mail, Trash2, UserCheck, UserPlus, UserX } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
+import { ICON } from "@/components/layout/sidebar-styles";
+import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
+import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Select } from "@/components/ui/Select";
@@ -25,6 +29,7 @@ import { formatDate } from "@/lib/utils";
 import {
   getMembers,
   inviteMember,
+  removeMember,
   resendInvitation,
   updateMember,
   type Member,
@@ -44,10 +49,10 @@ const ROLE_HINTS: Record<MemberRole, string> = {
   member: "Day-to-day work: create and edit records.",
 };
 
-const STATUS_STYLES: Record<Member["status"], string> = {
-  invited: "bg-amber-50 text-amber-700",
-  active: "bg-green-50 text-green-700",
-  deactivated: "bg-gray-100 text-gray-500",
+const STATUS_VARIANTS: Record<Member["status"], BadgeVariant> = {
+  invited: "pending",
+  active: "active",
+  deactivated: "canceled",
 };
 
 const STATUS_LABELS: Record<Member["status"], string> = {
@@ -97,7 +102,85 @@ export default function MembersSettingsPage() {
     }
   };
 
+  const remove = async (m: Member) => {
+    setBusy(m.userId);
+    setError(null);
+    setNotice(null);
+    try {
+      await removeMember(m.userId);
+      setMembers((prev) => prev?.filter((x) => x.userId !== m.userId) ?? prev);
+      setNotice(`${m.firstName} has been removed from the organisation.`);
+    } catch (err) {
+      // The API says why (yourself, the last admin).
+      setError(err instanceof Error ? err.message : "The member could not be removed.");
+    } finally {
+      setBusy(null);
+    }
+  };
+
   if (!members && !error) return <LoadingState message="Loading members..." />;
+
+  const getActions = (m: Member): DropdownItem[] => {
+    const actions: DropdownItem[] = [];
+    if (m.status === "invited") {
+      actions.push({
+        key: "resend",
+        label: "Resend invitation",
+        icon: <Mail className={ICON} />,
+        onClick: () =>
+          void act(m.userId, () => resendInvitation(m.userId), `A new invitation is on its way to ${m.email}.`),
+      });
+    }
+    if (m.status === "deactivated") {
+      actions.push({
+        key: "reactivate",
+        label: "Reactivate",
+        icon: <UserCheck className={ICON} />,
+        onClick: () =>
+          void act(
+            m.userId,
+            () => updateMember(m.userId, { status: "active" }),
+            `${m.firstName} can sign in again.`
+          ),
+      });
+    } else {
+      actions.push({
+        key: "deactivate",
+        label: "Deactivate",
+        icon: <UserX className={ICON} />,
+        onClick: () =>
+          showConfirm({
+            title: `Deactivate ${m.firstName} ${m.lastName}?`,
+            description:
+              "They are signed out at once and cannot sign in until reactivated. Their records stay.",
+            confirmLabel: "Deactivate",
+            variant: "danger",
+            onConfirm: () =>
+              act(
+                m.userId,
+                () => updateMember(m.userId, { status: "deactivated" }),
+                `${m.firstName} has been deactivated.`
+              ),
+          }),
+      });
+    }
+    actions.push({
+      key: "remove",
+      label: "Remove",
+      icon: <Trash2 className={ICON} />,
+      danger: true,
+      onClick: () =>
+        showConfirm({
+          title: `Remove ${m.firstName} ${m.lastName}?`,
+          description:
+            "They lose access to this organisation. Their account, their other organisations and the records they made stay.",
+          confirmLabel: "Remove",
+          variant: "danger",
+          onConfirm: () => remove(m),
+        }),
+    });
+    return actions;
+  };
 
   const columns: Column<Member>[] = [
     {
@@ -120,36 +203,27 @@ export default function MembersSettingsPage() {
         m.isYou || m.status === "deactivated" ? (
           <span>{ROLE_LABELS[m.role]}</span>
         ) : (
-          <select
+          <InlineSelect
             aria-label={`Role for ${m.firstName} ${m.lastName}`}
             value={m.role}
             disabled={busy === m.userId}
-            onChange={(e) => {
-              const role = e.target.value as MemberRole;
+            options={roles.map((role) => ({ value: role, label: ROLE_LABELS[role] }))}
+            onChange={(value) => {
+              const role = value as MemberRole;
+              if (role === m.role) return;
               void act(
                 m.userId,
                 () => updateMember(m.userId, { role }),
                 `${m.firstName} is now ${ROLE_LABELS[role].toLowerCase()}.`
               );
             }}
-            className="h-9 rounded-lg border border-gray-300 bg-white px-2 text-sm outline-none focus:border-priori-purple"
-          >
-            {roles.map((role) => (
-              <option key={role} value={role}>
-                {ROLE_LABELS[role]}
-              </option>
-            ))}
-          </select>
+          />
         ),
     },
     {
       key: "status",
       header: "Status",
-      render: (m) => (
-        <span className={`rounded-full px-2.5 py-1 text-xs font-medium ${STATUS_STYLES[m.status]}`}>
-          {STATUS_LABELS[m.status]}
-        </span>
-      ),
+      render: (m) => <Badge variant={STATUS_VARIANTS[m.status]}>{STATUS_LABELS[m.status]}</Badge>,
     },
     {
       key: "since",
@@ -158,64 +232,9 @@ export default function MembersSettingsPage() {
     },
     {
       key: "actions",
-      header: "",
-      className: "text-right",
-      render: (m) =>
-        m.isYou ? null : (
-          <div className="flex justify-end gap-2">
-            {m.status === "invited" && (
-              <Button
-                variant="outline-secondary"
-                size="sm"
-                disabled={busy === m.userId}
-                onClick={() =>
-                  void act(m.userId, () => resendInvitation(m.userId), `A new invitation is on its way to ${m.email}.`)
-                }
-              >
-                <Mail size={14} /> Resend
-              </Button>
-            )}
-            {m.status === "deactivated" ? (
-              <Button
-                variant="outline-secondary"
-                size="sm"
-                disabled={busy === m.userId}
-                onClick={() =>
-                  void act(
-                    m.userId,
-                    () => updateMember(m.userId, { status: "active" }),
-                    `${m.firstName} can sign in again.`
-                  )
-                }
-              >
-                Reactivate
-              </Button>
-            ) : (
-              <Button
-                variant="outline-secondary"
-                size="sm"
-                disabled={busy === m.userId}
-                onClick={() =>
-                  showConfirm({
-                    title: `Deactivate ${m.firstName} ${m.lastName}?`,
-                    description:
-                      "They are signed out at once and cannot sign in until reactivated. Their records stay.",
-                    confirmLabel: "Deactivate",
-                    variant: "danger",
-                    onConfirm: () =>
-                      act(
-                        m.userId,
-                        () => updateMember(m.userId, { status: "deactivated" }),
-                        `${m.firstName} has been deactivated.`
-                      ),
-                  })
-                }
-              >
-                Deactivate
-              </Button>
-            )}
-          </div>
-        ),
+      header: "Actions",
+      className: "w-[120px]",
+      render: (m) => (m.isYou ? null : <Dropdown items={getActions(m)} disabled={busy === m.userId} />),
     },
   ];
 

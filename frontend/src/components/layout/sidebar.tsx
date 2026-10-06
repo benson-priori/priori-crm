@@ -13,6 +13,7 @@ import {
     PanelLeftOpen
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { savePreferences } from "@/services/settingsApi";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
@@ -85,7 +86,7 @@ export function Sidebar({
     const { pathname } = useLocation();
     const navigate = useNavigate();
     const { logout, user } = useAuth();
-    const { context } = useOrganisation();
+    const { context, refresh } = useOrganisation();
     const { logoUrl: brandLogo } = useOwnerProfile();
     const brandName = context?.organisation.displayName ?? appConfig.appName;
 
@@ -114,7 +115,23 @@ export function Sidebar({
         badgeCounts?.[("badgeKey" in item && item.badgeKey) || item.path!];
 
     const [manualOpen, setManualOpen] = useState<Record<string, boolean>>({});
-    const [collapsed, setCollapsed] = useState<boolean>(readInitialCollapsed);
+    // The person's saved preference (My preferences) decides; the local copy
+    // only covers the moment before the context has loaded.
+    const savedCollapsed = context?.preferences.sidebarCollapsed;
+    const [collapsed, setCollapsed] = useState<boolean>(savedCollapsed ?? readInitialCollapsed());
+    const [seenSaved, setSeenSaved] = useState(savedCollapsed);
+    if (savedCollapsed !== seenSaved) {
+        setSeenSaved(savedCollapsed);
+        if (savedCollapsed !== undefined) setCollapsed(savedCollapsed);
+    }
+
+    const toggleCollapsed = () => {
+        const next = !collapsed;
+        setCollapsed(next);
+        void savePreferences({ sidebarCollapsed: next })
+            .then(() => refresh())
+            .catch(() => undefined);
+    };
 
     // Persist the collapsed preference so it survives reloads.
     useEffect(() => {
@@ -173,7 +190,7 @@ export function Sidebar({
                 )}
                 <button
                     type="button"
-                    onClick={() => setCollapsed((prev) => !prev)}
+                    onClick={toggleCollapsed}
                     aria-expanded={!collapsed}
                     aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
                     title={collapsed ? "Expand sidebar" : "Collapse sidebar"}

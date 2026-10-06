@@ -314,36 +314,42 @@ function RowControls({
   disabled?: boolean;
 }>) {
   const iconButton =
-    "flex h-10 w-8 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-800 disabled:opacity-30 disabled:hover:bg-transparent";
+    "h-10 w-8 rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-800 disabled:opacity-30 disabled:hover:bg-transparent";
   return (
     <div className="flex items-center">
-      <button
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         className={iconButton}
         onClick={() => onMove(index, index - 1)}
         disabled={disabled || index === 0}
         aria-label={`Move ${label} up`}
       >
         <ArrowUp size={16} />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         className={iconButton}
         onClick={() => onMove(index, index + 1)}
         disabled={disabled || index === count - 1}
         aria-label={`Move ${label} down`}
       >
         <ArrowDown size={16} />
-      </button>
-      <button
+      </Button>
+      <Button
         type="button"
+        variant="ghost"
+        size="icon"
         className={iconButton}
         onClick={() => onRemove(index)}
         disabled={disabled || count <= 1}
         aria-label={`Remove ${label}`}
       >
         <Trash2 size={16} />
-      </button>
+      </Button>
     </div>
   );
 }
