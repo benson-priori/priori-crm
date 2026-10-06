@@ -2,6 +2,7 @@ import { VendorSelector } from "@/components/modals/VendorSelector";
 import { Button } from "@/components/ui/Button";
 import { CalendarPicker } from "@/components/ui/CalendarPicker";
 import { Input } from "@/components/ui/Input";
+import { useDocumentSettings } from "@/hooks/organisation-context";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { useConfirm } from "@/hooks/useConfirm";
 import {
@@ -114,9 +115,8 @@ export function PurchaseOrderEditor({
   const { profile } = useOwnerProfile();
   const navigate = useNavigate();
   const { showConfirm, ConfirmDialog } = useConfirm();
-  const orgDefaultTerms = resolveDefaultTerms(
-    profile?.defaultTermsAndConditions
-  );
+  const documentSettings = useDocumentSettings();
+  const orgDefaultTerms = resolveDefaultTerms(documentSettings.purchaseOrderTerms);
 
   // State
   const [vendorId, setVendorId] = useState(initialData?.vendorId ?? "");

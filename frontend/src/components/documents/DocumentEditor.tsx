@@ -209,11 +209,19 @@ export function DocumentEditor({
   useEffect(() => {
     if (isEditing || termsTouched.current || termsDefaulted.current) return;
     if (initialData?.termsAndConditions != null) return;
-    const orgTerms = profile?.defaultTermsAndConditions?.trim();
+    const orgTerms = (
+      type === "invoice" ? documentDays.invoiceTerms : documentDays.quoteTerms
+    )?.trim();
     if (!orgTerms) return;
     termsDefaulted.current = true;
     setTermsAndConditions(orgTerms);
-  }, [isEditing, initialData?.termsAndConditions, profile?.defaultTermsAndConditions]);
+  }, [
+    isEditing,
+    initialData?.termsAndConditions,
+    type,
+    documentDays.invoiceTerms,
+    documentDays.quoteTerms,
+  ]);
 
   const vatRefTouched = useRef(false);
   const vatDefaulted = useRef(false);

@@ -31,8 +31,6 @@ const FIELD_LABELS: Record<string, string> = {
   documentHeader: "Document table headers",
   documentAccent: "Document summary panels",
   kesPerUsd: "KES per USD",
-  eurPerUsd: "EUR per USD",
-  gbpPerUsd: "GBP per USD",
   ratesAsOf: "Rates checked on",
   usdBilling: "New USD profiles",
   kesBilling: "New KES profiles",

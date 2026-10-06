@@ -44,6 +44,7 @@ const toForm = (value: UserPreferences): PreferencesFormData => ({
   ...value,
   locale: value.locale ?? "",
   timeZone: value.timeZone ?? "",
+  defaultOrganisationId: value.defaultOrganisationId ?? "",
 });
 
 export default function PreferencesPage() {
@@ -102,6 +103,7 @@ export default function PreferencesPage() {
         ...data,
         locale: data.locale || null,
         timeZone: data.timeZone || null,
+        defaultOrganisationId: data.defaultOrganisationId || null,
       });
       setState(next);
       reset(toForm(next.value));
