@@ -71,16 +71,20 @@ export function OrganisationSwitcher() {
         disabled={switching}
         panelClassName="min-w-64 flex flex-col gap-1"
         items={items}
+        /*
+         * Names the button itself. An aria-label on the trigger span below
+         * would be dropped: a plain span has no role, so nothing exposes it,
+         * and the button would announce as just the organisation name --
+         * never that activating it switches organisation.
+         */
+        triggerLabel={`Organisation: ${context.organisation.displayName}. Switch organisation`}
         header={
           <p className="border-b border-gray-100 px-3 py-2.5 text-xs font-semibold text-gray-600">
             Your organisations
           </p>
         }
         trigger={
-          <span
-            className="flex max-w-56 items-center gap-2 rounded-full border border-gray-200 bg-white py-1.5 pr-2 pl-3 text-sm font-semibold text-content-primary hover:bg-black/5 transition-colors"
-            aria-label={`Organisation: ${context.organisation.displayName}. Switch organisation`}
-          >
+          <span className="flex max-w-56 items-center gap-2 rounded-full border border-gray-200 bg-white py-1.5 pr-2 pl-3 text-sm font-semibold text-content-primary hover:bg-black/5 transition-colors">
             <Building2 size={16} className="shrink-0 text-priori-purple" aria-hidden="true" />
             <span className="truncate">{context.organisation.displayName}</span>
             <ChevronDown size={16} className="shrink-0 text-gray-500" aria-hidden="true" />
