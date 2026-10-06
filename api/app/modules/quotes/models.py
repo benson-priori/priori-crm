@@ -9,6 +9,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -439,6 +440,21 @@ class QuoteLineItem(TenantScoped, Base):
         UniqueConstraint(
             "quote_id", "line_number", name="uq_quote_line_items_quote_line_number"
         ),
+        # A line can only point at a product of its own organisation, and a
+        # product some line points at cannot be deleted (RESTRICT). The line
+        # keeps its own name and price, so a product change never alters a
+        # quote. No relationship(): nothing navigates from a line to a product.
+        ForeignKeyConstraint(
+            ["owner_profile_id", "product_id"],
+            ["products.owner_profile_id", "products.id"],
+            name="fk_quote_line_items_product",
+            ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_quote_line_items_product_id",
+            "product_id",
+            postgresql_where=text("product_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -455,8 +471,11 @@ class QuoteLineItem(TenantScoped, Base):
         index=True,
     )
 
-    # TODO: Add product_id when Products module exists
-    # product_id: Mapped[uuid.UUID | None] = mapped_column(...)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        comment=("Catalogue product the line was priced from (NULL = free-text line)"),
+    )
 
     line_number: Mapped[int] = mapped_column(
         Integer,

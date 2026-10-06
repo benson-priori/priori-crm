@@ -444,6 +444,16 @@ def get_vendor_service(db: DbSession, current_user: CurrentUser):
 VendorServiceDep = Annotated["VendorService", Depends(get_vendor_service)]  # noqa: F821
 
 
+def get_product_service(db: DbSession, current_user: CurrentUser):
+    """Provide a ProductService scoped to the current request and acting user."""
+    from app.modules.products.service import ProductService
+
+    return ProductService(db, current_user=current_user)
+
+
+ProductServiceDep = Annotated["ProductService", Depends(get_product_service)]  # noqa: F821
+
+
 def get_owner_service(db: DbSession, current_user: CurrentUser):
     """Provide an OwnerService scoped to the current request and acting user."""
     from app.modules.owner.service import OwnerService

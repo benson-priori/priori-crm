@@ -53,7 +53,6 @@ from app.constants.enums import (
 from app.constants.settings_defaults import (
     DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT,
     DEFAULT_FX_UNITS_PER_USD,
-    DEFAULT_PRODUCT_CATALOG,
 )
 from app.main import app
 from app.modules.auth.models import User
@@ -70,6 +69,7 @@ from app.modules.deals.schemas import (
 from app.modules.deals.service import DealService
 from app.modules.quotes.models import Quote
 from app.modules.quotes.service import QuoteService
+from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
 
 DEALS_API = "/api/v1/deals"
 QUOTES_API = "/api/v1/quotes"
@@ -175,23 +175,12 @@ def actor():
 # --------------------------------------------------------------------------
 
 
-def test_product_catalog_seeded_verbatim_from_design():
-    expected = [
-        ("Microsoft 365 Business Basic", "6.00"),
-        ("Microsoft 365 Business Standard", "12.50"),
-        ("Microsoft 365 Business Premium", "22.00"),
-        ("Microsoft 365 E3", "36.00"),
-        ("Microsoft 365 E5", "57.00"),
-        ("Exchange Online Plan 1", "4.00"),
-        ("Teams Phone Standard", "8.00"),
-        ("Copilot for Microsoft 365", "30.00"),
-    ]
-    assert [
-        (e["name"], e["usd_per_seat_month"]) for e in DEFAULT_PRODUCT_CATALOG
-    ] == expected
-    # Decimal strings, never floats: exact construction must round-trip.
-    for entry in DEFAULT_PRODUCT_CATALOG:
-        assert str(Decimal(entry["usd_per_seat_month"])) == entry["usd_per_seat_month"]
+@pytest.fixture(autouse=True)
+def catalogue(request):
+    """Every database test here prices from the design catalogue (the first organisation's)."""
+    if request.node.get_closest_marker("no_db"):
+        return None
+    return seed_design_catalogue(request.getfixturevalue("db"))
 
 
 def test_annual_discount_and_fx_conventions_seeded():
@@ -323,7 +312,7 @@ def test_prefill_rejects_unknown_catalog_product(db):
     deal = _make_deal(db, owner, customer)
 
     body = _body(lines=[DealQuoteLineInput(product="Slack Enterprise Grid", seats=5)])
-    with pytest.raises(BadRequestException, match="not in the product catalog"):
+    with pytest.raises(BadRequestException, match="not an active product"):
         _quote_svc(db, owner).create_quote_for_deal(deal.id, body)
 
 
@@ -697,7 +686,8 @@ def test_sales_pricing_settings_read(db, client, actor):
     assert payload["fx_units_per_usd"] == DEFAULT_FX_UNITS_PER_USD
 
     catalog = payload["catalog"]
-    assert [e["name"] for e in catalog] == [e["name"] for e in DEFAULT_PRODUCT_CATALOG]
+    assert [e["name"] for e in catalog] == [name for name, _ in DESIGN_CATALOGUE]
+    assert all(e["id"] for e in catalog)
     # Derived columns match Quotes___Pricing.svg: Annual/seat = monthly x 12,
     # 10-seat ARR = monthly x 12 x 10 (raw list-price maths, no discounts).
     basic = catalog[0]

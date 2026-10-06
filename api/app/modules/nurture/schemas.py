@@ -91,8 +91,8 @@ class NurtureEngageRequest(BaseModel):
         min_length=1,
         max_length=255,
         description=(
-            "Product being sold; defaults to the first entry of the org's "
-            "sales-pricing catalog, since 'Start engaging' is a one-click "
+            "Product being sold; defaults to the first active product of the "
+            "org's products catalogue, since 'Start engaging' is a one-click "
             "action that collects nothing (#40, #48)"
         ),
     )

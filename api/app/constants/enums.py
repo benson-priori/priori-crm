@@ -447,6 +447,16 @@ class VendorStatus(StrEnum):
     INACTIVE = "inactive"
 
 
+class ProductStatus(StrEnum):
+    """Catalogue product lifecycle: active products can be quoted, inactive
+    ones stay on the documents they already priced but cannot be picked for
+    new ones. There is no deleted state: a product nothing refers to is
+    deleted outright, one that is referenced can only be deactivated."""
+
+    ACTIVE = "active"
+    INACTIVE = "inactive"
+
+
 class PayableTransactionStatus(StrEnum):
     PAID = "paid"
     PENDING = "pending"

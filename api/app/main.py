@@ -8,25 +8,9 @@ from fastapi.middleware.cors import CORSMiddleware
 # Model registry bootstrap
 # Import every ORM model *before* any router / service so that
 # SQLAlchemy's string-based relationship() references (e.g. "Customer",
-# "Vendor") can always be resolved when the mapper is first configured.
-# Order is: parent tables first, then children that reference them.
-import app.common.audit
-import app.common.email_outbox
-import app.common.reference_sequence
-import app.common.reference_triggers
-import app.modules.auth.models
-import app.modules.customers.models
-import app.modules.deals.models
-import app.modules.expenses.models
-import app.modules.invoices.models
-import app.modules.members.models
-import app.modules.nurture.models
-import app.modules.onboarding.models
-import app.modules.owner.models
-import app.modules.purchase_orders.models
-import app.modules.quotes.models
-import app.modules.settings.models
-import app.modules.vendors.models
+# "Vendor") can always be resolved when the mapper is first configured. The
+# list lives in one place, shared with alembic/env.py.
+import app.common.model_registry
 from app.common.database import engine
 from app.common.dependencies import require_module
 from app.common.exceptions import register_exception_handlers
@@ -53,6 +37,7 @@ from app.modules.nurture.router import router as nurture_router
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.owner.router import router as owner_router
 from app.modules.platform.router import router as platform_router
+from app.modules.products.router import router as products_router
 from app.modules.purchase_orders.router import router as purchase_orders_router
 from app.modules.quotes.router import router as quotes_router
 from app.modules.reports.router import router as reports_router
@@ -212,6 +197,12 @@ def _register_routers(app: FastAPI) -> None:
         prefix=f"{api_prefix}/vendors",
         tags=["Vendors"],
         dependencies=_module_gate(ModuleKey.VENDORS),
+    )
+    app.include_router(
+        products_router,
+        prefix=f"{api_prefix}/products",
+        tags=["Products"],
+        dependencies=_module_gate(ModuleKey.PRODUCTS),
     )
     app.include_router(
         expenses_router,

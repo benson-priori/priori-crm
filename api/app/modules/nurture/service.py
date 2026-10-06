@@ -53,6 +53,7 @@ from app.modules.nurture.schemas import (
     NurtureProspectResponse,
     NurtureSummary,
 )
+from app.modules.products import catalogue
 
 logger = logging.getLogger(__name__)
 
@@ -67,25 +68,12 @@ _DEFAULT_ENGAGE_NOTE = "Engaged from the future pipeline nurture list."
 
 
 def _default_engage_product(db) -> str:
-    """First product of the org catalog, the default a one-click engage opens on.
-
-    Resolution mirrors ``GET /owner/settings/sales-pricing`` (issue #44):
-    the org's settings-resolved catalog first — so an org that customized
-    its catalog never gets a deal opened on a product it does not sell —
-    then the seed constant, then a generic 'Subscription' placeholder so a
-    one-click engage can never fail on catalog configuration.
+    """First active product of the org catalogue, the default a one-click
+    engage opens on, so an org never gets a deal opened on a product it does
+    not sell. An empty catalogue falls back to a generic 'Subscription'
+    placeholder so a one-click engage can never fail on catalogue setup.
     """
-    from app.constants.settings_defaults import DEFAULT_PRODUCT_CATALOG
-    from app.modules.owner.service import OwnerService
-
-    entry = next(iter(OwnerService(db).sales_pricing_settings().catalog), None)
-    if entry is not None and entry.name:
-        return entry.name
-
-    first = next(iter(DEFAULT_PRODUCT_CATALOG), None)
-    if first is None:
-        return "Subscription"
-    return first["name"] if isinstance(first, dict) else str(first)
+    return catalogue.first_active_name(db) or "Subscription"
 
 
 class NurtureService(ServiceBase):

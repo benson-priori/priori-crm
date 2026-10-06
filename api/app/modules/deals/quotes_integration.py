@@ -44,7 +44,6 @@ from app.constants.enums import (
     QuoteDisplayStatus,
     TaxTreatment,
 )
-from app.constants.settings_defaults import DEFAULT_PRODUCT_CATALOG
 from app.modules.customers.models import CustomerBillingProfile
 from app.modules.deals.models import Deal
 from app.modules.deals.schemas import (
@@ -56,6 +55,7 @@ from app.modules.deals.schemas import (
     DealQuotePreviewResponse,
     DealQuoteSummary,
 )
+from app.modules.products import catalogue
 from app.modules.quotes.models import Quote
 from app.modules.settings import cache
 
@@ -138,7 +138,8 @@ class DealQuoteService(ServiceBase):
         ):
             previews.append(
                 DealQuoteLinePreview(
-                    product=line.product,
+                    product=item["item_name"],
+                    product_id=item["product_id"],
                     seats=line.seats,
                     billing_period=line.billing_period,
                     extra_discount_pct=line.extra_discount_pct,
@@ -290,27 +291,26 @@ class DealQuoteService(ServiceBase):
         treatment; document totals/VAT are computed downstream by the
         existing quotes service.
         """
-        catalog = {
-            entry["name"]: Decimal(entry["usd_per_seat_month"])
-            for entry in DEFAULT_PRODUCT_CATALOG
-        }
         annual_pct = cache.load(self._db).sales_desk.annual_billing_discount_pct
         fx_rate = units_per_usd(profile.currency)
         tax_type = TaxTreatment(profile.tax_treatment).tax_type
 
         items: list[dict] = []
         for line in lines:
-            usd_list = catalog.get(line.product)
-            if usd_list is None:
+            product = catalogue.find_active(
+                self._db, product_id=line.product_id, name=line.product
+            )
+            if product is None:
+                available = [p.name for p in catalogue.active_products(self._db)]
                 raise BadRequestException(
                     detail=(
-                        f"'{line.product}' is not in the product catalog. "
-                        f"Available products: {sorted(catalog)}"
+                        f"'{line.product}' is not an active product. "
+                        f"Available products: {available}"
                     ),
                     field="product",
                 )
 
-            list_per_user_month = quantize_money(usd_list * fx_rate)
+            list_per_user_month = product.price_in(profile.currency, fx_rate)
             multiplier = Decimal("1")
             if line.billing_period == BillingPeriod.ANNUAL:
                 multiplier *= Decimal("1") - annual_pct / Decimal("100")
@@ -332,7 +332,8 @@ class DealQuoteService(ServiceBase):
 
             items.append(
                 {
-                    "item_name": line.product,
+                    "item_name": product.name,
+                    "product_id": product.id,
                     "description": description,
                     "quantity": Decimal(line.seats),
                     "unit_price": unit_price,

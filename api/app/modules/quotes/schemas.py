@@ -67,8 +67,14 @@ class QuoteLineItemCreate(BaseModel):
         alias="taxType",
     )
 
-    # Optional: product_id when Products module exists
-    # product_id: UUID | None = Field(None, alias="productId")
+    product_id: UUID | None = Field(
+        None,
+        description=(
+            "Catalogue product this line was priced from; omit for a free-text "
+            "line. The line keeps its own name, description and price."
+        ),
+        alias="productId",
+    )
 
     model_config = {
         "populate_by_name": True,
@@ -100,6 +106,7 @@ class QuoteLineItemResponse(BaseModel):
     """Schema for quote line item in responses."""
 
     id: UUID
+    product_id: UUID | None = None
     line_number: int
     item_name: str
     description: str

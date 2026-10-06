@@ -15,13 +15,14 @@ from datetime import timedelta
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from app.common.fx import units_per_usd, usd_equivalent
 from app.common.reporting_time import reporting_date
 from app.common.security import create_access_token, hash_password
 from app.constants.enums import BillingPeriod, CustomerType, UserRole
 from app.constants.settings_defaults import (
     DEFAULT_FX_UNITS_PER_USD,
-    DEFAULT_PRODUCT_CATALOG,
     DEFAULT_PURCHASE_ORDER_TERMS,
 )
 from app.modules.auth.models import User
@@ -36,9 +37,16 @@ from app.modules.deals.schemas import (
 )
 from app.modules.deals.service import DealService
 from app.modules.settings.models import OrganisationSettingsHistory
+from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
 
 SETTINGS = "/api/v1/settings"
 PRICING = "/api/v1/owner/settings/sales-pricing"
+
+
+@pytest.fixture(autouse=True)
+def catalogue(db):
+    """The price list and the quote builder read the organisation's products."""
+    return seed_design_catalogue(db)
 
 
 def _seed_user(db, role: UserRole) -> User:
@@ -267,12 +275,12 @@ class TestAnnualDiscount:
 
         pricing = client.get(PRICING, headers=_auth(admin)).json()
         assert pricing["annual_billing_discount_pct"] == "20"
-        # The catalogue is not a setting: the price list stays the seed one.
+        # The catalogue is not a setting: the price list is the products.
         assert [entry["name"] for entry in pricing["catalog"]] == [
-            entry["name"] for entry in DEFAULT_PRODUCT_CATALOG
+            name for name, _ in DESIGN_CATALOGUE
         ]
 
-        product = DEFAULT_PRODUCT_CATALOG[0]
+        product_name, product_price = DESIGN_CATALOGUE[0]
         owner = _seed_user(db, UserRole.MEMBER)
         deal = _deal(db, owner, _customer(db))
         quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
@@ -280,7 +288,7 @@ class TestAnnualDiscount:
             DealQuoteCreateRequest(
                 lines=[
                     DealQuoteLineInput(
-                        product=product["name"],
+                        product=product_name,
                         seats=2,
                         billing_period=BillingPeriod.ANNUAL,
                     )
@@ -289,9 +297,7 @@ class TestAnnualDiscount:
             user_id=owner.id,
         )
         # List price less the 20% annual discount, for 12 months.
-        monthly = (Decimal(product["usd_per_seat_month"]) * Decimal("0.80")).quantize(
-            Decimal("0.01")
-        )
+        monthly = (Decimal(product_price) * Decimal("0.80")).quantize(Decimal("0.01"))
         assert quote.line_items[0].unit_price == monthly * 12
 
 

@@ -59,7 +59,7 @@ def get_owner_profile(service: OwnerServiceDep) -> OwnerProfileResponse:
     summary="Get the Sales Desk pricing settings + price list",
     description=(
         "The documented price-list source for the Quotes & pricing UI "
-        "(issue #44): the seeded product catalog with server-derived "
+        "(issue #44): the organisation's active products (Products catalogue) with server-derived "
         "Annual/seat (monthly x 12 at list) and 10-seat ARR (monthly x 12 "
         "x 10) columns, the annual billing discount applied by the quote "
         "builder, and the display-only FX conventions (units per 1 USD) "

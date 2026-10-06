@@ -31,6 +31,7 @@ from app.modules.owner.schemas import (
     SalesPriceListEntry,
     SalesPricingSettings,
 )
+from app.modules.products import catalogue
 
 logger = logging.getLogger(__name__)
 
@@ -466,28 +467,27 @@ class OwnerService:
         """Resolve the org sales pricing settings + derived price list.
 
         The documented price-list source for the Quotes & pricing UI
-        (#49). Built from the organisation's Sales Desk and Money and tax
-        settings, whose defaults are the seeded constants
-        (``app.constants.settings_defaults``); the derived Annual/seat
-        (monthly x 12 at list) and 10-seat ARR (monthly x 12 x 10) columns
-        match ``Quotes___Pricing.svg`` verbatim. Values are decimal
-        strings — no floats anywhere.
+        (#49). The catalogue is the organisation's active products (the
+        Products module, read through its named interface file); the annual
+        billing discount and the FX conventions come from its Sales Desk
+        and Money and tax settings. The derived Annual/seat (monthly x 12
+        at list) and 10-seat ARR (monthly x 12 x 10) columns match
+        ``Quotes___Pricing.svg`` verbatim. Values are decimal strings — no
+        floats anywhere.
         """
-        from app.constants.settings_defaults import DEFAULT_PRODUCT_CATALOG
         from app.modules.settings import cache
 
         resolved = cache.load(self._db)
-        entries = []
-        for item in DEFAULT_PRODUCT_CATALOG:
-            monthly = Decimal(item["usd_per_seat_month"])
-            entries.append(
-                SalesPriceListEntry(
-                    name=item["name"],
-                    usd_per_seat_month=str(monthly),
-                    usd_per_seat_year=str(monthly * 12),
-                    usd_ten_seat_arr=str(monthly * 12 * 10),
-                )
+        entries = [
+            SalesPriceListEntry(
+                id=product.id,
+                name=product.name,
+                usd_per_seat_month=str(product.usd_per_seat_month),
+                usd_per_seat_year=str(product.usd_per_seat_year),
+                usd_ten_seat_arr=str(product.usd_ten_seat_arr),
             )
+            for product in catalogue.active_products(self._db)
+        ]
         return SalesPricingSettings(
             catalog=entries,
             annual_billing_discount_pct=str(

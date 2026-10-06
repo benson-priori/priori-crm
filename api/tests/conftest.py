@@ -159,6 +159,48 @@ def create_organisation(db, name: str, slug: str) -> OwnerProfile:
     return profile
 
 
+#: The design export's catalogue: the eight Microsoft 365 SKUs with their USD
+#: list price per seat per month (``Quotes___Pricing.svg``). Production data
+#: only gets it through the products migration; tests that price quotes seed
+#: it with ``design_catalogue`` / ``seed_design_catalogue``.
+DESIGN_CATALOGUE = (
+    ("Microsoft 365 Business Basic", "6.00"),
+    ("Microsoft 365 Business Standard", "12.50"),
+    ("Microsoft 365 Business Premium", "22.00"),
+    ("Microsoft 365 E3", "36.00"),
+    ("Microsoft 365 E5", "57.00"),
+    ("Exchange Online Plan 1", "4.00"),
+    ("Teams Phone Standard", "8.00"),
+    ("Copilot for Microsoft 365", "30.00"),
+)
+
+
+def seed_design_catalogue(db, organisation_id=FIRST_ORGANISATION_ID) -> list:
+    """Give an organisation the design catalogue (active, positions 1..8)."""
+    from decimal import Decimal
+
+    from app.modules.products.models import Product
+
+    products = []
+    with tenancy.organisation_scope(organisation_id, db):
+        for position, (name, price) in enumerate(DESIGN_CATALOGUE, start=1):
+            product = Product(
+                name=name, usd_per_seat_month=Decimal(price), position=position
+            )
+            db.add(product)
+            products.append(product)
+        db.commit()
+        for product in products:
+            db.refresh(product)
+    return products
+
+
+@pytest.fixture
+def design_catalogue(db):
+    """The first organisation's catalogue, seeded with the design SKUs."""
+    return seed_design_catalogue(db)
+
+
 def pytest_configure(config):
     config.addinivalue_line(
         "markers",

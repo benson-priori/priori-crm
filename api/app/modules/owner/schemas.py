@@ -220,12 +220,13 @@ class PurchaseOrderSettingsDefaults(BaseModel):
 class SalesPriceListEntry(BaseModel):
     """One product row of the Sales Desk price list (issue #44).
 
-    Raw catalog value plus the two derived display columns of
+    Raw catalogue value plus the two derived display columns of
     ``Quotes___Pricing.svg`` ("Annual / seat" = monthly x 12 at list,
     "10-seat ARR" = monthly x 12 x 10), server-derived so the UI renders
     them verbatim.
     """
 
+    id: uuid.UUID = Field(description="Catalogue product id")
     name: str
     usd_per_seat_month: str = Field(
         description="List price per seat per month in USD (decimal string)"
@@ -242,7 +243,7 @@ class SalesPricingSettings(BaseModel):
     """Org sales pricing settings + derived price list (issue #44).
 
     This settings read IS the documented price-list source for the Quotes
-    & pricing UI (#49): the seeded product catalog with the derived
+    & pricing UI (#49): the organisation's active products (Products catalogue) with the derived
     Annual/seat and 10-seat ARR columns, the annual billing discount
     applied by the quote builder, and the display-only FX conventions
     (units of currency per 1 USD) used for the USD-equivalent column and

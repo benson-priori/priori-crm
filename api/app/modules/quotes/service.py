@@ -33,6 +33,7 @@ from app.common.fx import usd_equivalent
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.constants.enums import DiscountType, QuoteStatus, TaxType
+from app.modules.products.catalogue import attach_product_ids
 from app.modules.quotes.models import Quote, QuoteLineItem
 from app.modules.quotes.queries import (
     QuoteExportQuery,
@@ -185,6 +186,9 @@ class QuoteService(BaseDocumentService):
         line_items_data = build_line_items(
             data.line_items, tax_point_date=data.transaction_date
         )
+        # The shared builder knows nothing of products: record which
+        # catalogue product each line was priced from (checked to exist here).
+        attach_product_ids(self._db, line_items_data, data.line_items)
         if vat_enabled:
             # Document-level VAT replaces per-line tax (mirrors PO-level VAT).
             neutralize_line_tax(line_items_data)
@@ -528,6 +532,9 @@ class QuoteService(BaseDocumentService):
             line_items_data = build_line_items(
                 line_items_raw, tax_point_date=effective_transaction_date
             )
+            # Lines are replaced wholesale, so the product links are too: a
+            # client keeps a link by sending productId again.
+            attach_product_ids(self._db, line_items_data, line_items_raw)
             if effective_vat_enabled:
                 # Document-level VAT replaces per-line tax (mirrors POs).
                 neutralize_line_tax(line_items_data)
@@ -859,6 +866,7 @@ class QuoteService(BaseDocumentService):
                             "quantity": item.quantity,
                             "unit_price": item.unit_price,
                             "tax_type": item.tax_type,
+                            "product_id": item.product_id,
                         }
                         for item in quote.line_items
                     ],

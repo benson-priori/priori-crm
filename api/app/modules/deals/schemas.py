@@ -319,7 +319,15 @@ class DealQuoteLineInput(BaseModel):
         ...,
         min_length=1,
         max_length=255,
-        description="Catalog product name (must match the org price list)",
+        description="Product name (must match an active product in the organisation's products catalogue)",
+    )
+    product_id: UUID | None = Field(
+        None,
+        alias="productId",
+        description=(
+            "Catalog product id. When sent it wins over the name, so a "
+            "product renamed since the builder loaded still resolves."
+        ),
     )
     seats: int = Field(..., gt=0, description="Number of seats/licences")
     billing_period: BillingPeriod = Field(
@@ -370,6 +378,7 @@ class DealQuoteLinePreview(BaseModel):
     """Builder support fields for one line (all server-computed)."""
 
     product: str
+    product_id: UUID | None = None
     seats: int
     billing_period: BillingPeriod
     extra_discount_pct: Decimal
