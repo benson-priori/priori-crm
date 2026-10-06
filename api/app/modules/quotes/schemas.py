@@ -52,9 +52,9 @@ class QuoteLineItemCreate(BaseModel):
 
     unit_price: Decimal = Field(
         ...,
-        gt=0,
+        ge=0,
         decimal_places=2,
-        description="Price per unit (must be greater than 0)",
+        description="Price per unit (must be 0 or greater)",
         alias="unitPrice",
     )
 
