@@ -7,6 +7,7 @@ import { Divider } from "@/components/ui/Divider";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { FilterTabs } from "@/components/ui/FilterTabs";
 import { LoadingState } from "@/components/ui/LoadingState";
+import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 import { Table } from "@/components/ui/Table";
 import type { CustomerStatement } from "@/lib/types";
@@ -528,24 +529,22 @@ export default function CustomerDetailsPage() {
           {/* Right Column: Stats Cards & Invoice Table */}
           <div className="lg:col-span-7 space-y-6">
             <div className="grid grid-cols-2 gap-6">
-              <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                <p className="text-gray-500 text-lg py-3">Total Unpaid</p>
-                <p className="font-bold text-gray-800 text-2xl">
-                  {formatCurrency(
+              <MetricCard
+                label='Total Unpaid'
+                value={formatCurrency(
                     Number(financial_summary.total_unpaid),
                     details.currency ?? ""
                   )}
-                </p>
-              </Card>
-              <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                <p className="text-gray-500 text-lg py-3">Overdue</p>
-                <p className="font-bold text-gray-800 text-2xl">
-                  {formatCurrency(
+                change={null}
+              />
+              <MetricCard
+                label='Overdue'
+                value={formatCurrency(
                     Number(financial_summary.overdue),
                     details.currency ?? ""
                   )}
-                </p>
-              </Card>
+                change={null}
+              />
             </div>
 
             {/* Invoice Table */}

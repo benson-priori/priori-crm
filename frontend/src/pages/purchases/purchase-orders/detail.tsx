@@ -3,13 +3,12 @@ import { useHeaderOverride } from "@/components/layout/header-context";
 import { PurchaseOrderPaymentModal } from "@/components/modals/PurchaseOrderPaymentModal";
 import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
 import { DEFAULT_CURRENCY } from "@/lib/constants";
-import { formatCurrency, formatDisplayDate, saveBlob } from "@/lib/utils";
+import { formatCurrency, formatDisplayDate, money, saveBlob } from "@/lib/utils";
 import type {
     PurchaseOrderLineItem,
     PurchaseOrderPayment,
@@ -43,6 +42,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import ExcelSvg from "@/assets/icons/excel-document-svgrepo-com.svg?react";
+import { MetricCard } from "@/components/ui/MetricCard";
 import { Pagination } from "@/components/ui/Pagination";
 
 
@@ -537,28 +537,21 @@ export default function PurchaseOrderDetailPage() {
                         }}
                     />
                     <div className="grid grid-cols-3 gap-6">
-                        <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                            <p className="text-gray-500 text-lg py-3">Total</p>
-                            <p className="font-bold text-gray-800 text-2xl">
-                                {formatCurrency(Number(total), currency ?? "")}
-                            </p>
-                        </Card>
-                        <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                            <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                Paid
-                            </p>
-                            <p className="font-bold text-gray-800 text-2xl">
-                                {formatCurrency(Number(amountPaid), currency ?? "")}
-                            </p>
-                        </Card>
-                        <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                            <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                {isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                            </p>
-                            <p className={`font-bold text-2xl ${isOverpaid ? "text-priori-purple" : "text-gray-800"}`}>
-                                {formatCurrency(Number(balanceDue), currency ?? "")}
-                            </p>
-                        </Card>
+                        <MetricCard
+                            label='Total'
+                            value={formatCurrency(Number(total), currency ?? "")}
+                            change={null}
+                        />
+                        <MetricCard
+                            label='Paid'
+                            value={formatCurrency(Number(amountPaid), currency ?? "")}
+                            change={null}
+                        />
+                        <MetricCard
+                            label={isOverpaid ? "Balance (Overpaid)" : "Balance"}
+                            value={formatCurrency(Number(balanceDue), currency ?? "")}
+                            change={null}
+                        />
                     </div>
                 </>
             )}
@@ -594,28 +587,21 @@ export default function PurchaseOrderDetailPage() {
                         row to view the payment and its related document. */}
                     <div className="lg:col-span-7 space-y-6">
                         <div className="grid grid-cols-3 gap-6">
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3">Total</p>
-                                <p className="font-bold text-gray-800 text-2xl">
-                                    {formatCurrency(Number(total), currency ?? "")}
-                                </p>
-                            </Card>
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                    Paid
-                                </p>
-                                <p className="font-bold text-gray-800 text-2xl">
-                                    {formatCurrency(Number(amountPaid), currency ?? "")}
-                                </p>
-                            </Card>
-                            <Card className="rounded-2xl border border-gray-200 bg-white px-6 py-3">
-                                <p className="text-gray-500 text-lg py-3 flex items-center gap-2">
-                                    {isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                                </p>
-                                <p className={`font-bold text-2xl ${isOverpaid ? "text-priori-purple" : "text-gray-800"}`}>
-                                    {formatCurrency(Number(balanceDue), currency ?? "")}
-                                </p>
-                            </Card>
+                            <MetricCard
+                                label="Total"
+                                value={money(total)}
+                                change={null}
+                            />
+                            <MetricCard
+                                label='Paid'
+                                value={formatCurrency(Number(amountPaid), currency ?? "")}
+                                change={null}
+                            />
+                            <MetricCard
+                                label={isOverpaid ? "Balance (Overpaid)" : "Balance"}
+                                value={formatCurrency(Number(balanceDue), currency ?? "")}
+                                change={null}
+                            />
                         </div>
 
                         <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
@@ -630,9 +616,6 @@ export default function PurchaseOrderDetailPage() {
                                     emptyMessage="No payments recorded yet."
                                 />
 
-                                {/* Totals row: sum of the Amount column for the
-                                    rows currently displayed (respects the active
-                                    pagination window). */}
                                 {pagedPayments.length > 0 && (
                                     <div className="flex items-center justify-between border-t border-gray-200 px-3 py-3">
                                         <span className="text-sm font-semibold text-gray-700">
@@ -663,7 +646,8 @@ export default function PurchaseOrderDetailPage() {
                         )}
                     </div>
                 </div>
-            )}
+            )
+            }
 
             {/* Payment detail modal: view a recorded payment and attach its
                 related proof-of-payment document. */}
@@ -713,7 +697,7 @@ export default function PurchaseOrderDetailPage() {
 
             {/* Confirm Dialog */}
             {ConfirmDialog}
-        </div>
+        </div >
     );
 }
 

@@ -71,7 +71,7 @@ const SEARCHABLE_THRESHOLD = 12;
 
 const TRIGGER_STYLES = {
   default: [
-    "px-3 py-3 rounded-lg border border-gray-300 bg-gray-50",
+    "px-3 h-control rounded-lg border border-gray-300 bg-gray-50",
     "text-sm font-normal leading-5 text-gray-600",
     "hover:border-priori-purple/50",
   ].join(" "),
