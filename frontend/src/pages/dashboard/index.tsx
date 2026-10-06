@@ -102,7 +102,7 @@ function formatSignedMoney(
  */
 const CASHFLOW_COLORS = {
   income: "#717bbc",
-  expense: "#912b90",
+  expense: "#9d4d8f",
 } as const;
 
 /** Tooltip heading for a bucket, e.g. "Jan 3 - 2026". */
@@ -138,16 +138,16 @@ const CustomTooltip = ({ active, payload }: CustomTooltipProps) => {
      * the box down and to the right, leaving the pointer aimed at nothing.
      */
     <div className="relative z-50 -translate-x-1/2 -translate-y-[calc(100%+14px)]">
-      <div className="flex min-w-36 flex-col items-center justify-center rounded-2xl bg-[#f8f9fb] p-5 shadow-[0_8px_24px_rgba(16,24,40,0.12)]">
-        <p className="text-xs font-medium text-gray-600">{fullLabel}</p>
+      <div className="flex min-w-36 flex-col items-center justify-center rounded-3xl bg-[#f8f9fb] px-6 py-4 shadow-[0_8px_24px_rgba(16,24,40,0.12)]">
+        <p className="text-lg font-medium text-gray-600">{fullLabel}</p>
         <p
-          className="mt-2 text-xs font-light leading-5"
+          className="mt-2 text-xl font-bold leading-7"
           style={{ color: CASHFLOW_COLORS.income }}
         >
           {money(payload[0].value)}
         </p>
         <p
-          className="text-xs font-light leading-5"
+          className="text-xl font-bold leading-7"
           style={{ color: CASHFLOW_COLORS.expense }}
         >
           {money(payload[1]?.value ?? 0)}
@@ -317,7 +317,7 @@ function CashflowWidget({ currency }: CashflowWidgetProps) {
     <Card padding="lg" className="relative flex flex-col justify-between rounded-xl">
       <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between mb-4">
         <div>
-          <h4 className="text-sm leading-5 text-gray-900 font-semibold">Cash Flow</h4>
+          <h4 className="text-sm leading-5 text-gray-900 font-medium">Cash Flow</h4>
           <p className="font-bold py-3 leading-6 text-lg text-gray-800">
             {money(series?.net_total)}
           </p>
@@ -475,7 +475,7 @@ function TopSalesWidget({ currency }: TopSalesWidgetProps) {
   return (
     <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
       <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <h4 className="text-sm leading-5 text-gray-900 font-semibold">Top Sales</h4>
+        <h4 className="text-sm leading-5 text-gray-900 font-medium">Top Sales</h4>
         <ReportPeriodPicker value={period} onChange={setPeriod} triggerClassName="bg-white" />
       </div >
 
@@ -626,7 +626,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
       className: "font-medium whitespace-nowrap",
       render: (item: DashboardTransaction) => (
         <span
-          className="block max-w-30 truncate text-sm leading-6 text-gray-600 capitalize"
+          className="block max-w-30 truncate text-sm leading-6 text-gray-600"
           title={item.category ?? undefined}
         >
           {item.category ?? "\u2014"}
@@ -650,7 +650,7 @@ function TransactionsWidget({ currency }: TransactionsWidgetProps) {
   return (
     <Card className="relative flex flex-col gap-4 rounded-2xl overflow-hidden">
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between pr-3">
-        <h4 className="text-sm leading-5 text-gray-900 font-semibold">
+        <h4 className="text-sm leading-5 text-gray-900 font-medium">
           Last Transactions
         </h4>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">

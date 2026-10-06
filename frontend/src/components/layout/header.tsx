@@ -58,7 +58,7 @@ export function Header({
           {
             key: "settings",
             label: "Settings",
-          icon: <Settings className={ICON} />,
+            icon: <Settings size={16} />,
             onClick: () => navigate("/settings"),
           },
         ]
@@ -66,13 +66,13 @@ export function Header({
     {
       key: "help",
       label: "Help",
-      icon: <HelpCircle className={ICON} />,
+      icon: <HelpCircle size={16} />,
       onClick: () => navigate("/help"),
     },
     {
       key: "logout",
       label: "Logout",
-      icon: <LogOut className={ICON} />,
+      icon: <LogOut size={16} />,
       onClick: () => {
         logout();
         navigate("/login", { replace: true });
@@ -122,11 +122,22 @@ export function Header({
             </span>
           )}
         </button>
+        <button className="p-2 text-gray-500 hover:text-content-primary transition-colors cursor-pointer rounded-full hover:bg-black/5">
+          <Sun size={24} />
+        </button>
 
         <Dropdown
           className="ml-1"
           panelClassName="min-w-56 flex flex-col gap-1"
           items={profileItems}
+          /*
+           * The trigger below is an avatar plus a chevron — Avatar is
+           * aria-hidden and the icon carries no text, so without this the
+           * button announces as unnamed. It is the only route to Settings
+           * and Help, so naming it is what makes those reachable by screen
+           * reader and voice control.
+           */
+          triggerLabel={user ? `Profile menu for ${user.first_name}` : "Profile menu"}
           trigger={
             <span className="flex items-center gap-2 rounded-full p-1 pr-2 hover:bg-black/5 transition-colors">
               {user ? (
@@ -155,7 +166,7 @@ export function Header({
                   <p className="truncate text-xs font-semibold text-gray-900">
                     {user.first_name} {user.last_name}
                   </p>
-                  <p className="truncate text-dense-xs text-gray-600 capitalize">
+                  <p className="truncate text-[10px] text-gray-600 capitalize">
                     {user.role}
                   </p>
                 </div>
