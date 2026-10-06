@@ -13,9 +13,6 @@ import {
 } from "@/components/modals/CustomerSelector";
 import { Button } from "@/components/ui/Button";
 import { CalendarPicker } from "@/components/ui/CalendarPicker";
-import {
-  DEFAULT_DUE_DATE_DAYS,
-} from "@/lib/constants";
 import { lineTaxValidationError, vatRateValidationError } from "@/lib/taxUtils";
 import { ArrowLeft, Eye, Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -40,6 +37,7 @@ import {
   type LineItemRow,
 } from "./utils";
 
+import { useDocumentDays } from "@/hooks/organisation-context";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { addIsoDays, getDefaultDueDate, getTodayString } from "@/lib/dateUtils";
 import { currencyOptions, type Currency } from "@/lib/enums";
@@ -137,11 +135,15 @@ export function DocumentEditor({
     return initialData?.transactionDate ?? getTodayString(now);
   });
 
+  // New documents start with the organisation's terms (Settings › Documents).
+  const documentDays = useDocumentDays();
+  const termDays =
+    type === "invoice" ? documentDays.invoiceDueDays : documentDays.quoteValidDays;
+  const dueDateTouched = useRef(false);
+
   const [dueDate, setDueDate] = useState<string>(() => {
     const now = Date.now();
-    return (
-      initialData?.dueDate ?? getDefaultDueDate(DEFAULT_DUE_DATE_DAYS, now)
-    );
+    return initialData?.dueDate ?? getDefaultDueDate(termDays, now);
   });
 
   const [currency, setCurrency] = useState<Currency>(
@@ -191,8 +193,10 @@ export function DocumentEditor({
   useEffect(() => {
     if (isEditing || transactionDateTouched.current || !profile?.reportingDate) return;
     setTransactionDate(profile.reportingDate);
-    setDueDate(addIsoDays(profile.reportingDate, DEFAULT_DUE_DATE_DAYS));
-  }, [isEditing, profile?.reportingDate]);
+    if (!dueDateTouched.current) {
+      setDueDate(addIsoDays(profile.reportingDate, termDays));
+    }
+  }, [isEditing, profile?.reportingDate, termDays]);
 
   // Default new documents to the owner's (our own) VAT settings: the
   // toggle, the rate and the compliance ref all seed from the profile
@@ -602,7 +606,10 @@ export function DocumentEditor({
                   id="due-date"
                   variant="form"
                   value={dueDate}
-                  onChange={(d) => setDueDate(d)}
+                  onChange={(d) => {
+                    dueDateTouched.current = true;
+                    setDueDate(d);
+                  }}
                   disabled={restrictedMode}
                   error={errors.dueDate}
                   aria-label="Due date"

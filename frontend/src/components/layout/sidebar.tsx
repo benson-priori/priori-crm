@@ -1,5 +1,8 @@
 import { useAuth } from "@/hooks/auth-context";
+import { useOrganisation } from "@/hooks/organisation-context";
+import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { useEnabledModules } from "@/hooks/useModuleAccess";
+import { appConfig } from "@/lib/constants";
 import { cn } from "@/lib/utils";
 import {
     ArrowLeft,
@@ -82,6 +85,9 @@ export function Sidebar({
     const { pathname } = useLocation();
     const navigate = useNavigate();
     const { logout, user } = useAuth();
+    const { context } = useOrganisation();
+    const { logoUrl: brandLogo } = useOwnerProfile();
+    const brandName = context?.organisation.displayName ?? appConfig.appName;
 
     // Per-owner module entitlements: hide nav entries for disabled modules
     // (fail-open while the bootstrap loads). Groups whose children are all
@@ -149,14 +155,15 @@ export function Sidebar({
             >
                 {!collapsed && (
                     <div className="flex min-w-0 items-center gap-2.5 px-1">
+                        {/* The organisation's logo and display name (Settings › Branding). */}
                         <img
-                            src="/logo.svg"
-                            alt="Business Central logo"
-                            className="h-8 w-8 shrink-0"
+                            src={brandLogo ?? "/logo.svg"}
+                            alt={`${brandName} logo`}
+                            className={cn("h-8 shrink-0 object-contain", brandLogo ? "max-w-16" : "w-8")}
                         />
                         <div className="min-w-0 leading-tight">
                             <p className="truncate text-[13px] font-bold text-gray-900">
-                                Business Central
+                                {brandName}
                             </p>
                             <p className="truncate text-[10px] text-gray-600">
                                 {SHELL[source].subtitle}

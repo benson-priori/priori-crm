@@ -550,9 +550,21 @@ def test_engage_default_product_falls_back_to_seed_when_catalog_unset(db, monkey
 
 def test_engage_defaults_product_to_subscription_on_empty_catalog(db, monkeypatch):
     """An empty product catalog cannot block a one-click engage: the deal
-    opens on the generic 'Subscription' placeholder instead."""
-    import app.constants.settings_defaults as settings_defaults
+    opens on the generic 'Subscription' placeholder instead.
 
+    Settings > Sales Desk always keeps at least one product, so both the
+    settings read and the seed constant are emptied to reach the fallback.
+    """
+    import app.constants.settings_defaults as settings_defaults
+    from app.modules.owner.schemas import SalesPricingSettings
+    from app.modules.owner.service import OwnerService
+
+    empty = SalesPricingSettings(
+        catalog=[], annual_billing_discount_pct="15", fx_units_per_usd={}
+    )
+    monkeypatch.setattr(
+        OwnerService, "sales_pricing_settings", staticmethod(lambda: empty)
+    )
     monkeypatch.setattr(settings_defaults, "DEFAULT_PRODUCT_CATALOG", [])
 
     owner = _make_owner(db)

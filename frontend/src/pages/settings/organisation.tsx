@@ -1,5 +1,5 @@
 /**
- * Settings › Organisation — business details, branding and logo.
+ * Settings › Organisation — business details.
  *
  * The owner profile finally has a settings home outside the document editor
  * (issue #58): the same live profile the document headers render, edited
@@ -12,12 +12,12 @@
  *
  * Uses react-hook-form + zod (see validations/settingsSchema) so the Settings
  * pages validate the same way as the customer/vendor forms. The logo stays a
- * side channel — it is uploaded through its own endpoint, not the profile
- * PUT, so it is deliberately not a form field.
+ * side channel on Settings › Branding, with the app icon; colours are on
+ * Settings › Colours.
  */
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CheckCircle, Trash, UploadCloud } from "lucide-react";
+import { CheckCircle } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 
@@ -25,7 +25,6 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
-import { ACCEPTED_IMAGE_TYPES } from "@/lib/constants";
 import {
   organisationSchema,
   type OrganisationFormData,
@@ -61,12 +60,10 @@ const EMPTY_FORM: OrganisationFormData = {
 };
 
 export default function OrganisationSettingsPage() {
-  const { profile, logoUrl, loading, save, uploadLogo, removeLogo } =
-    useOwnerProfile();
+  const { profile, loading, save } = useOwnerProfile();
 
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   // The profile bootstrap is async and can settle again later (a logo upload
   // returns a fresh profile). Seed the form from the first one that lands and
   // never again, so a refresh cannot overwrite what the user is typing.
@@ -110,20 +107,6 @@ export default function OrganisationSettingsPage() {
     return <LoadingState message="Loading organisation settings..." />;
   }
 
-  const handleLogoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    setError(null);
-    try {
-      if (file) {
-        await uploadLogo(file);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to upload logo.");
-    } finally {
-      e.target.value = "";
-    }
-  };
-
   const onSubmit = async (data: OrganisationFormData) => {
     // When the profile bootstrap failed, the form is still holding EMPTY_FORM
     // rather than the stored profile. Saving it would PUT a blank value for
@@ -156,68 +139,6 @@ export default function OrganisationSettingsPage() {
 
   return (
     <div className="max-w-3xl flex flex-col gap-8">
-      {/* Branding & logo — its own endpoints, outside the profile form. */}
-      <section className="flex flex-col gap-3">
-        <div>
-          <h2 className="text-lg font-semibold text-gray-900">
-            Branding &amp; logo
-          </h2>
-          <p className="text-sm text-gray-500">
-            Shown on every live document header. Already-issued documents are
-            never re-branded.
-          </p>
-        </div>
-        <div className="flex items-center justify-between gap-6 rounded-xl border border-gray-200 bg-white px-4 py-4">
-          {logoUrl ? (
-            <img
-              src={logoUrl}
-              alt={`${profile?.fullName ?? "Organisation"} logo`}
-              className="max-h-12 w-auto"
-            />
-          ) : (
-            <p className="h-12 flex items-center text-gray-400 text-sm">
-              No logo
-            </p>
-          )}
-          <div className="flex items-center gap-3">
-            <Button
-              type="button"
-              variant="outline-secondary"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={isSubmitting}
-            >
-              <UploadCloud size={18} /> Upload
-            </Button>
-            <Button
-              type="button"
-              variant="outline-secondary"
-              onClick={async () => {
-                setError(null);
-                try {
-                  await removeLogo();
-                } catch (err) {
-                  setError(
-                    err instanceof Error
-                      ? err.message
-                      : "Failed to remove logo."
-                  );
-                }
-              }}
-              disabled={isSubmitting}
-            >
-              <Trash size={18} /> Remove
-            </Button>
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={ACCEPTED_IMAGE_TYPES}
-              className="hidden"
-              onChange={handleLogoPick}
-            />
-          </div>
-        </div>
-      </section>
-
       <form
         onSubmit={handleSubmit(onSubmit)}
         // React's onChange is the bubbling input event, so any edit in any

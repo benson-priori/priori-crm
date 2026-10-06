@@ -454,7 +454,9 @@ class NurtureService(ServiceBase):
     # INTERNALS
 
     def _validate_owner(self, owner_id: uuid.UUID) -> User:
-        owner = self._db.query(User).filter(User.id == owner_id).first()
+        from app.modules.members.service import organisation_member
+
+        owner = organisation_member(self._db, owner_id)
         if not owner:
             raise NotFoundException(
                 detail=f"User with ID '{owner_id}' not found", resource="user"

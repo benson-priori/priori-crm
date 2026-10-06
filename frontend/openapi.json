@@ -443,7 +443,7 @@
         "type": "object"
       },
       "BillingCurrency": {
-        "description": "Currencies for which a customer billing profile exists in accounting.\n\nDeliberately a strict subset of :class:`Currency`: every customer is\nregistered once with exactly one USD and one KES billing profile\n(deal-desk parity). EUR/GBP remain display/conversion-only.",
+        "description": "Currencies for which a customer billing profile exists in accounting.\n\nThe same two as :class:`Currency`: every customer is registered once\nwith exactly one USD and one KES billing profile (deal-desk parity).",
         "enum": [
           "USD",
           "KES"
@@ -616,6 +616,34 @@
           "file"
         ],
         "title": "Body_attach_expense_document_api_v1_expenses__expense_id__documents_post",
+        "type": "object"
+      },
+      "Body_upload_app_icon_api_v1_settings_branding_icon_put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_app_icon_api_v1_settings_branding_icon_put",
+        "type": "object"
+      },
+      "Body_upload_my_avatar_api_v1_me_avatar_put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_my_avatar_api_v1_me_avatar_put",
         "type": "object"
       },
       "Body_upload_owner_logo_api_v1_owner_logo_put": {
@@ -1084,6 +1112,141 @@
         "title": "ContactSearchResult",
         "type": "object"
       },
+      "ContextMembership": {
+        "description": "An organisation the person belongs to (the header switcher).",
+        "properties": {
+          "current": {
+            "default": false,
+            "title": "Current",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "role"
+        ],
+        "title": "ContextMembership",
+        "type": "object"
+      },
+      "ContextOrganisation": {
+        "properties": {
+          "brandingRevision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brandingrevision"
+          },
+          "displayName": {
+            "title": "Displayname",
+            "type": "string"
+          },
+          "hasIcon": {
+            "title": "Hasicon",
+            "type": "boolean"
+          },
+          "hasLogo": {
+            "title": "Haslogo",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "displayName",
+          "hasLogo",
+          "hasIcon"
+        ],
+        "title": "ContextOrganisation",
+        "type": "object"
+      },
+      "ContextUser": {
+        "properties": {
+          "avatarRevision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatarrevision"
+          },
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "firstName": {
+            "title": "Firstname",
+            "type": "string"
+          },
+          "hasAvatar": {
+            "default": false,
+            "title": "Hasavatar",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lastName": {
+            "title": "Lastname",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "firstName",
+          "lastName",
+          "role"
+        ],
+        "title": "ContextUser",
+        "type": "object"
+      },
       "CountMetric": {
         "description": "A count metric with its previous-period baseline and delta.",
         "properties": {
@@ -1116,12 +1279,10 @@
         "type": "object"
       },
       "Currency": {
-        "description": "Supported currencies (ISO 4217).",
+        "description": "Supported currencies (ISO 4217): Kenyan shillings and US dollars only.",
         "enum": [
           "KES",
-          "USD",
-          "EUR",
-          "GBP"
+          "USD"
         ],
         "title": "Currency",
         "type": "string"
@@ -2597,16 +2758,11 @@
         "type": "object"
       },
       "DealQuoteConversionsRow": {
-        "description": "Reference-currency conversions row for the totals block.\n\nDisplay-only FX conventions; nothing here is persisted\n(design: \"~= $1,489.44 * (EUR)1,370.28 * (GBP)1,176.66\").",
+        "description": "The total in both currencies, for the totals block.\n\nDisplay-only FX convention; nothing here is persisted\n(design: \"~= $1,489.44\").",
         "properties": {
-          "eur": {
+          "kes": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Eur",
-            "type": "string"
-          },
-          "gbp": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Gbp",
+            "title": "Kes",
             "type": "string"
           },
           "usd": {
@@ -2617,14 +2773,13 @@
         },
         "required": [
           "usd",
-          "eur",
-          "gbp"
+          "kes"
         ],
         "title": "DealQuoteConversionsRow",
         "type": "object"
       },
       "DealQuoteCreateRequest": {
-        "description": "Request body for POST /deals/{id}/quotes (prefill flow).\n\nCustomer, reference and totals are server-derived; the currency\ndefaults to the deal currency and must map to one of the customer's\nbilling profiles (EUR/GBP reference currencies are rejected with the\ntyped ReferenceCurrencyException).",
+        "description": "Request body for POST /deals/{id}/quotes (prefill flow).\n\nCustomer, reference and totals are server-derived; the currency\ndefaults to the deal currency and picks the customer's USD or KES\nbilling profile.",
         "properties": {
           "currency": {
             "anyOf": [
@@ -2635,7 +2790,7 @@
                 "type": "null"
               }
             ],
-            "description": "Billing currency; defaults to the deal currency. Must be a customer billing-profile currency (USD/KES) \u2014 EUR/GBP are reference (display-only) currencies and are rejected."
+            "description": "Billing currency (USD or KES); defaults to the deal currency."
           },
           "dueDate": {
             "anyOf": [
@@ -3555,6 +3710,19 @@
             ],
             "description": "Redis connectivity (if configured)",
             "title": "Redis"
+          },
+          "row_security": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether PostgreSQL row-level security binds the connected role (``enforced``), and why not when it does not",
+            "title": "Row Security"
           },
           "status": {
             "description": "Overall health status (healthy, degraded)",
@@ -6045,6 +6213,184 @@
         "title": "MarkAsPaidRequest",
         "type": "object"
       },
+      "Member": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "firstName": {
+            "title": "Firstname",
+            "type": "string"
+          },
+          "invitedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invitedat"
+          },
+          "isYou": {
+            "default": false,
+            "title": "Isyou",
+            "type": "boolean"
+          },
+          "joinedAt": {
+            "format": "date-time",
+            "title": "Joinedat",
+            "type": "string"
+          },
+          "lastName": {
+            "title": "Lastname",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "admin",
+              "manager",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "invited",
+              "active",
+              "deactivated"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "userId": {
+            "format": "uuid",
+            "title": "Userid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "userId",
+          "email",
+          "firstName",
+          "lastName",
+          "role",
+          "status",
+          "joinedAt"
+        ],
+        "title": "Member",
+        "type": "object"
+      },
+      "MemberInvite": {
+        "properties": {
+          "email": {
+            "format": "email",
+            "maxLength": 255,
+            "title": "Email",
+            "type": "string"
+          },
+          "firstName": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Firstname",
+            "type": "string"
+          },
+          "lastName": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Lastname",
+            "type": "string"
+          },
+          "role": {
+            "default": "member",
+            "enum": [
+              "admin",
+              "manager",
+              "member"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "firstName",
+          "lastName"
+        ],
+        "title": "MemberInvite",
+        "type": "object"
+      },
+      "MemberUpdate": {
+        "description": "Change a member's role, or deactivate or reactivate them.",
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "admin",
+                  "manager",
+                  "member"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "deactivated"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "MemberUpdate",
+        "type": "object"
+      },
+      "MembersResponse": {
+        "properties": {
+          "members": {
+            "items": {
+              "$ref": "#/components/schemas/Member"
+            },
+            "title": "Members",
+            "type": "array"
+          },
+          "roles": {
+            "items": {
+              "enum": [
+                "admin",
+                "manager",
+                "member"
+              ],
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "members",
+          "roles"
+        ],
+        "title": "MembersResponse",
+        "type": "object"
+      },
       "MessageResponse": {
         "description": "Generic message response.",
         "properties": {
@@ -6671,6 +7017,127 @@
         "title": "OnboardingTaskResponse",
         "type": "object"
       },
+      "OrganisationCreate": {
+        "description": "A new organisation and the person who will administer it.",
+        "properties": {
+          "adminEmail": {
+            "format": "email",
+            "maxLength": 255,
+            "title": "Adminemail",
+            "type": "string"
+          },
+          "adminFirstName": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Adminfirstname",
+            "type": "string"
+          },
+          "adminLastName": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Adminlastname",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "description": "Short name used in links (?org=), e.g. acme-kenya",
+            "maxLength": 40,
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "slug",
+          "adminEmail",
+          "adminFirstName",
+          "adminLastName"
+        ],
+        "title": "OrganisationCreate",
+        "type": "object"
+      },
+      "OrganisationOptionResponse": {
+        "description": "An organisation the person can work in, with their role there.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "role"
+        ],
+        "title": "OrganisationOptionResponse",
+        "type": "object"
+      },
+      "OrganisationUpdate": {
+        "description": "Rename an organisation, change its slug, or suspend or reactivate it.",
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "active",
+                  "suspended"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "title": "OrganisationUpdate",
+        "type": "object"
+      },
       "OverviewMetric": {
         "description": "A money metric with its previous-period baseline and delta.",
         "properties": {
@@ -6705,7 +7172,7 @@
         "type": "object"
       },
       "OwnerProfileResponse": {
-        "description": "The live owner profile returned by GET/PUT.",
+        "description": "The organisation's profile returned by GET/PUT.\n\nDocument defaults and the Sales Desk settings are settings sections\n(``/settings``).",
         "properties": {
           "address": {
             "anyOf": [
@@ -6728,39 +7195,6 @@
               }
             ],
             "title": "City"
-          },
-          "dealStageProbabilities": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Dealstageprobabilities",
-            "type": "object"
-          },
-          "defaultRepQuarterlyTarget": {
-            "title": "Defaultrepquarterlytarget",
-            "type": "string"
-          },
-          "defaultSendMessage": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defaultsendmessage"
-          },
-          "defaultTermsAndConditions": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defaulttermsandconditions"
           },
           "email": {
             "anyOf": [
@@ -6789,16 +7223,10 @@
             "title": "Haslogo",
             "type": "boolean"
           },
-          "jurisdiction": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Jurisdiction"
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
           },
           "locationWatermark": {
             "anyOf": [
@@ -6811,17 +7239,6 @@
             ],
             "title": "Locationwatermark"
           },
-          "onboardingTaskTemplate": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Onboardingtasktemplate",
-            "type": "array"
-          },
-          "onboardingTemplateVersion": {
-            "title": "Onboardingtemplateversion",
-            "type": "integer"
-          },
           "phone": {
             "anyOf": [
               {
@@ -6833,19 +7250,20 @@
             ],
             "title": "Phone"
           },
-          "repQuarterlyTargets": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "title": "Repquarterlytargets",
-            "type": "object"
-          },
           "reportingDate": {
             "title": "Reportingdate",
             "type": "string"
           },
           "reportingTimezone": {
             "title": "Reportingtimezone",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
             "type": "string"
           },
           "taxPin": {
@@ -6900,12 +7318,10 @@
           }
         },
         "required": [
+          "id",
+          "slug",
+          "status",
           "fullName",
-          "onboardingTaskTemplate",
-          "onboardingTemplateVersion",
-          "dealStageProbabilities",
-          "repQuarterlyTargets",
-          "defaultRepQuarterlyTarget",
           "reportingTimezone",
           "reportingDate"
         ],
@@ -6939,45 +7355,6 @@
             ],
             "title": "City"
           },
-          "dealStageProbabilities": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Per-stage win probabilities (stage value -> decimal string 0..1). All four open stages required when set; null resets to the built-in 0.10/0.25/0.50/0.75 defaults.",
-            "title": "Dealstageprobabilities"
-          },
-          "defaultSendMessage": {
-            "anyOf": [
-              {
-                "maxLength": 5000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defaultsendmessage"
-          },
-          "defaultTermsAndConditions": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Defaulttermsandconditions"
-          },
           "email": {
             "anyOf": [
               {
@@ -6997,18 +7374,6 @@
             "title": "Fullname",
             "type": "string"
           },
-          "jurisdiction": {
-            "anyOf": [
-              {
-                "maxLength": 2,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Jurisdiction"
-          },
           "locationWatermark": {
             "anyOf": [
               {
@@ -7021,22 +7386,6 @@
             ],
             "title": "Locationwatermark"
           },
-          "onboardingTaskTemplate": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "maxItems": 20,
-                "minItems": 1,
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Onboardingtasktemplate"
-          },
           "phone": {
             "anyOf": [
               {
@@ -7048,21 +7397,6 @@
               }
             ],
             "title": "Phone"
-          },
-          "repQuarterlyTargets": {
-            "anyOf": [
-              {
-                "additionalProperties": {
-                  "type": "string"
-                },
-                "type": "object"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Per-rep quarterly won-value targets in USD (user id -> non-negative decimal string). Reps without an entry fall back to the built-in default; null resets every rep to it.",
-            "title": "Repquarterlytargets"
           },
           "taxPin": {
             "anyOf": [
@@ -7686,9 +8020,186 @@
         "title": "PipelineWeightedKpi",
         "type": "object"
       },
-      "PlatformOwnerSummary": {
-        "description": "One owner profile as listed on the platform-operator surface.\n\nDeliberately identity-only (id + display name): the operator manages\nentitlements, not tenant business data (ADR-0011).",
+      "PlatformAuditActor": {
         "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "email",
+          "name"
+        ],
+        "title": "PlatformAuditActor",
+        "type": "object"
+      },
+      "PlatformAuditEntry": {
+        "description": "One audited action, as the super admin sees it.",
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatformAuditActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "entityId": {
+            "format": "uuid",
+            "title": "Entityid",
+            "type": "string"
+          },
+          "entityType": {
+            "title": "Entitytype",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "organisation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlatformAuditOrganisation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "createdAt",
+          "action",
+          "entityType",
+          "entityId"
+        ],
+        "title": "PlatformAuditEntry",
+        "type": "object"
+      },
+      "PlatformAuditOrganisation": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "slug"
+        ],
+        "title": "PlatformAuditOrganisation",
+        "type": "object"
+      },
+      "PlatformAuditPage": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PlatformAuditEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "perPage": {
+            "title": "Perpage",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "entries",
+          "page",
+          "perPage",
+          "total"
+        ],
+        "title": "PlatformAuditPage",
+        "type": "object"
+      },
+      "PlatformOwnerSummary": {
+        "description": "One organisation as listed on the platform-operator (super admin) surface.\n\nIdentity and counts only: the operator manages organisations and their\nentitlements, never their business data (ADR-0011).",
+        "properties": {
+          "admins": {
+            "default": 0,
+            "title": "Admins",
+            "type": "integer"
+          },
+          "createdAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Createdat"
+          },
           "fullName": {
             "title": "Fullname",
             "type": "string"
@@ -7697,11 +8208,26 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "members": {
+            "default": 0,
+            "title": "Members",
+            "type": "integer"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "fullName"
+          "fullName",
+          "slug",
+          "status"
         ],
         "title": "PlatformOwnerSummary",
         "type": "object"
@@ -7721,6 +8247,111 @@
           "owners"
         ],
         "title": "PlatformOwnersResponse",
+        "type": "object"
+      },
+      "PreferenceLocks": {
+        "description": "Which personal overrides the organisation currently ignores.",
+        "properties": {
+          "locale": {
+            "title": "Locale",
+            "type": "boolean"
+          },
+          "timeZone": {
+            "title": "Timezone",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "locale",
+          "timeZone"
+        ],
+        "title": "PreferenceLocks",
+        "type": "object"
+      },
+      "PreferencesResponse": {
+        "properties": {
+          "defaults": {
+            "additionalProperties": true,
+            "title": "Defaults",
+            "type": "object"
+          },
+          "landingPages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Landingpages",
+            "type": "array"
+          },
+          "locked": {
+            "$ref": "#/components/schemas/PreferenceLocks"
+          },
+          "organisation": {
+            "additionalProperties": true,
+            "description": "The organisation's locale and time zone, shown where locked",
+            "title": "Organisation",
+            "type": "object"
+          },
+          "organisations": {
+            "description": "Organisations the person can choose as their default",
+            "items": {
+              "$ref": "#/components/schemas/ContextMembership"
+            },
+            "title": "Organisations",
+            "type": "array"
+          },
+          "value": {
+            "additionalProperties": true,
+            "description": "The person's preferences, camelCase",
+            "title": "Value",
+            "type": "object"
+          }
+        },
+        "required": [
+          "value",
+          "defaults",
+          "locked",
+          "organisation",
+          "landingPages"
+        ],
+        "title": "PreferencesResponse",
+        "type": "object"
+      },
+      "PreferencesUpdate": {
+        "description": "Save preferences. ``value`` may hold only the ones being changed.",
+        "properties": {
+          "value": {
+            "additionalProperties": true,
+            "title": "Value",
+            "type": "object"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "PreferencesUpdate",
+        "type": "object"
+      },
+      "ProfileUpdate": {
+        "description": "Change your own name.",
+        "properties": {
+          "firstName": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Firstname",
+            "type": "string"
+          },
+          "lastName": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Lastname",
+            "type": "string"
+          }
+        },
+        "required": [
+          "firstName",
+          "lastName"
+        ],
+        "title": "ProfileUpdate",
         "type": "object"
       },
       "ProfitMarginMetric": {
@@ -11192,9 +11823,22 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Display-only FX conventions: units of each currency per 1 USD. EUR/GBP are reference (display-only) currencies.",
+            "description": "Display-only FX convention: units of each currency (USD, KES) per 1 USD.",
             "title": "Fx Units Per Usd",
             "type": "object"
+          },
+          "rates_as_of": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When the organisation last checked the rates",
+            "title": "Rates As Of"
           }
         },
         "required": [
@@ -11337,6 +11981,413 @@
           "overdue_balance"
         ],
         "title": "SalesSummaryMetrics",
+        "type": "object"
+      },
+      "SelectOrganisationRequest": {
+        "description": "Spend the sign-in choice token on one of the person's organisations.",
+        "properties": {
+          "choice_token": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Choice Token",
+            "type": "string"
+          },
+          "make_default": {
+            "default": false,
+            "title": "Make Default",
+            "type": "boolean"
+          },
+          "organisation_id": {
+            "format": "uuid",
+            "title": "Organisation Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "choice_token",
+          "organisation_id"
+        ],
+        "title": "SelectOrganisationRequest",
+        "type": "object"
+      },
+      "SessionContext": {
+        "description": "Everything a signed-in screen needs to look and format as the organisation chose.",
+        "properties": {
+          "branding": {
+            "additionalProperties": true,
+            "title": "Branding",
+            "type": "object"
+          },
+          "colours": {
+            "additionalProperties": true,
+            "title": "Colours",
+            "type": "object"
+          },
+          "documents": {
+            "additionalProperties": true,
+            "title": "Documents",
+            "type": "object"
+          },
+          "enabledModules": {
+            "additionalProperties": {
+              "type": "boolean"
+            },
+            "title": "Enabledmodules",
+            "type": "object"
+          },
+          "locale": {
+            "additionalProperties": true,
+            "title": "Locale",
+            "type": "object"
+          },
+          "money": {
+            "additionalProperties": true,
+            "title": "Money",
+            "type": "object"
+          },
+          "organisation": {
+            "$ref": "#/components/schemas/ContextOrganisation"
+          },
+          "organisations": {
+            "items": {
+              "$ref": "#/components/schemas/ContextMembership"
+            },
+            "title": "Organisations",
+            "type": "array"
+          },
+          "preferences": {
+            "additionalProperties": true,
+            "title": "Preferences",
+            "type": "object"
+          },
+          "reportingDate": {
+            "title": "Reportingdate",
+            "type": "string"
+          },
+          "screen": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Screen",
+            "type": "object"
+          },
+          "settingsVersion": {
+            "title": "Settingsversion",
+            "type": "integer"
+          },
+          "user": {
+            "$ref": "#/components/schemas/ContextUser"
+          }
+        },
+        "required": [
+          "user",
+          "organisation",
+          "settingsVersion",
+          "branding",
+          "colours",
+          "locale",
+          "documents",
+          "preferences",
+          "screen",
+          "enabledModules",
+          "reportingDate"
+        ],
+        "title": "SessionContext",
+        "type": "object"
+      },
+      "SettingsActor": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SettingsActor",
+        "type": "object"
+      },
+      "SettingsHistoryEntry": {
+        "properties": {
+          "actor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SettingsActor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before"
+          },
+          "createdAt": {
+            "format": "date-time",
+            "title": "Createdat",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "sectionTitle": {
+            "title": "Sectiontitle",
+            "type": "string"
+          },
+          "settingsVersion": {
+            "title": "Settingsversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "section",
+          "sectionTitle",
+          "settingsVersion",
+          "createdAt"
+        ],
+        "title": "SettingsHistoryEntry",
+        "type": "object"
+      },
+      "SettingsHistoryPage": {
+        "properties": {
+          "hasNext": {
+            "title": "Hasnext",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsHistoryEntry"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "page": {
+            "title": "Page",
+            "type": "integer"
+          },
+          "perPage": {
+            "title": "Perpage",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "items",
+          "page",
+          "perPage",
+          "hasNext"
+        ],
+        "title": "SettingsHistoryPage",
+        "type": "object"
+      },
+      "SettingsResponse": {
+        "description": "Every settings section of the organisation.",
+        "properties": {
+          "hasIcon": {
+            "title": "Hasicon",
+            "type": "boolean"
+          },
+          "hasLogo": {
+            "title": "Haslogo",
+            "type": "boolean"
+          },
+          "sections": {
+            "items": {
+              "$ref": "#/components/schemas/SettingsSectionState"
+            },
+            "title": "Sections",
+            "type": "array"
+          },
+          "settingsVersion": {
+            "title": "Settingsversion",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "settingsVersion",
+          "sections",
+          "hasLogo",
+          "hasIcon"
+        ],
+        "title": "SettingsResponse",
+        "type": "object"
+      },
+      "SettingsSectionState": {
+        "description": "One section as the Settings screen edits it.",
+        "properties": {
+          "canEdit": {
+            "title": "Canedit",
+            "type": "boolean"
+          },
+          "defaults": {
+            "additionalProperties": true,
+            "description": "Built-in defaults, camelCase",
+            "title": "Defaults",
+            "type": "object"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "value": {
+            "additionalProperties": true,
+            "description": "Resolved values, camelCase",
+            "title": "Value",
+            "type": "object"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "value",
+          "defaults",
+          "canEdit"
+        ],
+        "title": "SettingsSectionState",
+        "type": "object"
+      },
+      "SettingsSectionUpdate": {
+        "description": "Save one section. ``value`` may hold only the fields being changed.",
+        "properties": {
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "value": {
+            "additionalProperties": true,
+            "title": "Value",
+            "type": "object"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "SettingsSectionUpdate",
+        "type": "object"
+      },
+      "SignInResponse": {
+        "description": "The outcome of OTP verification.\n\nTokens for one organisation; or, when the person belongs to several and\nhas no default, no tokens but a ``choice_token`` (valid ten minutes, used\nonce) and the ``organisations`` to choose from.",
+        "properties": {
+          "access_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Token"
+          },
+          "choice_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Choice Token"
+          },
+          "organisation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrganisationOptionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organisations": {
+            "items": {
+              "$ref": "#/components/schemas/OrganisationOptionResponse"
+            },
+            "title": "Organisations",
+            "type": "array"
+          },
+          "refresh_token": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
+          },
+          "token_type": {
+            "default": "bearer",
+            "title": "Token Type",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserResponse"
+          }
+        },
+        "required": [
+          "user"
+        ],
+        "title": "SignInResponse",
         "type": "object"
       },
       "SpendByVendor": {
@@ -11541,6 +12592,28 @@
         "title": "StatementTransaction",
         "type": "object"
       },
+      "SwitchOrganisationRequest": {
+        "description": "Move the signed-in session to another of the person's organisations.",
+        "properties": {
+          "organisation_id": {
+            "format": "uuid",
+            "title": "Organisation Id",
+            "type": "string"
+          },
+          "refresh_token": {
+            "maxLength": 4096,
+            "minLength": 1,
+            "title": "Refresh Token",
+            "type": "string"
+          }
+        },
+        "required": [
+          "organisation_id",
+          "refresh_token"
+        ],
+        "title": "SwitchOrganisationRequest",
+        "type": "object"
+      },
       "TaxByTypeRow": {
         "description": "Taxable base and tax amount for one explicit type/rate combination.",
         "properties": {
@@ -11738,11 +12811,28 @@
         "type": "object"
       },
       "TokenResponse": {
-        "description": "JWT token pair returned after successful OTP verification.",
+        "description": "A token pair for one organisation (none for a platform operator).",
         "properties": {
           "access_token": {
             "title": "Access Token",
             "type": "string"
+          },
+          "organisation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OrganisationOptionResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "organisations": {
+            "items": {
+              "$ref": "#/components/schemas/OrganisationOptionResponse"
+            },
+            "title": "Organisations",
+            "type": "array"
           },
           "refresh_token": {
             "title": "Refresh Token",
@@ -13052,6 +14142,19 @@
             "format": "email",
             "title": "Email",
             "type": "string"
+          },
+          "organisation": {
+            "anyOf": [
+              {
+                "maxLength": 40,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Slug of the organisation to land in (from a link's ``?org=``); ignored when the person is not a member.",
+            "title": "Organisation"
           }
         },
         "required": [
@@ -13516,9 +14619,93 @@
         ]
       }
     },
+    "/api/v1/auth/select-organisation": {
+      "post": {
+        "description": "Step 3 (several organisations): choose one and receive tokens for it.\n\nThe choice token works once. ``make_default`` saves the organisation as\nthe person's default so the next sign-in skips this step.",
+        "operationId": "select_organisation_api_v1_auth_select_organisation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectOrganisationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Select Organisation",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
+    "/api/v1/auth/switch-organisation": {
+      "post": {
+        "description": "Move the session to another of the person's organisations.\n\nSpends the presented refresh token (like ``/refresh``) and returns a pair\nfor the target. The original sign-in time carries over, so the target's\nmaximum session length still counts from it.",
+        "operationId": "switch_organisation_api_v1_auth_switch_organisation_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchOrganisationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Switch Organisation",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/auth/verify-otp": {
       "post": {
-        "description": "Step 2: Verify OTP and return JWT tokens.",
+        "description": "Step 2: Verify OTP and sign in to an organisation.\n\nReturns tokens for the organisation named by ``organisation`` (a link's\n``?org=``) when the person belongs to it, else their only or default\norganisation. With several and no default it returns a ``choice_token``\nand the ``organisations`` instead; spend it at ``/select-organisation``.",
         "operationId": "verify_otp_api_v1_auth_verify_otp_post",
         "requestBody": {
           "content": {
@@ -13535,7 +14722,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/TokenResponse"
+                  "$ref": "#/components/schemas/SignInResponse"
                 }
               }
             },
@@ -14800,17 +15987,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Chart bucket size. Auto-selected from the window length (day/week/month) when omitted.",
             "in": "query",
             "name": "granularity",
@@ -14826,6 +16002,24 @@
               ],
               "description": "Chart bucket size. Auto-selected from the window length (day/week/month) when omitted.",
               "title": "Granularity"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -14920,14 +16114,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -15022,17 +16223,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Max rows to return",
             "in": "query",
             "name": "limit",
@@ -15044,6 +16234,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -15138,17 +16346,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Max rows to return",
             "in": "query",
             "name": "limit",
@@ -15160,6 +16357,24 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -15895,7 +17110,7 @@
     },
     "/api/v1/deals/{deal_id}/quotes": {
       "post": {
-        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (defaults to the deal currency; EUR/GBP reference currencies are rejected with the typed ReferenceCurrencyException), line prices derived server-side from the org product catalog (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
+        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (USD or KES, defaulting to the deal currency), line prices derived server-side from the org product catalog (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
         "operationId": "create_deal_quote_api_v1_deals__deal_id__quotes_post",
         "parameters": [
           {
@@ -15931,7 +17146,7 @@
             "description": "Quote created and linked to the deal"
           },
           "400": {
-            "description": "Reference (EUR/GBP) currency, unknown catalog product, closed deal, or invalid dates"
+            "description": "Unknown catalog product, closed deal, or invalid dates"
           },
           "404": {
             "description": "Deal or billing profile not found"
@@ -15960,7 +17175,7 @@
     },
     "/api/v1/deals/{deal_id}/quotes/preview": {
       "post": {
-        "description": "Builder support (nothing persisted): per-line server-computed discounted per-user/month + list price, line totals with billing period, the totals block (subtotal, VAT line per the billing profile's tax treatment, grand total), the reference-currency conversions row (USD/EUR/GBP display equivalents) and the profile banner data. Totals are produced exclusively by the existing BaseDocumentService.calculate_totals delegation.",
+        "description": "Builder support (nothing persisted): per-line server-computed discounted per-user/month + list price, line totals with billing period, the totals block (subtotal, VAT line per the billing profile's tax treatment, grand total), the conversions row (the total in USD and KES) and the profile banner data. Totals are produced exclusively by the existing BaseDocumentService.calculate_totals delegation.",
         "operationId": "preview_deal_quote_api_v1_deals__deal_id__quotes_preview_post",
         "parameters": [
           {
@@ -15996,7 +17211,7 @@
             "description": "Server-computed builder pricing"
           },
           "400": {
-            "description": "Reference currency or unknown catalog product"
+            "description": "Unknown catalog product"
           },
           "404": {
             "description": "Deal or billing profile not found"
@@ -16416,6 +17631,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Preview expense totals",
         "tags": [
           "Expenses"
@@ -17791,6 +19011,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Calculate invoice totals",
         "tags": [
           "Invoices"
@@ -18647,6 +19872,251 @@
         ]
       }
     },
+    "/api/v1/me/avatar": {
+      "delete": {
+        "operationId": "remove_my_avatar_api_v1_me_avatar_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove your picture",
+        "tags": [
+          "Me"
+        ]
+      },
+      "get": {
+        "operationId": "serve_my_avatar_api_v1_me_avatar_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "302": {
+            "description": "Redirect to a presigned URL (S3 backend)"
+          },
+          "404": {
+            "description": "No picture set"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Serve your picture",
+        "tags": [
+          "Me"
+        ]
+      },
+      "put": {
+        "description": "PNG, JPEG or WebP.",
+        "operationId": "upload_my_avatar_api_v1_me_avatar_put",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_my_avatar_api_v1_me_avatar_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload or replace your picture",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/api/v1/me/context": {
+      "get": {
+        "description": "The person, their organisation, its effective branding and formats, enabled modules and the settings version, in one read.",
+        "operationId": "get_session_context_api_v1_me_context_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get the signed-in session context",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/api/v1/me/preferences": {
+      "get": {
+        "description": "Your preferences, their defaults, which overrides your organisation currently ignores, and its own locale and time zone.",
+        "operationId": "get_my_preferences_api_v1_me_preferences_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get your preferences",
+        "tags": [
+          "Me"
+        ]
+      },
+      "put": {
+        "description": "Preferences left out keep their current values.",
+        "operationId": "save_my_preferences_api_v1_me_preferences_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferencesUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreferencesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save your preferences",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
+    "/api/v1/me/profile": {
+      "put": {
+        "operationId": "update_my_profile_api_v1_me_profile_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionContext"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change your name",
+        "tags": [
+          "Me"
+        ]
+      }
+    },
     "/api/v1/nurture": {
       "get": {
         "description": "Paginated nurture list, soonest-due first, with search (company, contact) and owner filters. Every due badge (due_state: overdue / today / in_days: N) and status dot (dot_state) is computed server-side against the org-local date boundary \u2014 the UI never does date math.",
@@ -19294,9 +20764,227 @@
         ]
       }
     },
+    "/api/v1/organisation/members": {
+      "get": {
+        "operationId": "list_members_api_v1_organisation_members_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List the organisation's members",
+        "tags": [
+          "Members"
+        ]
+      },
+      "post": {
+        "description": "Someone new gets an account and an email with a link to set their password (valid 7 days); someone who already signs in to another organisation is emailed a sign-in link and joins at their next sign-in. Both show as invited. 409 when they are already a member; 422 when the Security settings do not allow the email's domain.",
+        "operationId": "invite_member_api_v1_organisation_members_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberInvite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Invite someone to the organisation",
+        "tags": [
+          "Members"
+        ]
+      }
+    },
+    "/api/v1/organisation/members/{user_id}": {
+      "delete": {
+        "description": "You cannot remove yourself, and the organisation always keeps at least one active admin. The person's account and the records they created stay.",
+        "operationId": "remove_member_api_v1_organisation_members__user_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove someone from the organisation",
+        "tags": [
+          "Members"
+        ]
+      },
+      "patch": {
+        "description": "You cannot change yourself, and the organisation always keeps at least one active admin. Deactivating ends the person's access to this organisation at their next request.",
+        "operationId": "update_member_api_v1_organisation_members__user_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change a member's role, or deactivate or reactivate them",
+        "tags": [
+          "Members"
+        ]
+      }
+    },
+    "/api/v1/organisation/members/{user_id}/resend-invitation": {
+      "post": {
+        "operationId": "resend_invitation_api_v1_organisation_members__user_id__resend_invitation_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Email a pending member a new invitation link",
+        "tags": [
+          "Members"
+        ]
+      }
+    },
     "/api/v1/owner": {
       "get": {
-        "description": "Return the live owner profile (seeded from settings on first use).",
+        "description": "Return the organisation's profile.",
         "operationId": "get_owner_profile_api_v1_owner_get",
         "responses": {
           "200": {
@@ -19546,9 +21234,91 @@
         ]
       }
     },
+    "/api/v1/platform/audit": {
+      "get": {
+        "operationId": "list_audit_api_v1_platform_audit_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "organisationId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organisationid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 10000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "perPage",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Perpage",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformAuditPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a platform operator"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List audited actions across organisations, newest first",
+        "tags": [
+          "Platform"
+        ]
+      }
+    },
     "/api/v1/platform/owners": {
       "get": {
-        "description": "Identity-only listing (id + display name) of the owner profiles whose module entitlements the platform operator administers. The operator role carries no access to tenant business data.",
+        "description": "Name, slug, status and member and admin counts of every organisation. The operator role carries no access to business data.",
         "operationId": "list_owners_api_v1_platform_owners_get",
         "responses": {
           "200": {
@@ -19570,7 +21340,126 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "List every owner profile (platform operator only)",
+        "summary": "List every organisation (platform operator only)",
+        "tags": [
+          "Platform"
+        ]
+      },
+      "post": {
+        "description": "The admin is emailed an invitation (a sign-in link when the address already has an account). 409 when the slug is taken.",
+        "operationId": "create_owner_api_v1_platform_owners_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganisationCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformOwnerSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a platform operator"
+          },
+          "409": {
+            "description": "Slug already taken, or the email cannot join"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Create an organisation and invite its first admin",
+        "tags": [
+          "Platform"
+        ]
+      }
+    },
+    "/api/v1/platform/owners/{owner_id}": {
+      "patch": {
+        "description": "Suspending refuses the organisation's members at their next request until it is reactivated. Every change is audited.",
+        "operationId": "update_owner_api_v1_platform_owners__owner_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "owner_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Owner Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OrganisationUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlatformOwnerSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Caller is not a platform operator"
+          },
+          "404": {
+            "description": "Unknown organisation"
+          },
+          "409": {
+            "description": "Slug already taken"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Rename, re-slug, suspend or reactivate an organisation",
         "tags": [
           "Platform"
         ]
@@ -21685,6 +23574,11 @@
             "description": "Validation Error"
           }
         },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
         "summary": "Calculate quote totals",
         "tags": [
           "Quotes"
@@ -22471,14 +24365,21 @@
         "operationId": "get_aged_payables_api_v1_reports_aged_payables_get",
         "parameters": [
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -22521,17 +24422,6 @@
         "operationId": "list_aged_payables_detail_api_v1_reports_aged_payables_detail_get",
         "parameters": [
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Page number",
             "in": "query",
             "name": "page",
@@ -22557,6 +24447,24 @@
               "minimum": 1,
               "title": "Per Page",
               "type": "integer"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -22599,14 +24507,21 @@
         "operationId": "get_aged_receivables_api_v1_reports_aged_receivables_get",
         "parameters": [
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -22649,17 +24564,6 @@
         "operationId": "list_aged_receivables_detail_api_v1_reports_aged_receivables_detail_get",
         "parameters": [
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Page number",
             "in": "query",
             "name": "page",
@@ -22685,6 +24589,24 @@
               "minimum": 1,
               "title": "Per Page",
               "type": "integer"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -22776,14 +24698,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -22875,17 +24804,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Substring match on entity name or document reference",
             "in": "query",
             "name": "search",
@@ -22902,6 +24820,24 @@
               ],
               "description": "Substring match on entity name or document reference",
               "title": "Search"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -22992,14 +24928,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -23084,17 +25027,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Source filter",
             "in": "query",
             "name": "source",
@@ -23168,6 +25100,24 @@
               "description": "Also compute total/total_pages (extra COUNT)",
               "title": "Withtotal",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -23259,14 +25209,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -23361,14 +25318,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -23460,14 +25424,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -23552,17 +25523,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Invoice status filter",
             "in": "query",
             "name": "status",
@@ -23637,6 +25597,24 @@
               "description": "Also compute total/total_pages (extra COUNT)",
               "title": "Withtotal",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -23728,17 +25706,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Reject partial VAT reconciliations when unsupported foreign-currency documents are present",
             "in": "query",
             "name": "strict",
@@ -23748,6 +25715,24 @@
               "description": "Reject partial VAT reconciliations when unsupported foreign-currency documents are present",
               "title": "Strict",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -24508,6 +26493,253 @@
         ]
       }
     },
+    "/api/v1/settings": {
+      "get": {
+        "description": "Resolved values, defaults and whether the caller may edit each section.",
+        "operationId": "get_settings_api_v1_settings_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get every organisation settings section",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/v1/settings/branding/icon": {
+      "delete": {
+        "operationId": "remove_app_icon_api_v1_settings_branding_icon_delete",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove the app icon",
+        "tags": [
+          "Settings"
+        ]
+      },
+      "get": {
+        "operationId": "serve_app_icon_api_v1_settings_branding_icon_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "image/png": {}
+            },
+            "description": "Successful Response"
+          },
+          "302": {
+            "description": "Redirect to a presigned URL (S3 backend)"
+          },
+          "404": {
+            "description": "No icon set"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Serve the app icon",
+        "tags": [
+          "Settings"
+        ]
+      },
+      "put": {
+        "description": "PNG, JPEG or WebP. Shown as the browser tab icon.",
+        "operationId": "upload_app_icon_api_v1_settings_branding_icon_put",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_app_icon_api_v1_settings_branding_icon_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Upload or replace the app icon",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/v1/settings/history": {
+      "get": {
+        "operationId": "get_settings_history_api_v1_settings_history_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "maximum": 1000,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "perPage",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Perpage",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsHistoryPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List organisation settings changes, newest first",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
+    "/api/v1/settings/{section}": {
+      "put": {
+        "description": "Fields left out keep their current values. A 422 lists each invalid field; a save that changes nothing records nothing.",
+        "operationId": "save_settings_section_api_v1_settings__section__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "section",
+            "required": true,
+            "schema": {
+              "title": "Section",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettingsSectionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsSectionState"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save one organisation settings section",
+        "tags": [
+          "Settings"
+        ]
+      }
+    },
     "/api/v1/statements/cashflow": {
       "get": {
         "description": "Paginated, signed ledger of recognized documents (income positive, expense negative). Supports category tabs, search and the account-category drill-down from the income statement. total/total_pages are null unless withTotal=true.",
@@ -24560,17 +26792,6 @@
               ],
               "description": "Window end (range=custom only)",
               "title": "Dateto"
-            }
-          },
-          {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
             }
           },
           {
@@ -24667,6 +26888,24 @@
               "title": "Withtotal",
               "type": "boolean"
             }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -24760,17 +26999,6 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
-            }
-          },
-          {
             "description": "Drill-down: only documents containing a line item with this account category",
             "in": "query",
             "name": "accountCategory",
@@ -24806,6 +27034,24 @@
               ],
               "description": "Substring match on entity name or document reference",
               "title": "Search"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -24900,14 +27146,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],
@@ -25002,14 +27255,21 @@
             }
           },
           {
-            "description": "ISO-4217 currency to report in (single-currency)",
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
-              "default": "KES",
-              "description": "ISO-4217 currency to report in (single-currency)"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Currency"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
             }
           }
         ],

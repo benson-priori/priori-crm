@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { CalendarPicker } from "@/components/ui/CalendarPicker";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { useDocumentDays } from "@/hooks/organisation-context";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { ACCEPTED_UPLOAD_TYPES, CURRENCY_OPTIONS } from "@/lib/constants";
 import {
@@ -95,9 +96,13 @@ export function ExpenseEditor({
     return initialData?.expenseDate ?? getTodayString(now);
   });
 
+  // New expenses start with the organisation's terms (Settings › Documents).
+  const termDays = useDocumentDays().expenseDueDays;
+  const dueDateTouched = useRef(false);
+
   const [dueDate, setDueDate] = useState<string>(() => {
     const now = Date.now();
-    return initialData?.dueDate ?? getDefaultDueDate(30, now);
+    return initialData?.dueDate ?? getDefaultDueDate(termDays, now);
   });
 
   const { profile } = useOwnerProfile();
@@ -107,15 +112,17 @@ export function ExpenseEditor({
     const isEditing = !!initialData?.expenseReference;
     if (isEditing || expenseDateTouched.current || !profile?.reportingDate) return;
     setExpenseDate(profile.reportingDate);
-    setDueDate(addIsoDays(profile.reportingDate, 30));
-  }, [initialData?.expenseReference, profile?.reportingDate]);
+    if (!dueDateTouched.current) {
+      setDueDate(addIsoDays(profile.reportingDate, termDays));
+    }
+  }, [initialData?.expenseReference, profile?.reportingDate, termDays]);
 
   function handleExpenseDateChange(newDate: string) {
     setExpenseDate(newDate);
     expenseDateTouched.current = true;
     // Auto-correct due date if it would become invalid
     if (isDueDateBeforeTransactionDate(dueDate, newDate)) {
-      setDueDate(addIsoDays(newDate, 30));
+      setDueDate(addIsoDays(newDate, termDays));
     }
   }
 
@@ -312,7 +319,10 @@ export function ExpenseEditor({
                   variant="form"
                   value={dueDate}
                   min={expenseDate}
-                  onChange={(d) => setDueDate(d)}
+                  onChange={(d) => {
+                    dueDateTouched.current = true;
+                    setDueDate(d);
+                  }}
                   disabled={restrictedMode}
                   error={errors.dueDate}
                   aria-label="Due date"

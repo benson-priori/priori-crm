@@ -33,6 +33,7 @@ import {
 import { CheckCircle, Download, Eye, FileText, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 // Each tab maps to the status filter the list request should carry. The Sent
 // tab spans two underlying statuses (sent + approved), so it sends `statuses`
@@ -54,7 +55,7 @@ export default function QuotesPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
 
     const [quotes, setQuotes] = useState<QuoteSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);

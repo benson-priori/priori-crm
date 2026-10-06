@@ -15,6 +15,7 @@
 // import { Outlet } from "react-router-dom";
 
 import { useAuth } from "@/hooks/auth-context";
+import { OrganisationProvider } from "@/hooks/OrganisationProvider";
 import { OwnerProfileProvider } from "@/hooks/OwnerProfileProvider";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 
@@ -39,9 +40,13 @@ export default function RequireAuth() {
     return <Navigate to="/platform" replace />;
   }
 
+  // OrganisationProvider applies the organisation's settings and the
+  // person's preferences to every authenticated screen (see its header).
   return (
-    <OwnerProfileProvider>
-      <Outlet />
-    </OwnerProfileProvider>
+    <OrganisationProvider>
+      <OwnerProfileProvider>
+        <Outlet />
+      </OwnerProfileProvider>
+    </OrganisationProvider>
   );
 }

@@ -1,27 +1,73 @@
 """FastAPI dependencies for database sessions, authentication, and services."""
 
 import secrets
+import uuid
 from typing import Annotated
 
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Query, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.security import HTTPAuthorizationCredentials
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
+from app.common import tenancy
 from app.common.database import get_db
-from app.common.exceptions import ForbiddenException, UnauthorizedException
-from app.common.security import decode_access_token
-from app.constants.enums import ESSENTIAL_MODULES, PRIVILEGED_ROLES, ModuleKey, UserRole
+from app.common.exceptions import (
+    ForbiddenException,
+    OrganisationMismatchException,
+    OrganisationUnavailableException,
+    UnauthorizedException,
+)
+from app.common.security import bearer_scheme, decode_access_token
+from app.constants.enums import (
+    ESSENTIAL_MODULES,
+    PRIVILEGED_ROLES,
+    Currency,
+    ModuleKey,
+    OwnerStatus,
+    UserRole,
+)
 from app.lib.config import settings
 
 # Type alias for database session dependency
 DbSession = Annotated[Session, Depends(get_db)]
 
+#: Header each tab sends with the organisation it believes it is in.
+ORGANISATION_HEADER = "X-Organisation-Id"
 
-def get_current_user(
+
+async def get_current_user(
+    request: Request,
     db: DbSession,
     token: dict = Depends(decode_access_token),
 ) -> "User":  # noqa: F821
-    """Extract and validate the current user from the JWT access token."""
+    """Authenticate the request and scope it to the token's organisation.
+
+    The token's ``org`` claim is the only authority for which organisation
+    a request acts in (ADR-0015). The person must hold an active membership
+    of that organisation, and the organisation must be active; the role
+    every check reads is the membership's. A tab that sends a different
+    ``X-Organisation-Id`` is refused with 409 so a stale tab cannot write
+    into the wrong organisation.
+
+    The platform operator (super admin) works outside every organisation
+    (ADR-0011): no organisation is bound, so business tables refuse them.
+
+    Async so the organisation is set in the request's context, where the
+    sync dependencies and endpoint that run after it (and code with no
+    session, such as PDF formatting) can see it; the database work runs in
+    the threadpool.
+    """
+    user, organisation_id = await run_in_threadpool(_authenticate, request, db, token)
+    if organisation_id is not None:
+        tenancy.set_request_organisation(organisation_id)
+    return user
+
+
+def _authenticate(
+    request: Request, db: Session, token: dict
+) -> tuple["User", uuid.UUID | None]:  # noqa: F821
     from app.modules.auth.models import User
 
     user = db.query(User).filter(User.id == token["sub"]).first()
@@ -32,7 +78,114 @@ def get_current_user(
     if not user.is_active:
         raise UnauthorizedException("User account is inactive")
 
-    return user
+    request.state.user_id = user.id
+    if user.role == UserRole.PLATFORM_OPERATOR.value:
+        return user, None
+
+    organisation, membership = resolve_membership(db, user, token.get("org"))
+    sent = request.headers.get(ORGANISATION_HEADER)
+    if sent and sent.strip().lower() != str(organisation.id):
+        raise OrganisationMismatchException()
+
+    tenancy.bind(db, organisation.id)
+    # The role every check reads is the one held in this organisation.
+    set_committed_value(user, "role", membership.role)
+    request.state.organisation_id = organisation.id
+    _track_settings_version(request, db, organisation)
+    return user, organisation.id
+
+
+def resolve_membership(db: Session, user, organisation_claim: str | None):
+    """The organisation a token acts in, and the person's membership of it.
+
+    A token issued before organisations were plural has no ``org`` claim;
+    it is accepted while the person belongs to exactly one organisation and
+    re-issued with the claim at the next refresh.
+    """
+    from app.modules.members.models import OrganisationMembership
+    from app.modules.owner.models import OwnerProfile
+
+    query = (
+        db.query(OwnerProfile, OrganisationMembership)
+        .join(
+            OrganisationMembership,
+            OrganisationMembership.owner_profile_id == OwnerProfile.id,
+        )
+        .filter(
+            OrganisationMembership.user_id == user.id,
+            OrganisationMembership.status == "active",
+        )
+    )
+    if organisation_claim:
+        try:
+            claimed = uuid.UUID(str(organisation_claim))
+        except ValueError as exc:
+            raise UnauthorizedException("Invalid or expired token.") from exc
+        found = query.filter(OwnerProfile.id == claimed).first()
+        if found is None:
+            raise OrganisationUnavailableException(
+                "You are no longer a member of this organisation."
+            )
+    else:
+        rows = query.all()
+        if len(rows) != 1:
+            raise UnauthorizedException("Sign in again to choose an organisation.")
+        found = rows[0]
+    organisation, membership = found
+    if organisation.status != OwnerStatus.ACTIVE.value:
+        raise OrganisationUnavailableException(
+            "This organisation is suspended. Contact your administrator."
+        )
+    return organisation, membership
+
+
+def _track_settings_version(request: Request, db: Session, organisation) -> None:
+    """Report the organisation's settings version and refresh the cache.
+
+    The version goes back to the client as ``X-Settings-Version`` (so open
+    tabs refetch settings when it moves), and refreshes this worker's
+    settings cache when another worker saved a change.
+    """
+    from app.modules.settings import cache
+
+    version = organisation.settings_version
+    request.state.settings_version = version or 0
+    cache.ensure_current(db, version, organisation.id)
+
+
+def token_organisation_id(
+    db: DbSession,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+) -> uuid.UUID | None:
+    """The organisation a valid bearer token acts in, or None.
+
+    For checks that run before (or without) authentication, such as the
+    module gate on routers that also host internal-secret endpoints; the
+    membership itself is checked by :func:`get_current_user`. A token from
+    before organisations were plural has no ``org`` claim: it acts in the
+    person's only organisation, as :func:`resolve_membership` decides.
+    """
+    if credentials is None or not credentials.credentials:
+        return None
+    try:
+        payload = decode_access_token(credentials)
+        claim = payload.get("org")
+        if claim:
+            return uuid.UUID(str(claim))
+        from app.modules.members.models import OrganisationMembership
+
+        rows = (
+            db.query(OrganisationMembership.owner_profile_id)
+            .filter(
+                OrganisationMembership.user_id == uuid.UUID(str(payload.get("sub"))),
+                OrganisationMembership.status == "active",
+            )
+            .limit(2)
+            .all()
+        )
+        return rows[0][0] if len(rows) == 1 else None
+    except (UnauthorizedException, ValueError):
+        return None
 
 
 # Type alias for current user dependency
@@ -89,27 +242,22 @@ def require_module(module_key: ModuleKey):
             invoices_router, ..., dependencies=[Depends(require_module(ModuleKey.INVOICES))]
         )
 
-    Deliberately independent of the JWT (no ``CurrentUser``): gated routers
-    also host internal-secret scheduler endpoints, and module availability
-    is org state, not a per-user permission. Essential modules are never
-    gated (defense in depth — their routers should not attach this at all).
+    Deliberately independent of authentication (no ``CurrentUser``): gated
+    routers also host internal-secret scheduler endpoints, and module
+    availability is org state, not a per-user permission. The organisation
+    is the bearer token's; a request with none (the scheduler, which gates
+    each organisation itself, or an unauthenticated call the route will
+    refuse anyway) passes through. Essential modules are never gated
+    (defense in depth — their routers should not attach this at all).
     """
 
-    def _check(db: DbSession) -> None:
-        if module_key in ESSENTIAL_MODULES:
+    def _check(
+        db: DbSession,
+        organisation_id: uuid.UUID | None = Depends(token_organisation_id),
+    ) -> None:
+        if module_key in ESSENTIAL_MODULES or organisation_id is None:
             return
-
-        from app.modules.owner.models import SINGLETON_PROFILE_ID, OwnerModuleSetting
-
-        row = (
-            db.query(OwnerModuleSetting.enabled)
-            .filter(
-                OwnerModuleSetting.owner_profile_id == SINGLETON_PROFILE_ID,
-                OwnerModuleSetting.module_key == module_key.value,
-            )
-            .first()
-        )
-        if row is not None and not row.enabled:
+        if not module_enabled(db, organisation_id, module_key):
             raise ForbiddenException(
                 detail=(
                     f"The '{module_key.value}' module is disabled for this "
@@ -119,6 +267,53 @@ def require_module(module_key: ModuleKey):
             )
 
     return _check
+
+
+def module_enabled(
+    db: Session, organisation_id: uuid.UUID, module_key: ModuleKey
+) -> bool:
+    """Whether a module is on for an organisation (a missing row means on)."""
+    if module_key in ESSENTIAL_MODULES:
+        return True
+
+    from app.modules.owner.models import OwnerModuleSetting
+
+    row = (
+        db.query(OwnerModuleSetting.enabled)
+        .filter(
+            OwnerModuleSetting.owner_profile_id == organisation_id,
+            OwnerModuleSetting.module_key == module_key.value,
+        )
+        .first()
+    )
+    return row is None or row.enabled
+
+
+def report_currency(
+    _user: CurrentUser,
+    currency: Annotated[
+        Currency | None,
+        Query(
+            description=(
+                "ISO-4217 currency to report in (single-currency); defaults to "
+                "the organisation's reporting currency"
+            )
+        ),
+    ] = None,
+) -> Currency:
+    """The currency asked for, else the organisation's reporting currency.
+
+    Depends on the signed-in user so the organisation is in scope first.
+    """
+    if currency is not None:
+        return currency
+    from app.modules.settings import cache
+
+    return Currency(cache.current().money.reporting_currency)
+
+
+#: A report's currency: the ``currency`` query, else the organisation's.
+ReportCurrency = Annotated[Currency, Depends(report_currency)]
 
 
 def verify_internal_secret(
@@ -257,6 +452,42 @@ def get_owner_service(db: DbSession, current_user: CurrentUser):
 
 
 OwnerServiceDep = Annotated["OwnerService", Depends(get_owner_service)]  # noqa: F821
+
+
+def get_settings_service(db: DbSession, current_user: CurrentUser):
+    """Provide a SettingsService scoped to the current request and acting user."""
+    from app.modules.settings.service import SettingsService
+
+    return SettingsService(db, current_user=current_user)
+
+
+SettingsServiceDep = Annotated[
+    "SettingsService", Depends(get_settings_service)  # noqa: F821
+]
+
+
+def get_members_service(db: DbSession, current_user: CurrentUser):
+    """Provide a MembersService scoped to the current request and acting user."""
+    from app.modules.members.service import MembersService
+
+    return MembersService(db, current_user=current_user)
+
+
+MembersServiceDep = Annotated[
+    "MembersService", Depends(get_members_service)  # noqa: F821
+]
+
+
+def get_platform_service(db: DbSession, current_user: CurrentUser):
+    """Provide a PlatformService acting as the signed-in super admin."""
+    from app.modules.platform.service import PlatformService
+
+    return PlatformService(db, current_user=current_user)
+
+
+PlatformServiceDep = Annotated[
+    "PlatformService", Depends(get_platform_service)  # noqa: F821
+]
 
 
 def get_statements_service(db: DbSession, current_user: CurrentUser):

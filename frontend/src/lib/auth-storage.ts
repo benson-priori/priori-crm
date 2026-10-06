@@ -13,6 +13,11 @@
  *
  * The shared API client (lib/api.ts) reads these to attach the Authorization
  * header and to refresh on 401.
+ *
+ * Tokens act in one organisation (their `org` claim). With remember-me, tabs
+ * share the stored pair: when one tab refreshes or switches organisation the
+ * others drop their in-memory copy (`reloadTokensFromStorage`) so none of
+ * them presents a spent refresh token.
  */
 
 const ACCESS_TOKEN_KEY = "priori.accessToken";
@@ -125,6 +130,26 @@ export function clearTokens(): void {
 
 export function isAuthenticated(): boolean {
   return getAccessToken() !== null;
+}
+
+/** Forget the in-memory tokens so the next read takes the stored pair. */
+export function reloadTokensFromStorage(): void {
+  accessToken = null;
+  refreshToken = null;
+}
+
+/** The organisation the stored access token acts in (its `org` claim), if any. */
+export function tokenOrganisationId(): string | null {
+  const token = getAccessToken();
+  if (!token) return null;
+  try {
+    const payload = token.split(".")[1];
+    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    const org = (JSON.parse(json) as { org?: unknown }).org;
+    return typeof org === "string" ? org : null;
+  } catch {
+    return null;
+  }
 }
 
 export function setAuthUser<T extends object>(user: T): void {

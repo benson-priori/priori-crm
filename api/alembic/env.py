@@ -60,6 +60,9 @@ def run_migrations_online() -> None:
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        # Migrations work across organisations: switch the row-level
+        # policies' bypass on for the whole session (ADR-0015).
+        connect_args={"options": "-c app.rls_bypass=on"},
     )
 
     with connectable.connect() as connection:

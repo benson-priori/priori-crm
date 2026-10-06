@@ -35,21 +35,16 @@ from app.common.document_service import ServiceBase
 from app.common.exceptions import (
     BadRequestException,
     NotFoundException,
-    ReferenceCurrencyException,
 )
 from app.common.financial import quantize_money
 from app.common.fx import reference_conversions, units_per_usd, usd_equivalent
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
-    BillingCurrency,
     BillingPeriod,
     QuoteDisplayStatus,
     TaxTreatment,
 )
-from app.constants.settings_defaults import (
-    DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT,
-    DEFAULT_PRODUCT_CATALOG,
-)
+from app.constants.settings_defaults import DEFAULT_PRODUCT_CATALOG
 from app.modules.customers.models import CustomerBillingProfile
 from app.modules.deals.models import Deal
 from app.modules.deals.schemas import (
@@ -62,11 +57,9 @@ from app.modules.deals.schemas import (
     DealQuoteSummary,
 )
 from app.modules.quotes.models import Quote
+from app.modules.settings import cache
 
 logger = logging.getLogger(__name__)
-
-#: Days until a prefilled quote expires when the client sends no due date.
-DEFAULT_QUOTE_VALIDITY_DAYS = 30
 
 _PERIOD_MONTHS = {BillingPeriod.MONTHLY: 1, BillingPeriod.ANNUAL: 12}
 _PERIOD_LABELS = {BillingPeriod.MONTHLY: "per month", BillingPeriod.ANNUAL: "per year"}
@@ -171,8 +164,7 @@ class DealQuoteService(ServiceBase):
             total_due=totals.total_due,
             conversions=DealQuoteConversionsRow(
                 usd=conversions["USD"],
-                eur=conversions["EUR"],
-                gbp=conversions["GBP"],
+                kes=conversions["KES"],
             ),
             billing_profile=DealBillingProfileResponse.model_validate(profile),
         )
@@ -229,13 +221,10 @@ class DealQuoteService(ServiceBase):
     ) -> CustomerBillingProfile:
         """Resolve the billing profile the quote bills against.
 
-        Defaults to the deal currency. EUR/GBP (any non-billing-profile
-        currency) raise the typed ReferenceCurrencyException.
+        Defaults to the deal currency; the customer has a profile in each
+        of USD and KES.
         """
         requested = str(currency) if currency is not None else deal.currency
-        billable = [m.value for m in BillingCurrency]
-        if requested not in billable:
-            raise ReferenceCurrencyException(requested, billable)
 
         profile = (
             self._db.query(CustomerBillingProfile)
@@ -264,9 +253,11 @@ class DealQuoteService(ServiceBase):
         """Assemble the QuoteCreate payload for the existing quotes service."""
         from app.modules.quotes.schemas import QuoteCreate
 
+        # With no due date sent, the quote expires after the organisation's
+        # quote validity (Settings > Documents).
         transaction_date = reporting_date()
         due_date = body.due_date or transaction_date + timedelta(
-            days=DEFAULT_QUOTE_VALIDITY_DAYS
+            days=cache.load(self._db).documents.quote_valid_days
         )
         if due_date < transaction_date:
             raise BadRequestException(
@@ -303,7 +294,7 @@ class DealQuoteService(ServiceBase):
             entry["name"]: Decimal(entry["usd_per_seat_month"])
             for entry in DEFAULT_PRODUCT_CATALOG
         }
-        annual_pct = Decimal(DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT)
+        annual_pct = cache.load(self._db).sales_desk.annual_billing_discount_pct
         fx_rate = units_per_usd(profile.currency)
         tax_type = TaxTreatment(profile.tax_treatment).tax_type
 

@@ -1,9 +1,18 @@
-import { Bell, ChevronDown, HelpCircle, LogOut, Search, Settings } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  HelpCircle,
+  LogOut,
+  Search,
+  Settings,
+  SlidersHorizontal,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { useAuth, useCanEditOwner } from "@/hooks/auth-context";
+import { OrganisationSwitcher } from "./OrganisationSwitcher";
 import { ICON } from "./sidebar-styles";
 
 type HeaderProps = {
@@ -36,6 +45,12 @@ export function Header({
   const canEditOwner = useCanEditOwner();
 
   const profileItems: DropdownItem[] = [
+    {
+      key: "preferences",
+      label: "My preferences",
+      icon: <SlidersHorizontal className={ICON} />,
+      onClick: () => navigate("/preferences"),
+    },
     ...(canEditOwner
       ? [
           {
@@ -94,6 +109,8 @@ export function Header({
             />
           </div>
         )}
+
+        <OrganisationSwitcher />
 
         <button className="relative p-2 text-gray-500 hover:text-content-primary transition-colors cursor-pointer rounded-full hover:bg-black/5">
           <Bell size={24} fill="#667085" />

@@ -31,6 +31,7 @@ import {
 import { CheckCircle, Copy, CreditCard, Download, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 const purchaseOrderKey = (item: PurchaseOrderSummary) => item.id;
 
@@ -38,7 +39,7 @@ export default function PurchaseOrdersPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
-    const [perPage, setPerPage] = useState(10);
+    const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrderSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
     const [counts, setCounts] = useState<PurchaseOrderStatusCounts>({

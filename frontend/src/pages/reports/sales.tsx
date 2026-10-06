@@ -43,6 +43,7 @@ import {
 } from "@/services/reportsApi";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 type ActiveTab = "summary" | "ledger" | "aged";
 
@@ -70,7 +71,7 @@ export default function SalesReportPage() {
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerTotal, setLedgerTotal] = useState<number | null>(null);
   const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(10);
+  const [perPage, setPerPage] = useState(defaultRowsPerPage);
   const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, 300);

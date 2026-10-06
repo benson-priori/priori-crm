@@ -31,6 +31,7 @@ import { Table } from "@/components/ui/Table";
 import { useTableSort } from "@/hooks/useTableSort";
 import { buildReportPeriodParams, decimalSign, defaultReportPeriod, isReportPeriodReady, type ReportPeriodFilter } from "@/lib/reportUtils";
 import { formatCurrency, formatDisplayDate } from "@/lib/utils";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 export default function TaxReportPage() {
   const navigate = useNavigate();
@@ -45,7 +46,7 @@ export default function TaxReportPage() {
   const [excluded, setExcluded] =
     useState<PaginatedApiResponse<ExcludedTaxTransaction> | null>(null);
   const [excludedPage, setExcludedPage] = useState(1);
-  const [excludedPerPage, setExcludedPerPage] = useState(10);
+  const [excludedPerPage, setExcludedPerPage] = useState(defaultRowsPerPage);
   const [excludedLoading, setExcludedLoading] = useState(false);
   const [excludedError, setExcludedError] = useState<string | null>(null);
 

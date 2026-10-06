@@ -30,6 +30,7 @@ import {
   preferredCalendarFocusDate,
   restoreTriggerFocus,
 } from "@/lib/dateUtils";
+import { weekStartIndex } from "@/lib/formats";
 import { cn, focusInput, hasErrorInput } from "@/lib/utils";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -67,8 +68,9 @@ function daysInMonth(y: number, m: number): number {
   return new Date(y, m, 0).getDate();
 }
 
-function firstDayOfWeek(y: number, m: number): number {
-  return new Date(y, m - 1, 1).getDay();
+/** How many cells of the previous month lead the grid, given the week start. */
+function leadingDays(y: number, m: number, weekStart: number): number {
+  return (new Date(y, m - 1, 1).getDay() - weekStart + 7) % 7;
 }
 
 function formatDisplay(iso: string): string {
@@ -170,7 +172,10 @@ export function CalendarPicker({
 
   // Build calendar cells
   const totalDays = daysInMonth(viewYear, viewMonth);
-  const startDow = firstDayOfWeek(viewYear, viewMonth);
+  // Weeks start on the organisation's day (Settings › Locale and formats).
+  const weekStart = weekStartIndex();
+  const dayNames = [...DAY_NAMES.slice(weekStart), ...DAY_NAMES.slice(0, weekStart)];
+  const startDow = leadingDays(viewYear, viewMonth, weekStart);
   const prevDays = daysInMonth(
     viewMonth === 1 ? viewYear - 1 : viewYear,
     viewMonth === 1 ? 12 : viewMonth - 1
@@ -330,7 +335,7 @@ export function CalendarPicker({
 
           {/* Day-of-week headers */}
           <div className="grid grid-cols-7 mb-1">
-            {DAY_NAMES.map((d) => (
+            {dayNames.map((d) => (
               <div key={d} className="text-center text-xs font-medium text-gray-400 py-1">
                 {d}
               </div>

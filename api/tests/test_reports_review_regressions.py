@@ -614,7 +614,7 @@ def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
         line_tax=Decimal("32.00"),
         currency=Currency.USD,
     )
-    eur_expense = _expense(
+    usd_expense = _expense(
         db,
         vendor,
         subtotal=Decimal("300.00"),
@@ -623,7 +623,7 @@ def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
         balance_due=Decimal("348.00"),
         tax_type=TaxType.VAT_16,
         line_tax=Decimal("48.00"),
-        currency=Currency.EUR,
+        currency=Currency.USD,
     )
     db.commit()
 
@@ -635,7 +635,7 @@ def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
     assert report.metrics.net_vat_estimate == Decimal("16.00")
     assert report.completeness.status == "partial"
     assert report.completeness.excluded_document_count == 2
-    assert report.completeness.excluded_currencies == ["EUR", "USD"]
+    assert report.completeness.excluded_currencies == ["USD"]
     assert report.completeness.reasons == [
         "Historical KES tax-point conversion values are not stored"
     ]
@@ -647,7 +647,7 @@ def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
     assert excluded.metadata.total == 2
     assert {row.document_id for row in excluded.items} == {
         usd_invoice.id,
-        eur_expense.id,
+        usd_expense.id,
     }
 
     with pytest.raises(ValidationException) as exc_info:
@@ -676,5 +676,5 @@ def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
     )
     assert {row[1] for row in excluded_rows[1:]} == {
         usd_invoice.invoice_reference,
-        eur_expense.expense_reference,
+        usd_expense.expense_reference,
     }

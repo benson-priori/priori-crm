@@ -19,11 +19,13 @@ import app.modules.customers.models
 import app.modules.deals.models
 import app.modules.expenses.models
 import app.modules.invoices.models
+import app.modules.members.models
 import app.modules.nurture.models
 import app.modules.onboarding.models
 import app.modules.owner.models
 import app.modules.purchase_orders.models
 import app.modules.quotes.models
+import app.modules.settings.models
 import app.modules.vendors.models
 from app.common.database import engine
 from app.common.dependencies import require_module
@@ -34,6 +36,7 @@ from app.common.middleware import (
     RequestIDMiddleware,
     RequestLoggingMiddleware,
     SecurityHeadersMiddleware,
+    SettingsVersionMiddleware,
 )
 from app.common.otel import setup_metrics, shutdown_metrics
 from app.constants.enums import ModuleKey
@@ -45,6 +48,7 @@ from app.modules.deals.router import router as deals_router
 from app.modules.expenses.router import router as expenses_router
 from app.modules.health.router import router as health_router
 from app.modules.invoices.router import router as invoices_router
+from app.modules.members.router import router as members_router
 from app.modules.nurture.router import router as nurture_router
 from app.modules.onboarding.router import router as onboarding_router
 from app.modules.owner.router import router as owner_router
@@ -53,6 +57,8 @@ from app.modules.purchase_orders.router import router as purchase_orders_router
 from app.modules.quotes.router import router as quotes_router
 from app.modules.reports.router import router as reports_router
 from app.modules.sales_desk.router import router as sales_desk_router
+from app.modules.settings.router import me_router
+from app.modules.settings.router import router as settings_router
 from app.modules.statements.router import router as statements_router
 from app.modules.vendors.router import router as vendors_router
 
@@ -115,6 +121,7 @@ def create_app() -> FastAPI:
     if settings.RATE_LIMIT_ENABLED:
         app.add_middleware(RateLimitMiddleware)
 
+    app.add_middleware(SettingsVersionMiddleware)
     app.add_middleware(RequestLoggingMiddleware)
     app.add_middleware(RequestIDMiddleware)
 
@@ -135,6 +142,8 @@ def create_app() -> FastAPI:
             "X-Truncated",
             "X-Export-Limit",
             "X-Delete-Type",
+            # The web app reads it to refetch organisation settings.
+            "X-Settings-Version",
         ],
     }
 
@@ -217,6 +226,17 @@ def _register_routers(app: FastAPI) -> None:
         dependencies=_module_gate(ModuleKey.PURCHASE_ORDERS),
     )
     app.include_router(owner_router, prefix=f"{api_prefix}/owner", tags=["Owner"])
+    # Organisation settings and the session context: organisation
+    # infrastructure like /owner, so never module-gated.
+    app.include_router(
+        settings_router, prefix=f"{api_prefix}/settings", tags=["Settings"]
+    )
+    app.include_router(me_router, prefix=f"{api_prefix}/me", tags=["Me"])
+    app.include_router(
+        members_router,
+        prefix=f"{api_prefix}/organisation/members",
+        tags=["Members"],
+    )
     # Platform-operator surface (ADR-0011): owner-id-scoped module
     # entitlement grants. Never module-gated — platform administration must
     # keep working even when every toggleable module is disabled.

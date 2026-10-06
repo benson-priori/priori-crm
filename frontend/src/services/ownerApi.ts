@@ -36,6 +36,10 @@ export interface OwnerProfileUpdate {
   defaultTermsAndConditions?: string | null;
   defaultSendMessage?: string | null;
   jurisdiction?: string | null;
+  // Sales Desk (Settings › Sales Desk). Null resets to the built-in defaults.
+  onboardingTaskTemplate?: string[] | null;
+  dealStageProbabilities?: Record<string, string> | null;
+  repQuarterlyTargets?: Record<string, string> | null;
 }
 
 export function getOwnerProfile(): Promise<OwnerProfile> {

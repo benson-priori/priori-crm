@@ -174,8 +174,7 @@ def get_deal(deal_id: UUID, service: DealServiceDep) -> DealResponse:
     description=(
         "Create a quote in the EXISTING quotes module, prefilled from the "
         "deal: customer from the deal, currency from the matching customer "
-        "billing profile (defaults to the deal currency; EUR/GBP reference "
-        "currencies are rejected with the typed ReferenceCurrencyException), "
+        "billing profile (USD or KES, defaulting to the deal currency), "
         "line prices derived server-side from the org product catalog "
         "(annual billing -15%, extra discount %), line tax treatment from "
         "the billing profile, reference from the existing reference "
@@ -186,10 +185,7 @@ def get_deal(deal_id: UUID, service: DealServiceDep) -> DealResponse:
     responses={
         201: {"description": "Quote created and linked to the deal"},
         400: {
-            "description": (
-                "Reference (EUR/GBP) currency, unknown catalog product, "
-                "closed deal, or invalid dates"
-            )
+            "description": ("Unknown catalog product, closed deal, or invalid dates")
         },
         404: {"description": "Deal or billing profile not found"},
     },
@@ -212,14 +208,14 @@ def create_deal_quote(
         "Builder support (nothing persisted): per-line server-computed "
         "discounted per-user/month + list price, line totals with billing "
         "period, the totals block (subtotal, VAT line per the billing "
-        "profile's tax treatment, grand total), the reference-currency "
-        "conversions row (USD/EUR/GBP display equivalents) and the profile "
+        "profile's tax treatment, grand total), the conversions row (the "
+        "total in USD and KES) and the profile "
         "banner data. Totals are produced exclusively by the existing "
         "BaseDocumentService.calculate_totals delegation."
     ),
     responses={
         200: {"description": "Server-computed builder pricing"},
-        400: {"description": "Reference currency or unknown catalog product"},
+        400: {"description": "Unknown catalog product"},
         404: {"description": "Deal or billing profile not found"},
     },
 )

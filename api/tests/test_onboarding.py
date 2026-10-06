@@ -41,8 +41,8 @@ from app.modules.deals.schemas import DealCreate
 from app.modules.deals.service import DealService
 from app.modules.onboarding.models import Onboarding
 from app.modules.onboarding.service import OnboardingService
-from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
+from app.modules.settings.service import SettingsService
 
 API = "/api/v1/onboardings"
 
@@ -418,16 +418,24 @@ def test_mark_complete_stamps_all_remaining_tasks(db, client):
 
 
 # --------------------------------------------------------------------------
-# Template versioning (owner settings)
+# Template versioning (Settings > Sales Desk)
 # --------------------------------------------------------------------------
 
 NEW_TEMPLATE = ["Kick-off meeting", "Provisioning", "Go-live review"]
 
 
 def _set_template(db, tasks) -> None:
-    OwnerService(db).update(
-        OwnerProfileUpdate(full_name="Priori", onboarding_task_template=tasks)
+    """Save the Sales Desk onboarding tasks (None: the built-in default)."""
+    admin = SimpleNamespace(id=uuid4(), role=UserRole.ADMIN)
+    SettingsService(db, current_user=admin).save_section(
+        "sales_desk",
+        {
+            "onboardingTasks": list(
+                tasks if tasks is not None else DEFAULT_ONBOARDING_TASKS
+            )
+        },
     )
+    db.flush()
 
 
 def test_changing_template_never_mutates_existing_checklists(db):
@@ -472,34 +480,29 @@ def test_unchanged_template_resave_does_not_bump_version(db):
     assert template.tasks == DESIGN_TASKS
 
 
-def test_owner_endpoint_exposes_resolved_template_and_validates(db, client):
+def test_settings_expose_resolved_template_and_validate(db, client):
     owner = _make_owner(db)
     _install_actor(owner)
 
-    resp = client.get("/api/v1/owner")
+    resp = client.get("/api/v1/settings")
     assert resp.status_code == 200
-    assert resp.json()["onboardingTaskTemplate"] == DESIGN_TASKS
-    assert resp.json()["onboardingTemplateVersion"] == 1
+    section = next(s for s in resp.json()["sections"] if s["key"] == "sales_desk")
+    assert section["value"]["onboardingTasks"] == DESIGN_TASKS
+    assert section["value"]["onboardingTemplateVersion"] == 1
 
     resp = client.put(
-        "/api/v1/owner",
-        json={"fullName": "Priori", "onboardingTaskTemplate": NEW_TEMPLATE},
+        "/api/v1/settings/sales_desk", json={"value": {"onboardingTasks": NEW_TEMPLATE}}
     )
     assert resp.status_code == 200
-    assert resp.json()["onboardingTaskTemplate"] == NEW_TEMPLATE
-    assert resp.json()["onboardingTemplateVersion"] == 2
+    assert resp.json()["value"]["onboardingTasks"] == NEW_TEMPLATE
+    assert resp.json()["value"]["onboardingTemplateVersion"] == 2
 
     # Blank labels and empty templates are rejected.
-    resp = client.put(
-        "/api/v1/owner",
-        json={"fullName": "Priori", "onboardingTaskTemplate": ["ok", "  "]},
-    )
-    assert resp.status_code == 422
-    resp = client.put(
-        "/api/v1/owner",
-        json={"fullName": "Priori", "onboardingTaskTemplate": []},
-    )
-    assert resp.status_code == 422
+    for tasks in (["ok", "  "], []):
+        resp = client.put(
+            "/api/v1/settings/sales_desk", json={"value": {"onboardingTasks": tasks}}
+        )
+        assert resp.status_code == 422
 
 
 def test_list_pagination_window(db):

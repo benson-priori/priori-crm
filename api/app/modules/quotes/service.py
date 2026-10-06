@@ -12,7 +12,7 @@ from sqlalchemy.orm import joinedload, lazyload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService
+from app.common.document_service import BaseDocumentService, document_settings
 from app.common.exceptions import (
     BadRequestException,
     ConflictException,
@@ -131,9 +131,8 @@ class QuoteService(BaseDocumentService):
     ) -> Quote:
         """Create a new quote with line items and automatic calculations.
 
-        ``deal_id`` links the quote to the Sales Desk deal it was created
-        from (issue #44). It is set only by the deals prefill flow, never
-        directly from the public create endpoint.
+        ``deal_id`` links the quote to the Sales Desk deal it was created from.
+        It is set only by the deals prefill flow, never directly from the public create endpoint.
         """
         from app.constants.enums import CustomerStatus
         from app.modules.customers.models import Customer
@@ -155,7 +154,7 @@ class QuoteService(BaseDocumentService):
         # Currency policy: a quote may be billed in the customer's own
         # currency (legacy single-currency contract) or in any of the
         # customer's billing-profile currencies (USD/KES dual-profile
-        # contract, issues #43/#44). Anything else is rejected; when the
+        # contract). Anything else is rejected; when the
         # client sent no currency it is pinned to the customer's.
         if "currency" in data.model_fields_set and data.currency != customer.currency:
             profile_currencies = {p.currency for p in customer.billing_profiles}
@@ -201,6 +200,11 @@ class QuoteService(BaseDocumentService):
             )
         total_due = subtotal - discount_value + tax_total
 
+        # Left out entirely, a new quote carries the organisation's terms.
+        terms_and_conditions = data.terms_and_conditions
+        if "terms_and_conditions" not in data.model_fields_set:
+            terms_and_conditions = document_settings(self._db).quote_terms
+
         def _build() -> Quote:
             quote = Quote(
                 quote_number=self._generate_quote_number(),
@@ -221,7 +225,7 @@ class QuoteService(BaseDocumentService):
                 total_due=total_due,
                 rfq_rfp_number=data.rfq_rfp_number,
                 notes=data.notes,
-                terms_and_conditions=data.terms_and_conditions,
+                terms_and_conditions=terms_and_conditions,
                 created_by=user_id,
             )
             self._db.add(quote)
@@ -1032,7 +1036,7 @@ class QuoteService(BaseDocumentService):
         return self._ref_gen().generate(
             model=Quote,
             column=Quote.quote_reference,
-            prefix="QT",
+            prefix=document_settings(self._db).reference_prefix("quote"),
             lock_key="quote_reference_gen",
             width=4,
             use_date_scope=False,

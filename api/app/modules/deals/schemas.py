@@ -343,9 +343,8 @@ class DealQuoteCreateRequest(BaseModel):
     """Request body for POST /deals/{id}/quotes (prefill flow).
 
     Customer, reference and totals are server-derived; the currency
-    defaults to the deal currency and must map to one of the customer's
-    billing profiles (EUR/GBP reference currencies are rejected with the
-    typed ReferenceCurrencyException).
+    defaults to the deal currency and picks the customer's USD or KES
+    billing profile.
     """
 
     lines: list[DealQuoteLineInput] = Field(
@@ -353,11 +352,7 @@ class DealQuoteCreateRequest(BaseModel):
     )
     currency: Currency | None = Field(
         None,
-        description=(
-            "Billing currency; defaults to the deal currency. Must be a "
-            "customer billing-profile currency (USD/KES) — EUR/GBP are "
-            "reference (display-only) currencies and are rejected."
-        ),
+        description=("Billing currency (USD or KES); defaults to the deal currency."),
     )
     due_date: date | None = Field(
         None,
@@ -401,15 +396,14 @@ class DealQuoteLinePreview(BaseModel):
 
 
 class DealQuoteConversionsRow(BaseModel):
-    """Reference-currency conversions row for the totals block.
+    """The total in both currencies, for the totals block.
 
-    Display-only FX conventions; nothing here is persisted
-    (design: "~= $1,489.44 * (EUR)1,370.28 * (GBP)1,176.66").
+    Display-only FX convention; nothing here is persisted
+    (design: "~= $1,489.44").
     """
 
     usd: Decimal
-    eur: Decimal
-    gbp: Decimal
+    kes: Decimal
 
 
 class DealQuotePreviewResponse(BaseModel):

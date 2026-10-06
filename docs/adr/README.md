@@ -23,8 +23,12 @@ Each ADR follows [`0000-template.md`](0000-template.md): **Status · Context · 
 | [0011](0011-platform-operator-and-tenant-scoped-module-entitlements.md) | Platform-operator role and operator-granted module entitlements | Accepted |
 | [0013](0013-pitr-continuous-wal-archiving-pgbackrest.md) | Point-in-time recovery via continuous WAL archiving with pgBackRest | **Rejected** — cluster-scoped PITR is unsafe on a co-tenanted cluster; see 0014 |
 | [0014](0014-logical-dump-recovery-on-a-co-tenanted-cluster.md) | Database recovery by per-database logical dumps on a co-tenanted cluster | Accepted |
+| [0016](0016-organisation-settings-preferences-and-members.md) | Organisation settings, personal preferences and members | Proposed |
 
 > 0012 is reserved by `duo/feature/67-context-aware-access-control`
 > (context-aware access control / ABAC), not yet merged.
+>
+> 0015 is reserved for the tenancy strategy ADR on `duo/feature/71-tenancy-readiness`
+> (written there as 0014, which `develop` has since used for logical-dump recovery).
 
 Related backlog: [`../work-items.md`](../work-items.md).

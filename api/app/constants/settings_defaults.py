@@ -111,14 +111,10 @@ DEFAULT_DEAL_STAGE_PROBABILITIES: dict[str, str] = {
 # against Dashboard.svg ("$6,210 / $90,000").
 DEFAULT_REP_QUARTERLY_TARGET_USD: str = "90000.00"
 
-# Display/conversion FX conventions (Sales Desk). Units of each currency
-# per 1 USD, calibrated against the design exports (``App__3_.svg`` totals
-# row: KSh 192,882.48 = $1,489.44 = (EUR)1,370.28 = (GBP)1,176.66).
-# USD and KES are the billable currencies; EUR/GBP are reference
-# (display-only) currencies — a quote can never be issued in them.
+# Display/conversion FX convention (Sales Desk): Kenyan shillings per 1 USD,
+# calibrated against the design exports (``App__3_.svg`` totals row:
+# KSh 192,882.48 = $1,489.44). USD and KES are the only currencies.
 DEFAULT_FX_UNITS_PER_USD: dict[str, str] = {
     "USD": "1",
     "KES": "129.50",
-    "EUR": "0.92",
-    "GBP": "0.79",
 }

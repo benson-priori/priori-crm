@@ -12,7 +12,7 @@ import { setRememberMe } from "@/lib/auth-storage";
 import { Eye, EyeOff } from "lucide-react";
 
 interface LocationState {
-  from?: { pathname?: string };
+  from?: { pathname?: string; search?: string };
 }
 
 export default function LoginPage() {
@@ -27,15 +27,23 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const redirectTo =
-    (location.state as LocationState | null)?.from?.pathname ?? "/";
+  const from = (location.state as LocationState | null)?.from;
+  const redirectTo = from?.pathname ?? "/";
+  // A link into one organisation (?org=<slug>) signs in there when the
+  // person belongs to it; the app switches to it if they are already in.
+  const organisation =
+    new URLSearchParams(location.search).get("org") ??
+    new URLSearchParams(from?.search ?? "").get("org");
 
   // Guard against the login-form "flash": an already-authenticated user who
   // lands on /login (e.g. a transient bootstrap redirect or a StrictMode
   // double-mount) is sent straight to their destination instead of briefly
   // seeing the form. Declared AFTER all hooks so the Rules of Hooks hold.
   if (isAuthenticated) {
-    return <Navigate to={redirectTo} replace />;
+    const target = organisation
+      ? `${redirectTo}?org=${encodeURIComponent(organisation)}`
+      : redirectTo;
+    return <Navigate to={target} replace />;
   }
 
   async function handleSubmit(e: FormEvent<HTMLFormElement>) {
@@ -55,7 +63,7 @@ export default function LoginPage() {
       setRememberMe(rememberMe);
       // Carry the email + intended destination to the OTP step.
       navigate("/verify-otp", {
-        state: { email: email.trim(), redirectTo },
+        state: { email: email.trim(), redirectTo, organisation },
       });
     } catch (err) {
       const message =
