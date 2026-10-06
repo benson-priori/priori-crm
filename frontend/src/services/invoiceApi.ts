@@ -41,6 +41,7 @@ export interface InvoiceCreatePayload {
   lineItems: LineItemPayload[];
   // rfqNumber?: string;
   notes?: string;
+  termsAndConditions?: string;
   discountType?: string;
   discountAmount?: number;
   discountPercentage?: number;
