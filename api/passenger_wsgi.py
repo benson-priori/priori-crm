@@ -15,7 +15,9 @@ production value of /api/v1 here yields a 404 on every route.
 See docs/operations/deployment.md §4.1 for the tested matrix.
 """
 
+import faulthandler
 import os
+import signal
 import sys
 import threading
 
@@ -52,6 +54,18 @@ from app.main import app as asgi_app
 _build_lock = threading.Lock()
 _state: dict = {"pid": None, "app": None}
 
+# After the response is sent, a2wsgi waits for the app's coroutine to finish
+# (background tasks), with no limit by default; a stuck one would pin the worker.
+# This bounds only that wait. A request that never responds is bounded by the
+# database session limits (DB_*_TIMEOUT_MS) and LiteSpeed's LSAPI_MAX_PROCESS_TIME.
+_POST_RESPONSE_WAIT_SECONDS = 30
+
+# On a hung worker, `kill -USR2 <pid>` writes every thread's stack to
+# stderr.log. Registered before the fork, so every worker inherits it; chain=True
+# keeps any handler LiteSpeed installed for the same signal.
+if hasattr(signal, "SIGUSR2"):
+    faulthandler.register(signal.SIGUSR2, all_threads=True, chain=True)
+
 
 def application(environ, start_response):
     """WSGI entrypoint; builds the ASGI bridge per process, after any fork."""
@@ -59,6 +73,8 @@ def application(environ, start_response):
     if _state["pid"] != pid:
         with _build_lock:
             if _state["pid"] != pid:
-                _state["app"] = ASGIMiddleware(asgi_app)
+                _state["app"] = ASGIMiddleware(
+                    asgi_app, wait_time=_POST_RESPONSE_WAIT_SECONDS
+                )
                 _state["pid"] = pid
     return _state["app"](environ, start_response)

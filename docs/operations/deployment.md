@@ -823,6 +823,65 @@ reload makes a brief stale-serve window possible even on a green deploy. Exposin
 commit marker (e.g. `GIT_SHA` in the health payload) would close this, but that is
 an application change deliberately left out of this pipeline MR (§8).
 
+### 4.7 Worker limits on the shared host
+
+CloudLinux caps the cPanel account's memory (PMEM), processes and threads (NPROC)
+and concurrent requests (EP). Each `lswsgi` worker is a full copy of the app,
+roughly 110–130 MB, and LiteSpeed starts up to 6 of them for a cPanel Python app
+by default. A request that never finishes keeps its worker until LiteSpeed's
+`LSAPI_MAX_PROCESS_TIME`, which defaults to 3600 s. A few stuck requests
+therefore exhaust the account, and every new process fails to fork:
+`lswsgi_wrapper: fork: Resource temporarily unavailable` in `stderr.log`, and
+`cagefs_enter: Unable to fork` in cPanel itself. Staging went down this way on
+2026-10-08 and again on 2026-10-09.
+
+Set these in **cPanel → Setup Python App → Edit → Environment variables**, then
+**Restart** the app:
+
+| Variable | Value | Effect |
+|---|---|---|
+| `LSAPI_CHILDREN` | `4` | At most four workers; the rest of a burst queues instead of forking |
+| `LSAPI_MAX_PROCESS_TIME` | `120` | A worker stuck on one request is killed after two minutes, not an hour |
+| `LSAPI_MAX_IDLE` | `60` | Idle workers exit after a minute and give their memory back |
+| `LSAPI_MAX_REQS` | `500` | Each worker is replaced after 500 requests, which caps memory growth |
+
+LiteSpeed documents these variables for its LSAPI process manager
+(LSAPI_CHILDREN for Python apps on its cPanel/CloudLinux page; the others on the
+LSAPI options page, defaults 35/3600/300/10000 there and 6 children for cPanel
+Python apps). `lswsgi` uses the same library, so expect them to apply. Confirm it
+once: after a minute without traffic, the account's process list shows no idle
+`lswsgi` children.
+
+And in the app's `.env`, so a lock wait or a runaway query fails instead of
+pinning a worker:
+
+```
+DB_STATEMENT_TIMEOUT_MS=30000
+DB_LOCK_TIMEOUT_MS=10000
+DB_IDLE_IN_TRANSACTION_TIMEOUT_MS=60000
+DB_POOL_SIZE=5
+DB_MAX_OVERFLOW=0
+```
+
+When it recurs, collect evidence before clearing anything:
+
+1. **cPanel → Resource Usage** names the limit that faulted (PMEM, NPROC or EP)
+   and keeps a snapshot of the processes at the time.
+2. If cPanel's Terminal still starts, run
+   `ps -u "$USER" -o pid,etime,nlwp,rss,args`. Many workers point at stuck
+   requests; few workers with a high `nlwp` (thread count) point at threads;
+   a large `rss` points at memory.
+3. `kill -USR2 <pid>` on a suspect worker writes every thread's stack to
+   `stderr.log` (`api/passenger_wsgi.py` registers the handler), which shows
+   exactly where it hangs.
+4. In `stderr.log`, a request that logged its start line but never its
+   `- <status> (<ms>)` completion line, matched by `request_id`, is a request
+   that never finished.
+
+If cPanel itself answers `cagefs_enter: Unable to fork`, nothing inside the
+account can start, including the app's Restart button; MochaHost support has to
+stop the account's processes.
+
 ---
 
 ## 5. Production — DigitalOcean droplet

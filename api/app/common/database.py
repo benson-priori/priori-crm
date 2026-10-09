@@ -41,9 +41,26 @@ from app.common import tenancy  # noqa: E402
 event.listen(metadata, "after_create", tenancy.install_row_security)
 
 
+def session_limits_connect_args() -> dict[str, str]:
+    """libpq ``options`` carrying the configured session limits, if any.
+
+    Sent once per pooled connection, so every statement on it is bounded
+    without a round trip. Empty when no limit is set, which also keeps the
+    SQLite test engine (which has no ``options`` argument) working.
+    """
+    limits = {
+        "statement_timeout": settings.DB_STATEMENT_TIMEOUT_MS,
+        "lock_timeout": settings.DB_LOCK_TIMEOUT_MS,
+        "idle_in_transaction_session_timeout": settings.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    }
+    options = " ".join(f"-c {name}={ms}" for name, ms in limits.items() if ms)
+    return {"options": options} if options else {}
+
+
 # Database engine with connection pooling
 engine = create_engine(
     str(settings.DATABASE_URL),
+    connect_args=session_limits_connect_args(),
     pool_pre_ping=True,  # Verify connections before using
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,
