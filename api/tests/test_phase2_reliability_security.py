@@ -264,9 +264,9 @@ class TestOtpHashing:
         with pytest.raises(UnauthorizedException):
             service.verify_otp(user.email, wrong)
 
-        access, refresh, verified_user = service.verify_otp(user.email, code)
-        assert verified_user.id == user.id
-        assert access and refresh
+        signed_in = service.verify_otp(user.email, code)
+        assert signed_in.user.id == user.id
+        assert signed_in.access_token and signed_in.refresh_token
 
 
 class TestMimeAttachments:

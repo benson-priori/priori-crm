@@ -168,7 +168,7 @@ class TestEndToEnd:
 
     def test_operator_authenticates_and_lists_owners(self, client, db):
         headers = self._login(client, db)
-        owner_id = OwnerService(db).get_or_create().id
+        owner_id = OwnerService(db).current_profile().id
         db.commit()
 
         resp = client.get("/api/v1/platform/owners", headers=headers)

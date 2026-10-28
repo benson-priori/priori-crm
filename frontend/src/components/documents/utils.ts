@@ -11,6 +11,8 @@ export interface LineItemRow {
   quantity: string;
   unitPrice: string;
   taxType: string;
+  /** Catalogue product the line was priced from; absent on manual lines. */
+  productId?: string | null;
 }
 
 export interface DocumentTotals {
@@ -241,3 +243,17 @@ export function buildVatLabel(
   const ref = complianceRef?.trim();
   return ref ? `VAT ${pct}% (${ref})` : `VAT ${pct}%`;
 }
+
+/**
+ * Headings for the two free-text blocks at the foot of an invoice or quote.
+ * Terms are printed above notes on the document, so the editor orders them
+ * the same way.
+ */
+export const TERMS_LABEL = "Terms of Service";
+export const NOTES_LABEL = "Notes";
+
+export const TERMS_PLACEHOLDER = "Add your terms of service here, one per line";
+export const NOTES_PLACEHOLDER = "Add notes here";
+
+/** Mirrors MAX_TERMS_AND_CONDITIONS_LENGTH in the API schema layer. */
+export const MAX_TERMS_LENGTH = 2000;

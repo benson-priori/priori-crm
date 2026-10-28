@@ -136,12 +136,28 @@ class ReferenceRetryMixin:
         ) from last_error
 
 
+def document_settings(db):
+    """The organisation's Documents settings: prefixes, terms and email text."""
+    from app.modules.settings import cache
+
+    return cache.load(db).documents
+
+
+def sender_name(db) -> str:
+    """The name documents are sent under (the organisation's display name)."""
+    from app.modules.settings import cache
+
+    return cache.load(db).display_name
+
+
 class DocumentEmailMixin:
     """Build the customer-facing email subject/body for a document.
 
     Invoices and quotes share an identical template that differs only in the
     document noun and the date label ("Due date" vs "Valid until"); both come
-    from the service-level ``_email_terms`` mapping.
+    from the service-level ``_email_terms`` mapping. The organisation's email
+    text for the document type (Settings > Documents) replaces the closing
+    sentence, and the organisation signs it.
     """
 
     #: Per-service wording. Keys: ``noun`` ("invoice"), ``date_label``
@@ -161,13 +177,17 @@ class DocumentEmailMixin:
             getattr(entity, "reference", ""),
         )
 
+    def _organisation_message(self) -> str | None:
+        """The organisation's email text for this document type, if set."""
+        noun = self._email_terms["noun"]
+        return getattr(document_settings(self._db), f"{noun}_message", None)
+
     def _generate_email_subject(self, entity: Any) -> str:
         """Generate the email subject line for a document."""
-        from app.lib.config import settings
-
         noun = self._email_terms["noun"].capitalize()
         return (
-            f"{noun} {self._document_email_reference(entity)} from {settings.APP_NAME}"
+            f"{noun} {self._document_email_reference(entity)} "
+            f"from {sender_name(self._db)}"
         )
 
     def _generate_email_body(self, entity: Any, attached: bool = False) -> str:
@@ -176,8 +196,6 @@ class DocumentEmailMixin:
         ``attached`` switches the intro line: the email only claims a PDF
         is attached when delivery will actually attach one.
         """
-        from app.lib.config import settings
-
         terms = self._email_terms
         reference = self._document_email_reference(entity)
         if attached:
@@ -197,10 +215,10 @@ Dear {entity.customer.display_name},
 
 {terms["date_label"]}: {entity.due_date.strftime("%d %B %Y")}
 
-{terms["closing"]}
+{self._organisation_message() or terms["closing"]}
 
 Best regards,
-{settings.APP_NAME}
+{sender_name(self._db)}
 """
 
 
@@ -413,7 +431,7 @@ class BaseDocumentService(
         else:
             from app.modules.owner.service import OwnerService
 
-            profile = OwnerService(self._db).get_or_create()
+            profile = OwnerService(self._db).current_profile()
             enabled = bool(profile.vat_enabled)
             rate = (
                 Decimal(str(profile.vat_rate))

@@ -6,9 +6,10 @@ ledger a reference must never be reused. ``reference_sequences`` records, per
 scope, the highest suffix ever issued and is only ever incremented, so the
 generator can take ``max(table_max, high_water_mark) + 1``.
 
-The scope key encodes the numbering namespace:
-- date-scoped: ``"<lock_key>_<PREFIX-YYYYMMDD>"`` (a counter per prefix per day)
-- global:      ``"<lock_key>"`` (a single running counter)
+The scope key encodes the numbering namespace, within one organisation:
+- date-scoped: ``"<org id>:<lock_key>_<PREFIX-YYYYMMDD>"`` (a counter per
+  prefix per day)
+- global:      ``"<org id>:<lock_key>"`` (a single running counter)
 
 This mirrors the advisory-lock key already used to serialise generation, so a
 sequence row maps 1:1 to a lock scope.

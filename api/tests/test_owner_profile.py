@@ -6,16 +6,16 @@ from app.modules.owner.service import OwnerService
 
 def test_get_or_create_seeds_singleton(db):
     svc = OwnerService(db)
-    profile = svc.get_or_create()
+    profile = svc.current_profile()
     assert profile.full_name  # seeded from settings.APP_NAME
     # Idempotent: same singleton row returned.
-    again = svc.get_or_create()
+    again = svc.current_profile()
     assert again.id == profile.id
 
 
 def test_update_changes_live_profile(db):
     svc = OwnerService(db)
-    svc.get_or_create()
+    svc.current_profile()
     updated = svc.update(
         OwnerProfileUpdate(
             full_name="Acme Ltd",
@@ -46,7 +46,7 @@ def test_snapshot_is_immutable_against_later_profile_edits(db):
     assert snapshot.full_name == "Original Name"
     assert snapshot.address == "Old Address"
     # Live profile did change.
-    assert svc.get_or_create().full_name == "Rebranded Name"
+    assert svc.current_profile().full_name == "Rebranded Name"
 
 
 def test_unchanged_profile_reuses_snapshot_row(db):

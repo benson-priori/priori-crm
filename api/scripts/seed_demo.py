@@ -7,6 +7,7 @@ optimistic-lock version bumps, audit-event rows, and the transactional email
 outbox.
 
 Creates, in dependency order:
+    0. Organisation       (the tenant everything below belongs to)
     1. Owner profile      (company branding)
     2. Customer           (active business customer, KES)
     3. Vendor             (active vendor, KES)
@@ -34,6 +35,7 @@ import logging
 from datetime import timedelta
 from decimal import Decimal
 
+from app.common import tenancy
 from app.common.database import get_db_context
 from app.common.reporting_time import reporting_date
 from app.constants.enums import Currency, CustomerType, PaymentMethod, TaxType
@@ -47,6 +49,7 @@ from app.modules.invoices.schemas import (
     PaymentCreate,
 )
 from app.modules.invoices.service import InvoiceService
+from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
 from app.modules.purchase_orders.schemas import (
@@ -69,8 +72,37 @@ DEMO_CUSTOMER_EMAIL = "demo.customer@example.com"
 DEMO_VENDOR_EMAIL = "demo.vendor@example.com"
 
 
+def _ensure_default_organisation(db) -> None:
+    """Create the demo organisation the seed writes into, if it is absent.
+
+    A fresh database has none: the tenancy migration only adopts a first
+    organisation when it finds business data to put in it. Twin of the
+    helper in ``seed_staging_demo.py`` -- same id, slug and refusal, so
+    either script can be the one that creates it.
+    """
+    with tenancy.bypass(db):
+        profile = db.get(OwnerProfile, FIRST_ORGANISATION_ID)
+        any_profile = db.query(OwnerProfile.id).first()
+    if profile is not None:
+        return
+    if any_profile is not None:
+        raise RuntimeError(
+            "Cannot seed the default demo organisation because another "
+            "organisation already exists."
+        )
+
+    db.add(
+        OwnerProfile(
+            id=FIRST_ORGANISATION_ID,
+            slug="prioritech-demo",
+            full_name="PrioriTech Demo Ltd",
+        )
+    )
+    db.flush()
+
+
 def _seed_owner(db) -> None:
-    """Set the singleton owner profile (idempotent: update is upsert-like)."""
+    """Fill in the organisation's profile (idempotent: update is upsert-like)."""
     OwnerService(db).update(
         OwnerProfileUpdate(
             full_name="PrioriTech Demo Ltd",
@@ -289,7 +321,8 @@ def seed_demo() -> None:
             f"(got '{settings.ENVIRONMENT}')"
         )
 
-    with get_db_context() as db:
+    with tenancy.organisation_scope(FIRST_ORGANISATION_ID), get_db_context() as db:
+        _ensure_default_organisation(db)
         _seed_owner(db)
         customer = _seed_customer(db)
         vendor = _seed_vendor(db)

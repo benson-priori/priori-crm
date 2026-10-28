@@ -28,8 +28,6 @@ export const DEFAULT_CURRENCY = "KES";
 export const CURRENCY_OPTIONS = [
   { value: "KES", label: "KES" },
   { value: "USD", label: "USD" },
-  { value: "EUR", label: "EUR" },
-  { value: "GBP", label: "GBP" },
 ] as const;
 
 export type CurrencyOption = (typeof CURRENCY_OPTIONS)[number]["value"];

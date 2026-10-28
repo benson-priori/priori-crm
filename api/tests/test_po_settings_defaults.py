@@ -1,7 +1,7 @@
 """org-scoped Settings defaults (T&C, send message, jurisdiction).
 
 Acceptance criteria exercised here:
-- Settings keys are stored once (org scope) on the OwnerProfile singleton, not
+- Settings keys are stored once per organisation (Settings > Documents), not
   per PO.
 - terms_and_conditions is pre-filled from the Settings default on a new PO;
   the out-of-the-box text is used when the org never set one.
@@ -16,18 +16,22 @@ from decimal import Decimal
 
 import pytest
 
+from app.common.exceptions import ValidationException
 from app.constants.enums import Currency, TaxType, VendorStatus
 from app.constants.settings_defaults import (
     DEFAULT_ORG_JURISDICTION,
     DEFAULT_PURCHASE_ORDER_TERMS,
 )
-from app.modules.owner.schemas import OwnerProfileUpdate
+from app.modules.auth.models import User
+from app.modules.owner.models import FIRST_ORGANISATION_ID
 from app.modules.owner.service import OwnerService
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderCreate,
     PurchaseOrderLineItemCreate,
 )
 from app.modules.purchase_orders.service import PurchaseOrderService
+from app.modules.settings.models import OrganisationSetting
+from app.modules.settings.service import SettingsService
 from app.modules.vendors.models import Vendor
 from tests.conftest import USING_POSTGRES
 
@@ -49,6 +53,23 @@ def _vendor(db, *, currency=Currency.KES, email="v@po-settings.test") -> Vendor:
     db.add(vendor)
     db.flush()
     return vendor
+
+
+def _save_documents(db, **value) -> None:
+    """Save Settings > Documents as an admin (camelCase, like the API)."""
+    admin = db.query(User).filter(User.email == "admin@po-settings.test").first()
+    if admin is None:
+        admin = User(
+            email="admin@po-settings.test",
+            password_hash="x",
+            first_name="Ada",
+            last_name="Admin",
+            role="admin",
+        )
+        db.add(admin)
+        db.flush()
+    SettingsService(db, current_user=admin).save_section("documents", value)
+    db.flush()
 
 
 def _line_items() -> list[PurchaseOrderLineItemCreate]:
@@ -84,18 +105,14 @@ class TestOwnerSettingsDefaults:
         assert defaults.send_message is None
 
     def test_persisted_values_win_over_builtins(self, db):
-        service = OwnerService(db)
-        service.update(
-            OwnerProfileUpdate(
-                fullName="Priori",
-                defaultTermsAndConditions="Net 30. All sales final.",
-                defaultSendMessage="Please find our PO attached.",
-                jurisdiction="ug",  # lower-case on input
-            )
+        _save_documents(
+            db,
+            purchaseOrderTerms="Net 30. All sales final.",
+            purchaseOrderMessage="Please find our PO attached.",
+            jurisdiction="ug",  # lower-case on input
         )
-        db.flush()
 
-        defaults = service.purchase_order_defaults()
+        defaults = OwnerService(db).purchase_order_defaults()
 
         assert defaults.terms_and_conditions == "Net 30. All sales final."
         assert defaults.send_message == "Please find our PO attached."
@@ -103,29 +120,28 @@ class TestOwnerSettingsDefaults:
         assert defaults.jurisdiction == "UG"
 
     def test_blank_jurisdiction_falls_back_to_builtin(self, db):
-        service = OwnerService(db)
-        service.update(OwnerProfileUpdate(fullName="Priori", jurisdiction=""))
-        db.flush()
+        _save_documents(db, jurisdiction="")
 
         assert (
-            service.purchase_order_defaults().jurisdiction == DEFAULT_ORG_JURISDICTION
+            OwnerService(db).purchase_order_defaults().jurisdiction
+            == DEFAULT_ORG_JURISDICTION
         )
 
-    def test_invalid_jurisdiction_rejected(self):
-        with pytest.raises(ValueError):
-            OwnerProfileUpdate(fullName="Priori", jurisdiction="Kenya")
+    def test_invalid_jurisdiction_rejected(self, db):
+        with pytest.raises(ValidationException):
+            _save_documents(db, jurisdiction="Kenya")
 
     def test_settings_are_org_scoped_singleton(self, db):
-        """Updating settings mutates the one profile row, not a per-PO copy."""
-        service = OwnerService(db)
-        first = service.update(
-            OwnerProfileUpdate(fullName="Priori", defaultSendMessage="v1")
+        """Saving again updates the organisation's one row, not a per-PO copy."""
+        _save_documents(db, purchaseOrderMessage="v1")
+        _save_documents(db, purchaseOrderMessage="v2")
+        rows = (
+            db.query(OrganisationSetting)
+            .filter(OrganisationSetting.section == "documents")
+            .all()
         )
-        second = service.update(
-            OwnerProfileUpdate(fullName="Priori", defaultSendMessage="v2")
-        )
-        assert first.id == second.id
-        assert second.default_send_message == "v2"
+        assert [row.owner_profile_id for row in rows] == [FIRST_ORGANISATION_ID]
+        assert OwnerService(db).purchase_order_defaults().send_message == "v2"
 
 
 @pg_only
@@ -140,12 +156,7 @@ class TestCreateTimeDefaultApplication:
 
     def test_new_po_inherits_org_default_when_tc_omitted(self, db):
         vendor = _vendor(db)
-        OwnerService(db).update(
-            OwnerProfileUpdate(
-                fullName="Priori", defaultTermsAndConditions="Org terms apply."
-            )
-        )
-        db.flush()
+        _save_documents(db, purchaseOrderTerms="Org terms apply.")
 
         po = PurchaseOrderService(db).create(_po_create(vendor.id))
 
@@ -153,12 +164,7 @@ class TestCreateTimeDefaultApplication:
 
     def test_explicit_tc_is_not_overridden_by_default(self, db):
         vendor = _vendor(db)
-        OwnerService(db).update(
-            OwnerProfileUpdate(
-                fullName="Priori", defaultTermsAndConditions="Org terms apply."
-            )
-        )
-        db.flush()
+        _save_documents(db, purchaseOrderTerms="Org terms apply.")
 
         po = PurchaseOrderService(db).create(
             _po_create(vendor.id, termsAndConditions="Bespoke terms for this PO.")
@@ -169,12 +175,7 @@ class TestCreateTimeDefaultApplication:
     def test_explicit_blank_tc_is_honoured(self, db):
         """An intentionally blank T&C must not be re-filled with the default."""
         vendor = _vendor(db)
-        OwnerService(db).update(
-            OwnerProfileUpdate(
-                fullName="Priori", defaultTermsAndConditions="Org terms apply."
-            )
-        )
-        db.flush()
+        _save_documents(db, purchaseOrderTerms="Org terms apply.")
 
         # The schema normalises an explicit blank to None; because the field
         # WAS supplied, the create-time default must not be re-applied.
@@ -190,13 +191,7 @@ class TestCreateTimeDefaultApplication:
         po = service.create(_po_create(vendor.id))
         original_tc = po.terms_and_conditions
 
-        OwnerService(db).update(
-            OwnerProfileUpdate(
-                fullName="Priori",
-                defaultTermsAndConditions="Brand new org terms.",
-            )
-        )
-        db.flush()
+        _save_documents(db, purchaseOrderTerms="Brand new org terms.")
         db.refresh(po)
 
         assert po.terms_and_conditions == original_tc
@@ -207,11 +202,9 @@ class TestJurisdictionSnapshot:
     """jurisdiction is frozen on the immutable owner snapshot."""
 
     def test_snapshot_captures_jurisdiction(self, db):
-        service = OwnerService(db)
-        service.update(OwnerProfileUpdate(fullName="Priori", jurisdiction="tz"))
-        db.flush()
+        _save_documents(db, jurisdiction="tz")
 
-        snapshot = service.snapshot_current()
+        snapshot = OwnerService(db).snapshot_current()
         assert snapshot.jurisdiction == "TZ"
 
         # The render DTO derived from the snapshot carries the frozen value.

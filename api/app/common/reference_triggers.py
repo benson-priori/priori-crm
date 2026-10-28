@@ -8,11 +8,12 @@ regardless of how the row was created. These AFTER INSERT triggers parse the
 number/reference on each new row and upsert the scope counter to the greater of
 its current value and the inserted suffix.
 
-Scope keys mirror the generator's advisory-lock keys exactly:
-- date-scoped numbers: ``"<lock_key>_<PREFIX-YYYYMMDD>"``
-  e.g. ``invoice_number_INV-20260608``
-- global references:   ``"<lock_key>"``
-  e.g. ``invoice_reference_gen``
+Scope keys mirror the generator's advisory-lock keys exactly, prefixed by
+the row's organisation:
+- date-scoped numbers: ``"<org id>:<lock_key>_<PREFIX-YYYYMMDD>"``
+  e.g. ``<org id>:invoice_number_INV-20260608``
+- global references:   ``"<org id>:<lock_key>"``
+  e.g. ``<org id>:invoice_reference_gen``
 
 The DDL is bound to the metadata ``after_create`` event so it is installed by
 both ``Base.metadata.create_all`` (the Postgres-backed test path) and by the
@@ -38,6 +39,7 @@ CREATE OR REPLACE FUNCTION bump_reference_sequence()
 RETURNS trigger AS $$
 DECLARE
     v_col_value   text;
+    v_org         text;
     v_lock_key    text := TG_ARGV[0];
     v_date_scoped boolean := TG_ARGV[1]::boolean;
     v_scope_key   text;
@@ -53,7 +55,8 @@ BEGIN
     -- INSERT ... ON CONFLICT below, which would otherwise raise
     -- AmbiguousColumn.
     v_col_value := row_to_json(NEW) ->> TG_ARGV[2];
-    IF v_col_value IS NULL THEN
+    v_org := row_to_json(NEW) ->> 'owner_profile_id';
+    IF v_col_value IS NULL OR v_org IS NULL THEN
         RETURN NEW;
     END IF;
 
@@ -62,7 +65,8 @@ BEGIN
         IF v_col_value !~ '{DATE_SCOPED_REGEX}' THEN
             RETURN NEW;
         END IF;
-        v_scope_key := v_lock_key || '_' || split_part(v_col_value, '-', 1)
+        v_scope_key := v_org || ':' || v_lock_key || '_'
+                       || split_part(v_col_value, '-', 1)
                        || '-' || split_part(v_col_value, '-', 2);
         v_suffix := split_part(v_col_value, '-', 3)::bigint;
     ELSE
@@ -70,7 +74,7 @@ BEGIN
         IF v_col_value !~ '{GLOBAL_REGEX}' THEN
             RETURN NEW;
         END IF;
-        v_scope_key := v_lock_key;
+        v_scope_key := v_org || ':' || v_lock_key;
         v_suffix := split_part(v_col_value, '-', 2)::bigint;
     END IF;
 

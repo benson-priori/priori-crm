@@ -120,6 +120,35 @@ class ConflictException(AppException):
         )
 
 
+class OrganisationMismatchException(AppException):
+    """The tab sent a different organisation than its token is for (409).
+
+    Happens after a switch in another tab: the page reloads into the
+    organisation the token now names instead of writing into the wrong one.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "You switched organisation in another tab. Reload to continue "
+                "in the organisation you are signed in to."
+            ),
+            error_code="ORGANISATION_MISMATCH",
+        )
+
+
+class OrganisationUnavailableException(AppException):
+    """The organisation is suspended, or the person is no longer in it (403)."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=detail,
+            error_code="ORGANISATION_UNAVAILABLE",
+        )
+
+
 class ValidationException(AppException):
     """Validation error (422)."""
 
@@ -187,27 +216,6 @@ class ServiceUnavailableException(AppException):
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=detail,
             extra={"retry_after": retry_after} if retry_after else {},
-        )
-
-
-class ReferenceCurrencyException(AppException):
-    """Attempt to bill in a reference (display-only) currency (400).
-
-    Sales Desk contract (issue #44): EUR/GBP exist for display/conversion
-    only — a customer has billing profiles solely in USD/KES, so a quote
-    can never be created in a reference currency. Typed (distinct
-    ``error_code``) so the UI can render the specific builder error state.
-    """
-
-    def __init__(self, currency: str, billable: list[str]) -> None:
-        super().__init__(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"'{currency}' is a reference (display-only) currency. "
-                f"Quotes can only be billed in a customer billing-profile "
-                f"currency: {billable}."
-            ),
-            extra={"field": "currency", "currency": currency, "billable": billable},
         )
 
 
@@ -489,6 +497,40 @@ def register_exception_handlers(app: FastAPI) -> None:
 
         return JSONResponse(
             status_code=exc.status_code, content=response_data, headers=headers or None
+        )
+
+    from app.common.tenancy import TenancyError
+
+    @app.exception_handler(TenancyError)
+    async def tenancy_error_handler(
+        request: Request, exc: TenancyError
+    ) -> JSONResponse:
+        """No organisation in scope: refuse rather than guess (fail closed).
+
+        Reached by a platform operator on a business route (operators work
+        outside every organisation, ADR-0011) or by a code path that forgot
+        to scope itself, which is logged as an error.
+        """
+        request_id = getattr(request.state, "request_id", str(uuid.uuid4()))
+        logger.error(
+            "Organisation scoping refused a request",
+            extra={
+                "request_id": request_id,
+                "path": request.url.path,
+                "method": request.method,
+                "reason": str(exc),
+            },
+        )
+        headers = _get_cors_headers(request)
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={
+                "error": "This action needs an organisation.",
+                "error_code": "NO_ORGANISATION",
+                "status_code": status.HTTP_403_FORBIDDEN,
+                "request_id": request_id,
+            },
+            headers=headers or None,
         )
 
     from fastapi.exceptions import RequestValidationError

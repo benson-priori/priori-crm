@@ -7,29 +7,38 @@
  * Open/Closed: extend via `type` prop — never duplicate this component.
  */
 
-import { CustomerSelector } from "@/components/modals/CustomerSelector";
+import {
+  CustomerSelector,
+  type SelectedCustomer,
+} from "@/components/modals/CustomerSelector";
 import { Button } from "@/components/ui/Button";
 import { CalendarPicker } from "@/components/ui/CalendarPicker";
-import {
-  DEFAULT_DUE_DATE_DAYS,
-} from "@/lib/constants";
 import { lineTaxValidationError, vatRateValidationError } from "@/lib/taxUtils";
-import { Save } from "lucide-react";
+import { ArrowLeft, Eye, Save } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Divider } from "../ui/Divider";
 import { DocumentOwnerHeader } from "./DocumentOwnerHeader";
+import { DocumentViewer, type DocumentViewerData } from "./DocumentViewer";
 import { DocumentTotalsPanel } from "./layout/document-totals";
 import { LineItemsTable } from "./layout/line-items-table";
 import {
   buildVatLabel,
+  calcLineTotal,
   calcSubtotalVat,
   calculateTotals,
   createEmptyRow,
+  MAX_TERMS_LENGTH,
+  NOTES_LABEL,
+  NOTES_PLACEHOLDER,
+  TERMS_LABEL,
+  TERMS_PLACEHOLDER,
   roundMoney,
   validateDocument,
   type LineItemRow,
 } from "./utils";
 
+import { useDocumentDays } from "@/hooks/organisation-context";
+import { useUnsavedWhenChanged } from "@/lib/unsaved-changes";
 import { useOwnerProfile } from "@/hooks/owner-profile-context";
 import { addIsoDays, getDefaultDueDate, getTodayString } from "@/lib/dateUtils";
 import { currencyOptions, type Currency } from "@/lib/enums";
@@ -43,6 +52,7 @@ export interface DocumentLineItemPayload {
   quantity: number;
   unitPrice: number;
   taxType: string;
+  productId?: string | null;
 }
 
 export interface DocumentPayload {
@@ -52,6 +62,7 @@ export interface DocumentPayload {
   currency: Currency;
   // rfqNumber?: string;
   notes?: string;
+  termsAndConditions?: string;
   discountType?: "amount" | "percentage";
   discountAmount?: number;
   discountPercentage?: number;
@@ -78,6 +89,7 @@ export interface DocumentInitialData {
   currency?: Currency;
   // rfqNumber?: string;
   notes?: string;
+  termsAndConditions?: string;
   vatEnabled?: boolean;
   vatRate?: number | null;
   vatComplianceRef?: string | null;
@@ -91,6 +103,7 @@ export interface DocumentInitialData {
     quantity: number;
     unitPrice: number;
     taxType?: string;
+    productId?: string | null;
   }[];
 }
 
@@ -98,10 +111,12 @@ interface DocumentEditorProps {
   type: "invoice" | "quote";
   initialData?: DocumentInitialData;
   onSave: (payload: DocumentPayload) => Promise<void>;
-  onPreview?: () => void;
   isLoading: boolean;
   restrictedMode?: boolean;
 }
+
+const TEXTAREA_CLASS =
+  "w-full p-4 border border-gray-300 rounded-xl text-sm leading-5 outline-none focus:border-priori-purple resize-y placeholder-gray-400 disabled:bg-gray-50";
 
 // Component
 
@@ -109,7 +124,6 @@ export function DocumentEditor({
   type,
   initialData,
   onSave,
-  onPreview,
   isLoading,
   restrictedMode = false,
 }: Readonly<DocumentEditorProps>) {
@@ -124,11 +138,15 @@ export function DocumentEditor({
     return initialData?.transactionDate ?? getTodayString(now);
   });
 
+  // New documents start with the organisation's terms (Settings › Documents).
+  const documentDays = useDocumentDays();
+  const termDays =
+    type === "invoice" ? documentDays.invoiceDueDays : documentDays.quoteValidDays;
+  const dueDateTouched = useRef(false);
+
   const [dueDate, setDueDate] = useState<string>(() => {
     const now = Date.now();
-    return (
-      initialData?.dueDate ?? getDefaultDueDate(DEFAULT_DUE_DATE_DAYS, now)
-    );
+    return initialData?.dueDate ?? getDefaultDueDate(termDays, now);
   });
 
   const [currency, setCurrency] = useState<Currency>(
@@ -138,6 +156,9 @@ export function DocumentEditor({
   );
   // const [rfqNumber, setRfqNumber] = useState(initialData?.rfqNumber ?? "");
   const [notes, setNotes] = useState(initialData?.notes ?? "");
+  const [termsAndConditions, setTermsAndConditions] = useState(
+    initialData?.termsAndConditions ?? ""
+  );
 
   const [vatEnabled, setVatEnabled] = useState<boolean>(
     initialData?.vatEnabled ?? false
@@ -175,13 +196,36 @@ export function DocumentEditor({
   useEffect(() => {
     if (isEditing || transactionDateTouched.current || !profile?.reportingDate) return;
     setTransactionDate(profile.reportingDate);
-    setDueDate(addIsoDays(profile.reportingDate, DEFAULT_DUE_DATE_DAYS));
-  }, [isEditing, profile?.reportingDate]);
+    if (!dueDateTouched.current) {
+      setDueDate(addIsoDays(profile.reportingDate, termDays));
+    }
+  }, [isEditing, profile?.reportingDate, termDays]);
 
   // Default new documents to the owner's (our own) VAT settings: the
   // toggle, the rate and the compliance ref all seed from the profile
   // until the user touches them. Editing an existing document never
   // re-defaults, and the seed runs at most once.
+  // Seed the terms box from Settings on new documents, once, and never
+  // over something the user has already typed or an existing document.
+  const termsTouched = useRef(false);
+  const termsDefaulted = useRef(false);
+  useEffect(() => {
+    if (isEditing || termsTouched.current || termsDefaulted.current) return;
+    if (initialData?.termsAndConditions != null) return;
+    const orgTerms = (
+      type === "invoice" ? documentDays.invoiceTerms : documentDays.quoteTerms
+    )?.trim();
+    if (!orgTerms) return;
+    termsDefaulted.current = true;
+    setTermsAndConditions(orgTerms);
+  }, [
+    isEditing,
+    initialData?.termsAndConditions,
+    type,
+    documentDays.invoiceTerms,
+    documentDays.quoteTerms,
+  ]);
+
   const vatRefTouched = useRef(false);
   const vatDefaulted = useRef(false);
   useEffect(() => {
@@ -213,6 +257,7 @@ export function DocumentEditor({
         quantity: String(li.quantity),
         unitPrice: String(li.unitPrice),
         taxType: li.taxType ?? "no_tax",
+        productId: li.productId ?? null,
       }));
     }
     return [createEmptyRow()];
@@ -221,6 +266,31 @@ export function DocumentEditor({
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
+  // What the person has typed or picked; defaults seeded from Settings do not count on a new document.
+  useUnsavedWhenChanged({
+    customerId, currency, notes, discountType, discountValue,
+    lines: lineItems.map(({ itemName, description, quantity, unitPrice, taxType }) => ({ itemName, description, quantity, unitPrice, taxType })),
+    ...(isEditing ? { transactionDate, dueDate, termsAndConditions, vatEnabled, vatRatePct, vatComplianceRef } : {}),
+  });
+  const [isPreviewOpen, setIsPreviewOpen] = useState(false);
+
+  // The selector owns the customer record; mirror it so the preview can
+  // show who the document is addressed to before anything is saved.
+  const [selectedCustomer, setSelectedCustomer] =
+    useState<SelectedCustomer | null>(
+      initialData?.customerId && initialData.customer
+        ? {
+          id: initialData.customerId,
+          displayName: initialData.customer.display_name,
+          currency: initialData.customer.currency ?? undefined,
+          details: {
+            address: initialData.customer.address,
+            phone: initialData.customer.phone ?? undefined,
+            email: initialData.customer.email ?? undefined,
+          },
+        }
+        : null
+    );
 
   const vatRateError = vatEnabled
     ? vatRateValidationError(vatRatePct, transactionDate)
@@ -261,6 +331,73 @@ export function DocumentEditor({
   }, [lineItems, discountType, discountValue, vatEnabled, vatRateFraction]);
 
 
+  /*
+   * Preview data, derived from the live form rather than a saved record, so
+   * the user can check the document before it exists. It reuses `totals`,
+   * which is the same computation the payload is built from, so the preview
+   * cannot disagree with what gets stored.
+   */
+  const previewData: DocumentViewerData = useMemo(
+    () => ({
+      documentReference: initialData?.documentReference,
+      customerId,
+      customer: selectedCustomer
+        ? {
+          display_name: selectedCustomer.displayName,
+          address: selectedCustomer.details?.address,
+          phone: selectedCustomer.details?.phone,
+          email: selectedCustomer.details?.email,
+        }
+        : undefined,
+      transactionDate,
+      dueDate,
+      currency,
+      notes: notes.trim() || undefined,
+      termsAndConditions: termsAndConditions.trim() || undefined,
+      discountType,
+      discountAmount:
+        discountType === "amount" ? totals.discountAmount : undefined,
+      discountPercentage:
+        discountType === "percentage"
+          ? Number.parseFloat(discountValue) || 0
+          : undefined,
+      subtotal: totals.subtotal,
+      taxTotal: totals.taxTotal,
+      totalDue: totals.totalDue,
+      vatEnabled,
+      vatRate: vatEnabled ? vatRateFraction : null,
+      vatComplianceRef: vatComplianceRef.trim() || null,
+      lineItems: lineItems
+        .filter((r) => r.description.trim() || r.itemName.trim())
+        .map((r) => ({
+          id: r.key,
+          itemName: r.itemName.trim(),
+          description: r.description.trim(),
+          quantity: Number.parseFloat(r.quantity) || 0,
+          unitPrice: Number.parseFloat(r.unitPrice) || 0,
+          taxType: r.taxType,
+          lineTotal: calcLineTotal(r.quantity, r.unitPrice),
+        })),
+    }),
+    [
+      initialData?.documentReference,
+      customerId,
+      selectedCustomer,
+      transactionDate,
+      dueDate,
+      currency,
+      notes,
+      termsAndConditions,
+      discountType,
+      discountValue,
+      totals,
+      vatEnabled,
+      vatRateFraction,
+      vatComplianceRef,
+      lineItems,
+    ]
+  );
+
   // Line item handlers
   const addRow = () => setLineItems((prev) => [...prev, createEmptyRow()]);
 
@@ -272,10 +409,12 @@ export function DocumentEditor({
       prev.map((r) => (r.key === key ? { ...r, [field]: value } : r))
     );
 
-  // Submit
-  const handleSubmit = async () => {
-    setSubmitError(null);
-
+  /**
+   * Runs the full validation pass and publishes the result. Returns whether
+   * the document is currently saveable, so Preview and Save share one set
+   * of rules instead of drifting apart.
+   */
+  const runValidation = (): boolean => {
     const validationErrors = validateDocument(
       customerId,
       transactionDate,
@@ -297,7 +436,23 @@ export function DocumentEditor({
     }
 
     setErrors(validationErrors);
-    if (Object.keys(validationErrors).length > 0) return;
+    return Object.keys(validationErrors).length === 0;
+  };
+
+  const handlePreview = () => {
+    setSubmitError(null);
+    if (!runValidation()) return;
+    setIsPreviewOpen(true);
+  };
+
+  // Submit
+  const handleSubmit = async () => {
+    setSubmitError(null);
+    if (!runValidation()) return;
+
+    const validItems = lineItems.filter(
+      (r) => r.description.trim() || r.itemName.trim()
+    );
 
     const items: DocumentLineItemPayload[] = validItems.map((r) => ({
       itemName: r.itemName.trim(),
@@ -305,6 +460,7 @@ export function DocumentEditor({
       quantity: Number.parseFloat(r.quantity),
       unitPrice: Number.parseFloat(r.unitPrice),
       taxType: r.taxType || "no_tax",
+      productId: r.productId ?? null,
     }));
 
     const payload: DocumentPayload = {
@@ -320,6 +476,7 @@ export function DocumentEditor({
       // an update never silently drops it.
       // rfqNumber: initialData?.rfqNumber,
       notes: notes.trim() || undefined,
+      termsAndConditions: termsAndConditions.trim() || undefined,
       discountType: discountType ?? undefined,
       discountAmount:
         discountType === "amount"
@@ -339,6 +496,46 @@ export function DocumentEditor({
       );
     }
   };
+
+  /*
+   * Preview takes over the page rather than opening over it: the editor is
+   * a full-width document, and a dialog big enough to show one honestly is
+   * just the page with an overlay in front of it.
+   */
+  if (isPreviewOpen) {
+    return (
+      <div className="flex flex-col gap-6 font-sans">
+        <div className="flex flex-wrap justify-between items-center gap-4">
+          <Button
+            type="button"
+            variant="outline-secondary"
+            onClick={() => setIsPreviewOpen(false)}
+          >
+            <ArrowLeft size={18} /> Back to editing
+          </Button>
+
+          {!restrictedMode && (
+            <Button
+              type="button"
+              variant="primary"
+              onClick={handleSubmit}
+              loading={isLoading}
+            >
+              <Save size={18} /> Save &amp; Continue
+            </Button>
+          )}
+        </div>
+
+        {submitError && (
+          <div className="px-4 py-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm">
+            {submitError}
+          </div>
+        )}
+
+        <DocumentViewer type={type} data={previewData} />
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6 font-sans">
@@ -376,6 +573,7 @@ export function DocumentEditor({
                   setCurrency(cur as Currency);
                 }
               }}
+              onCustomerChange={setSelectedCustomer}
               restrictedMode={restrictedMode}
               error={errors.customer}
             />
@@ -427,7 +625,10 @@ export function DocumentEditor({
                   id="due-date"
                   variant="form"
                   value={dueDate}
-                  onChange={(d) => setDueDate(d)}
+                  onChange={(d) => {
+                    dueDateTouched.current = true;
+                    setDueDate(d);
+                  }}
                   disabled={restrictedMode}
                   error={errors.dueDate}
                   aria-label="Due date"
@@ -512,23 +713,47 @@ export function DocumentEditor({
           />
         </div>
 
-        {/* Notes */}
-        <div className="px-8 py-6">
-          <label
-            htmlFor="notes-input"
-            className="block text-base font-bold text-gray-800 mb-3"
-          >
-            Notes
-          </label>
-          <textarea
-            id="notes-input"
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            placeholder="Add notes here"
-            rows={2}
-            disabled={restrictedMode}
-            className="w-full p-4 border border-gray-300 rounded-xl text-base outline-none focus:border-priori-purple resize-none placeholder-gray-400 disabled:bg-gray-50"
-          />
+        {/* Terms of Service, then Notes — the order they print in. */}
+        <div className="px-8 py-6 flex flex-col gap-6">
+          <div>
+            <label
+              htmlFor="terms-input"
+              className="block text-sm font-bold text-gray-800 mb-3"
+            >
+              {TERMS_LABEL}
+            </label>
+            <textarea
+              id="terms-input"
+              value={termsAndConditions}
+              onChange={(e) => {
+                termsTouched.current = true;
+                setTermsAndConditions(e.target.value);
+              }}
+              placeholder={TERMS_PLACEHOLDER}
+              rows={4}
+              maxLength={MAX_TERMS_LENGTH}
+              disabled={restrictedMode}
+              className={TEXTAREA_CLASS}
+            />
+          </div>
+
+          <div>
+            <label
+              htmlFor="notes-input"
+              className="block text-sm font-bold text-gray-800 mb-3"
+            >
+              {NOTES_LABEL}
+            </label>
+            <textarea
+              id="notes-input"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder={NOTES_PLACEHOLDER}
+              rows={2}
+              disabled={restrictedMode}
+              className={TEXTAREA_CLASS}
+            />
+          </div>
         </div>
 
         {/* Submit Error */}
@@ -545,10 +770,9 @@ export function DocumentEditor({
           <Button
             type="button"
             variant="outline"
-            onClick={onPreview}
-            disabled={!onPreview}
+            onClick={handlePreview}
           >
-            Preview
+            <Eye size={18} /> Preview
           </Button>
 
           {!restrictedMode && (

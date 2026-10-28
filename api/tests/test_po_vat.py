@@ -142,7 +142,7 @@ class TestVatComplianceRefDefault:
         # Seed an owner profile with a tax PIN; the PO's vat_compliance_ref
         # must default from it when the client omits it.
         owner = OwnerService(db)
-        owner.get_or_create()
+        owner.current_profile()
         owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
         db.flush()
 
@@ -155,7 +155,7 @@ class TestVatComplianceRefDefault:
 
     def test_explicit_ref_overrides_owner_default(self, db):
         owner = OwnerService(db)
-        owner.get_or_create()
+        owner.current_profile()
         owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
         db.flush()
 
@@ -175,7 +175,7 @@ class TestVatComplianceRefDefault:
         # The vendor-derived compliance_ref (PO metadata) is unchanged by the
         # new owner-derived vat_compliance_ref.
         owner = OwnerService(db)
-        owner.get_or_create()
+        owner.current_profile()
         owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
         db.flush()
 

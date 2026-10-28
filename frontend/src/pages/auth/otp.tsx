@@ -15,6 +15,8 @@ interface OTPLocationState {
   email?: string;
   password?: string;
   redirectTo?: string;
+  /** Slug from a link (?org=) to sign in to. */
+  organisation?: string | null;
 }
 
 function formatCountdown(seconds: number): string {
@@ -60,13 +62,25 @@ export default function OTPPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const verifiedUser = await verifyOtp(email, value);
-      // Platform operators land on their own console, never the tenant
+      const outcome = await verifyOtp(email, value, state.organisation);
+      if (outcome.kind === "choose") {
+        // Several organisations and no default: pick one first.
+        navigate("/choose-organisation", {
+          replace: true,
+          state: {
+            choiceToken: outcome.choiceToken,
+            organisations: outcome.organisations,
+            redirectTo,
+          },
+        });
+        return;
+      }
+      // Platform operators land on their own settings, never the tenant
       // shell (#62, ADR-0011); RequireAuth would redirect anyway, but going
       // straight there avoids a bounce through "/".
       const target =
-        verifiedUser.role?.toLowerCase() === "platform_operator"
-          ? "/platform"
+        outcome.user.role?.toLowerCase() === "platform_operator"
+          ? "/settings/organisations"
           : redirectTo;
       navigate(target, { replace: true });
     } catch (err) {

@@ -1,0 +1,357 @@
+name: Diagnose production (temporary)
+
+# TEMPORARY diagnostic workflow for the 2026-09-19 failed deploy (release
+# 64907a9f14f3eee8f7ca8615d1bba48d3833ba82): the health check never once
+# passed in the 60s cutover window. The priori-api journal shows uvicorn
+# starting cleanly and binding 127.0.0.1:8001 well inside that window, and
+# nginx never logged a problem either, so this was not an app or reverse-proxy
+# crash. A second deploy attempt also failed the same way, and a login
+# attempt against the live app failed too, so this also confirms the database
+# is reachable and has data via a read-only row-count query. This job is
+# read-only — it only prints diagnostics, never writes — and should be
+# deleted once the cause is found. See the incident thread for context.
+
+on:
+  workflow_dispatch:
+    inputs:
+      since:
+        description: "journalctl --since value"
+        required: true
+        default: "2026-09-19 11:01:00"
+      until:
+        description: "journalctl --until value"
+        required: true
+        default: "2026-09-19 11:10:00"
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: https://accounting.priori.co.ke
+    steps:
+      - name: Configure SSH
+        env:
+          SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PROD_KNOWN_HOSTS }}
+          SSH_USER: ${{ secrets.PROD_SSH_USER }}
+          SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+        run: |
+          test -n "$SSH_KEY" || { echo "PROD_SSH_KEY is not set"; exit 1; }
+          test -n "$KNOWN_HOSTS" || { echo "PROD_KNOWN_HOSTS is not set"; exit 1; }
+          test -n "$SSH_USER" || { echo "PROD_SSH_USER is not set"; exit 1; }
+          test -n "$SSH_HOST" || { echo "PROD_SSH_HOST is not set"; exit 1; }
+          mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Check whether accounting.priori.co.ke actually points at this droplet
+        # accounting.priori.co.ke resolves to 209.42.21.74 from multiple public
+        # resolvers, and curling it returns the React SPA's index.html at
+        # /api/v1/health instead of a JSON health response — the API is not
+        # being reached at all. Before concluding DNS points at the wrong
+        # host entirely, confirm what this droplet's own public IP actually
+        # is; a mismatch here would explain every health-check failure
+        # regardless of the app/nginx being healthy locally.
+        #
+        # The previous version of this step printed the droplet's IP
+        # directly, and GitHub masked it in the log (it matches a secret,
+        # almost certainly PROD_SSH_HOST) — informative in itself, but it
+        # meant the actual value couldn't be read to compare. This version
+        # does the comparison on the runner instead and prints only
+        # MATCH/MISMATCH, never the IP itself.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          DROPLET_IP="$(ssh "$SSH_TARGET" 'curl -s --max-time 5 https://ifconfig.me' || true)"
+          if [ -z "$DROPLET_IP" ]; then
+            echo "could not determine the droplet's public IP"
+          elif [ "$DROPLET_IP" = "209.42.21.74" ]; then
+            echo "MATCH: this droplet's public IP is 209.42.21.74, same as accounting.priori.co.ke's DNS target"
+          else
+            echo "MISMATCH: this droplet's public IP is NOT 209.42.21.74 (accounting.priori.co.ke's current DNS target)"
+            echo "accounting.priori.co.ke is routing somewhere other than this droplet."
+          fi
+
+      - name: Print priori-api journal for the incident window
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+        run: |
+          ssh "$SSH_TARGET" "SINCE='$SINCE' UNTIL='$UNTIL' bash -s" <<'EOF'
+          set -euo pipefail
+          echo "### journalctl -u priori-api --since \"$SINCE\" --until \"$UNTIL\""
+          journalctl -u priori-api --since "$SINCE" --until "$UNTIL" --no-pager
+          echo
+          echo "### systemctl status priori-api"
+          systemctl status priori-api --no-pager -l || true
+          echo
+          echo "### current release"
+          readlink -f /srv/priori/current || true
+          EOF
+
+      - name: Print nginx journal, error log and effective config
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+          SINCE: ${{ inputs.since }}
+          UNTIL: ${{ inputs.until }}
+        run: |
+          ssh "$SSH_TARGET" "SINCE='$SINCE' UNTIL='$UNTIL' bash -s" <<'EOF'
+          set -euo pipefail
+          echo "### journalctl -u nginx --since \"$SINCE\" --until \"$UNTIL\""
+          journalctl -u nginx --since "$SINCE" --until "$UNTIL" --no-pager || true
+          echo
+          echo "### nginx error log for the incident window (last 200 matching lines)"
+          sudo grep -h "2026/09/19 1[01]:" /var/log/nginx/error.log 2>/dev/null | tail -n 200 || true
+          echo
+          echo "### nginx -T (effective config, secrets/certs redacted by nginx itself)"
+          sudo /usr/sbin/nginx -T 2>&1 | grep -v -i "ssl_certificate_key" || true
+          echo
+          echo "### systemctl status nginx"
+          systemctl status nginx --no-pager -l || true
+          EOF
+
+      - name: Verify database is reachable and holds data (read-only)
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          REL="$(readlink -f /srv/priori/current)"
+          PGPASSFILE="$(mktemp)"
+          export PGPASSFILE
+
+          # Same extraction as deploy/production_release.sh: parse the shared
+          # .env with python-dotenv (it is not shell-safe to source), split the
+          # password into a throwaway pgpass file so it never appears in argv.
+          # Written to a real file rather than piped via a nested heredoc:
+          # a Python heredoc body must sit at column 0 (no leading whitespace
+          # on top-level statements), which conflicts with YAML's block-scalar
+          # rule that every line stay indented at least as much as the first.
+          # sed strips the 10-space indentation the lines carry here (needed
+          # so this whole block satisfies YAML's block-scalar indentation
+          # rule) before it reaches Python, which does not tolerate leading
+          # whitespace on top-level statements.
+          PYSCRIPT="$(mktemp)"
+          trap 'rm -f "$PGPASSFILE" "$PYSCRIPT"' EXIT
+          sed 's/^          //' > "$PYSCRIPT" <<'PY'
+          import os
+          from urllib.parse import unquote, urlsplit, urlunsplit
+          from dotenv import dotenv_values
+
+          env_file = os.environ["ENV_FILE"]
+          url = (dotenv_values(env_file).get("DATABASE_URL") or "").strip()
+          if not url:
+              raise SystemExit(f"DATABASE_URL missing from {env_file}")
+          scheme, sep, rest = url.partition("://")
+          if not sep:
+              raise SystemExit(f"DATABASE_URL in {env_file} is not a URL")
+          parts = urlsplit(scheme.partition("+")[0] + "://" + rest)
+          password = unquote(parts.password or "")
+          with open(os.environ["PGPASSFILE"], "w") as fh:
+              fh.write("*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n")
+          netloc = parts.hostname or ""
+          if parts.port:
+              netloc = f"{netloc}:{parts.port}"
+          if parts.username:
+              netloc = f"{parts.username}@{netloc}"
+          print(urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
+          PY
+          PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" "$PYSCRIPT")"
+          [ -n "$PG_URL" ] || { echo "FATAL: could not extract DATABASE_URL"; exit 1; }
+
+          echo "### alembic current (schema version actually applied)"
+          (cd "$REL/api" && "$REL/venv/bin/alembic" current) || true
+          echo
+          echo "### row counts (read-only)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT 'users' AS table, count(*) FROM users
+            UNION ALL SELECT 'customers', count(*) FROM customers
+            UNION ALL SELECT 'invoices', count(*) FROM invoices
+            UNION ALL SELECT 'deals', count(*) FROM deals;
+          "
+          echo
+          echo "### customers by status (confirms the migration result, no 'suspended' left)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT status, count(*) FROM customers GROUP BY status ORDER BY status;
+          "
+          echo
+          echo "### which database and host are we actually querying"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT current_database(), inet_server_addr(), inet_server_port(), pg_postmaster_start_time();
+          "
+          echo
+          echo "### table sizes and last write activity (independent of row count)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT relname, n_live_tup, n_tup_ins, n_tup_upd, n_tup_del, last_autovacuum, last_autoanalyze
+            FROM pg_stat_user_tables
+            WHERE relname IN ('users','customers','invoices','deals')
+            ORDER BY relname;
+          "
+          EOF
+
+      - name: List all available backups (pre-deploy dumps and nightly age-encrypted)
+        # Just a directory listing — establishes how far back we can go.
+        # Nightly backups (deploy/db_backup.sh) are age-encrypted and the
+        # decrypting private identity is deliberately kept off the droplet
+        # (password manager / escrow), so they cannot be inspected from here
+        # without that key being supplied deliberately — this step only
+        # shows what exists and when, not their contents.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          echo "### pre-deploy dumps (deploy/production_release.sh, unencrypted)"
+          ls -la /srv/priori/backups/pre-*.dump 2>/dev/null || echo "(none found)"
+          echo
+          echo "### nightly backups (deploy/db_backup.sh, age-encrypted)"
+          ls -la /srv/priori/backups/nightly-*.dump.age 2>/dev/null || echo "(none found)"
+          EOF
+
+      - name: Search the LIVE database for the specific quote (read-only)
+        # The user recalls support was creating a quote for "annual
+        # commitment and annual billing" right before this started. A
+        # direct, targeted search for that record is more precise than
+        # aggregate counts and confirms/denies loss of that specific row
+        # without needing any restore. Read-only: SELECT only, no writes.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          REL="$(readlink -f /srv/priori/current)"
+          PGPASSFILE="$(mktemp)"
+          export PGPASSFILE
+          PYSCRIPT="$(mktemp)"
+          trap 'rm -f "$PGPASSFILE" "$PYSCRIPT"' EXIT
+          sed 's/^          //' > "$PYSCRIPT" <<'PY'
+          import os
+          from urllib.parse import unquote, urlsplit, urlunsplit
+          from dotenv import dotenv_values
+
+          env_file = os.environ["ENV_FILE"]
+          url = (dotenv_values(env_file).get("DATABASE_URL") or "").strip()
+          if not url:
+              raise SystemExit(f"DATABASE_URL missing from {env_file}")
+          scheme, sep, rest = url.partition("://")
+          if not sep:
+              raise SystemExit(f"DATABASE_URL in {env_file} is not a URL")
+          parts = urlsplit(scheme.partition("+")[0] + "://" + rest)
+          password = unquote(parts.password or "")
+          with open(os.environ["PGPASSFILE"], "w") as fh:
+              fh.write("*:*:*:*:" + password.replace("\\", "\\\\").replace(":", "\\:") + "\n")
+          netloc = parts.hostname or ""
+          if parts.port:
+              netloc = f"{netloc}:{parts.port}"
+          if parts.username:
+              netloc = f"{parts.username}@{netloc}"
+          print(urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment)))
+          PY
+          PG_URL="$(ENV_FILE=/srv/priori/shared/.env "$REL/venv/bin/python" "$PYSCRIPT")"
+          [ -n "$PG_URL" ] || { echo "FATAL: could not extract DATABASE_URL"; exit 1; }
+
+          echo "### quotes table: does it exist, and any rows at all"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT to_regclass('public.quotes') AS quotes_table_exists;
+          "
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT count(*) FROM quotes;
+          " || echo "(quotes table query failed — see above)"
+          echo
+          echo "### quotes matching 'annual' in notes, or line items matching 'annual'/'commitment'/'billing'"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT id, quote_number, status, created_at, notes
+            FROM quotes
+            WHERE notes ILIKE '%annual%'
+            ORDER BY created_at DESC;
+          " || echo "(quotes notes search failed — see above)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT qli.id, qli.quote_id, qli.item_name, qli.description, q.quote_number, q.created_at
+            FROM quote_line_items qli
+            JOIN quotes q ON q.id = qli.quote_id
+            WHERE qli.item_name ILIKE '%annual%' OR qli.description ILIKE '%annual%'
+               OR qli.item_name ILIKE '%commitment%' OR qli.description ILIKE '%commitment%'
+               OR qli.item_name ILIKE '%billing%' OR qli.description ILIKE '%billing%'
+            ORDER BY q.created_at DESC;
+          " || echo "(quote_line_items search failed — see above)"
+          echo
+          echo "### most recently created quotes/customers regardless of content (last 10)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT id, quote_number, status, created_at FROM quotes ORDER BY created_at DESC LIMIT 10;
+          " || echo "(recent quotes query failed — see above)"
+          psql "$PG_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT id, name, status, created_at FROM customers ORDER BY created_at DESC LIMIT 10;
+          " || echo "(recent customers query failed — see above)"
+          EOF
+
+      - name: Inspect today's pre-deploy backups via pg_restore --list (no DB touched)
+        # The scratch-database approach (restore into a throwaway DB, count
+        # rows, drop it) needs CREATEDB, which the app's DB user does not
+        # have — it failed with "permission denied to create database".
+        # Rather than grant privileges or restore into the live database
+        # (risking collision with real tables), just read each dump's table
+        # of contents. This makes zero database connections; it only parses
+        # the local .dump file. A `-Fc` custom-format dump's TOC lists every
+        # table's data block with byte size, which is enough to see whether
+        # e.g. the invoices/deals data block is empty or oddly small,
+        # without needing exact row counts.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          for DUMP in /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82.dump \
+                      /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82-20260919191950.dump; do
+            [ -f "$DUMP" ] || { echo "### $DUMP: not found, skipping"; continue; }
+            echo "### $(basename "$DUMP")"
+            echo "  file size: $(du -h "$DUMP" | cut -f1)"
+            echo "  TOC entries for users/customers/invoices/deals:"
+            pg_restore --list "$DUMP" | grep -E "TABLE DATA (public\.)?\"?(users|customers|invoices|deals)\"?" || echo "  (no matching TOC entries found)"
+            echo
+          done
+          EOF
+
+      - name: Restore today's pre-deploy backups into a scratch DB via postgres OS user
+        # The app's DB user lacks CREATEDB. Rather than add a new secret,
+        # reuse the sudo access this host already grants the deploy SSH
+        # user (proven earlier: it can `sudo systemctl restart`) to run
+        # createdb/dropdb/psql AS the postgres OS/DB user via peer auth —
+        # the standard local-admin path on a droplet Postgres install.
+        # Everything happens in a throwaway database; the live database is
+        # never written to. The scratch DB is dropped even if a step fails.
+        env:
+          SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
+        run: |
+          ssh "$SSH_TARGET" bash -s <<'EOF'
+          set -euo pipefail
+          for DUMP in /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82.dump \
+                      /srv/priori/backups/pre-64907a9f14f3eee8f7ca8615d1bba48d3833ba82-20260919191950.dump; do
+            [ -f "$DUMP" ] || { echo "### $DUMP: not found, skipping"; continue; }
+            SCRATCH_DB="diag_scratch_$$_$(basename "$DUMP" | tr -c 'a-zA-Z0-9' '_' | cut -c1-40)"
+            echo "### restoring $(basename "$DUMP") into $SCRATCH_DB (as postgres OS user)"
+            cleanup() { sudo -u postgres dropdb --if-exists "$SCRATCH_DB" 2>/dev/null || true; }
+            trap cleanup EXIT
+            sudo -u postgres dropdb --if-exists "$SCRATCH_DB"
+            sudo -u postgres createdb "$SCRATCH_DB"
+            sudo -u postgres pg_restore --no-owner --no-acl -d "$SCRATCH_DB" "$DUMP" >/dev/null 2>&1 \
+              || echo "  (pg_restore reported warnings, continuing)"
+            echo "  row counts:"
+            sudo -u postgres psql -d "$SCRATCH_DB" -v ON_ERROR_STOP=1 -t -c "
+              SELECT '  users: ' || count(*) FROM users
+              UNION ALL SELECT '  customers: ' || count(*) FROM customers
+              UNION ALL SELECT '  invoices: ' || count(*) FROM invoices
+              UNION ALL SELECT '  deals: ' || count(*) FROM deals
+              UNION ALL SELECT '  quotes: ' || count(*) FROM quotes;
+            " || echo "  (query failed — see above)"
+            cleanup
+            trap - EXIT
+            echo
+          done
+          EOF

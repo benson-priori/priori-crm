@@ -46,6 +46,7 @@ export function SendQuoteModal({ isOpen, onClose, quote, onSuccess }: SendQuoteM
             onClose={onClose}
             title="Send Quote"
             icon={<Send size={24} />}
+            size="lg"
             confirmLabel={isSending ? "Sending..." : "Send"}
             cancelLabel="Cancel"
             onConfirm={handleSend}

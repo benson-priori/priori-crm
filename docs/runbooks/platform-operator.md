@@ -119,3 +119,5 @@ account (`UPDATE users SET is_active = false WHERE email = '<old>'`).
 
 Out of scope (separate ADRs per ADR-0011): operator MFA/step-up auth,
 tenant impersonation, tenancy plurality, entitlement-change notifications.
+
+Since ADR-0015 the operator also creates and suspends organisations; see `create-organisation.md`. Tenancy plurality is no longer out of scope.

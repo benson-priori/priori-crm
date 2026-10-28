@@ -8,7 +8,7 @@
 
 import { createContext, useContext } from "react";
 
-import type { AuthUser } from "@/services/authApi";
+import type { AuthUser, SignInOutcome } from "@/services/authApi";
 
 /**
  * Roles allowed to edit organisation-wide settings (the owner profile + logo).
@@ -22,8 +22,19 @@ export interface AuthContextValue {
   isAuthenticated: boolean;
   login: (email: string, password: string) => Promise<void>;
   resendOtp: (email: string) => Promise<void>;
-  verifyOtp: (email: string, code: string) => Promise<AuthUser>;
+  /** `organisation` is a slug from a link (?org=) to land in, if a member. */
+  verifyOtp: (email: string, code: string, organisation?: string | null) => Promise<SignInOutcome>;
+  /** Finish signing in to the organisation chosen after the code step. */
+  selectOrganisation: (
+    choiceToken: string,
+    organisationId: string,
+    makeDefault: boolean
+  ) => Promise<AuthUser>;
+  /** Move the session to another of the person's organisations. */
+  switchOrganisation: (organisationId: string) => Promise<AuthUser>;
   logout: () => void;
+  /** Merge fresh fields (e.g. a changed role) into the signed-in user. */
+  updateUser: (changes: Partial<AuthUser>) => void;
 }
 
 export const AuthContext = createContext<AuthContextValue | undefined>(

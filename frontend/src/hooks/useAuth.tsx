@@ -25,10 +25,14 @@ import {
   login as loginRequest,
   resendOtp as resendOtpRequest,
   logout as logoutRequest,
+  selectOrganisation as selectOrganisationRequest,
+  switchOrganisation as switchOrganisationRequest,
   verifyOtp as verifyOtpRequest,
   type AuthUser,
 } from "@/services/authApi";
-import { getAuthUser } from "@/lib/auth-storage";
+import { clearTokens, getAuthUser, setAuthUser } from "@/lib/auth-storage";
+import { writeCachedSessionContext } from "@/lib/session-cache";
+import { listen } from "@/lib/session-channel";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(getAuthUser());
@@ -46,6 +50,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => setAuthFailureHandler(null);
   }, []);
 
+  // Signing out in another tab that shares these tokens signs this one out.
+  useEffect(
+    () =>
+      listen((message) => {
+        if (message.type === "signed-out") {
+          clearTokens();
+          writeCachedSessionContext(null);
+          setUser(null);
+          setAuthed(false);
+        }
+      }),
+    []
+  );
+
   const login = useCallback(async (email: string, password: string) => {
     await loginRequest(email, password);
   }, []);
@@ -54,22 +72,63 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await resendOtpRequest(email);
   }, []);
 
-  const verifyOtp = useCallback(async (email: string, code: string) => {
-    const verifiedUser = await verifyOtpRequest(email, code);
-    setUser(verifiedUser);
-    setAuthed(true);
-    return verifiedUser;
+  const verifyOtp = useCallback(
+    async (email: string, code: string, organisation?: string | null) => {
+      const outcome = await verifyOtpRequest(email, code, organisation);
+      if (outcome.kind === "signed-in") {
+        setUser(outcome.user);
+        setAuthed(true);
+      }
+      return outcome;
+    },
+    []
+  );
+
+  const selectOrganisation = useCallback(
+    async (choiceToken: string, organisationId: string, makeDefault: boolean) => {
+      const signedIn = await selectOrganisationRequest(choiceToken, organisationId, makeDefault);
+      setUser(signedIn);
+      setAuthed(true);
+      return signedIn;
+    },
+    []
+  );
+
+  const switchOrganisation = useCallback(async (organisationId: string) => {
+    const switched = await switchOrganisationRequest(organisationId);
+    setUser(switched);
+    return switched;
   }, []);
 
   const logout = useCallback(() => {
     logoutRequest();
+    writeCachedSessionContext(null);
     setUser(null);
     setAuthed(false);
   }, []);
 
+  const updateUser = useCallback((changes: Partial<AuthUser>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...changes };
+      setAuthUser(next);
+      return next;
+    });
+  }, []);
+
   const value = useMemo<AuthContextValue>(
-    () => ({ user, isAuthenticated: authed, login, resendOtp, verifyOtp, logout }),
-    [user, authed, login, resendOtp, verifyOtp, logout]
+    () => ({
+      user,
+      isAuthenticated: authed,
+      login,
+      resendOtp,
+      verifyOtp,
+      selectOrganisation,
+      switchOrganisation,
+      logout,
+      updateUser,
+    }),
+    [user, authed, login, resendOtp, verifyOtp, selectOrganisation, switchOrganisation, logout, updateUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

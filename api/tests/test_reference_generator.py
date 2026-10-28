@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import UUID
 
 from app.common.reference import ReferenceGenerator
 from app.common.reporting_time import reporting_date
+from app.modules.owner.models import FIRST_ORGANISATION_ID
 
 # Helpers
 
@@ -95,8 +96,9 @@ class TestReferenceGeneratorGlobal:
         assert result == "IN-0001"
 
     def test_advisory_lock_called(self):
-        """Advisory lock is acquired with the correct key."""
+        """Advisory lock is acquired with the organisation's key."""
         db = MagicMock()
+        db.info = {}  # no organisation bound: the test fallback (the first)
         db.query.return_value.filter.return_value.scalar.return_value = 0
 
         gen = ReferenceGenerator(db)
@@ -115,7 +117,8 @@ class TestReferenceGeneratorGlobal:
         sql_text = str(call_args[0][0])
         assert "pg_advisory_xact_lock" in sql_text
         # Bind params are passed positionally: execute(text(...), {"key": key}).
-        assert call_args[0][1]["key"] == "quote_reference_gen"
+        # Numbering is per organisation, so the key starts with it.
+        assert call_args[0][1]["key"] == f"{FIRST_ORGANISATION_ID}:quote_reference_gen"
 
 
 class TestReferenceGeneratorMaxStrategy:

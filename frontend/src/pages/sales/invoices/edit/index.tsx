@@ -2,11 +2,10 @@ import { DocumentEditor } from "@/components/documents/DocumentEditor";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { useInvoiceForm } from "@/hooks/use-invoice-form";
 import type { CurrencyOption } from "@/lib/constants";
-import { useNavigate, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 
 export default function EditInvoicePage() {
     const { id } = useParams<{ id: string }>();
-    const navigate = useNavigate();
 
     const {
         initialData,
@@ -49,6 +48,8 @@ export default function EditInvoicePage() {
                             currency: initialData.currency as CurrencyOption,
                             // rfqNumber: initialData.rfq_number ?? undefined,
                             notes: initialData.notes ?? undefined,
+                            termsAndConditions:
+                                initialData.terms_and_conditions ?? undefined,
                             discountType: initialData.discount_type as
                                 | "amount"
                                 | "percentage"
@@ -62,6 +63,7 @@ export default function EditInvoicePage() {
                                 quantity: Number(li.quantity),
                                 unitPrice: Number(li.unit_price),
                                 taxType: li.tax_type,
+                                productId: li.product_id ?? null,
                             })),
                         }
                         : undefined
@@ -69,7 +71,6 @@ export default function EditInvoicePage() {
                 onSave={handleSave}
                 isLoading={isLoading}
                 restrictedMode={isRestricted}
-                onPreview={() => navigate(`/invoices/${id}`)}
             />
         </>
     );

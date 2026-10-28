@@ -1,9 +1,20 @@
-import { Bell, ChevronDown, HelpCircle, LogOut, Search, Settings } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  HelpCircle,
+  LogOut,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Sun,
+} from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { Avatar } from "@/components/ui/Avatar";
+import { useAvatarUrl } from "@/hooks/useAvatarUrl";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { useAuth, useCanEditOwner } from "@/hooks/auth-context";
+import { OrganisationSwitcher } from "./OrganisationSwitcher";
 import { ICON } from "./sidebar-styles";
 
 type HeaderProps = {
@@ -30,18 +41,25 @@ export function Header({
   searchPlaceholder = "Search companies, deals…",
 }: Readonly<HeaderProps>) {
   const { user, logout } = useAuth();
+  const avatarUrl = useAvatarUrl();
   const navigate = useNavigate();
   // Settings visibility mirrors the backend owner-profile write roles
   // (MANAGER/ADMIN), same gate the sidebar used before this moved here.
   const canEditOwner = useCanEditOwner();
 
   const profileItems: DropdownItem[] = [
+    {
+      key: "preferences",
+      label: "My preferences",
+      icon: <SlidersHorizontal className={ICON} />,
+      onClick: () => navigate("/preferences"),
+    },
     ...(canEditOwner
       ? [
           {
             key: "settings",
             label: "Settings",
-          icon: <Settings className={ICON} />,
+            icon: <Settings size={16} />,
             onClick: () => navigate("/settings"),
           },
         ]
@@ -49,13 +67,13 @@ export function Header({
     {
       key: "help",
       label: "Help",
-      icon: <HelpCircle className={ICON} />,
+      icon: <HelpCircle size={16} />,
       onClick: () => navigate("/help"),
     },
     {
       key: "logout",
       label: "Logout",
-      icon: <LogOut className={ICON} />,
+      icon: <LogOut size={16} />,
       onClick: () => {
         logout();
         navigate("/login", { replace: true });
@@ -95,6 +113,8 @@ export function Header({
           </div>
         )}
 
+        <OrganisationSwitcher />
+
         <button className="relative p-2 text-gray-500 hover:text-content-primary transition-colors cursor-pointer rounded-full hover:bg-black/5">
           <Bell size={24} fill="#667085" />
           {notificationCount > 0 && (
@@ -103,17 +123,29 @@ export function Header({
             </span>
           )}
         </button>
+        <button className="p-2 text-gray-500 hover:text-content-primary transition-colors cursor-pointer rounded-full hover:bg-black/5">
+          <Sun size={24} />
+        </button>
 
         <Dropdown
           className="ml-1"
           panelClassName="min-w-56 flex flex-col gap-1"
           items={profileItems}
+          /*
+           * The trigger below is an avatar plus a chevron — Avatar is
+           * aria-hidden and the icon carries no text, so without this the
+           * button announces as unnamed. It is the only route to Settings
+           * and Help, so naming it is what makes those reachable by screen
+           * reader and voice control.
+           */
+          triggerLabel={user ? `Profile menu for ${user.first_name}` : "Profile menu"}
           trigger={
             <span className="flex items-center gap-2 rounded-full p-1 pr-2 hover:bg-black/5 transition-colors">
               {user ? (
                 <Avatar
                   name={`${user.first_name} ${user.last_name}`}
                   size={32}
+                  imageUrl={avatarUrl}
                   color="var(--color-sd-brand)"
                 />
               ) : (
@@ -128,13 +160,14 @@ export function Header({
                 <Avatar
                   name={`${user.first_name} ${user.last_name}`}
                   size={32}
+                  imageUrl={avatarUrl}
                   color="var(--color-priori-purple)"
                 />
                 <div className="min-w-0 leading-tight">
                   <p className="truncate text-xs font-semibold text-gray-900">
                     {user.first_name} {user.last_name}
                   </p>
-                  <p className="truncate text-dense-xs text-gray-600 capitalize">
+                  <p className="truncate text-[10px] text-gray-600 capitalize">
                     {user.role}
                   </p>
                 </div>

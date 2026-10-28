@@ -13,7 +13,7 @@ from sqlalchemy.orm import joinedload, lazyload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService
+from app.common.document_service import BaseDocumentService, document_settings
 from app.common.exceptions import (
     BadRequestException,
     DatabaseException,
@@ -108,12 +108,11 @@ class ExpenseService(BaseDocumentService):
         return self._ref_gen().generate(
             model=Expense,
             column=Expense.expense_reference,
-            prefix="EXP",
+            prefix=document_settings(self._db).reference_prefix("expense"),
             lock_key="expense_reference_gen",
             width=4,
             use_date_scope=False,
             use_max_strategy=True,
-            strip_prefix_len=4,
         )
 
     @staticmethod
@@ -995,12 +994,15 @@ class ExpenseService(BaseDocumentService):
         """
         from datetime import timedelta
 
+        from app.modules.settings import cache
+
         original = self.get_by_id(expense_id)
         new_expense_date = reporting_date()
+        due_days = cache.load(self._db).documents.expense_due_days
         payload = ExpenseCreate(
             vendor_id=original.vendor_id,
             expense_date=new_expense_date,
-            due_date=new_expense_date + timedelta(days=30),
+            due_date=new_expense_date + timedelta(days=due_days),
             currency=original.currency,
             is_recurring=original.is_recurring,
             notes=original.notes,

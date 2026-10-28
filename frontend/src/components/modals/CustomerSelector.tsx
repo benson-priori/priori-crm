@@ -1,7 +1,6 @@
 import { getCustomer, getCustomers, type CustomerSummary } from "@/services/customerApi";
 import { ChevronDown, CircleUserRound, Plus, Search, SquarePen } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ICON } from "../layout/sidebar-styles";
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
 import { AddCustomerModal } from "./AddCustomerModal";
@@ -35,7 +34,7 @@ function CustomerDropdown({
                 }}
                 className="w-full mb-6"
             >
-                <Plus className={ICON} /> Add New Customer
+                <Plus size={20} /> Add New Customer
             </Button>
             <div className="border-b border-gray-100 flex flex-col gap-2 mb-2">
                 <span className="capitalize font-bold text-gray-800 leading-8">Search Existing Customer</span>
@@ -47,7 +46,7 @@ function CustomerDropdown({
                         onChange={(e) => onSearchChange(e.target.value)}
                         onFocus={() => setIsFocused(true)}
                         onBlur={() => setIsFocused(false)}
-                        suffix={isFocused ? <Search className={ICON} /> : <ChevronDown className={ICON} />}
+                        suffix={isFocused ? <Search size={20} /> : <ChevronDown size={20} />}
                     />
                 </div>
             </div>
@@ -74,18 +73,34 @@ function CustomerDropdown({
     );
 }
 
+export interface CustomerDetails {
+    address?: string;
+    // Optional on the customer record, so absent for anyone recorded
+    // without contact details.
+    phone?: string;
+    email?: string;
+}
+
+/**
+ * The chosen customer as the caller needs it for display. The selector
+ * already fetches this to render the card, so passing it back spares the
+ * caller a second lookup for a preview or summary.
+ */
+export interface SelectedCustomer {
+    id: string;
+    displayName: string;
+    currency?: string;
+    details: CustomerDetails | null;
+}
+
 export interface CustomerSelectorProps {
     label?: string;
     initialCustomerId?: string;
     initialCustomerName?: string;
-    initialCustomerDetails?: {
-        address?: string;
-        // Optional on the customer record, so absent for anyone recorded
-        // without contact details.
-        phone?: string;
-        email?: string;
-    } | null;
+    initialCustomerDetails?: CustomerDetails | null;
     onChange: (customerId: string, currency?: string) => void;
+    /** Fires alongside onChange with the full record for display. */
+    onCustomerChange?: (customer: SelectedCustomer) => void;
     restrictedMode?: boolean;
     error?: string;
 }
@@ -96,6 +111,7 @@ export function CustomerSelector({
     initialCustomerName,
     initialCustomerDetails,
     onChange,
+    onCustomerChange,
     restrictedMode = false,
     error,
 }: CustomerSelectorProps) {
@@ -128,20 +144,40 @@ export function CustomerSelector({
         setShowDropdown(false);
         setSearchQuery("");
         onChange(c.id, c.currency ?? undefined);
+        onCustomerChange?.({
+            id: c.id,
+            displayName: c.display_name,
+            currency: c.currency ?? undefined,
+            details: null,
+        });
 
         try {
             const customerData = await getCustomer(c.id);
-            setCustomerDetails({
+            const details: CustomerDetails = {
                 address: customerData.customer.address || undefined,
                 phone: customerData.customer.phone ?? undefined,
                 email: customerData.customer.email ?? undefined,
-            });
+            };
+            setCustomerDetails(details);
             onChange(c.id, customerData.customer.currency ?? undefined);
+            onCustomerChange?.({
+                id: c.id,
+                displayName: c.display_name,
+                currency: customerData.customer.currency ?? undefined,
+                details,
+            });
         } catch (err) {
             console.error("[CustomerSelector] Failed to fetch customer details:", err);
-            setCustomerDetails({
+            const details: CustomerDetails = {
                 phone: c.phone ?? undefined,
                 email: c.email ?? undefined,
+            };
+            setCustomerDetails(details);
+            onCustomerChange?.({
+                id: c.id,
+                displayName: c.display_name,
+                currency: c.currency ?? undefined,
+                details,
             });
         }
     };
@@ -150,15 +186,27 @@ export function CustomerSelector({
         setCustomerId(newCustomerId);
         setCustomerName(newCustomerName);
         onChange(newCustomerId);
+        onCustomerChange?.({
+            id: newCustomerId,
+            displayName: newCustomerName,
+            details: null,
+        });
 
         try {
             const customerData = await getCustomer(newCustomerId);
-            setCustomerDetails({
+            const details: CustomerDetails = {
                 address: customerData.customer.address || undefined,
                 phone: customerData.customer.phone ?? undefined,
                 email: customerData.customer.email ?? undefined,
-            });
+            };
+            setCustomerDetails(details);
             onChange(newCustomerId, customerData.customer.currency ?? undefined);
+            onCustomerChange?.({
+                id: newCustomerId,
+                displayName: newCustomerName,
+                currency: customerData.customer.currency ?? undefined,
+                details,
+            });
         } catch (err) {
             console.error("[CustomerSelector] Failed to fetch new customer details:", err);
         }
@@ -185,12 +233,18 @@ export function CustomerSelector({
             <p className="text-sm text-gray-500 mb-1">{label}</p>
 
             {restrictedMode ? (
-                <div className="flex flex-col gap-2">
+                <div className="flex flex-col gap-1">
                     <p className="text-[16px] font-bold text-priori-purple">{customerName || customerId}</p>
                     {customerDetails && (
                         <>
                             {customerDetails.address && (
                                 <p className="text-sm text-gray-600">{customerDetails.address}</p>
+                            )}
+                            {customerDetails.phone && (
+                                <p className="text-sm text-gray-600">{customerDetails.phone}</p>
+                            )}
+                            {customerDetails.email && (
+                                <p className="text-sm text-gray-600">{customerDetails.email}</p>
                             )}
                         </>
                     )}
@@ -219,6 +273,12 @@ export function CustomerSelector({
                     </div>
                     {customerDetails.address && (
                         <p className="text-sm text-gray-600">{customerDetails.address}</p>
+                    )}
+                    {customerDetails.phone && (
+                        <p className="text-sm text-gray-600">{customerDetails.phone}</p>
+                    )}
+                    {customerDetails.email && (
+                        <p className="text-sm text-gray-600">{customerDetails.email}</p>
                     )}
                 </div>
             ) : (

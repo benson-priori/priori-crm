@@ -23,7 +23,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.common.dependencies import ReportsServiceDep
+from app.common.dependencies import ReportCurrency, ReportsServiceDep
 from app.common.excel import ExcelExporter
 from app.common.export_limiter import run_export
 from app.common.pagination import PaginatedResponse, PaginationParams
@@ -101,10 +101,8 @@ DateToParam = Annotated[
     date | None,
     Query(alias="dateTo", description="Window end (range=custom only)"),
 ]
-CurrencyParam = Annotated[
-    Currency,
-    Query(description="ISO-4217 currency to report in (single-currency)"),
-]
+#: The ``currency`` query, else the organisation's reporting currency.
+CurrencyParam = ReportCurrency
 SearchParam = Annotated[
     str | None,
     Query(
@@ -149,11 +147,11 @@ StrictTaxParam = Annotated[
     },
 )
 def get_sales_summary(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> SalesReportSummaryResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_sales_summary(period, currency)
@@ -173,11 +171,11 @@ def get_sales_summary(
     ),
 )
 def list_sales_ledger(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     status: Annotated[str | None, Query(description="Invoice status filter")] = None,
     search: SearchParam = None,
     page: PageParam = 1,
@@ -202,11 +200,11 @@ def list_sales_ledger(
     ),
 )
 def get_sales_counts(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> SalesStatusCounts:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_sales_status_counts(period, currency)
@@ -219,12 +217,12 @@ def get_sales_counts(
     response_class=FileResponse,
 )
 async def export_sales(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     request: Request,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> StreamingResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
 
@@ -271,11 +269,11 @@ async def export_sales(
     ),
 )
 def get_purchases_summary(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> PurchasesReportSummaryResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_purchases_summary(period, currency)
@@ -295,11 +293,11 @@ def get_purchases_summary(
     ),
 )
 def list_purchases_ledger(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     source: Annotated[
         Literal["all", "expense", "purchase_order"],
         Query(description="Source filter"),
@@ -323,11 +321,11 @@ def list_purchases_ledger(
     description="Per-source counts (all/expense/purchase_order).",
 )
 def get_purchases_counts(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     search: SearchParam = None,
 ) -> PurchasesSourceCounts:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
@@ -340,12 +338,12 @@ def get_purchases_counts(
     response_class=FileResponse,
 )
 async def export_purchases(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     request: Request,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
 ) -> StreamingResponse:
     period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
 
@@ -398,11 +396,11 @@ async def export_purchases(
     responses={422: {"description": "Strict reconciliation is incomplete"}},
 )
 def get_tax_report(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
     date_to: DateToParam = None,
-    currency: CurrencyParam = Currency.KES,
     strict: StrictTaxParam = False,
 ) -> TaxReportResponse:
     # VAT is a KES obligation in Kenya — always report in KES regardless of
@@ -521,8 +519,8 @@ async def export_taxes(
     ),
 )
 def get_aged_receivables(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
-    currency: CurrencyParam = Currency.KES,
 ) -> AgedReceivablesSummaryResponse:
     as_of_date = reporting_date()
     return service.get_aged_receivables(str(currency), as_of_date)
@@ -538,8 +536,8 @@ def get_aged_receivables(
     ),
 )
 def list_aged_receivables_detail(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
-    currency: CurrencyParam = Currency.KES,
     page: PageParam = 1,
     per_page: PerPageParam = 25,
 ) -> AgedReceivablesDetailResponse:
@@ -562,8 +560,8 @@ def list_aged_receivables_detail(
     ),
 )
 def get_aged_payables(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
-    currency: CurrencyParam = Currency.KES,
 ) -> AgedPayablesSummaryResponse:
     as_of_date = reporting_date()
     return service.get_aged_payables(str(currency), as_of_date)
@@ -576,8 +574,8 @@ def get_aged_payables(
     description="Individual outstanding expense rows with bucket and days overdue.",
 )
 def list_aged_payables_detail(
+    currency: CurrencyParam,
     service: ReportsServiceDep,
-    currency: CurrencyParam = Currency.KES,
     page: PageParam = 1,
     per_page: PerPageParam = 25,
 ) -> AgedPayablesDetailResponse:

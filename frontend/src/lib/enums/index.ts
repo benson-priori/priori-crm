@@ -37,8 +37,6 @@ export const customerTypeOptions = [
 export const currencyOptions = [
      { value: "KES", label: "KES" },
      { value: "USD", label: "USD" },
-     { value: "EUR", label: "EUR" },
-     { value: "GBP", label: "GBP" },
 ] satisfies Array<{ value: Currency; label: string }>;
 
 export const transactionTypeOptions = [

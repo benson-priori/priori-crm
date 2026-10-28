@@ -46,6 +46,22 @@ class RequestIDMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class SettingsVersionMiddleware(BaseHTTPMiddleware):
+    """Return the organisation's settings version on authenticated responses.
+
+    ``get_current_user`` records the version in ``request.state``; the web
+    app compares it with the settings it loaded and refetches them when it
+    moved, so a saved change reaches every open tab on its next request.
+    """
+
+    async def dispatch(self, request: Request, call_next: Callable) -> Response:
+        response = await call_next(request)
+        version = getattr(request.state, "settings_version", None)
+        if version is not None:
+            response.headers["X-Settings-Version"] = str(version)
+        return response
+
+
 class RequestLoggingMiddleware(BaseHTTPMiddleware):
     """Log all HTTP requests with timing information."""
 
@@ -206,7 +222,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         """Resolve a stable per-client bucket key.
 
         Order of preference:
-        1. Authenticated user (JWT `sub`) - survives shared/proxy IPs.
+        1. Authenticated user (JWT `sub`) - survives shared/proxy IPs - in
+           the organisation the token acts in (`org`), so traffic is
+           attributed to the organisation it is for.
         2. First hop of X-Forwarded-For, but only when explicitly trusted
            (behind a known proxy); the header is otherwise spoofable.
         3. Raw socket IP.
@@ -223,7 +241,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     )
                     sub = payload.get("sub")
                     if sub:
-                        return f"user:{sub}"
+                        org = payload.get("org")
+                        return f"user:{sub}:org:{org}" if org else f"user:{sub}"
                 except Exception:  # noqa: S110 — deliberate fallthrough to IP identity on any bad token
                     # Invalid/expired token: fall through to IP-based identity.
                     pass

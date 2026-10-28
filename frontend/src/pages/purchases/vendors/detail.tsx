@@ -31,6 +31,7 @@ import {
 import { Download, Eye, FileClock, FilePlus, Pencil } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
+import { defaultRowsPerPage } from "@/lib/formats";
 
 
 /**
@@ -126,7 +127,7 @@ export default function VendorDetailPage() {
   // Source filter: purchase_order | expense | payments
   const [typeTab, setTypeTab] = useState<VendorTxnType>("purchase_order");
   const [currentPage, setCurrentPage] = useState(1);
-  const [perPage, setPerPage] = useState(10);
+  const [perPage, setPerPage] = useState(defaultRowsPerPage);
   const [transactions, setTransactions] = useState<VendorTxnRow[]>([]);
   const [totalPages, setTotalPages] = useState(1);
   const [isLoadingTransactions, setIsLoadingTransactions] = useState(true);

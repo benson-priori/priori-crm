@@ -6,11 +6,13 @@ import RouteErrorBoundary from "@/components/errors/RouteErrorBoundary";
 import { LoadingState } from "@/components/ui/LoadingState";
 import LoginPage from "@/pages/auth/login";
 import NotFoundPage from "@/pages/errors/not-found";
+import LandingRedirect from "./auth/LandingRedirect";
 import RequireAuth from "./auth/RequireAuth";
 import RequireModule from "./auth/RequireModule";
 import RequirePlatformOperator from "./auth/RequirePlatformOperator";
 import DefaultLayout from "./layout/default-layout";
 import PlatformLayout from "./layout/platform-layout";
+import PlatformSettingsLayout from "./layout/platform-settings-layout";
 import SettingsLayout from "./layout/settings-layout";
 
 
@@ -36,6 +38,10 @@ const routes = [
         element: lazyPage(() => import("@/pages/auth/otp")),
     },
     {
+        path: "/choose-organisation",
+        element: lazyPage(() => import("@/pages/auth/choose-organisation")),
+    },
+    {
         path: "/forgot-password",
         element: lazyPage(() => import("@/pages/auth/forgot-password")),
     },
@@ -57,7 +63,7 @@ const routes = [
                 children: [
                     {
                         index: true,
-                        element: <Navigate to="/dashboard" replace />,
+                        element: <LandingRedirect />,
                     },
                     {
                         path: "dashboard",
@@ -418,6 +424,18 @@ const routes = [
                         ],
                     },
                     {
+                        // My preferences: the signed-in person's own display and
+                        // working preferences (any role).
+                        path: "preferences",
+                        element: lazyPage(() => import("@/pages/preferences")),
+                        handle: {
+                            header: {
+                                title: "My preferences",
+                                description: "How the app looks and behaves for you.",
+                            },
+                        },
+                    },
+                    {
                         // Owner Settings section (issue #58 / ADR-0011):
                         // business details + branding, document defaults, and
                         // the READ-ONLY module entitlements granted by the
@@ -435,7 +453,47 @@ const routes = [
                                 handle: {
                                     header: {
                                         title: "Settings",
-                                        description: "Business details, branding and logo for your organisation.",
+                                        description: "Business details for your organisation.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "branding",
+                                element: lazyPage(() => import("@/pages/settings/branding")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "How your organisation is named and pictured.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "colours",
+                                element: lazyPage(() => import("@/pages/settings/colours")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "Your organisation's colours on screen and on documents.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "locale",
+                                element: lazyPage(() => import("@/pages/settings/locale")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "Language, time zone, and how dates and amounts are written.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "money",
+                                element: lazyPage(() => import("@/pages/settings/money")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "Exchange rates and what new customers' billing profiles start with.",
                                     },
                                 },
                             },
@@ -445,7 +503,27 @@ const routes = [
                                 handle: {
                                     header: {
                                         title: "Settings",
-                                        description: "Organisation-wide document defaults.",
+                                        description: "Numbering, terms and email text for new documents.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "sales-desk",
+                                element: lazyPage(() => import("@/pages/settings/sales-desk")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "Pipeline weighting, rep targets and the onboarding checklist.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "security",
+                                element: lazyPage(() => import("@/pages/settings/security")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "How long sign-ins last, passwords and who can be invited.",
                                     },
                                 },
                             },
@@ -456,6 +534,26 @@ const routes = [
                                     header: {
                                         title: "Settings",
                                         description: "Modules granted to your organisation by the platform operator.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "members",
+                                element: lazyPage(() => import("@/pages/settings/members")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "People in your organisation and their roles.",
+                                    },
+                                },
+                            },
+                            {
+                                path: "history",
+                                element: lazyPage(() => import("@/pages/settings/history")),
+                                handle: {
+                                    header: {
+                                        title: "Settings",
+                                        description: "Every change to your organisation's settings and members.",
                                     },
                                 },
                             },
@@ -662,28 +760,48 @@ const routes = [
                 ],
             },
             /*
-             * Platform-operator console (#62, ADR-0011): a third sibling
-             * shell with its own minimal chrome (no tenant sidebar). Gated
-             * on the platform_operator role, mirroring the backend's
-             * require_role(PLATFORM_OPERATOR) on every /platform route; the
-             * server-side gate remains authoritative. Tenant navigation
-             * never links here, and RequireAuth routes operators here away
-             * from the tenant shells.
+             * Platform-operator settings (#62, ADR-0011): a third sibling
+             * shell with its own minimal chrome (no tenant sidebar). Its
+             * pages sit under /settings/ so the system owner finds them
+             * where settings are, but in the operator shell, because an
+             * operator has no organisation and the tenant header reads
+             * useOrganisation().
+             *
+             * The paths cannot collide with the tenant Settings branch
+             * above: these are "organisations" and "platform-audit", and
+             * RequireAuth keeps an operator on them and everyone else off
+             * (RequirePlatformOperator mirrors the backend's
+             * require_role(PLATFORM_OPERATOR); the server-side gate stays
+             * authoritative). Tenant navigation never links here.
              */
             {
-                path: "platform",
+                path: "settings",
                 element: <RequirePlatformOperator />,
                 children: [
                     {
                         element: <PlatformLayout />,
                         children: [
                             {
-                                index: true,
-                                element: lazyPage(() => import("@/pages/platform")),
+                                element: <PlatformSettingsLayout />,
+                                children: [
+                                    {
+                                        path: "organisations",
+                                        element: lazyPage(() => import("@/pages/platform/organisations")),
+                                    },
+                                    {
+                                        path: "platform-audit",
+                                        element: lazyPage(() => import("@/pages/platform/audit")),
+                                    },
+                                ],
                             },
                         ],
                     },
                 ],
+            },
+            {
+                // Where the console used to live; keeps old links working.
+                path: "platform",
+                element: <Navigate to="/settings/organisations" replace />,
             },
         ],
     },

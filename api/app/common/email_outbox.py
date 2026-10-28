@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.common.database import Base
+from app.common.tenancy import OrganisationStamped
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ class EmailOutboxStatus:
     DEAD = "dead"  # attempts exhausted; needs operator attention
 
 
-class EmailOutbox(Base):
+class EmailOutbox(OrganisationStamped, Base):
     """One queued outbound email, written in-transaction with its trigger."""
 
     __tablename__ = "email_outbox"
@@ -273,6 +274,20 @@ class EmailOutboxService:
     # Internals
 
     def _attempt(self, row: EmailOutbox) -> bool:
+        """One delivery attempt, in the organisation the email belongs to.
+
+        The drainer runs outside any organisation; the email's branding and
+        its document attachment both come from the row's organisation.
+        """
+        from app.common import tenancy
+
+        organisation = row.owner_profile_id
+        if organisation is None or tenancy.organisation_id(self._db) == organisation:
+            return self._attempt_in_scope(row)
+        with tenancy.organisation_scope(organisation, self._db):
+            return self._attempt_in_scope(row)
+
+    def _attempt_in_scope(self, row: EmailOutbox) -> bool:
         """One delivery attempt with durable bookkeeping."""
         from app.lib.email import email_service
 

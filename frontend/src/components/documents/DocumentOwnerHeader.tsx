@@ -50,20 +50,16 @@ export function DocumentOwnerHeader({
         )}
       </div>
 
-      {/*
-       * Owner identity: the same fields the PDF prints, in the same order.
-       * Name, address, then email set off by a gap. Phone, tax PIN and
-       * website are deliberately absent here because the document does not
-       * carry them either, so what you see on screen is what the customer
-       * receives. The tax PIN appears against the VAT line in the totals.
-       */}
-      <div className="flex flex-col gap-2 text-gray-800">
+      {/* Owner identity */}
+      <div className="flex flex-col gap-1 text-gray-800">
         <h3 className="font-bold text-sm mb-1">{profile?.fullName ?? ""}</h3>
         {profile?.address && <p className="text-sm">{profile.address}</p>}
-        {profile?.locationWatermark && (
-          <p className="text-sm">{profile.locationWatermark}</p>
+        {profile?.phone && <p className="text-sm">{profile.phone}</p>}
+        {profile?.email && <p className="text-sm">{profile.email}</p>}
+        {profile?.taxPin && (
+          <p className="text-sm">Tax PIN: {profile.taxPin}</p>
         )}
-        {profile?.email && <p className="text-sm mt-2">{profile.email}</p>}
+        {profile?.website && <p className="text-sm">{profile.website}</p>}
         {showEdit && (
           <Link
             to="/settings/organisation"

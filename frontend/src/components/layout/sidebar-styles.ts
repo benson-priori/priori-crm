@@ -10,9 +10,16 @@
  * pill in brand purple. Add a token here, not in one of the two sidebars.
  */
 
-/** The rail itself. Width is applied by the caller (collapsed vs expanded). */
+/** The rail itself. Width is applied by the caller (collapsed vs expanded).
+ *
+ * h-full, not h-screen: the shell is h-screen *with* pt-2, so its content box
+ * is 8px shorter than the viewport. An explicit 100vh here also opts the rail
+ * out of the flex stretch that sizes its sibling, so it overhung the shell by
+ * those 8px and the shell's overflow-hidden clipped the footer off the bottom.
+ * h-full resolves against the shell's content box, so the rail and the content
+ * card are exactly the same height. */
 export const RAIL =
-    "bg-gray-100 flex flex-col h-screen shrink-0 transition-all duration-200";
+    "bg-gray-100 flex flex-col h-full shrink-0 transition-all duration-200";
 
 /** Nav region: scrolls on its own so the footer never leaves the viewport.
  *  The scrollbar chrome is hidden — on a short viewport a permanent track

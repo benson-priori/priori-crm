@@ -12,7 +12,7 @@ from sqlalchemy.orm import joinedload, lazyload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService
+from app.common.document_service import BaseDocumentService, document_settings
 from app.common.exceptions import (
     BadRequestException,
     ConflictException,
@@ -33,6 +33,7 @@ from app.common.fx import usd_equivalent
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.constants.enums import DiscountType, QuoteStatus, TaxType
+from app.modules.products.catalogue import attach_product_ids
 from app.modules.quotes.models import Quote, QuoteLineItem
 from app.modules.quotes.queries import (
     QuoteExportQuery,
@@ -131,9 +132,8 @@ class QuoteService(BaseDocumentService):
     ) -> Quote:
         """Create a new quote with line items and automatic calculations.
 
-        ``deal_id`` links the quote to the Sales Desk deal it was created
-        from (issue #44). It is set only by the deals prefill flow, never
-        directly from the public create endpoint.
+        ``deal_id`` links the quote to the Sales Desk deal it was created from.
+        It is set only by the deals prefill flow, never directly from the public create endpoint.
         """
         from app.constants.enums import CustomerStatus
         from app.modules.customers.models import Customer
@@ -155,7 +155,7 @@ class QuoteService(BaseDocumentService):
         # Currency policy: a quote may be billed in the customer's own
         # currency (legacy single-currency contract) or in any of the
         # customer's billing-profile currencies (USD/KES dual-profile
-        # contract, issues #43/#44). Anything else is rejected; when the
+        # contract). Anything else is rejected; when the
         # client sent no currency it is pinned to the customer's.
         if "currency" in data.model_fields_set and data.currency != customer.currency:
             profile_currencies = {p.currency for p in customer.billing_profiles}
@@ -186,6 +186,9 @@ class QuoteService(BaseDocumentService):
         line_items_data = build_line_items(
             data.line_items, tax_point_date=data.transaction_date
         )
+        # The shared builder knows nothing of products: record which
+        # catalogue product each line was priced from (checked to exist here).
+        attach_product_ids(self._db, line_items_data, data.line_items)
         if vat_enabled:
             # Document-level VAT replaces per-line tax (mirrors PO-level VAT).
             neutralize_line_tax(line_items_data)
@@ -200,6 +203,11 @@ class QuoteService(BaseDocumentService):
                 subtotal - discount_value, vat_enabled, vat_rate
             )
         total_due = subtotal - discount_value + tax_total
+
+        # Left out entirely, a new quote carries the organisation's terms.
+        terms_and_conditions = data.terms_and_conditions
+        if "terms_and_conditions" not in data.model_fields_set:
+            terms_and_conditions = document_settings(self._db).quote_terms
 
         def _build() -> Quote:
             quote = Quote(
@@ -221,6 +229,7 @@ class QuoteService(BaseDocumentService):
                 total_due=total_due,
                 rfq_rfp_number=data.rfq_rfp_number,
                 notes=data.notes,
+                terms_and_conditions=terms_and_conditions,
                 created_by=user_id,
             )
             self._db.add(quote)
@@ -514,6 +523,7 @@ class QuoteService(BaseDocumentService):
             )
 
         # Handle line items update (replace all)
+        line_items_replaced = False
         if "line_items" in update_data:
             self._db.query(QuoteLineItem).filter(
                 QuoteLineItem.quote_id == quote_id
@@ -523,6 +533,9 @@ class QuoteService(BaseDocumentService):
             line_items_data = build_line_items(
                 line_items_raw, tax_point_date=effective_transaction_date
             )
+            # Lines are replaced wholesale, so the product links are too: a
+            # client keeps a link by sending productId again.
+            attach_product_ids(self._db, line_items_data, line_items_raw)
             if effective_vat_enabled:
                 # Document-level VAT replaces per-line tax (mirrors POs).
                 neutralize_line_tax(line_items_data)
@@ -533,6 +546,7 @@ class QuoteService(BaseDocumentService):
 
             update_data["subtotal"] = subtotal
             update_data["tax_total"] = tax_total
+            line_items_replaced = True
         elif "vat_enabled" in update_data:
             if effective_vat_enabled:
                 # VAT switched on without replacing line items: neutralise
@@ -594,6 +608,12 @@ class QuoteService(BaseDocumentService):
 
         quote.version += 1
         self._db.flush()
+
+        if line_items_replaced:
+            # get_by_id loaded the collection before the rows were replaced,
+            # so the caller would otherwise serialise the deleted lines --
+            # and a line that dropped its product would still show it.
+            self._db.expire(quote, ["line_items"])
 
         logger.info(
             f"Updated quote: {quote.quote_number}",
@@ -854,6 +874,7 @@ class QuoteService(BaseDocumentService):
                             "quantity": item.quantity,
                             "unit_price": item.unit_price,
                             "tax_type": item.tax_type,
+                            "product_id": item.product_id,
                         }
                         for item in quote.line_items
                     ],
@@ -864,6 +885,7 @@ class QuoteService(BaseDocumentService):
                     vat_rate=quote.vat_rate,
                     rfq_number=quote.rfq_rfp_number,
                     notes=quote.notes,
+                    terms_and_conditions=quote.terms_and_conditions,
                 )
 
                 try:
@@ -1030,7 +1052,7 @@ class QuoteService(BaseDocumentService):
         return self._ref_gen().generate(
             model=Quote,
             column=Quote.quote_reference,
-            prefix="QT",
+            prefix=document_settings(self._db).reference_prefix("quote"),
             lock_key="quote_reference_gen",
             width=4,
             use_date_scope=False,

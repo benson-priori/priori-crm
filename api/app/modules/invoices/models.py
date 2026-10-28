@@ -7,6 +7,7 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
@@ -21,6 +22,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from app.common.database import Base
 from app.common.financial import get_tax_rate
 from app.common.reporting_time import calculate_days_overdue, check_is_overdue
+from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -29,7 +31,7 @@ from app.constants.enums import (
 )
 
 
-class Invoice(Base):
+class Invoice(TenantScoped, Base):
     """
     Invoice entity with financial calculations and state machine.
 
@@ -73,7 +75,7 @@ class Invoice(Base):
         # amount_paid) is allowed to go negative to represent a credit owed
         # back. See migration a6b7c8d9e0f1.
         CheckConstraint(
-            "currency IN ('KES', 'USD', 'EUR', 'GBP')",
+            "currency IN ('KES', 'USD')",
             name="ck_invoices_valid_currency",
         ),
         CheckConstraint(
@@ -95,8 +97,15 @@ class Invoice(Base):
         Index("ix_invoices_status_due_date", "status", "due_date"),
         Index("ix_invoices_transaction_date", "transaction_date"),
         Index("ix_invoices_created_at", "created_at"),
-        # Unique constraint on invoice number
-        UniqueConstraint("invoice_number", name="uq_invoices_invoice_number"),
+        # Numbers and references are unique within an organisation
+        UniqueConstraint(
+            "owner_profile_id", "invoice_number", name="uq_invoices_invoice_number"
+        ),
+        UniqueConstraint(
+            "owner_profile_id",
+            "invoice_reference",
+            name="uq_invoices_invoice_reference",
+        ),
     )
 
     # Primary Key
@@ -110,7 +119,6 @@ class Invoice(Base):
     # Invoice Identification
     invoice_number: Mapped[str] = mapped_column(
         String(50),
-        unique=True,
         nullable=False,
         index=True,
         comment="System-generated invoice number (e.g., INV-20240707)",
@@ -118,7 +126,6 @@ class Invoice(Base):
 
     invoice_reference: Mapped[str] = mapped_column(
         String(50),
-        unique=True,
         nullable=False,
         index=True,
         comment="User-facing invoice reference (e.g., IN-0101)",
@@ -254,6 +261,12 @@ class Invoice(Base):
         comment="Customer-facing notes (appears on invoice)",
     )
 
+    terms_and_conditions: Mapped[str | None] = mapped_column(
+        Text,
+        nullable=True,
+        comment="Terms & conditions (max 2000 chars enforced in schema layer)",
+    )
+
     # Timestamps
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -384,7 +397,7 @@ class Invoice(Base):
         )
 
 
-class InvoiceLineItem(Base):
+class InvoiceLineItem(TenantScoped, Base):
     """
     Individual line item within an invoice.
 
@@ -417,6 +430,21 @@ class InvoiceLineItem(Base):
         UniqueConstraint(
             "invoice_id", "line_number", name="uq_line_items_invoice_line_number"
         ),
+        # A line can only point at a product of its own organisation, and a
+        # product some line points at cannot be deleted (RESTRICT). The line
+        # keeps its own name and price, so a product change never alters an
+        # invoice. No relationship(): nothing navigates from a line to a product.
+        ForeignKeyConstraint(
+            ["owner_profile_id", "product_id"],
+            ["products.owner_profile_id", "products.id"],
+            name="fk_invoice_line_items_product",
+            ondelete="RESTRICT",
+        ),
+        Index(
+            "ix_invoice_line_items_product_id",
+            "product_id",
+            postgresql_where=text("product_id IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -432,8 +460,11 @@ class InvoiceLineItem(Base):
         nullable=False,
     )
 
-    # TODO: Add product_id when Products module exists
-    # product_id: Mapped[uuid.UUID | None] = mapped_column(...)
+    product_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        comment=("Catalogue product the line was priced from (NULL = free-text line)"),
+    )
 
     line_number: Mapped[int] = mapped_column(
         Integer,
@@ -529,7 +560,7 @@ class InvoiceLineItem(Base):
         )
 
 
-class Payment(Base):
+class Payment(TenantScoped, Base):
     """
     Payment record against an invoice.
 
