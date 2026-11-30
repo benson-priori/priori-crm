@@ -126,7 +126,9 @@ fi
 log "Backing up to $BACKUP"
 # Remove the partial file if pg_dump fails: a truncated dump that restores
 # cleanly up to the truncation point is worse than no dump at all.
-pg_dump -Fc "$PG_URL" > "$BACKUP" || {
+# Tenant tables FORCE row-level security (ADR-0015): plain pg_dump aborts on
+# them, so dump under the policy with the app's bypass setting on.
+PGOPTIONS="-c app.rls_bypass=on" pg_dump -Fc --enable-row-security "$PG_URL" > "$BACKUP" || {
   rc=$?
   rm -f "$BACKUP"
   log "FATAL: pg_dump failed (exit $rc) — partial dump removed"

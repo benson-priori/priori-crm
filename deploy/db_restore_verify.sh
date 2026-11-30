@@ -46,7 +46,9 @@ REQUIRED_NONEMPTY="${REQUIRED_NONEMPTY:-users customers invoices payments audit_
 EXPECTED_ALEMBIC_REV="${EXPECTED_ALEMBIC_REV:-}"
 
 log() { printf '[%s] %s\n' "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" "$*"; }
-q() { psql "$SCRATCH_DB_URL" -X -A -t -v ON_ERROR_STOP=1 -c "$1"; }
+# The restore keeps FORCE row-level security on tenant tables (ADR-0015);
+# without the bypass setting every count below would read 0 rows.
+q() { PGOPTIONS="-c app.rls_bypass=on" psql "$SCRATCH_DB_URL" -X -A -t -v ON_ERROR_STOP=1 -c "$1"; }
 
 # Verification summary: every check registers its outcome here so the run
 # ends with one table, whatever mix of passes and failures preceded it.
