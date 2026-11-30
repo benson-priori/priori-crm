@@ -128,8 +128,9 @@ log "Dumping database (encrypted) to $DB_DUMP"
 # Remove the partial file if any pipe stage fails: a truncated dump that
 # restores cleanly up to the truncation point is worse than no dump at all.
 # pipefail makes a pg_dump failure fail the whole pipeline even though age
-# is the last stage.
-pg_dump -Fc "$PG_URL" | age -e -R "$AGE_RECIPIENTS_FILE" > "$DB_DUMP" || {
+# is the last stage. Tenant tables FORCE row-level security (ADR-0015): plain
+# pg_dump aborts on them, so dump under the policy with the bypass setting on.
+PGOPTIONS="-c app.rls_bypass=on" pg_dump -Fc --enable-row-security "$PG_URL" | age -e -R "$AGE_RECIPIENTS_FILE" > "$DB_DUMP" || {
   rc=$?
   rm -f "$DB_DUMP"
   log "FATAL: pg_dump | age failed (exit $rc) — partial dump removed"
