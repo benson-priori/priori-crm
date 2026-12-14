@@ -143,7 +143,7 @@ class TestVatComplianceRefDefault:
         # must default from it when the client omits it.
         owner = OwnerService(db)
         owner.current_profile()
-        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
+        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="P051234567Q"))
         db.flush()
 
         vendor = _vendor(db)
@@ -151,12 +151,12 @@ class TestVatComplianceRefDefault:
         po = svc.create(
             _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
         )
-        assert po.vat_compliance_ref == "OWNER-PIN-999"
+        assert po.vat_compliance_ref == "P051234567Q"
 
     def test_explicit_ref_overrides_owner_default(self, db):
         owner = OwnerService(db)
         owner.current_profile()
-        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
+        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="P051234567Q"))
         db.flush()
 
         vendor = _vendor(db)
@@ -176,7 +176,7 @@ class TestVatComplianceRefDefault:
         # new owner-derived vat_compliance_ref.
         owner = OwnerService(db)
         owner.current_profile()
-        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
+        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="P051234567Q"))
         db.flush()
 
         vendor = _vendor(db, tax_id_pin="VENDOR-PIN-777")
@@ -185,7 +185,7 @@ class TestVatComplianceRefDefault:
             _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
         )
         assert po.compliance_ref == "VENDOR-PIN-777"
-        assert po.vat_compliance_ref == "OWNER-PIN-999"
+        assert po.vat_compliance_ref == "P051234567Q"
 
 
 # UPDATE-TIME RECOMPUTE

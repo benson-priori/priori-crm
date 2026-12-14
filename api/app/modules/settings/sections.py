@@ -64,10 +64,6 @@ from app.lib.config import settings
 DEFAULT_PRIMARY_COLOUR = "#912b90"
 DEFAULT_SECONDARY_COLOUR = "#2c1a54"
 DEFAULT_ACCENT_COLOUR = "#3ab3e5"
-# Documents carry the organisation's brand, not the app's colours
-# (Business Central handoff §1.2 and §3): these defaults apply to PDFs only.
-DEFAULT_DOCUMENT_HEADER_COLOUR = "#4a1468"
-DEFAULT_DOCUMENT_ACCENT_COLOUR = "#c0359e"
 
 _HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _HTTPS_URL = re.compile(r"^https://[^\s/$.?#][^\s<>\"]*$", re.IGNORECASE)
@@ -239,14 +235,14 @@ class ColourSettings(SectionModel):
         description="Highlights such as the Sent status and charts",
     )
     document_header: str | None = Field(
-        DEFAULT_DOCUMENT_HEADER_COLOUR,
+        None,
         description=(
             "Brand primary on documents: table headers on PDFs; empty means "
             "the secondary colour"
         ),
     )
     document_accent: str | None = Field(
-        DEFAULT_DOCUMENT_ACCENT_COLOUR,
+        None,
         description=(
             "Brand accent on documents: summary panels on PDF statements; "
             "empty means the primary colour"

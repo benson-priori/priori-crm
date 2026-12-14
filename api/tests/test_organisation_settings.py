@@ -70,14 +70,12 @@ class TestReading:
             "sales_desk",
             "security",
         }
-        # App colours unchanged; documents default to the brand palette of
-        # the Business Central handoff (§3).
         assert sections["colours"]["value"] == {
             "primary": "#912b90",
             "secondary": "#2c1a54",
             "accent": "#3ab3e5",
-            "documentHeader": "#4a1468",
-            "documentAccent": "#c0359e",
+            "documentHeader": None,
+            "documentAccent": None,
         }
         assert sections["payments"]["value"] == {"mpesa": None, "bank": None}
         assert sections["locale"]["value"]["locale"] == "en-KE"

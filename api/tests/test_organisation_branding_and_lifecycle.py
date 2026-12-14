@@ -241,7 +241,7 @@ class TestLogo:
         big = PNG_1PX + b"\0" * MAX_LOGO_BYTES
         resp = self._upload(client, admin, "logo.png", big, "image/png")
         assert resp.status_code == 422
-        assert "300 KB" in resp.json()["detail"]
+        assert "300 KB" in resp.json()["error"]
 
     def test_non_image_logo_is_refused(self, client, db):
         admin = _user(db, "admin@mail.com")
