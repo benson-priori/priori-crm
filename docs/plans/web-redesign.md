@@ -1,0 +1,84 @@
+# Web redesign plan (Business Central handoff, 2 Dec 2026)
+
+Spec: `D:\src\prioritech\business-central-handoff\DEVELOPER_HANDOFF.md` with the prototype in `prototype/`.
+Approach: **keep the FastAPI backend, rebuild the React frontend** to the approved design. Change the backend only where the design can't work without it, and do that as separate, reviewed changes.
+
+## Decisions (14 Dec 2026)
+
+- **Location:** a new `web/` Vite app beside `frontend/`. The plumbing listed in §1 is copied over and cleaned up. `frontend/` stays live until cutover.
+- **Dependencies:** drop recharts, react-pdf, vite-plugin-svgr, the radix packages, cva and tailwind-merge. Keep react-hook-form, @hookform/resolvers and zod.
+- **Runtime dependencies for `web/`:** react, react-dom, react-router-dom, tailwindcss with @tailwindcss/vite, lucide-react, react-hook-form, @hookform/resolvers and zod. Ask before adding anything else.
+- **Sequencing:** align the backend to the spec first (§5), then build screens on it.
+
+## 1. What we keep from `frontend/`
+
+The plumbing is sound and already secure by design:
+
+- `lib/api.ts`: single-flight token refresh, org header, a 409/403 org guard, GET retries, 422 → field errors
+- `lib/auth-storage.ts`, `session-channel.ts`, `session-cache.ts`, `apiTypes.ts`, and the formats/date/tax helpers
+- `services/*`: one API module per domain, typed from OpenAPI
+- the Auth, Organisation and OwnerProfile providers, the route guards, and the `use-*-form` hooks
+- Vite, Vercel and CI config
+
+## 2. What we rebuild
+
+- `components/ui`: a small set of accessible primitives. Today 33 of the 35 are hand-rolled, and Dialog, Dropdown and Select have accessibility gaps.
+- the layouts: the Business Central shell and a separate Sales Desk shell
+- every page, and one shared document editor in place of the three near-duplicates
+- one `useResource` / `useList` data hook in place of the copy-pasted `useEffect` fetching on every list page (DRY)
+- the router, split per area: it is currently one 817-line file
+
+The design tokens from handoff §9 go into `index.css` `@theme`. The rules from §1 apply: purple accent, `⋯` action menus, days left in blue and overdue in red, one currency per view, and no charts on the dashboard.
+
+## 3. Proposed dependency changes (need approval)
+
+| Package | Used in | Proposal |
+|---|---|---|
+| recharts | 2 files | **Drop.** The dashboard has no charts, and Sales Desk bookings can be CSS bars. |
+| react-pdf | 1 file | **Drop.** PDFs are rendered on the server; preview them in a sandboxed `<iframe>` from a blob URL. This also removes the pdf.js worker loaded at runtime from unpkg. |
+| vite-plugin-svgr | 9 icons | **Drop.** Use lucide-react. |
+| @radix-ui/react-slot, react-label, cva, tailwind-merge | Button and Label | **Drop.** Replace with a few-line `cn()` and variant maps. |
+| clsx | used but undeclared | **Drop.** The in-house `cn()` covers it. |
+| react-hook-form + @hookform/resolvers | 18 files | Decision needed |
+| zod | 5 files | **Keep.** It validates input at the boundary. |
+| Fonts (Poppins, Inter) | — | Self-host the woff2 files under `public/fonts`, with no CDN. |
+
+## 4. Security fixes in scope
+
+- **Remember me:** stop putting access and refresh tokens in localStorage. Keep them in memory plus sessionStorage. A later backend change can move the refresh token to an httpOnly SameSite=Strict cookie.
+- **CORS:** narrow the regex `^https://priori-crm-ou38.*\.vercel\.app$`. Any Vercel project with that prefix can match it.
+- **Document preview:** render PDFs in a sandboxed iframe, and load no third-party scripts at runtime.
+- **OpenAPI:** regenerate `openapi.json`. The committed copy is stale and missing `/auth/switch-organisation` and `/me/context`.
+
+## 5. Backend gaps the design depends on (decisions for the product owner)
+
+Handoff rule 7, "preserve existing calculations", conflicts with the spec in these places. Each needs a decision before its screen is built.
+
+| Area | Today | Spec |
+|---|---|---|
+| Invoice status | paid, partial and overdue are stored, and a cron job sets overdue | derived as of a date |
+| Overpayment | allowed | amount ≤ balance |
+| Cancel invoice | allowed with payments | only when there are no payments |
+| Discount rounding | largest remainder, ROUND_DOWN | `round(line×disc/sub)`, which can differ by 1 cent |
+| Customers | one billing profile per currency | one currency per customer, which locks |
+| Purchase orders | draft → sent → paid, and POs take payments | approve → receive → bill to expense; a PO is never a payable |
+| Expenses | no category, discount or PO link | all three |
+| Statements | no outstanding list, ageing or reconciliation check | all three |
+| Income statement | no cost of sales, and `/overview` includes VAT | COGS, gross profit, excluding VAT |
+| Cashflow | document totals by document date | payments, plus starting cash |
+| Dashboard | balance, income and charts | 6 figures, needs-attention chips, 2 performance sections |
+| Branding | no bank or M-Pesa fields | payment details on invoices |
+| Organisations | created by the operator only | Add and Remove in Settings |
+| Sales Desk | a company is a BC customer; deal quotes are BC quotes; products are USD per seat | separate companies, SD quotes with sync, seat/service products in KES and USD |
+
+## 6. Build order (from handoff §11, adjusted)
+
+1. Foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
+2. Organisations and Settings, within what the API supports today.
+3. Customers, quotes, invoices and payments.
+4. Statements.
+5. Vendors, expenses and POs, against the current PO model until the backend decision is made.
+6. Reports, then the Dashboard.
+7. Sales Desk.
+
+Each step goes on its own branch off `develop`, as a PR with lint, typecheck and build passing, with screenshots at 1280px and 375px.

@@ -37,7 +37,7 @@ class DocumentPdfRenderer:
         else:
             source = owner_service.current_profile()
         return (
-            owner_service.to_owner_info(source),
+            owner_service.owner_info(source),
             owner_service.load_logo_bytes(source),
         )
 
@@ -93,7 +93,7 @@ class DocumentPdfRenderer:
         owner_service = OwnerService(self._db)
         source = owner_service.current_profile()
         return (
-            owner_service.to_owner_info(source),
+            owner_service.owner_info(source),
             owner_service.load_logo_bytes(source),
         )
 

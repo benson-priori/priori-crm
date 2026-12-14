@@ -18,10 +18,12 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
@@ -54,8 +56,17 @@ class OwnerProfile(Base):
             "char_length(full_name) > 0",
             name="ck_owner_profiles_full_name_not_blank",
         ),
-        CheckConstraint("status IN ('active', 'suspended')", name="status"),
+        CheckConstraint("status IN ('active', 'suspended', 'removed')", name="status"),
         CheckConstraint(f"slug ~ '{SLUG_PATTERN}'", name="slug_format"),
+        # Names are unique among organisations still in use, ignoring case;
+        # a removed organisation frees its name.
+        Index(
+            "uq_owner_profiles_full_name_lower",
+            text("lower(full_name)"),
+            unique=True,
+            postgresql_where=text("status <> 'removed'"),
+            sqlite_where=text("status <> 'removed'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -75,7 +86,10 @@ class OwnerProfile(Base):
         nullable=False,
         default="active",
         server_default=text("'active'"),
-        comment="active | suspended (platform operator only)",
+        comment=(
+            "active | suspended (platform operator only) | removed (by its "
+            "own admin; restored by the platform operator)"
+        ),
     )
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     # "Location/Watermark": a short display string rendered as a subtle
@@ -235,6 +249,17 @@ class OwnerProfileSnapshot(TenantScoped, Base):
     currency_display: Mapped[str | None] = mapped_column(String(10), nullable=True)
     header_colour: Mapped[str | None] = mapped_column(String(7), nullable=True)
     accent_colour: Mapped[str | None] = mapped_column(String(7), nullable=True)
+
+    # Brand line and how to pay, frozen at issue time like the rest of the
+    # header: changing the bank account in Settings must never change where
+    # an invoice already sent asks to be paid. NULL prints neither.
+    document_name: Mapped[str | None] = mapped_column(String(60), nullable=True)
+    tagline: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    payment_details: Mapped[dict | None] = mapped_column(
+        JSON,
+        nullable=True,
+        comment="Settings > Payment details (M-Pesa and bank) at issue time",
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

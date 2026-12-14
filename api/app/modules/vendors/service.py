@@ -921,7 +921,7 @@ class VendorService(StateMachineMixin, ServiceBase):
     ) -> tuple[bytes, str, bool]:
         """Build the PDF bytes for a card export and a safe filename stem."""
         from app.common.pdf import DocumentPDFGenerator
-        from app.modules.owner.service import OwnerService
+        from app.common.pdf_renderer import DocumentPdfRenderer
 
         vendor, items, summary, truncated = self.card_export_rows(
             vendor_id, card, period_start, period_end, limit
@@ -929,10 +929,7 @@ class VendorService(StateMachineMixin, ServiceBase):
         title = self._CARD_TITLES.get(card, "Vendor Card")
 
         # Live owner branding (a card is a fresh report, not an issued doc).
-        owner_service = OwnerService(self._db)
-        source = owner_service.current_profile()
-        owner_info = owner_service.to_owner_info(source)
-        logo_bytes = owner_service.load_logo_bytes(source)
+        owner_info, logo_bytes = DocumentPdfRenderer(self._db).load_live_branding()
 
         pdf = DocumentPDFGenerator().generate_list_pdf(
             title=title,

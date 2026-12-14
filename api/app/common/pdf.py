@@ -10,6 +10,7 @@ import logging
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from xml.sax.saxutils import escape as xml_escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_RIGHT
@@ -403,6 +404,107 @@ def _recipient_block(label: str, name: str, party) -> list:
     return flow
 
 
+_BRAND_NAME_STYLE = ParagraphStyle(
+    "BrandName",
+    parent=_STYLES["Normal"],
+    fontName=_FONT_BOLD,
+    fontSize=14,
+    leading=17,
+    textColor=_PURE_BLACK,
+)
+_BRAND_TAGLINE_STYLE = ParagraphStyle(
+    "BrandTagline",
+    parent=_STYLES["Normal"],
+    fontSize=_BODY_PT,
+    leading=_ADDRESS_LEADING,
+    textColor=_MUTED_LABEL,
+)
+
+
+def _text(value) -> str:
+    """Plain text made safe for a Paragraph, which reads its input as markup."""
+    return xml_escape(str(value))
+
+
+def _brand_block(owner, has_logo: bool) -> list:
+    """Name and tagline under (or instead of) the logo, top left.
+
+    The short document name stands in for a missing logo, so a document is
+    never anonymous at the top; with a logo it is printed only when set.
+    """
+    if owner is None:
+        return []
+    flow: list = []
+    name = getattr(owner, "document_name", None)
+    if not name and not has_logo:
+        name = getattr(owner, "full_name", None)
+    if name:
+        flow.append(Paragraph(_text(name), _BRAND_NAME_STYLE))
+    tagline = getattr(owner, "tagline", None)
+    if tagline:
+        flow.append(Paragraph(_text(tagline), _BRAND_TAGLINE_STYLE))
+    return flow
+
+
+def _payment_details_rows(details: dict | None) -> list[tuple[str, str]]:
+    """Label/value rows for how to pay, M-Pesa first (most invoices in Kenya
+    are paid by phone). Empty when nothing is set."""
+    rows: list[tuple[str, str]] = []
+    mpesa = (details or {}).get("mpesa") or {}
+    if mpesa.get("paybill"):
+        rows.append(("M-Pesa paybill", mpesa["paybill"]))
+        rows.append(("Account no.", mpesa.get("account") or ""))
+        if mpesa.get("name"):
+            rows.append(("Name", mpesa["name"]))
+    bank = (details or {}).get("bank") or {}
+    if bank.get("account_number"):
+        bank_line = ", ".join(
+            p for p in (bank.get("bank_name"), bank.get("branch")) if p
+        )
+        rows.append(("Bank", bank_line))
+        rows.append(("Account name", bank.get("account_name") or ""))
+        rows.append(
+            ("Account no.", f"{bank['account_number']} ({bank.get('currency', '')})")
+        )
+        if bank.get("swift_code"):
+            rows.append(("SWIFT", bank["swift_code"]))
+    return rows
+
+
+def _payment_details_block(details: dict | None, content_width: float) -> list:
+    """The "How to pay" section on an invoice (never on a quote)."""
+    rows = _payment_details_rows(details)
+    if not rows:
+        return []
+    table = Table(
+        [
+            [
+                Paragraph(_text(label), _LABEL_STYLE),
+                Paragraph(_text(value), _BODY_STYLE),
+            ]
+            for label, value in rows
+        ],
+        colWidths=[35 * mm, content_width - 35 * mm],
+    )
+    table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 0),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ]
+        )
+    )
+    return [
+        Spacer(1, 10 * mm),
+        Paragraph("How to pay", _SECTION_LABEL_STYLE),
+        Spacer(1, 3 * mm),
+        table,
+    ]
+
+
 _CURRENCY_SYMBOLS = {"USD": "$", "KES": "Ksh"}
 
 
@@ -608,6 +710,7 @@ class DocumentPDFGenerator:
             vat_enabled=getattr(invoice, "vat_enabled", False),
             vat_rate=getattr(invoice, "vat_rate", None),
             vat_compliance_ref=getattr(invoice, "vat_compliance_ref", None),
+            payment_details=getattr(owner, "payment_details", None),
         )
 
     def generate_quote_pdf(self, quote, owner=None, logo_bytes=None) -> bytes:
@@ -1606,6 +1709,8 @@ class DocumentPDFGenerator:
         left_cell: list = []
         if logo_flowable is not None:
             left_cell.append(logo_flowable)
+            left_cell.append(Spacer(1, 2 * mm))
+        left_cell.extend(_brand_block(owner, has_logo=logo_flowable is not None))
 
         right_cell: list = [Paragraph(title, _TITLE_STYLE)]
         # Statements qualify their title with the period they cover; it belongs
@@ -1928,6 +2033,7 @@ class DocumentPDFGenerator:
         vat_enabled: bool = False,
         vat_rate: Decimal | None = None,
         vat_compliance_ref: str | None = None,
+        payment_details: dict | None = None,
     ) -> bytes:
         buf = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -2070,6 +2176,9 @@ class DocumentPDFGenerator:
                 amount_col=_AMOUNT_COL_MM * mm,
             )
         )
+
+        # How to pay sits right under the amount due. Only invoices pass it.
+        elements.extend(_payment_details_block(payment_details, content_width))
 
         # Terms then Notes, in the same section style the purchase order uses.
         for title, content in [

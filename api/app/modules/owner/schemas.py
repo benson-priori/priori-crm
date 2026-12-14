@@ -159,6 +159,40 @@ class PlatformOwnerSummary(BaseModel):
     model_config = {"populate_by_name": True, "from_attributes": True}
 
 
+class OrganisationSelfCreate(BaseModel):
+    """POST /owner/organisations: a new organisation the caller will run."""
+
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str | None = Field(
+        None,
+        max_length=40,
+        description="Short name used in links; derived from the name when empty",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        from app.modules.platform.schemas import _check_name
+
+        return _check_name(value)
+
+    @field_validator("slug")
+    @classmethod
+    def _slug(cls, value: str | None) -> str | None:
+        from app.modules.platform.schemas import _check_slug
+
+        return _check_slug(value) if value and value.strip() else None
+
+
+class OrganisationSummary(BaseModel):
+    """An organisation the caller belongs to, with their role there."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    role: str
+
+
 class PlatformOwnersResponse(BaseModel):
     """Every owner profile (GET /platform/owners)."""
 
@@ -187,6 +221,11 @@ class OwnerInfo(BaseModel):
     # resolve the jurisdiction-aware compliance-reference label (PO-10)
     # without reading the live profile.
     jurisdiction: str | None = None
+    # Brand line and payment details (Settings > Branding / Payment
+    # details), frozen on the snapshot for issued documents.
+    document_name: str | None = None
+    tagline: str | None = None
+    payment_details: dict | None = None
 
     model_config = {"populate_by_name": True, "from_attributes": True}
 

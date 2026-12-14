@@ -36,11 +36,14 @@ class OwnerStatus(StrEnum):
     """Lifecycle of an organisation (owner profile).
 
     A suspended organisation keeps its data but nobody can sign in to it or
-    use it; only the platform operator (super admin) changes this.
+    use it; only the platform operator (super admin) changes this. A removed
+    organisation is one its own admin took away: it keeps its data too, is
+    hidden from everyone, and only the platform operator can restore it.
     """
 
     ACTIVE = "active"
     SUSPENDED = "suspended"
+    REMOVED = "removed"
 
 
 #: Single source of truth for the roles allowed to perform destructive /

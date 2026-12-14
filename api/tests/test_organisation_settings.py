@@ -63,19 +63,23 @@ class TestReading:
         assert set(sections) == {
             "branding",
             "colours",
+            "payments",
             "locale",
             "money",
             "documents",
             "sales_desk",
             "security",
         }
+        # App colours unchanged; documents default to the brand palette of
+        # the Business Central handoff (§3).
         assert sections["colours"]["value"] == {
             "primary": "#912b90",
             "secondary": "#2c1a54",
             "accent": "#3ab3e5",
-            "documentHeader": None,
-            "documentAccent": None,
+            "documentHeader": "#4a1468",
+            "documentAccent": "#c0359e",
         }
+        assert sections["payments"]["value"] == {"mpesa": None, "bank": None}
         assert sections["locale"]["value"]["locale"] == "en-KE"
         assert sections["locale"]["value"]["timeZone"] == "Africa/Nairobi"
         assert sections["locale"]["value"]["dateStyle"] == "default"

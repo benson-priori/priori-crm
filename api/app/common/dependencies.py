@@ -464,6 +464,18 @@ def get_owner_service(db: DbSession, current_user: CurrentUser):
 OwnerServiceDep = Annotated["OwnerService", Depends(get_owner_service)]  # noqa: F821
 
 
+def get_organisations_service(db: DbSession, current_user: CurrentUser):
+    """Provide an OrganisationsService acting as the signed-in admin."""
+    from app.modules.owner.organisations import OrganisationsService
+
+    return OrganisationsService(db, current_user=current_user)
+
+
+OrganisationsServiceDep = Annotated[
+    "OrganisationsService", Depends(get_organisations_service)  # noqa: F821
+]
+
+
 def get_settings_service(db: DbSession, current_user: CurrentUser):
     """Provide a SettingsService scoped to the current request and acting user."""
     from app.modules.settings.service import SettingsService

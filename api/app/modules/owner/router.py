@@ -5,15 +5,23 @@ require authentication; profile and logo writes require an elevated role
 since this is an organisation-wide setting.
 """
 
-from fastapi import APIRouter, Depends, File, UploadFile, status
+import uuid
+
+from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from fastapi.responses import RedirectResponse, StreamingResponse
 
-from app.common.dependencies import OwnerServiceDep, require_role
+from app.common.dependencies import (
+    OrganisationsServiceDep,
+    OwnerServiceDep,
+    require_role,
+)
 from app.common.reporting_time import reporting_date, reporting_timezone
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import UserRole
 from app.modules.owner.schemas import (
     ModuleSettingsResponse,
+    OrganisationSelfCreate,
+    OrganisationSummary,
     OwnerProfileResponse,
     OwnerProfileUpdate,
     SalesPricingSettings,
@@ -131,6 +139,43 @@ def upload_owner_logo(
 def remove_owner_logo(service: OwnerServiceDep) -> OwnerProfileResponse:
     """Remove the current logo."""
     return _to_response(service.remove_logo(), service)
+
+
+@router.post(
+    "/organisations",
+    response_model=OrganisationSummary,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add an organisation you will run",
+    description=(
+        "Admins only. Creates an empty organisation (own books, branding and "
+        "document numbers starting at 1) with the caller as its admin. Names "
+        "are unique, ignoring case. Switch to it with "
+        "POST /auth/switch-organisation."
+    ),
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
+def create_organisation(
+    body: OrganisationSelfCreate, service: OrganisationsServiceDep
+) -> OrganisationSummary:
+    return service.create(body)
+
+
+@router.delete(
+    "/organisations/{organisation_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Remove an organisation you run",
+    description=(
+        "Admins of the target organisation only, and never the organisation "
+        "the request acts in. Removal hides the organisation and keeps all "
+        "its records; the platform operator can restore it."
+    ),
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
+def remove_organisation(
+    organisation_id: uuid.UUID, service: OrganisationsServiceDep
+) -> Response:
+    service.remove(organisation_id)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

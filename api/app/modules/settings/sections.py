@@ -64,6 +64,10 @@ from app.lib.config import settings
 DEFAULT_PRIMARY_COLOUR = "#912b90"
 DEFAULT_SECONDARY_COLOUR = "#2c1a54"
 DEFAULT_ACCENT_COLOUR = "#3ab3e5"
+# Documents carry the organisation's brand, not the app's colours
+# (Business Central handoff §1.2 and §3): these defaults apply to PDFs only.
+DEFAULT_DOCUMENT_HEADER_COLOUR = "#4a1468"
+DEFAULT_DOCUMENT_ACCENT_COLOUR = "#c0359e"
 
 _HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
 _HTTPS_URL = re.compile(r"^https://[^\s/$.?#][^\s<>\"]*$", re.IGNORECASE)
@@ -94,6 +98,21 @@ def _hex_colour(value: str) -> str:
     if not isinstance(value, str) or not _HEX_COLOUR.match(value.strip()):
         raise ValueError("Use a six-digit hex colour such as #912b90")
     return value.strip().lower()
+
+
+def single_line_text(value: str | None) -> str | None:
+    """Trimmed one-line text that is safe to print in emails and PDFs.
+
+    Line breaks, quotes and angle brackets are refused rather than escaped:
+    these values are printed in email headers and document markup, where
+    each of them can change the meaning of what surrounds it.
+    """
+    if value is None:
+        return None
+    value = value.strip()
+    if any(ch in value for ch in '\r\n<>"'):
+        raise ValueError("Names cannot contain line breaks, quotes or angle brackets")
+    return value or None
 
 
 def _text_bearing_colour(value: str) -> str:
@@ -155,18 +174,24 @@ class BrandingSettings(SectionModel):
         max_length=300,
         description="Link to the organisation's privacy notice, in emails and the app menu",
     )
+    document_name: str | None = Field(
+        None,
+        max_length=60,
+        description=(
+            "Short name printed beside the logo on documents; empty means "
+            "the logo alone (or the business name when there is no logo)"
+        ),
+    )
+    tagline: str | None = Field(
+        None,
+        max_length=120,
+        description="One line printed under the name on documents",
+    )
 
-    @field_validator("display_name", "email_sender_name")
+    @field_validator("display_name", "email_sender_name", "document_name", "tagline")
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        if any(ch in value for ch in '\r\n<>"'):
-            raise ValueError(
-                "Names cannot contain line breaks, quotes or angle brackets"
-            )
-        return value or None
+        return single_line_text(value)
 
     @field_validator("email_footer")
     @classmethod
@@ -214,12 +239,18 @@ class ColourSettings(SectionModel):
         description="Highlights such as the Sent status and charts",
     )
     document_header: str | None = Field(
-        None,
-        description="Table headers on PDFs; empty means the secondary colour",
+        DEFAULT_DOCUMENT_HEADER_COLOUR,
+        description=(
+            "Brand primary on documents: table headers on PDFs; empty means "
+            "the secondary colour"
+        ),
     )
     document_accent: str | None = Field(
-        None,
-        description="Summary panels on PDF statements; empty means the primary colour",
+        DEFAULT_DOCUMENT_ACCENT_COLOUR,
+        description=(
+            "Brand accent on documents: summary panels on PDF statements; "
+            "empty means the primary colour"
+        ),
     )
 
     @field_validator("primary", "secondary")
@@ -239,6 +270,95 @@ class ColourSettings(SectionModel):
         if value is None or not str(value).strip():
             return None
         return _text_bearing_colour(value)
+
+
+_PAYBILL = re.compile(r"^\d{5,7}$")
+_PAYMENT_ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{0,33}$")
+
+
+def _payment_account(value: str) -> str:
+    value = " ".join((value or "").split())
+    if not _PAYMENT_ACCOUNT.match(value):
+        raise ValueError("Use letters, digits, spaces and hyphens only (up to 34)")
+    return value
+
+
+class MpesaDetails(SectionModel):
+    """The M-Pesa paybill a customer pays an invoice into."""
+
+    paybill: str = Field(description="Paybill (business) number, 5 to 7 digits")
+    account: str = Field(description="Account number the customer enters")
+    name: str | None = Field(None, max_length=100, description="Name shown on M-Pesa")
+
+    @field_validator("paybill")
+    @classmethod
+    def _check_paybill(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not _PAYBILL.match(value):
+            raise ValueError("A paybill number is 5 to 7 digits")
+        return value
+
+    @field_validator("account")
+    @classmethod
+    def _check_account(cls, value: str) -> str:
+        return _payment_account(value)
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str | None) -> str | None:
+        return single_line_text(value)
+
+
+class BankDetails(SectionModel):
+    """The bank account a customer pays an invoice into."""
+
+    account_name: str = Field(max_length=100, description="Name on the account")
+    account_number: str = Field(description="Account number or IBAN")
+    currency: Literal["KES", "USD"] = Field(description="Currency of the account")
+    bank_name: str = Field(max_length=100, description="Bank")
+    branch: str | None = Field(None, max_length=100, description="Branch")
+    swift_code: str | None = Field(
+        None, description="SWIFT/BIC, for payments from abroad"
+    )
+
+    @field_validator("account_name", "bank_name", "branch")
+    @classmethod
+    def _check_text(cls, value: str | None) -> str | None:
+        return single_line_text(value)
+
+    @field_validator("account_name", "bank_name")
+    @classmethod
+    def _required(cls, value: str | None) -> str:
+        if not value:
+            raise ValueError("This is required")
+        return value
+
+    @field_validator("account_number")
+    @classmethod
+    def _check_number(cls, value: str) -> str:
+        return _payment_account(value)
+
+    @field_validator("swift_code")
+    @classmethod
+    def _check_swift(cls, value: str | None) -> str | None:
+        value = (value or "").strip().upper()
+        if not value:
+            return None
+        if not re.fullmatch(r"[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?", value):
+            raise ValueError("A SWIFT code is 8 or 11 letters and digits")
+        return value
+
+
+class PaymentSettings(SectionModel):
+    """How customers pay: printed on every invoice, never on quotes.
+
+    Admin-only, recorded in the settings history, and frozen onto each
+    invoice when it is issued, so changing the account here can never
+    redirect payment of an invoice already sent.
+    """
+
+    mpesa: MpesaDetails | None = Field(None, description="M-Pesa paybill details")
+    bank: BankDetails | None = Field(None, description="Bank transfer details")
 
 
 DateStyle = Literal["default", "day_month_year", "month_day_year", "numeric", "iso"]
@@ -657,6 +777,14 @@ SECTIONS: dict[str, SectionSpec] = {
             key="colours",
             title="Colours",
             model=ColourSettings,
+            write_roles=frozenset({UserRole.ADMIN}),
+        ),
+        SectionSpec(
+            key="payments",
+            title="Payment details",
+            model=PaymentSettings,
+            # Changing where money is paid is the classic invoice-fraud
+            # move, so only admins may do it.
             write_roles=frozenset({UserRole.ADMIN}),
         ),
         SectionSpec(

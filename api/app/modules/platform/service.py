@@ -20,6 +20,7 @@ from app.modules.members.models import OrganisationMembership
 from app.modules.members.schemas import MemberInvite
 from app.modules.owner.models import OwnerProfile
 from app.modules.owner.schemas import PlatformOwnerSummary
+from app.modules.owner.service import ensure_organisation_name_free
 from app.modules.platform.schemas import (
     OrganisationCreate,
     OrganisationUpdate,
@@ -101,31 +102,23 @@ class PlatformService:
         return profile
 
     def _slug_free(self, slug: str, ignore: uuid.UUID | None = None) -> None:
-        query = self._db.query(OwnerProfile.id).filter(OwnerProfile.slug == slug)
-        if ignore is not None:
-            query = query.filter(OwnerProfile.id != ignore)
-        if query.first() is not None:
+        from app.modules.owner.organisations import slug_free
+
+        if not slug_free(self._db, slug, ignore):
             raise ConflictException(detail=f"The short name '{slug}' is already taken.")
 
     def create(self, data: OrganisationCreate) -> PlatformOwnerSummary:
         """Create an organisation and invite its first admin."""
         from app.modules.members.service import MembersService
+        from app.modules.owner.organisations import create_organisation
 
-        self._slug_free(data.slug)
-        profile = OwnerProfile(full_name=data.name, slug=data.slug)
-        self._db.add(profile)
-        self._db.flush()
-
+        profile = create_organisation(
+            self._db,
+            name=data.name,
+            slug=data.slug,
+            actor_id=getattr(self._current_user, "id", None),
+        )
         with tenancy.organisation_scope(profile.id, self._db):
-            record_audit_event(
-                self._db,
-                actor_id=getattr(self._current_user, "id", None),
-                entity_type="organisation",
-                entity_id=profile.id,
-                action="organisation.created",
-                before=None,
-                after={"name": profile.full_name, "slug": profile.slug},
-            )
             MembersService(self._db, current_user=self._current_user).invite(
                 MemberInvite(
                     email=data.admin_email,
@@ -134,7 +127,6 @@ class PlatformService:
                     role=UserRole.ADMIN.value,
                 )
             )
-        logger.info("Organisation created", extra={"organisation_id": str(profile.id)})
         return self.organisation(profile.id)
 
     def update(
@@ -155,7 +147,8 @@ class PlatformService:
             self._slug_free(data.slug, ignore=profile.id)
             profile.slug = data.slug
         if data.name is not None:
-            profile.full_name = data.name
+            ensure_organisation_name_free(self._db, data.name, ignore=profile.id)
+            profile.full_name = data.name.strip()
         if data.status is not None:
             profile.status = OwnerStatus(data.status).value
         after = {

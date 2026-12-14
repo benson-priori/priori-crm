@@ -26,6 +26,7 @@ from app.modules.settings.sections import (
     DocumentSettings,
     LocaleSettings,
     MoneySettings,
+    PaymentSettings,
     SalesDeskSettings,
     SecuritySettings,
     resolve_section,
@@ -43,6 +44,7 @@ class ResolvedSettings:
     organisation_name: str
     branding: BrandingSettings
     colours: ColourSettings
+    payments: PaymentSettings
     locale: LocaleSettings
     money: MoneySettings
     documents: DocumentSettings
@@ -58,6 +60,7 @@ class ResolvedSettings:
 _SECTION_FIELDS = (
     "branding",
     "colours",
+    "payments",
     "locale",
     "money",
     "documents",

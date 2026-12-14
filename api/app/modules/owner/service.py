@@ -1,7 +1,9 @@
 """Owner / document-header service"""
 
 import hashlib
+import json
 import logging
+import re
 import secrets
 import uuid
 from collections.abc import Iterator
@@ -14,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.common import tenancy
 from app.common.uploads import validate_upload
-from app.constants.enums import DealStage, ModuleKey
+from app.constants.enums import DealStage, ModuleKey, OwnerStatus
 from app.lib.config import settings
 from app.lib.storage import StorageService, storage_service
 from app.modules.owner.models import (
@@ -72,6 +74,10 @@ RASTER_IMAGE_TYPES = {
     "webp": "image/webp",
 }
 
+#: Document logos are printed small; 300 KB is ample and keeps PDFs light
+#: (Business Central handoff §7).
+MAX_LOGO_BYTES = 300 * 1024
+
 # Profile fields grouped by the settings history section they belong to.
 _HISTORY_GROUPS: dict[str, tuple[str, ...]] = {
     "organisation": (
@@ -112,6 +118,50 @@ def _comparable_number(value):
         except InvalidOperation:
             return value
     return _comparable(value)
+
+
+def ensure_organisation_name_free(
+    db: Session, name: str, ignore: uuid.UUID | None = None
+) -> None:
+    """Refuse a name another organisation already uses (case-insensitive).
+
+    The single rule behind every create and rename, so the operator console,
+    the Settings page and the profile form cannot disagree. A unique index
+    on ``lower(full_name)`` backs it up against a concurrent save.
+    """
+    from sqlalchemy import func
+
+    from app.common.exceptions import ConflictException
+
+    query = db.query(OwnerProfile.id).filter(
+        func.lower(OwnerProfile.full_name) == name.strip().lower(),
+        OwnerProfile.status != OwnerStatus.REMOVED.value,
+    )
+    if ignore is not None:
+        query = query.filter(OwnerProfile.id != ignore)
+    if query.first() is not None:
+        raise ConflictException(
+            detail=f"An organisation called '{name.strip()}' already exists."
+        )
+
+
+#: Kenya Revenue Authority PIN: a letter, nine digits, a letter.
+KRA_PIN_PATTERN = re.compile(r"^[A-Z]\d{9}[A-Z]$")
+
+
+def validate_tax_pin(pin: str | None, jurisdiction: str | None) -> str | None:
+    """Upper-case the PIN and, for Kenya, require the KRA format."""
+    from app.common.exceptions import ValidationException
+
+    if not pin:
+        return None
+    pin = pin.strip().upper()
+    if (jurisdiction or "").upper() == "KE" and not KRA_PIN_PATTERN.match(pin):
+        raise ValidationException(
+            detail="A KRA PIN is a letter, nine digits and a letter, such as P051234567Q.",
+            errors=[{"field": "taxPin", "reason": "invalid_kra_pin"}],
+        )
+    return pin
 
 
 @dataclass(frozen=True)
@@ -183,8 +233,18 @@ class OwnerService:
         Every changed field is recorded in the settings history, and the
         settings version moves so open tabs pick it up.
         """
+        from app.modules.settings import cache
+
         profile = self.current_profile()
         updates = data.model_dump(exclude_unset=True)
+        if "full_name" in updates:
+            ensure_organisation_name_free(self._db, updates["full_name"], profile.id)
+            updates["full_name"] = updates["full_name"].strip()
+        if "tax_pin" in updates:
+            updates["tax_pin"] = validate_tax_pin(
+                updates["tax_pin"],
+                cache.load(self._db, profile.id).documents.jurisdiction,
+            )
         before = {field: getattr(profile, field) for field in updates}
         for field, value in updates.items():
             setattr(profile, field, value)
@@ -393,16 +453,39 @@ class OwnerService:
             "accent_colour": fmt.accent_colour,
         }
 
+    def _document_brand(self, profile: OwnerProfile) -> dict:
+        """Brand line and payment details, as stored on a snapshot.
+
+        Unset values are NULL, so an organisation that never filled them in
+        keeps producing the same snapshots.
+        """
+        from app.modules.settings import cache
+
+        resolved = cache.load(self._db, profile.id)
+        payments = resolved.payments.model_dump(mode="json", exclude_none=True)
+        return {
+            "document_name": resolved.branding.document_name,
+            "tagline": resolved.branding.tagline,
+            "payment_details": payments or None,
+        }
+
     @staticmethod
-    def _content_hash(header: dict, look: dict[str, str | None] | None = None) -> str:
+    def _content_hash(
+        header: dict,
+        look: dict[str, str | None] | None = None,
+        brand: dict | None = None,
+    ) -> str:
         """Stable digest over the rendered header values.
 
-        The document look joins the digest only when it differs from the
-        original, so existing snapshots keep matching unchanged profiles.
+        The document look and brand join the digest only when they differ
+        from the original, so existing snapshots keep matching unchanged
+        profiles.
         """
         parts = [str(header.get(f) or "") for f in _SNAPSHOT_FIELDS]
         if look and any(look.values()):
             parts += [str(look[key] or "") for key in sorted(look)]
+        if brand and any(brand.values()):
+            parts.append(json.dumps(brand, sort_keys=True, separators=(",", ":")))
         joined = "\x1f".join(parts)
         return hashlib.sha256(joined.encode("utf-8")).hexdigest()
 
@@ -416,7 +499,8 @@ class OwnerService:
         profile = self.current_profile()
         header = self._header_values(profile)
         look = self._document_look(profile)
-        content_hash = self._content_hash(header, look)
+        brand = self._document_brand(profile)
+        content_hash = self._content_hash(header, look, brand)
 
         existing = (
             self._db.query(OwnerProfileSnapshot)
@@ -430,6 +514,7 @@ class OwnerService:
             content_hash=content_hash,
             **header,
             **look,
+            **brand,
         )
         self._db.add(snapshot)
         try:
@@ -537,16 +622,60 @@ class OwnerService:
             website=source.website,
             logo_storage_key=source.logo_storage_key,
             jurisdiction=getattr(source, "jurisdiction", None),
+            document_name=getattr(source, "document_name", None),
+            tagline=getattr(source, "tagline", None),
+            payment_details=getattr(source, "payment_details", None),
         )
 
+    def owner_info(
+        self, source: OwnerProfile | OwnerProfileSnapshot | None
+    ) -> OwnerInfo:
+        """The render DTO, with the live brand line and payment details for
+        the live profile (a snapshot already carries its frozen ones)."""
+        info = self.to_owner_info(source)
+        if isinstance(source, OwnerProfile):
+            info = info.model_copy(update=self._document_brand(source))
+        return info
+
     # Logo
+
+    @staticmethod
+    def _validate_brand_image(
+        file_obj: BinaryIO,
+        filename: str,
+        content_type: str,
+        label: str,
+        max_bytes: int | None = None,
+    ) -> str:
+        """Run the shared upload guards, then require a raster image.
+
+        Returns the safe file name. Branding images are shown to everyone
+        and embedded in documents, so anything but PNG, JPEG or WebP
+        (a PDF, an office file, text) is refused.
+        """
+        from app.common.exceptions import ValidationException
+
+        safe_basename, ext, size = validate_upload(
+            file_obj, filename or label, content_type or "application/octet-stream"
+        )
+        if ext.lower().lstrip(".") not in RASTER_IMAGE_TYPES:
+            raise ValidationException(
+                detail=f"Upload the {label} as a PNG, JPEG or WebP image.",
+                errors=[{"field": "file", "reason": f"unsupported_{label}_type"}],
+            )
+        if max_bytes is not None and size > max_bytes:
+            raise ValidationException(
+                detail=f"The {label} must be at most {max_bytes // 1024} KB.",
+                errors=[{"field": "file", "reason": f"{label}_too_large"}],
+            )
+        return safe_basename
 
     def upload_logo(
         self, file_obj: BinaryIO, filename: str, content_type: str
     ) -> OwnerProfile:
         """Validate and store a new logo, replacing any previous one."""
-        safe_basename, _ext, _size = validate_upload(
-            file_obj, filename or "logo", content_type or "application/octet-stream"
+        safe_basename = self._validate_brand_image(
+            file_obj, filename, content_type, "logo", MAX_LOGO_BYTES
         )
         unique = secrets.token_hex(8)
         stored_name = f"{unique}_{safe_basename}"
@@ -605,16 +734,9 @@ class OwnerService:
         self, file_obj: BinaryIO, filename: str, content_type: str
     ) -> OwnerProfile:
         """Validate and store the app icon (PNG, JPEG or WebP), replacing any previous one."""
-        from app.common.exceptions import ValidationException
-
-        safe_basename, ext, _size = validate_upload(
-            file_obj, filename or "icon", content_type or "application/octet-stream"
+        safe_basename = self._validate_brand_image(
+            file_obj, filename, content_type, "icon"
         )
-        if ext.lower().lstrip(".") not in RASTER_IMAGE_TYPES:
-            raise ValidationException(
-                detail="Upload the app icon as a PNG, JPEG or WebP image.",
-                errors=[{"field": "file", "reason": "unsupported_icon_type"}],
-            )
         stored_name = f"{secrets.token_hex(8)}_{safe_basename}"
         profile = self.current_profile()
         new_key = self._storage.upload_file(
