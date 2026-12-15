@@ -24,7 +24,7 @@ from app.constants.enums import (
 from app.modules.customers.models import Customer
 from app.modules.expenses.models import Expense, ExpenseLineItem
 from app.modules.invoices.models import Invoice, InvoiceLineItem
-from app.modules.purchase_orders.models import PurchaseOrder
+from app.modules.purchase_orders.models import PurchaseOrder, PurchaseOrderLineItem
 from app.modules.reports.service import ReportsService
 from app.modules.statements.schemas import RangePreset, ResolvedPeriod
 from app.modules.vendors.models import Vendor
@@ -154,6 +154,7 @@ def _expense(
             unit_price=subtotal,
             line_total=subtotal,
             tax_type=tax_type,
+            taxable_value=subtotal,
             tax_amount=line_tax,
         )
     )
@@ -168,7 +169,6 @@ def _po(
     subtotal: Decimal,
     tax_total: Decimal,
     status: PurchaseOrderStatus,
-    balance_due: Decimal,
     vat_rate: Decimal | None,
 ) -> PurchaseOrder:
     total = subtotal + tax_total
@@ -184,10 +184,22 @@ def _po(
         vat_rate=vat_rate,
         tax_total=tax_total,
         total=total,
-        amount_paid=total - balance_due,
-        balance_due=balance_due,
     )
     db.add(po)
+    db.flush()
+    db.add(
+        PurchaseOrderLineItem(
+            po_id=po.id,
+            line_number=1,
+            item_name="Purchase",
+            description="Purchase",
+            quantity=Decimal("1"),
+            unit_price=subtotal,
+            line_total=subtotal,
+            tax_type=TaxType.NO_TAX,
+            tax_amount=Decimal("0.00"),
+        )
+    )
     db.flush()
     return po
 
@@ -251,7 +263,6 @@ def test_tax_breakdowns_reconcile_document_line_zero_and_custom_vat(db):
         subtotal=Decimal("50.00"),
         tax_total=Decimal("0.00"),
         status=PurchaseOrderStatus.SENT,
-        balance_due=Decimal("50.00"),
         vat_rate=Decimal("0.0000"),
     )
     _po(
@@ -260,7 +271,6 @@ def test_tax_breakdowns_reconcile_document_line_zero_and_custom_vat(db):
         subtotal=Decimal("100.00"),
         tax_total=Decimal("15.00"),
         status=PurchaseOrderStatus.SENT,
-        balance_due=Decimal("115.00"),
         vat_rate=Decimal("0.1500"),
     )
     db.commit()
@@ -432,7 +442,6 @@ def test_outstanding_payables_exclude_credits_and_zero_balances(db):
         subtotal=Decimal("50.00"),
         tax_total=Decimal("0.00"),
         status=PurchaseOrderStatus.SENT,
-        balance_due=Decimal("50.00"),
         vat_rate=None,
     )
     _po(
@@ -441,7 +450,6 @@ def test_outstanding_payables_exclude_credits_and_zero_balances(db):
         subtotal=Decimal("50.00"),
         tax_total=Decimal("0.00"),
         status=PurchaseOrderStatus.SENT,
-        balance_due=Decimal("0.00"),
         vat_rate=None,
     )
     _po(
@@ -449,8 +457,7 @@ def test_outstanding_payables_exclude_credits_and_zero_balances(db):
         vendor,
         subtotal=Decimal("50.00"),
         tax_total=Decimal("0.00"),
-        status=PurchaseOrderStatus.PAID,
-        balance_due=Decimal("-10.00"),
+        status=PurchaseOrderStatus.APPROVED,
         vat_rate=None,
     )
     db.commit()

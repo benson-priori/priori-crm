@@ -17,6 +17,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 from app.common.pdf import DocumentPDFGenerator
+from app.common.statement_pdf import vendor_statement_pdf
 
 DAY = date(2026, 6, 18)
 TEN = Decimal("10.00")
@@ -34,12 +35,19 @@ class Typed:
         self.values.append(value)
         return value
 
+    def note(self, field: str) -> str:
+        """Short, for a place that cuts its text to fit one line."""
+        value = f"<M8> & </b> {field}"
+        self.values.append(value)
+        return value
+
 
 @pytest.fixture
-def typed(tmp_path) -> Typed:
-    image = tmp_path / "x.png"
-    Image.new("RGB", (4, 4), "red").save(image)
-    return Typed(image.as_posix())
+def typed(tmp_path, monkeypatch) -> Typed:
+    # A short relative path: statements cut very long addresses and notes.
+    monkeypatch.chdir(tmp_path)
+    Image.new("RGB", (4, 4), "red").save("x.png")
+    return Typed("x.png")
 
 
 def _owner(typed: Typed) -> Obj:
@@ -100,35 +108,28 @@ def _sale(typed: Typed, **extra) -> Obj:
     )
 
 
-def _order(typed: Typed, *, statement: bool) -> Obj:
-    printed_on_order = (lambda field: None) if statement else typed
+def _order(typed: Typed) -> Obj:
     return Obj(
         vendor_id="v1",
         vendor=Obj(
             vendor_name=typed("vendor"),
             address=typed("vendoraddress"),
-            email=typed("vendoremail") if statement else None,
-            phone_primary=typed("vendorphone") if statement else None,
+            city=typed("vendorcity"),
+            country="KE",
         ),
         po_reference="PO-000020",
+        vendor_reference=typed("vendorquote"),
         order_date=DAY,
         delivery_date=DAY,
         currency="KES",
         subtotal=TEN,
         tax_total=TEN,
         total=TEN,
-        amount_paid=TEN,
-        balance_due=TEN,
+        discount_percentage=TEN,
+        discount_value=TEN,
         line_items=_items(typed),
-        payments=[
-            Obj(
-                amount=TEN,
-                payment_date=DAY,
-                reference=typed("paymentref") if statement else None,
-            )
-        ],
-        notes=printed_on_order("notes"),
-        terms_and_conditions=printed_on_order("terms"),
+        notes=typed("notes"),
+        terms_and_conditions=typed("terms"),
         vat_enabled=True,
         vat_rate=Decimal("0.16"),
         vat_compliance_ref="P051",
@@ -146,38 +147,57 @@ def _quote(typed: Typed, owner: Obj) -> bytes:
 
 
 def _purchase_order(typed: Typed, owner: Obj) -> bytes:
-    return DocumentPDFGenerator().generate_purchase_order_pdf(
-        _order(typed, statement=False), owner
-    )
-
-
-def _purchase_order_statement(typed: Typed, owner: Obj) -> bytes:
-    return DocumentPDFGenerator().generate_purchase_order_pdf(
-        _order(typed, statement=True), owner, include_balance=True
-    )
+    return DocumentPDFGenerator().generate_purchase_order_pdf(_order(typed), owner)
 
 
 def _vendor_statement(typed: Typed, owner: Obj) -> bytes:
-    statement = {
-        "vendor": {
-            "vendor_name": typed("vendor"),
-            "email": typed("vendoremail"),
-            "phone_primary": typed("vendorphone"),
-            "currency": "KES",
-        },
-        "summary": {},
-        "period_start": DAY,
-        "period_end": DAY,
-        "transactions": [
-            {
-                "date": DAY,
-                "description": typed("description"),
-                "reference": typed("reference"),
-                "detail": typed("detail"),
-            }
+    entry = {"transaction_date": DAY, "amount": TEN, "payment": TEN, "balance": TEN}
+    statement = Obj(
+        statement_number="VST-0001-20260618",
+        vendor=Obj(
+            vendor_name=typed("vendor"),
+            address=typed("vendoraddress"),
+            city=typed("vendorcity"),
+            tax_id_pin=typed("vendorpin"),
+            vendor_code="VEN-0001",
+            payment_terms_days=30,
+            currency="KES",
+        ),
+        period_start=DAY,
+        period_end=DAY,
+        summary=Obj(
+            opening_balance=TEN, invoiced_amount=TEN, amount_paid=TEN, balance_due=TEN
+        ),
+        overdue_amount=TEN,
+        vendor_credit=Decimal("0.00"),
+        transactions=[
+            Obj(
+                source_type="expense",
+                reference="EXP-0001",
+                detail=typed.note("detail"),
+                expense_reference=None,
+                **entry,
+            ),
+            Obj(
+                source_type="expense_payment",
+                reference="VP-0001",
+                detail=None,
+                expense_reference=typed.note("paidexpense"),
+                **entry,
+            ),
         ],
-    }
-    return DocumentPDFGenerator().generate_vendor_statement_pdf(statement, owner)
+        outstanding_expenses=[
+            Obj(
+                expense_reference=typed("openexpense"),
+                expense_date=DAY,
+                due_date=DAY,
+                total=TEN,
+                balance=TEN,
+                days_overdue=0,
+            )
+        ],
+    )
+    return vendor_statement_pdf(statement, owner)
 
 
 def _vendor_list(typed: Typed, owner: Obj) -> bytes:
@@ -211,7 +231,6 @@ def _squash(text: str) -> str:
         _invoice,
         _quote,
         _purchase_order,
-        _purchase_order_statement,
         _vendor_statement,
         _vendor_list,
     ],

@@ -3,7 +3,6 @@ console, members across organisations, per-organisation jobs, and moving an
 organisation in from another deployment."""
 
 import uuid
-from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -595,37 +594,6 @@ class TestMembersAcrossOrganisations:
 
 
 class TestJobs:
-    def test_each_organisation_runs_separately(self, client, db, monkeypatch):
-        from app.lib.config import settings
-
-        monkeypatch.setattr(settings, "INTERNAL_API_SECRET", "s3cret")
-        beta = create_organisation(db, "Beta", "beta")
-        for organisation_id in (FIRST_ORGANISATION_ID, beta.id):
-            with tenancy.organisation_scope(organisation_id, db):
-                vendor = Vendor(vendor_name="Supplies")
-                db.add(vendor)
-                db.flush()
-                from app.modules.expenses.models import Expense
-
-                db.add(
-                    Expense(
-                        vendor_id=vendor.id,
-                        expense_number=f"EXP-{uuid.uuid4().hex[:8]}",
-                        expense_reference=f"EXP-{uuid.uuid4().hex[:6]}",
-                        expense_date=date.today() - timedelta(days=40),
-                        due_date=date.today() - timedelta(days=10),
-                        status="pending",
-                        currency="KES",
-                    )
-                )
-                db.commit()
-        resp = client.post(
-            "/api/v1/expenses/internal/transition-overdue",
-            headers={"X-Internal-Secret": "s3cret"},
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["organisations"] == {"first": 1, "beta": 1}
-
     def test_a_suspended_organisation_is_skipped(self, client, db, monkeypatch):
         from app.lib.config import settings
 

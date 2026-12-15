@@ -349,8 +349,7 @@ class TestDelete:
         po = svc.create(_create_payload(vendor_id=vendor.id))
         po_id = po.id
 
-        soft = svc.delete(po_id)
-        assert soft is False  # hard delete in v1
+        svc.delete(po_id)
 
         assert db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first() is None
 
@@ -372,16 +371,6 @@ class TestDelete:
         svc = PurchaseOrderService(db)
         po = svc.create(_create_payload(vendor_id=vendor.id))
         po.status = PurchaseOrderStatus.SENT
-        db.flush()
-
-        with pytest.raises(BadRequestException):
-            svc.delete(po.id)
-
-    def test_delete_paid_rejected(self, db):
-        vendor = _vendor(db)
-        svc = PurchaseOrderService(db)
-        po = svc.create(_create_payload(vendor_id=vendor.id))
-        po.status = PurchaseOrderStatus.PAID
         db.flush()
 
         with pytest.raises(BadRequestException):

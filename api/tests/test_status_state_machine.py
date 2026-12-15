@@ -217,7 +217,7 @@ class TestExpensePaymentSettlement:
         assert expense.paid_at is not None
         assert expense.version == v0 + 1  # exactly one bump
 
-    def test_partial_payment_leaves_status_and_bumps_once(self, db):
+    def test_partial_payment_shows_as_partial_and_bumps_once(self, db):
         from app.modules.expenses.schemas import ExpensePaymentCreate
         from app.modules.expenses.service import ExpenseService
 
@@ -231,7 +231,7 @@ class TestExpensePaymentSettlement:
         )
 
         db.refresh(expense)
-        assert expense.status == ExpenseStatus.PENDING
+        assert expense.status == ExpenseStatus.PARTIAL
         assert expense.balance_due == Decimal("60.00")
         assert expense.version == v0 + 1
 

@@ -60,7 +60,7 @@ class TestStatisticsDelegation:
         monkeypatch.setattr(
             expense_queries.ExpenseStatisticsRepository,
             "status_counts",
-            lambda self: counts,
+            lambda self, as_of=None: counts,
         )
         monkeypatch.setattr(
             expense_queries.ExpenseStatisticsRepository,

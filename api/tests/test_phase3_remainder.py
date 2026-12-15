@@ -116,10 +116,9 @@ class TestSharedCalculateTotals:
             QuoteService.calculate_totals.__func__
             is BaseDocumentService.calculate_totals.__func__
         )
-        # Expenses keep their discount-free override.
         assert (
             ExpenseService.calculate_totals.__func__
-            is not BaseDocumentService.calculate_totals.__func__
+            is BaseDocumentService.calculate_totals.__func__
         )
 
     @pytest.mark.no_db

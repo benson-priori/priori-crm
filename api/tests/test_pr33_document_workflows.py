@@ -286,7 +286,8 @@ def test_expense_duplicate_recalculates_and_revalidates_vendor(db):
     db.flush()
 
     duplicate = ExpenseService(db).duplicate(source.id)
-    assert duplicate.status == ExpenseStatus.PENDING
+    # Nothing is paid on the copy; the date is fixed only inside the services.
+    assert duplicate.position(CURRENT_DATE)[0] == ExpenseStatus.PENDING
     assert duplicate.expense_date == CURRENT_DATE
     assert duplicate.subtotal == Decimal("100.00")
     assert duplicate.tax_total == Decimal("16.00")

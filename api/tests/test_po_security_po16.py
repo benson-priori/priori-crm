@@ -27,7 +27,6 @@ from app.modules.purchase_orders import router as po_router_module
 from app.modules.purchase_orders.router import router as po_router
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderDocumentResponse,
-    PurchaseOrderPaymentResponse,
     PurchaseOrderResponse,
 )
 
@@ -36,7 +35,10 @@ from app.modules.purchase_orders.schemas import (
 _PRIVILEGED_ROUTES = {
     ("POST", "/{po_id}/send"),
     ("POST", "/{po_id}/mark-as-sent"),
-    ("POST", "/{po_id}/payments"),
+    ("POST", "/{po_id}/approve"),
+    ("POST", "/{po_id}/reject"),
+    ("POST", "/{po_id}/bill"),
+    ("POST", "/{po_id}/cancel"),
     ("DELETE", "/{po_id}"),
     ("DELETE", "/{po_id}/documents/{document_id}"),
 }
@@ -79,7 +81,7 @@ class TestEveryRouteAuthenticated:
 
 class TestPrivilegedActionsGated:
     def test_destructive_and_financial_routes_require_privileged(self) -> None:
-        """Send / Mark-as-sent / Payments / Delete are role-gated."""
+        """Deciding, sending, billing, cancelling and deleting are role-gated."""
         from app.common.dependencies import require_privileged
 
         # require_privileged() returns a fresh closure per call, so identity
@@ -129,7 +131,6 @@ class TestNoStorageKeyExposure:
         for schema in (
             PurchaseOrderResponse,
             PurchaseOrderDocumentResponse,
-            PurchaseOrderPaymentResponse,
         ):
             assert "storage_key" not in schema.model_fields, (
                 f"{schema.__name__} must never expose storage_key"

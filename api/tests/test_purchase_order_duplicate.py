@@ -112,7 +112,6 @@ def test_duplicate_copies_content_and_resets_order_date(db):
     assert dup.currency == original.currency
     assert dup.notes == original.notes
     assert dup.terms_and_conditions == original.terms_and_conditions
-    assert dup.delivery_date == original.delivery_date
     assert dup.subtotal == original.subtotal
     assert dup.tax_total == original.tax_total
     assert dup.total == original.total
@@ -120,6 +119,7 @@ def test_duplicate_copies_content_and_resets_order_date(db):
     # the org-local reporting date, not UTC date.today() — they disagree
     # between 21:00 and 00:00 UTC (#54).
     assert dup.order_date == reporting_date()
+    assert dup.delivery_date == reporting_date() + timedelta(days=7)
 
     # Line items copied faithfully.
     assert len(dup.line_items) == len(original.line_items)
@@ -128,15 +128,17 @@ def test_duplicate_copies_content_and_resets_order_date(db):
     assert dup_names == orig_names
 
 
-def test_duplicate_clears_compliance_ref(db):
+def test_duplicate_takes_the_vendors_current_pin(db):
+    """Like any new order, not the PIN the original was raised with."""
     service = PurchaseOrderService(db)
-    # compliance_ref is derived from the vendor's tax_id_pin, not the payload.
     vendor = _vendor(db, tax_id_pin="P051234567X")
     original = _create_po(service, vendor)
+    vendor.tax_id_pin = "P051234567Y"
+    db.flush()
 
     dup = service.duplicate(original.id)
     assert original.compliance_ref == "P051234567X"
-    assert dup.compliance_ref is None
+    assert dup.compliance_ref == "P051234567Y"
 
 
 def test_duplicate_does_not_copy_documents(db):

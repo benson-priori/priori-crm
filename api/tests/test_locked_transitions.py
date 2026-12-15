@@ -109,7 +109,7 @@ class TestCancelInvoiceAcquiresLock:
         assert result.status == InvoiceStatus.CANCELED
 
 
-class TestExpenseCancelDeleteAcquireLock:
+class TestExpenseCancelAcquiresLock:
     def _fake_expense(self, status=ExpenseStatus.PENDING):
         return SimpleNamespace(
             id=uuid.uuid4(),
@@ -118,8 +118,8 @@ class TestExpenseCancelDeleteAcquireLock:
             expense_number="EXP-0001",
             expense_reference="EXP-0001",
             total_due=Decimal("100.00"),
-            payments=[],
-            documents=[],
+            purchase_order_id=None,
+            has_payments=False,
         )
 
     def test_cancel_loads_for_update(self):
@@ -133,18 +133,6 @@ class TestExpenseCancelDeleteAcquireLock:
 
         for_update.assert_called()
         assert result.status == ExpenseStatus.CANCELED
-
-    def test_delete_loads_for_update(self):
-        from app.modules.expenses.service import ExpenseService
-
-        expense = self._fake_expense()
-        db, for_update = _locked_db(expense)
-        svc = ExpenseService(db)
-        svc._purge_storage_objects = MagicMock()  # type: ignore[method-assign]
-
-        svc.delete(expense.id)
-
-        for_update.assert_called()
 
 
 # fixtures for the two-session concurrency tests
@@ -430,17 +418,16 @@ class TestExpenseLockedTransitionConcurrency:
         time.sleep(0.5)
         assert thread.is_alive(), "expected cancel to block on the lock"
 
-        db.commit()  # release the lock; cancel now observes PAID
+        db.commit()  # release the lock; cancel now sees the payment
         thread.join(timeout=self.JOIN_TIMEOUT)
         assert not thread.is_alive()
-        assert errors == []
+        assert [type(error) for error in errors] == [BadRequestException]
 
         check = TestingSessionLocal()
         try:
             fresh = check.query(Expense).filter(Expense.id == expense.id).one()
-            # cancel saw the committed PAID row and voided it (legal edge);
-            # the settlement payment is preserved on the audit trail.
-            assert fresh.status == ExpenseStatus.CANCELED
+            # A paid expense cannot be cancelled, so the payment stands.
+            assert fresh.status == ExpenseStatus.PAID
             assert fresh.amount_paid == total
         finally:
             check.close()
