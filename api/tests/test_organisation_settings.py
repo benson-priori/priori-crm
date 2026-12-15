@@ -66,6 +66,7 @@ class TestReading:
             "payments",
             "locale",
             "money",
+            "currencies",
             "documents",
             "reports",
             "sales_desk",

@@ -39,7 +39,7 @@ from app.common.exceptions import (
 from app.common.pagination import PaginationParams
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
-    BillingCurrency,
+    Currency,
     CustomerType,
     DealStage,
     DealStatus,
@@ -121,7 +121,7 @@ def _engage_request(**overrides) -> NurtureEngageRequest:
         customer=_customer_payload(),
         product="Microsoft 365 Business Premium",
         seats=45,
-        currency=BillingCurrency.USD,
+        currency=Currency.USD,
     )
     data.update(overrides)
     return NurtureEngageRequest(**data)
@@ -465,7 +465,7 @@ def test_engage_defaults_product_seats_and_customer_primary_currency(db):
     svc = _svc(db, owner)
 
     customer_payload = _customer_payload()
-    customer_payload.primary_currency = BillingCurrency.USD
+    customer_payload.primary_currency = Currency.USD
     deal = svc.engage(prospect.id, NurtureEngageRequest(customer=customer_payload))
 
     assert deal.product == DESIGN_CATALOGUE[0][0]

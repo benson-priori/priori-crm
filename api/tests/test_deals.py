@@ -202,11 +202,11 @@ def test_create_deal_defaults_first_note(db):
     assert deal.activities[0].note == "Deal created."
 
 
-def test_create_deal_rejects_currency_without_billing_profile(db):
-    """The deal currency must be one of the customer's billing-profile
+def test_a_deal_gives_the_customer_the_billing_profile_it_needs(db):
+    """A deal always has a profile to bill, made when its currency is first used.
 
-    currencies. Service-created customers carry USD + KES; strip one and
-    the currency must be refused.
+    A currency the organisation does not use is refused
+    (tests/test_organisation_currencies.py).
     """
     owner = _make_owner(db)
     customer = _make_customer(db)
@@ -215,12 +215,10 @@ def test_create_deal_rejects_currency_without_billing_profile(db):
     db.flush()
     db.expire(customer, ["billing_profiles"])
 
-    with pytest.raises(BadRequestException) as exc:
-        _make_deal(db, owner, customer, currency="USD")
-    assert "billing-profile" in exc.value.detail
-    # KES profile still present → KES accepted.
-    deal = _make_deal(db, owner, customer, currency="KES")
-    assert deal.currency == "KES"
+    _make_deal(db, owner, customer, currency="USD")
+    assert {p.currency for p in customer.billing_profiles} == {"KES", "USD"}
+    with pytest.raises(BadRequestException, match="not turned on"):
+        _make_deal(db, owner, customer, currency="EUR")
 
 
 def test_create_deal_rejects_inactive_customer_and_missing_refs(db):
@@ -859,13 +857,8 @@ def test_update_currency_revalidated_and_closed_read_only(db):
     deal = _make_deal(db, owner, customer, currency="USD")
     svc = _svc(db, owner)
 
-    kes_profile = next(p for p in customer.billing_profiles if p.currency == "KES")
-    db.delete(kes_profile)
-    db.flush()
-    db.expire(customer, ["billing_profiles"])
-
-    with pytest.raises(BadRequestException):
-        svc.update(deal.id, DealUpdate(currency="KES"), expected_version=deal.version)
+    with pytest.raises(BadRequestException, match="not turned on"):
+        svc.update(deal.id, DealUpdate(currency="EUR"), expected_version=deal.version)
 
     svc.close(deal.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed.")
     with pytest.raises(BadRequestException):

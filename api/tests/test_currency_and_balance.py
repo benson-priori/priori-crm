@@ -95,7 +95,7 @@ class TestSingleCurrencyPolicy:
     reason="CHECK constraints are only enforced by PostgreSQL.",
 )
 class TestCurrencyCheckConstraint:
-    def test_unknown_currency_rejected_at_db(self, db):
+    def test_malformed_currency_rejected_at_db(self, db):
         from sqlalchemy.exc import IntegrityError
 
         customer = _customer(db, email="bad@acme.test")
@@ -106,7 +106,7 @@ class TestCurrencyCheckConstraint:
             customer_id=customer.id,
             transaction_date=today,
             due_date=today + timedelta(days=30),
-            currency="ZZZ",  # not in the supported domain
+            currency="usd",  # not a three-letter upper-case code
             status=InvoiceStatus.DRAFT,
             subtotal=Decimal("10.00"),
             tax_total=Decimal("0.00"),

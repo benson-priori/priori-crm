@@ -29,7 +29,7 @@ from app.common.pagination import PaginationParams
 from app.common.reference import organisation_scope_key
 from app.common.reference_sequence import ReferenceSequence
 from app.constants.enums import (
-    BillingCurrency,
+    Currency,
     CustomerType,
     Industry,
     TaxTreatment,
@@ -238,7 +238,7 @@ def test_customer_create_persists_desk_fields(db):
         _create_payload(
             industry="Logistics & transport",
             tenant_domain="barakalogistics.onmicrosoft.com",
-            primary_currency=BillingCurrency.USD,
+            primary_currency=Currency.USD,
         )
     )
     assert customer.industry == "Logistics & transport"
@@ -464,7 +464,7 @@ def test_patch_profile_endpoint_rejects_invalid_values(client, db):
             params={"expectedVersion": 1},
             json={"paymentTerms": "90 days"},
         )
-        bad_currency = client.patch(
+        no_profile = client.patch(
             f"{API}/{customer.id}/profiles/EUR",
             params={"expectedVersion": 1},
             json={"paymentTerms": "30 days"},
@@ -473,7 +473,7 @@ def test_patch_profile_endpoint_rejects_invalid_values(client, db):
         _remove_actor()
 
     assert bad_terms.status_code == 422
-    assert bad_currency.status_code == 422
+    assert no_profile.status_code == 404
 
 
 def test_sync_profile_endpoint_marks_profile_synced(client, db):
