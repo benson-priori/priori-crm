@@ -8,7 +8,7 @@
 Read-only: never flushes or commits.
 """
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -262,6 +262,24 @@ class StatementsService:
 
     # Cashflow
 
+    def _cash_before(self, day: date, currency: str) -> Decimal:
+        """Cash held when ``day`` starts."""
+        return (
+            cache.current().reports.starting_cash_in(currency)
+            + self._book(SALES, currency).payments_before(day)
+            - self._book(PURCHASES, currency).payments_before(day)
+        )
+
+    def closing_cash(self, period: ReportPeriod, currency: str) -> Figure:
+        """The cashflow's closing cash, without the lines behind it."""
+        now, before = (
+            self._cash_before(window[1] + timedelta(days=1), currency)
+            if window
+            else None
+            for window in (period.window, period.compare_window)
+        )
+        return Figure.of(now, before)
+
     def get_cashflow(self, period: ReportPeriod, currency: str) -> CashflowResponse:
         """Opening cash, what came in and went out, and closing cash."""
         start, end = period.window
@@ -270,9 +288,7 @@ class StatementsService:
 
         def moved(first: date, last: date) -> tuple[Decimal, Groups, Groups]:
             return (
-                starting_cash
-                + sales.payments_before(first)
-                - purchases.payments_before(first),
+                self._cash_before(first, currency),
                 _groups(sales.paid_by(first, last, SALES.party_id, SALES.party_name)),
                 _groups(
                     purchases.paid_by(first, last, Expense.category, Expense.category)

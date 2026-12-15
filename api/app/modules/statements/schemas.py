@@ -4,9 +4,8 @@ Period semantics
 ----------------
 All period presets resolve against the configured organization-local date to a
 closed ``[date_from, date_to]`` window (:class:`ResolvedPeriod`).
-:class:`ReportPeriod` adds what the window is compared with; all five reports
-take it. The dashboard still compares with the equal-length window just
-before, which :class:`ResolvedPeriod` carries.
+:class:`ReportPeriod` adds what the window is compared with; the reports and
+the dashboard take it.
 """
 
 from datetime import date, timedelta
@@ -52,17 +51,11 @@ class RangePreset(StrEnum):
 
 
 class ResolvedPeriod(BaseModel):
-    """A closed reporting window plus its equal-length predecessor.
-
-    ``previous_*`` is the window of identical length ending the day
-    before ``date_from`` — the baseline for all change percentages.
-    """
+    """A closed reporting window."""
 
     range: RangePreset
     date_from: date
     date_to: date
-    previous_date_from: date
-    previous_date_to: date
 
     @classmethod
     def resolve(
@@ -133,17 +126,7 @@ class ResolvedPeriod(BaseModel):
                 start = fiscal_year_start(today, fiscal_year_start_month)
                 end = today
 
-        length = (end - start).days + 1
-        prev_to = start - timedelta(days=1)
-        prev_from = prev_to - timedelta(days=length - 1)
-
-        return cls(
-            range=preset,
-            date_from=start,
-            date_to=end,
-            previous_date_from=prev_from,
-            previous_date_to=prev_to,
-        )
+        return cls(range=preset, date_from=start, date_to=end)
 
 
 class ReportPeriod(BaseModel):
@@ -197,32 +180,24 @@ class ReportPeriod(BaseModel):
         return self.compare_from, self.compare_to
 
 
-# Dashboard figures
-
-
-class OverviewMetric(BaseModel):
-    """A money metric with its previous-period baseline and delta."""
-
-    amount: Decimal
-    previous_amount: Decimal
-    change_percent: float | None = Field(
-        default=None,
-        description=(
-            "Percent change vs the previous period. Null when the previous "
-            "period is zero (a 0 -> x jump has no meaningful percentage)."
-        ),
-    )
-
-
 # Report figures
 
 
-def _percent(part: Decimal, whole: Decimal) -> float | None:
-    """``part`` as a percentage of ``whole``; None when ``whole`` is zero."""
+def percent_of(part: Decimal, whole: Decimal, step: str = "1") -> Decimal | None:
+    """``part`` as a percentage of ``whole``, rounded to ``step``.
+
+    None when ``whole`` is zero.
+    """
     if whole == 0:
         return None
     share = part / abs(whole) * Decimal(100)
-    return float(share.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return share.quantize(Decimal(step), rounding=ROUND_HALF_UP)
+
+
+def _percent(part: Decimal, whole: Decimal) -> float | None:
+    """The reports show one decimal."""
+    share = percent_of(part, whole, "0.1")
+    return None if share is None else float(share)
 
 
 def change_percent(current: Decimal, previous: Decimal | None) -> float | None:

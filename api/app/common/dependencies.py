@@ -515,9 +515,10 @@ PlatformServiceDep = Annotated[
 
 
 def get_dashboard_service(db: DbSession, current_user: CurrentUser):
-    """Provide a DashboardService scoped to the current request and acting user."""
+    """The dashboard, on the same kind of snapshot as the reports."""
     from app.modules.dashboard.service import DashboardService
 
+    _start_report_snapshot(db)
     return DashboardService(db, current_user=current_user)
 
 

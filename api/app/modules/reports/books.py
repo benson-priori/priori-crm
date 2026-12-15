@@ -155,6 +155,21 @@ class DocumentTotals:
 
 
 @dataclass(frozen=True)
+class Balances:
+    """What some documents came to, and what is still owed on them."""
+
+    billed: Decimal
+    outstanding: Decimal
+    open_count: int
+    overdue: Decimal
+
+    @property
+    def settled(self) -> Decimal:
+        """Paid towards them. What was paid over a document's total is credit."""
+        return self.billed - self.outstanding
+
+
+@dataclass(frozen=True)
 class PartyTotals:
     """One customer or vendor: the period's activity and what is owed at its end."""
 
@@ -369,18 +384,16 @@ class BookReader(ReportReader):
             .where(*self._payments)
         )
 
-    # Parties
+    # Balances
 
-    def parties(self, start: date, end: date, as_of: date) -> list[PartyTotals]:
-        """Every party with activity or a balance; who owes most comes first.
-
-        The balance covers every document dated up to ``end``, not only the
-        period's. An overpaid document never hides what is owed on another:
-        it counts as credit.
-        """
+    def _position(self, end: date, as_of: date, start: date | None = None) -> Any:
+        """The documents dated up to ``end``, as they stood on ``as_of``."""
         book, document = self.book, self.book.document
         shown, balance = document.as_of_columns(as_of)
-        position = (
+        conditions = [*self._documents, book.dated <= end]
+        if start is not None:
+            conditions.append(book.dated >= start)
+        return (
             select(
                 book.party_id.label("party_id"),
                 book.dated.label("date"),
@@ -389,9 +402,38 @@ class BookReader(ReportReader):
                 balance.label("balance"),
                 shown.label("status"),
             )
-            .where(*self._documents, book.dated <= end)
+            .where(*conditions)
             .subquery("position")
         )
+
+    def balances(self, end: date, as_of: date, start: date | None = None) -> Balances:
+        """Totals of the documents dated up to ``end``, from ``start`` if given.
+
+        The same rule as :meth:`parties`: an overpaid document never hides what
+        is owed on another.
+        """
+        position = self._position(end, as_of, start)
+        owed, late = position.c.balance > 0, position.c.status == "overdue"
+        return Balances(
+            *self.one(
+                select(
+                    total(position.c.total),
+                    total(position.c.balance, owed),
+                    func.count().filter(owed),
+                    total(position.c.balance, late),
+                ).select_from(position)
+            )
+        )
+
+    def parties(self, start: date, end: date, as_of: date) -> list[PartyTotals]:
+        """Every party with activity or a balance; who owes most comes first.
+
+        The balance covers every document dated up to ``end``, not only the
+        period's. An overpaid document never hides what is owed on another:
+        it counts as credit.
+        """
+        book = self.book
+        position = self._position(end, as_of)
         in_period = position.c.date >= start
         owed, late = position.c.balance > 0, position.c.status == "overdue"
         billed = (

@@ -2,11 +2,13 @@
 
 import logging
 import uuid
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import Request
+from fastapi import Depends, Request
 
 from app.common import tenancy
 from app.common.audit import record_audit_event
@@ -39,6 +41,8 @@ _EXPORT_SUFFIXES = ("/export", "/pdf")
 
 
 def _report_type(path: str) -> str:
+    if path.endswith("/dashboard"):
+        return "dashboard"
     if "/aged-receivables" in path:
         return "aged_receivables"
     if "/aged-payables" in path:
@@ -156,25 +160,19 @@ def _remove_unserved_export(request: Request) -> None:
         )
 
 
-def authorize_and_audit_report_access(
-    request: Request,
-    db: DbSession,
-    current_user: CurrentUser,
-) -> Generator[None, None, None]:
-    """Default-deny report access with same-session, fail-closed auditing."""
+@contextmanager
+def _audited(
+    request: Request, db: DbSession, current_user: CurrentUser
+) -> Iterator[None]:
+    """Record the request, served or refused, in the same session.
+
+    Fail-closed: without the record, nothing is served.
+    """
     exported = request.url.path.endswith(_EXPORT_SUFFIXES)
     action = "report_export" if exported else "report_view"
     report_type = _report_type(request.url.path)
     period = _period_context(request)
     try:
-        role = UserRole(current_user.role)
-        allowed = (
-            REPORT_EXPORT_ROLES if action == "report_export" else REPORT_VIEW_ROLES
-        )
-        if role not in allowed:
-            raise ForbiddenException(
-                "Financial reports require an administrator or manager role"
-            )
         yield
     except Exception as exc:
         db.rollback()
@@ -221,3 +219,40 @@ def authorize_and_audit_report_access(
             _remove_unserved_export(request)
             logger.exception("Failed to persist successful financial report audit")
             raise
+
+
+def authorize_and_audit_report_access(
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> Generator[None, None, None]:
+    """Default-deny report access, audited whether it is allowed or not."""
+    exported = request.url.path.endswith(_EXPORT_SUFFIXES)
+    with _audited(request, db, current_user):
+        if UserRole(current_user.role) not in (
+            REPORT_EXPORT_ROLES if exported else REPORT_VIEW_ROLES
+        ):
+            raise ForbiddenException(
+                "Financial reports require an administrator or manager role"
+            )
+        yield
+
+
+def audited_financials(
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> Generator[bool, None, None]:
+    """Whether a page anyone may open can include report figures.
+
+    Those who may view the reports get them, and the request is audited like a
+    report. Everyone else gets the page without them.
+    """
+    if UserRole(current_user.role) not in REPORT_VIEW_ROLES:
+        yield False
+        return
+    with _audited(request, db, current_user):
+        yield True
+
+
+ReportFigures = Annotated[bool, Depends(audited_financials, scope="function")]

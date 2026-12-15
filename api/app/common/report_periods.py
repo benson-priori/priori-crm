@@ -38,7 +38,6 @@ class Comparison(StrEnum):
 class Granularity(StrEnum):
     """Bucket size of a chart."""
 
-    DAY = "day"
     WEEK = "week"
     MONTH = "month"
 
@@ -112,9 +111,7 @@ def build_buckets(
     buckets: list[tuple[date, date]] = []
     start = date_from
     while start <= date_to:
-        if granularity is Granularity.DAY:
-            end = start
-        elif granularity is Granularity.WEEK:
+        if granularity is Granularity.WEEK:
             end = min(start + timedelta(days=6), date_to)
         else:
             end = min(_end_of_month(start), date_to)
