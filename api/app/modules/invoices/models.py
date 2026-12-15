@@ -25,6 +25,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.common.database import Base
+from app.common.exchange_rate import HasExchangeRate, exchange_rate_check
 from app.common.financial import calculate_discount, get_tax_rate
 from app.common.payment_status import payment_status, payment_status_case
 from app.common.reporting_time import reporting_date
@@ -37,7 +38,7 @@ from app.constants.enums import (
 )
 
 
-class Invoice(TenantScoped, Base):
+class Invoice(HasExchangeRate, TenantScoped, Base):
     """
     Invoice entity with financial calculations and state machine.
 
@@ -102,6 +103,7 @@ class Invoice(TenantScoped, Base):
             "vat_enabled = false OR vat_rate IS NOT NULL",
             name="ck_invoices_vat_rate_present_when_enabled",
         ),
+        exchange_rate_check("invoices"),
         # Indexes for common queries
         Index("ix_invoices_customer_status", "customer_id", "status"),
         Index("ix_invoices_status_due_date", "status", "due_date"),

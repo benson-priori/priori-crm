@@ -4,8 +4,7 @@ Read-only widgets backing the Dashboard page: summary metric cards, the
 cashflow chart series, top sales and recent transactions. All endpoints
 require an authenticated user (via DashboardServiceDep) and accept the
 same period contract (range / dateFrom / dateTo / currency) as the
-statements endpoints — the shared parameter annotations are imported
-from the statements router so the two contracts cannot drift.
+reports, whose parameter annotations it shares.
 """
 
 import logging
@@ -13,7 +12,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Query
 
-from app.common.dependencies import DashboardServiceDep
+from app.common.dependencies import DashboardServiceDep, ReportCurrency
+from app.common.report_periods import Granularity
 from app.common.routing import CommitOnSuccessRoute
 from app.modules.dashboard.schemas import (
     MAX_TOP_SALES_LIMIT,
@@ -21,11 +21,9 @@ from app.modules.dashboard.schemas import (
     CashflowSeriesResponse,
     DashboardSummaryResponse,
     DashboardTransactionsResponse,
-    Granularity,
     TopSalesResponse,
 )
-from app.modules.statements.router import (
-    CurrencyParam,
+from app.modules.reports.params import (
     DateFromParam,
     DateToParam,
     RangeParam,
@@ -55,8 +53,7 @@ GranularityParam = Annotated[
         "Balance (outstanding receivables), income, expenses and "
         "new-customers count for the selected period, each with a delta "
         "against the immediately preceding period of equal length. "
-        "Income and expenses run the same aggregates as the statements "
-        "overview. Deltas are null (not a division-by-zero error) when "
+        "Income and expenses include VAT. Deltas are null (not a division-by-zero error) when "
         "the baseline is zero."
     ),
     responses={
@@ -65,7 +62,7 @@ GranularityParam = Annotated[
     },
 )
 def get_summary(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
@@ -82,7 +79,7 @@ def get_summary(
     description=(
         "Zero-filled income/expense buckets covering the selected period "
         "exactly, plus period totals. Measured at tax-inclusive totals "
-        "(the same cash view as the statements cashflow ledger)."
+        "(by document, not by payment)."
     ),
     responses={
         200: {"description": "Bucketed cashflow series"},
@@ -90,7 +87,7 @@ def get_summary(
     },
 )
 def get_cashflow_series(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
@@ -116,7 +113,7 @@ def get_cashflow_series(
     },
 )
 def get_top_sales(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,
@@ -145,7 +142,7 @@ def get_top_sales(
     },
 )
 def get_recent_transactions(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: DashboardServiceDep,
     range_preset: RangeParam = RangePreset.THIS_MONTH,
     date_from: DateFromParam = None,

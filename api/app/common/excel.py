@@ -22,6 +22,7 @@ from app.common.document_format import (
     excel_date_format,
     format_document_date,
 )
+from app.common.report_document import ReportDocument, ReportTable, Strong
 from app.constants.enums import PaymentMethod
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,7 @@ def _write_safe_cell(ws, *, row: int, column: int, value: Any):
     return ws.cell(row=row, column=column, value=_excel_value(value))
 
 
-def _tax_type_label(tax_type: str, tax_rate: Any) -> str:
+def tax_type_label(tax_type: str, tax_rate: Any) -> str:
     labels = {
         "vat_16": "16% VAT",
         "vat_8": "8% VAT (Legacy Unscoped)",
@@ -99,6 +100,26 @@ def _tax_type_label(tax_type: str, tax_rate: Any) -> str:
     percentage = Decimal(str(tax_rate or 0)) * Decimal("100")
     rate_text = format(percentage.normalize(), "f")
     return f"{rate_text}% VAT (Custom)"
+
+
+def _report_cell(
+    ws: Any, value: Any, *, bold: bool = False, header: bool = False
+) -> WriteOnlyCell:
+    """One cell of a report, safe and formatted by the type of its value."""
+    cell = WriteOnlyCell(ws, value=_excel_value(value))
+    cell.font = _BOLD_FONT if bold else _BODY_FONT
+    if header:
+        cell.font, cell.fill, cell.alignment = (
+            _HEADER_FONT,
+            _HEADER_FILL,
+            _HEADER_ALIGN,
+        )
+    elif isinstance(value, Decimal):
+        cell.number_format = _MONEY_FORMAT
+    elif isinstance(value, date):
+        cell.number_format = excel_date_format(_DATE_FORMAT)
+        cell.alignment = Alignment(horizontal="left")
+    return cell
 
 
 class ExcelExporter:
@@ -598,386 +619,60 @@ class ExcelExporter:
 
         return self._to_bytes(wb)
 
-    def export_sales_report(
-        self,
-        rows: Iterable[Any],
-        currency: str,
-        *,
-        destination: str | None = None,
+    def export_report(
+        self, document: ReportDocument, *, destination: str | None = None
     ) -> bytes | None:
-        """Export sales ledger rows to bytes or directly to ``destination``.
+        """Export a report: a summary sheet, then its transactions (handoff §6).
 
-        Column headers include the currency label (e.g. "Amount (KES)") so
-        exported files are self-describing when the user selects non-KES.
-        Rows are SalesLedgerEntry Pydantic objects (attribute access).
+        Rows are written as they are read, so a long report never sits in
+        memory. Returns the bytes, or writes them to ``destination``.
         """
-        cur = currency.upper()
-        headers = [
-            "Date",
-            "Reference",
-            "Invoice #",
-            "Customer",
-            "Status",
-            f"Subtotal ({cur})",
-            f"Discount ({cur})",
-            f"Net Revenue ({cur})",
-            f"Tax ({cur})",
-            f"Total ({cur})",
-            f"Balance Due ({cur})",
-        ]
+        wb = Workbook(write_only=True)
+        summary = wb.create_sheet("Summary")
+        summary.column_dimensions["A"].width = 36
+        for column in range(2, 8):
+            summary.column_dimensions[get_column_letter(column)].width = 20
 
-        def row_fn(r):
-            return [
-                getattr(r, "date", None),
-                getattr(r, "reference", ""),
-                getattr(r, "number", ""),
-                getattr(r, "customer_name", ""),
-                getattr(r, "status", ""),
-                getattr(r, "subtotal", Decimal("0")),
-                getattr(r, "discount", Decimal("0")),
-                getattr(r, "net_revenue", Decimal("0")),
-                getattr(r, "tax", Decimal("0")),
-                getattr(r, "amount", Decimal("0")),
-                getattr(r, "balance_due", Decimal("0")),
-            ]
+        def write(ws: Any, values: Iterable[Any], **look: bool) -> None:
+            ws.append([_report_cell(ws, value, **look) for value in values])
 
-        # Money columns: Subtotal(6), Discount(7), Net Revenue(8), Tax(9), Total(10), Balance(11)
-        money_cols = [6, 7, 8, 9, 10, 11]
-        date_cols = [1]
+        def write_table(ws: Any, table: ReportTable) -> None:
+            write(ws, [column.label for column in table.columns], header=True)
+            for row in document.rows_of(table):
+                strong = isinstance(row, Strong)
+                write(ws, row.values if isinstance(row, Strong) else row, bold=strong)
+            if table.total is not None:
+                write(ws, table.total, bold=True)
 
-        return self._build_streaming_workbook(
-            sheet_name="Sales",
-            headers=headers,
-            records=rows,
-            row_fn=row_fn,
-            money_cols=money_cols,
-            date_cols=date_cols,
-            column_widths=[15, 18, 18, 32, 14, 18, 18, 18, 18, 18, 18],
-            destination=destination,
-        )
+        for heading in (document.organisation, document.title):
+            write(summary, [heading], bold=True)
+        for detail in document.details:
+            write(summary, detail)
+        compared = [document.compare_label] if document.compare_label else []
+        write(summary, [])
+        write(summary, ["Figure", document.period_label, *compared], header=True)
+        for figure in document.figures:
+            previous = [figure.previous] if compared else []
+            write(summary, [figure.label, figure.amount, *previous])
+        for table in document.tables:
+            if not table.is_transactions:
+                write(summary, [])
+                write(summary, [table.title, *filter(None, [table.note])], bold=True)
+                write_table(summary, table)
+        if document.note:
+            write(summary, [])
+            write(summary, [document.note])
 
-    def export_purchases_report(
-        self,
-        rows: Iterable[Any],
-        currency: str,
-        *,
-        destination: str | None = None,
-    ) -> bytes | None:
-        """Export purchase rows to bytes or directly to ``destination``."""
-        cur = currency.upper()
-        headers = [
-            "Date",
-            "Reference",
-            "#",
-            "Vendor",
-            "Type",
-            "Status",
-            f"Amount ({cur})",
-            f"Tax ({cur})",
-            f"Balance Due ({cur})",
-        ]
-
-        def row_fn(r):
-            source_type = getattr(r, "source_type", "")
-            type_label = "Expense" if source_type == "expense" else "PO Commitment"
-            return [
-                getattr(r, "entry_date", None),
-                getattr(r, "reference", ""),
-                getattr(r, "number", ""),
-                getattr(r, "entity_name", ""),
-                type_label,
-                getattr(r, "status", ""),
-                getattr(r, "amount", Decimal("0")),
-                getattr(r, "tax", Decimal("0")),
-                getattr(r, "balance_due", Decimal("0")),
-            ]
-
-        money_cols = [7, 8, 9]
-        date_cols = [1]
-
-        return self._build_streaming_workbook(
-            sheet_name="Purchases",
-            headers=headers,
-            records=rows,
-            row_fn=row_fn,
-            money_cols=money_cols,
-            date_cols=date_cols,
-            column_widths=[15, 18, 18, 32, 18, 14, 18, 18, 18],
-            destination=destination,
-        )
-
-    def export_tax_report(
-        self,
-        report,
-        currency: str = "KES",
-        excluded_transactions: Iterable[Any] = (),
-        destination: str | None = None,
-    ) -> bytes | None:
-        """Export a VAT estimate plus a disclosed exclusion appendix when partial.
-
-        Sheet 1: VAT Estimate summary and completeness warning
-        Sheet 2: Sales VAT by type
-        Sheet 3: Expense VAT by type
-        Sheet 4 (partial only): excluded foreign-currency VAT transactions
-
-        Scoped petroleum treatments and legacy unscoped VAT are labelled separately. General labels include
-        vat_16 → "16% VAT", vat_0 → "0% VAT (Zero-rated)", exempt → "Exempt", and no_tax → "No Tax".
-        """
-        cur = currency.upper()
-
-        wb = Workbook()
-
-        # Sheet 1: VAT Summary
-        ws1 = wb.active
-        ws1.title = "VAT Estimate"
-
-        metrics = getattr(report, "metrics", report)
-        vat_collected = float(getattr(metrics, "vat_collected", 0) or 0)
-        input_vat = float(getattr(metrics, "input_vat_estimate", 0) or 0)
-        net_vat = float(getattr(metrics, "net_vat_estimate", 0) or 0)
-
-        filing_warning = getattr(
-            report,
-            "filing_warning",
-            "VAT reconciliation estimate only; confirm against KRA source records.",
-        )
-        completeness = getattr(report, "completeness", None)
-        completeness_status = getattr(completeness, "status", "complete")
-        excluded_count = int(getattr(completeness, "excluded_document_count", 0) or 0)
-        excluded_currencies = list(
-            getattr(completeness, "excluded_currencies", []) or []
-        )
-        is_partial = completeness_status == "partial"
-        warning = filing_warning
-        if is_partial:
-            warning = (
-                "PARTIAL VAT RECONCILIATION. KES transactions are shown, but "
-                f"{excluded_count} foreign-currency VAT document(s) are excluded. "
-                "Do not use the net estimate for filing. "
-                f"{filing_warning}"
-            )
-
-        ws1.merge_cells("A1:B3")
-        warning_cell = _write_safe_cell(ws1, row=1, column=1, value=warning)
-        warning_cell.font = Font(name="Calibri", bold=True, size=10, color="9C2A2A")
-        warning_cell.alignment = Alignment(wrap_text=True, vertical="top")
-
-        summary_data = [
-            ("Output VAT (Sales)", vat_collected),
-            ("Potential Input VAT (Eligible Expenses Not Yet Verified)", input_vat),
-            (
-                "Net VAT Estimate - KES Documents Only"
-                if is_partial
-                else "Net VAT Estimate",
-                net_vat,
-            ),
-        ]
-
-        for row_idx, (label, value) in enumerate(summary_data, 5):
-            lbl_cell = ws1.cell(row=row_idx, column=1, value=label)
-            lbl_cell.font = Font(name="Calibri", bold=True, size=10)
-            val_cell = ws1.cell(row=row_idx, column=2, value=value)
-            val_cell.number_format = _MONEY_FORMAT
-            val_cell.alignment = Alignment(horizontal="right")
-            val_cell.font = Font(name="Calibri", size=10)
-
-        completeness_rows = [
-            ("Completeness", completeness_status.title()),
-            ("Excluded documents", excluded_count),
-            ("Excluded currencies", ", ".join(excluded_currencies) or "None"),
-        ]
-        for row_idx, (label, value) in enumerate(completeness_rows, 9):
-            ws1.cell(row=row_idx, column=1, value=label).font = Font(
-                name="Calibri", bold=True, size=10
-            )
-            _write_safe_cell(ws1, row=row_idx, column=2, value=value).font = _BODY_FONT
-
-        note = ws1.cell(row=13, column=1, value=f"Currency: {cur}")
-        note.font = Font(name="Calibri", italic=True, size=9, color="817D7D")
-
-        ws1.column_dimensions["A"].width = 54
-        ws1.column_dimensions["B"].width = 24
-
-        # Sheet 2: Sales by Tax Type
-        ws2 = wb.create_sheet("Sales by Tax Type")
-        s_headers = [
-            "Tax Type",
-            f"Taxable Value ({cur})",
-            f"Tax Amount ({cur})",
-            "Invoice Count",
-        ]
-        for col_idx, header in enumerate(s_headers, 1):
-            cell = ws2.cell(row=1, column=col_idx, value=header)
-            cell.font = _HEADER_FONT
-            cell.fill = _HEADER_FILL
-            cell.alignment = _HEADER_ALIGN
-
-        sales_rows = getattr(report, "sales_by_tax_type", [])
-        for row_idx, r in enumerate(sales_rows, 2):
-            tax_type = str(getattr(r, "tax_type", ""))
-            label = _tax_type_label(tax_type, getattr(r, "tax_rate", None))
-            ws2.cell(row=row_idx, column=1, value=label).font = _BODY_FONT
-            taxable_cell = ws2.cell(
-                row=row_idx,
-                column=2,
-                value=float(getattr(r, "taxable_value", 0) or 0),
-            )
-            taxable_cell.number_format = _MONEY_FORMAT
-            taxable_cell.font = _BODY_FONT
-            amt_cell = ws2.cell(
-                row=row_idx, column=3, value=float(getattr(r, "tax_amount", 0) or 0)
-            )
-            amt_cell.number_format = _MONEY_FORMAT
-            amt_cell.font = _BODY_FONT
-            ws2.cell(
-                row=row_idx, column=4, value=int(getattr(r, "document_count", 0) or 0)
-            ).font = _BODY_FONT
-
-        ws2.freeze_panes = "A2"
-        for col, width in {"A": 25, "B": 20, "C": 18, "D": 15}.items():
-            ws2.column_dimensions[col].width = width
-
-        # Sheet 3: Expense VAT by Tax Type
-
-        ws3 = wb.create_sheet("Expense VAT by Type")
-        p_headers = [
-            "Tax Type",
-            f"Taxable Value ({cur})",
-            f"Tax Amount ({cur})",
-            "Document Count",
-        ]
-        for col_idx, header in enumerate(p_headers, 1):
-            cell = ws3.cell(row=1, column=col_idx, value=header)
-            cell.font = _HEADER_FONT
-            cell.fill = _HEADER_FILL
-            cell.alignment = _HEADER_ALIGN
-
-        purch_rows = getattr(report, "purchases_by_tax_type", [])
-        for row_idx, r in enumerate(purch_rows, 2):
-            tax_type = str(getattr(r, "tax_type", ""))
-            label = _tax_type_label(tax_type, getattr(r, "tax_rate", None))
-            ws3.cell(row=row_idx, column=1, value=label).font = _BODY_FONT
-            taxable_cell = ws3.cell(
-                row=row_idx,
-                column=2,
-                value=float(getattr(r, "taxable_value", 0) or 0),
-            )
-            taxable_cell.number_format = _MONEY_FORMAT
-            taxable_cell.font = _BODY_FONT
-            amt_cell = ws3.cell(
-                row=row_idx, column=3, value=float(getattr(r, "tax_amount", 0) or 0)
-            )
-            amt_cell.number_format = _MONEY_FORMAT
-            amt_cell.font = _BODY_FONT
-            ws3.cell(
-                row=row_idx, column=4, value=int(getattr(r, "document_count", 0) or 0)
-            ).font = _BODY_FONT
-
-        ws3.freeze_panes = "A2"
-        for col, width in {"A": 25, "B": 20, "C": 18, "D": 18}.items():
-            ws3.column_dimensions[col].width = width
-
-        if is_partial:
-            ws4 = wb.create_sheet("Excluded Transactions")
-            headers = [
-                "Document Type",
-                "Reference",
-                "Number",
-                "Date",
-                "Original Currency",
-                "Original Amount",
-                "Original VAT Amount",
-                "Exclusion Reason",
-            ]
-            for col_idx, header in enumerate(headers, 1):
-                cell = ws4.cell(row=1, column=col_idx, value=header)
-                cell.font = _HEADER_FONT
-                cell.fill = _HEADER_FILL
-                cell.alignment = _HEADER_ALIGN
-
-            for row_idx, transaction in enumerate(excluded_transactions, 2):
-                values = [
-                    getattr(transaction, "document_type", ""),
-                    getattr(transaction, "reference", ""),
-                    getattr(transaction, "number", ""),
-                    getattr(transaction, "transaction_date", None),
-                    getattr(transaction, "currency", ""),
-                    getattr(transaction, "original_amount", Decimal("0")),
-                    getattr(transaction, "original_vat_amount", Decimal("0")),
-                    getattr(transaction, "reason", ""),
-                ]
-                for col_idx, value in enumerate(values, 1):
-                    cell = _write_safe_cell(
-                        ws4, row=row_idx, column=col_idx, value=value
-                    )
-                    cell.font = _BODY_FONT
-                    cell.border = _THIN_BORDER
-                    if col_idx == 4:
-                        cell.number_format = excel_date_format(_DATE_FORMAT)
-                    elif col_idx in (6, 7):
-                        cell.number_format = _MONEY_FORMAT
-
-            ws4.freeze_panes = "A2"
-            widths = [18, 20, 20, 15, 18, 18, 20, 54]
-            for col_idx, width in enumerate(widths, 1):
-                ws4.column_dimensions[get_column_letter(col_idx)].width = width
-
-        logger.info(
-            "Built tax report Excel workbook (%d sheets)", 4 if is_partial else 3
-        )
+        for table in document.tables:
+            if table.is_transactions:
+                ws = wb.create_sheet("Transactions")
+                ws.freeze_panes = "A2"
+                for index in range(1, len(table.columns) + 1):
+                    ws.column_dimensions[get_column_letter(index)].width = 20
+                write_table(ws, table)
         return self._finish_workbook(wb, destination)
 
     # private implementation
-    def _build_streaming_workbook(
-        self,
-        *,
-        sheet_name: str,
-        headers: list[str],
-        records: Iterable[Any],
-        row_fn: Any,
-        money_cols: list[int],
-        date_cols: list[int],
-        column_widths: list[int],
-        destination: str | None = None,
-    ) -> bytes | None:
-        """Build a write-only workbook without materializing source rows."""
-        wb = Workbook(write_only=True)
-        ws = wb.create_sheet(sheet_name)
-        ws.freeze_panes = "A2"
-
-        for col_idx, width in enumerate(column_widths, 1):
-            ws.column_dimensions[get_column_letter(col_idx)].width = width
-
-        header_cells = []
-        for header in headers:
-            cell = WriteOnlyCell(ws, value=_excel_value(header))
-            cell.font = _HEADER_FONT
-            cell.fill = _HEADER_FILL
-            cell.alignment = _HEADER_ALIGN
-            header_cells.append(cell)
-        ws.append(header_cells)
-
-        count = 0
-        for record in records:
-            count += 1
-            cells = []
-            for col_idx, value in enumerate(row_fn(record), 1):
-                cell = WriteOnlyCell(ws, value=_excel_value(value))
-                cell.font = _BODY_FONT
-                cell.border = _THIN_BORDER
-                if col_idx in money_cols:
-                    cell.number_format = _MONEY_FORMAT
-                    cell.alignment = Alignment(horizontal="right")
-                elif col_idx in date_cols:
-                    cell.number_format = excel_date_format(_DATE_FORMAT)
-                cells.append(cell)
-            ws.append(cells)
-
-        logger.info(
-            "Built streaming Excel sheet '%s' with %d records", sheet_name, count
-        )
-        return self._finish_workbook(wb, destination)
-
     def _build_workbook(
         self,
         *,

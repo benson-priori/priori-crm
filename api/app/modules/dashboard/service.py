@@ -1,10 +1,4 @@
-"""Dashboard service — thin orchestration over the dashboard read SQL.
-
-Extends ``StatementsService`` so the summary cards reuse exactly the
-overview math (totals, zero-safe delta semantics) of the statements
-pages; the repository is swapped for ``DashboardRepository``, which is
-itself a ``StatementsRepository``, so the inherited statements endpoints
-remain fully functional on this service.
+"""Dashboard service, thin orchestration over the dashboard read SQL.
 
 All heavy lifting (predicates, aggregation) lives in
 ``app.modules.dashboard.queries``; this layer only folds day rows into
@@ -13,10 +7,11 @@ chart buckets and shapes responses, with Decimal arithmetic throughout.
 
 import logging
 from bisect import bisect_right
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy.orm import Session
 
+from app.common.report_periods import Granularity, build_buckets
 from app.constants.enums import Currency
 from app.modules.dashboard.queries import DashboardRepository
 from app.modules.dashboard.schemas import (
@@ -28,14 +23,11 @@ from app.modules.dashboard.schemas import (
     DashboardSummaryResponse,
     DashboardTransaction,
     DashboardTransactionsResponse,
-    Granularity,
     TopSaleLine,
     TopSalesResponse,
-    build_buckets,
     resolve_granularity,
 )
 from app.modules.statements.schemas import OverviewMetric, ResolvedPeriod
-from app.modules.statements.service import StatementsService
 
 logger = logging.getLogger(__name__)
 
@@ -47,13 +39,28 @@ def _clamp(limit: int, maximum: int) -> int:
     return max(1, min(limit, maximum))
 
 
-class DashboardService(StatementsService):
+def _compare(amount: Decimal, previous: Decimal) -> OverviewMetric:
+    return OverviewMetric(
+        amount=amount,
+        previous_amount=previous,
+        change_percent=_change_percent(amount, previous),
+    )
+
+
+def _change_percent(current: Decimal, previous: Decimal) -> float | None:
+    """Percent change vs ``previous``; None when the baseline is zero."""
+    if previous == 0:
+        return None
+    change = (current - previous) / abs(previous) * Decimal(100)
+    return float(change.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+
+
+class DashboardService:
     """Read-only dashboard service; never mutates state."""
 
     def __init__(self, db: Session, current_user=None) -> None:
-        super().__init__(db, current_user=current_user)
-        # A DashboardRepository is-a StatementsRepository, so inherited
-        # statements endpoints keep working against the same instance.
+        self.db = db
+        self.current_user = current_user
         self.repo = DashboardRepository(db)
 
     # Summary cards
@@ -61,12 +68,11 @@ class DashboardService(StatementsService):
     def get_summary(
         self, period: ResolvedPeriod, currency: Currency
     ) -> DashboardSummaryResponse:
-        """Metric cards with deltas vs the preceding equal-length window.
-
-        Income and expenses are taken verbatim from the inherited
-        statements overview, so the two pages can never disagree.
-        """
-        overview = self.get_overview(period, currency)
+        """Metric cards with deltas vs the preceding equal-length window."""
+        totals = self.repo.period_totals(period.date_from, period.date_to, currency)
+        previous = self.repo.period_totals(
+            period.previous_date_from, period.previous_date_to, currency
+        )
 
         balance = self.repo.receivables(period.date_from, period.date_to, currency)
         previous_balance = self.repo.receivables(
@@ -81,17 +87,13 @@ class DashboardService(StatementsService):
         return DashboardSummaryResponse(
             period=period,
             currency=currency,
-            balance=OverviewMetric(
-                amount=balance,
-                previous_amount=previous_balance,
-                change_percent=self._change_percent(balance, previous_balance),
-            ),
-            income=overview.total_revenue,
-            expenses=overview.total_expenses,
+            balance=_compare(balance, previous_balance),
+            income=_compare(totals.revenue, previous.revenue),
+            expenses=_compare(totals.expenses, previous.expenses),
             new_customers=CountMetric(
                 count=new_count,
                 previous_count=previous_count,
-                change_percent=self._change_percent(
+                change_percent=_change_percent(
                     Decimal(new_count), Decimal(previous_count)
                 ),
             ),

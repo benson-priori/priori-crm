@@ -34,6 +34,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.database import Base
+from app.common.exchange_rate import HasExchangeRate, exchange_rate_check
 from app.common.financial import calculate_discount, get_tax_rate
 from app.common.payment_status import payment_status, payment_status_case
 from app.common.reporting_time import reporting_date
@@ -50,7 +51,7 @@ from app.constants.enums import (
 )
 
 
-class Expense(TenantScoped, Base):
+class Expense(HasExchangeRate, TenantScoped, Base):
     """
     Expense record payable to a vendor.
     """
@@ -109,6 +110,7 @@ class Expense(TenantScoped, Base):
             "vat_enabled = false OR vat_rate IS NOT NULL",
             name="ck_expenses_vat_rate_present_when_enabled",
         ),
+        exchange_rate_check("expenses"),
         # Query-path indexes
         Index("ix_expenses_purchase_order_id", "purchase_order_id"),
         Index("ix_expenses_vendor_status", "vendor_id", "status"),

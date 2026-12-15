@@ -266,7 +266,9 @@ def build_statement_pdf(
         title=document.number,
     )
     story: list[Flowable] = [
-        *_header(document, owner, logo_bytes),
+        *_header(
+            document.title, "Statement date", document.period_end, owner, logo_bytes
+        ),
         _panels(document, owner),
         Spacer(1, 6 * mm),
         _summary_boxes(document),
@@ -423,18 +425,18 @@ def _grid(
 
 
 def _header(
-    document: StatementDocument, owner: Any, logo_bytes: bytes | None
+    heading: str, date_label: str, day: date, owner: Any, logo_bytes: bytes | None
 ) -> list[Flowable]:
     logo = DocumentPDFGenerator._build_logo(logo_bytes)
     brand = [logo] if logo is not None else []
     brand.extend(_brand_block(owner, has_logo=logo is not None))
     title = [
         Paragraph(
-            document.title,
+            heading,
             _style("Title", 18, bold=True, colour=_brand_dark(), right=True),
         ),
         Paragraph(
-            f'Statement date <font color="{_INK.hexval()}">{_day(document.period_end)}</font>',
+            f'{date_label} <font color="{_INK.hexval()}">{_day(day)}</font>',
             _BODY_RIGHT,
         ),
     ]
@@ -516,27 +518,36 @@ def _summary_boxes(document: StatementDocument) -> Table:
     charges = sum(1 for row in document.rows if row.charge is not None)
     payments = len(document.rows) - charges
     opening_day, closing_day = _day(document.period_start), _day(document.period_end)
-    boxes = [
-        ("Opening balance", document.opening, f"as at {opening_day}"),
-        (
-            document.charge_label,
-            document.charged,
-            _count(charges, document.charge_noun),
-        ),
-        ("Paid", document.paid, _count(payments, "payment")),
-        (document.balance_label, document.closing, f"as at {closing_day}"),
-    ]
+
+    def money(amount: Decimal) -> str:
+        return f"{document.currency} {_money(amount)}"
+
+    return _boxes(
+        [
+            ("Opening balance", money(document.opening), f"as at {opening_day}"),
+            (
+                document.charge_label,
+                money(document.charged),
+                _count(charges, document.charge_noun),
+            ),
+            ("Paid", money(document.paid), _count(payments, "payment")),
+            (document.balance_label, money(document.closing), f"as at {closing_day}"),
+        ]
+    )
+
+
+def _boxes(boxes: Sequence[tuple[str, str, str]]) -> Table:
+    """``(label, figure, note)`` boxes side by side, the last one highlighted."""
     gap = 7.0
-    width = (_WIDTH - 3 * gap) / 4
+    width = (_WIDTH - (len(boxes) - 1) * gap) / len(boxes)
     cells: list[Any] = []
-    for index, (label, amount, note) in enumerate(boxes):
+    for index, (label, figure, note) in enumerate(boxes):
         highlighted = index == len(boxes) - 1
         ink, muted = (
             (colors.white, _blend(_brand_dark(), colors.white, 0.8))
             if highlighted
             else (_INK, _SUB)
         )
-        figure = f"{document.currency} {_money(amount)}"
         # A long amount shrinks to stay on one line.
         natural = stringWidth(figure, _FONT_BOLD, 11)
         size = min(11.0, 11.0 * (width - 20) / natural)
@@ -561,7 +572,11 @@ def _summary_boxes(document: StatementDocument) -> Table:
                             Paragraph(
                                 figure, _style("BoxValue", size, bold=True, colour=ink)
                             ),
-                            Paragraph(note, _style("BoxNote", 7, colour=muted)),
+                            *(
+                                [Paragraph(note, _style("BoxNote", 7, colour=muted))]
+                                if note
+                                else []
+                            ),
                         ]
                     ]
                 ],
@@ -577,7 +592,7 @@ def _summary_boxes(document: StatementDocument) -> Table:
             )
         )
         cells.append("")
-    return _grid([cells[:-1]], [width, gap] * 3 + [width])
+    return _grid([cells[:-1]], [width, gap] * (len(boxes) - 1) + [width])
 
 
 def _heading(title: str, note: str) -> Table:

@@ -1,9 +1,7 @@
 """Schemas for the dashboard read model.
 
-The dashboard is a thin composition over the statements read model: it
-reuses the same ``ResolvedPeriod`` / ``RangePreset`` period semantics and
-the same ``OverviewMetric`` delta shape, so the dashboard cards can never
-disagree with the statements pages over the same window.
+The dashboard takes the same period presets as the reports and compares with
+the equal-length window just before (``ResolvedPeriod``).
 
 Series semantics
 ----------------
@@ -14,14 +12,14 @@ buckets are zero-filled server-side so charts always receive a complete,
 stable series.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from decimal import Decimal
-from enum import StrEnum
 from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.common.report_periods import Granularity
 from app.constants.enums import Currency
 from app.modules.statements.schemas import OverviewMetric, ResolvedPeriod
 
@@ -32,14 +30,6 @@ MAX_TRANSACTIONS_LIMIT = 50
 #: Auto-granularity thresholds (inclusive window length in days).
 AUTO_DAY_MAX_DAYS = 31
 AUTO_WEEK_MAX_DAYS = 182
-
-
-class Granularity(StrEnum):
-    """Bucket size for the dashboard cashflow chart."""
-
-    DAY = "day"
-    WEEK = "week"
-    MONTH = "month"
 
 
 def resolve_granularity(period: ResolvedPeriod) -> Granularity:
@@ -56,34 +46,6 @@ def resolve_granularity(period: ResolvedPeriod) -> Granularity:
     if length_days <= AUTO_WEEK_MAX_DAYS:
         return Granularity.WEEK
     return Granularity.MONTH
-
-
-def build_buckets(
-    date_from: date, date_to: date, granularity: Granularity
-) -> list[tuple[date, date]]:
-    """Split a closed window into contiguous closed bucket windows.
-
-    Buckets are non-overlapping, cover the window exactly, and are
-    deterministic: week buckets are 7-day chunks anchored on
-    ``date_from``; month buckets follow calendar months, with the first
-    and last bucket clipped to the window.
-    """
-    buckets: list[tuple[date, date]] = []
-    start = date_from
-    while start <= date_to:
-        if granularity is Granularity.DAY:
-            end = start
-        elif granularity is Granularity.WEEK:
-            end = min(start + timedelta(days=6), date_to)
-        else:  # Granularity.MONTH
-            if start.month == 12:
-                month_end = date(start.year, 12, 31)
-            else:
-                month_end = date(start.year, start.month + 1, 1) - timedelta(days=1)
-            end = min(month_end, date_to)
-        buckets.append((start, end))
-        start = end + timedelta(days=1)
-    return buckets
 
 
 # Summary cards
@@ -107,9 +69,7 @@ class CountMetric(BaseModel):
 class DashboardSummaryResponse(BaseModel):
     """Metric cards for the dashboard header row.
 
-    ``income`` and ``expenses`` run the exact same tax-inclusive
-    aggregates as the statements overview, so the dashboard and the
-    statements pages always agree for the same window.
+    ``income`` and ``expenses`` include VAT, by document date.
     """
 
     period: ResolvedPeriod
@@ -121,16 +81,10 @@ class DashboardSummaryResponse(BaseModel):
         )
     )
     income: OverviewMetric = Field(
-        description=(
-            "Tax-inclusive recognized revenue, amount + VAT "
-            "(same basis as the statements overview)."
-        )
+        description=("Tax-inclusive recognized revenue, amount + VAT (including VAT).")
     )
     expenses: OverviewMetric = Field(
-        description=(
-            "Tax-inclusive recognized expenses, amount + VAT "
-            "(same basis as the statements overview)."
-        )
+        description=("Tax-inclusive recognized expenses, amount + VAT (including VAT).")
     )
     new_customers: CountMetric = Field(
         description=(
@@ -158,8 +112,7 @@ class CashflowBucket(BaseModel):
 class CashflowSeriesResponse(BaseModel):
     """Complete, zero-filled bucket series for the cashflow chart.
 
-    Measured at tax-inclusive ``total_due`` — the same cash view (and the
-    same recognition predicates) as the statements cashflow ledger.
+    Measured at tax-inclusive ``total_due``, by document date.
     """
 
     period: ResolvedPeriod

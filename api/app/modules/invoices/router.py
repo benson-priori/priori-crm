@@ -14,6 +14,7 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
@@ -561,6 +562,36 @@ def record_payment(
     """
     payment = service.record_payment(invoice_id, body, service.actor_id)
     return PaymentResponse.model_validate(payment)
+
+
+@router.put(
+    "/{invoice_id}/exchange-rate",
+    response_model=InvoiceResponse,
+    summary="Set the exchange rate",
+    description=(
+        "Set or clear the rate that converts a foreign-currency invoice to "
+        "shillings in the VAT report. Allowed once it is paid too, because no "
+        "amount on the invoice changes."
+    ),
+    responses={
+        200: {"description": "Exchange rate saved"},
+        400: {"description": "It is in shillings already, or cancelled"},
+        403: {"description": "Insufficient role to set exchange rates"},
+        404: {"description": "Invoice not found"},
+        409: {"description": "Version conflict (concurrent edit detected)"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def set_invoice_exchange_rate(
+    invoice_id: UUID,
+    body: ExchangeRateUpdate,
+    service: InvoiceServiceDep,
+    expected_version: Annotated[int, Query(alias="expectedVersion")],
+) -> InvoiceResponse:
+    invoice = service.set_exchange_rate(
+        invoice_id, body.exchange_rate, expected_version
+    )
+    return InvoiceResponse.model_validate(invoice)
 
 
 @router.post(

@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -41,7 +41,9 @@ from app.common.validators import (
 )
 from app.constants.enums import (
     BillingPaymentTerms,
+    Currency,
     DealStage,
+    PurchaseCategory,
     TaxTreatment,
     UserRole,
 )
@@ -696,6 +698,45 @@ class SalesDeskSettings(SectionModel):
         )
 
 
+def _no_starting_cash() -> dict[Currency, Decimal]:
+    return {currency: Decimal("0.00") for currency in Currency}
+
+
+class ReportSettings(SectionModel):
+    """What the income statement and the cashflow need to be told."""
+
+    cost_of_sales_categories: list[PurchaseCategory] = Field(
+        default_factory=lambda: [
+            PurchaseCategory.SOFTWARE_LICENCES,
+            PurchaseCategory.HARDWARE,
+        ],
+        description=(
+            "Expense categories that count as cost of sales; the others are "
+            "operating expenses"
+        ),
+    )
+    starting_cash: dict[
+        Currency, Annotated[Decimal, Field(max_digits=15, decimal_places=2)]
+    ] = Field(
+        default_factory=_no_starting_cash,
+        description=(
+            "Cash held before the first recorded payment, per currency. Added "
+            "to every opening balance; negative for an overdraft"
+        ),
+    )
+
+    @field_validator("cost_of_sales_categories")
+    @classmethod
+    def _in_list_order(cls, value: list[PurchaseCategory]) -> list[PurchaseCategory]:
+        """Each category once, in the order the app lists them."""
+        return [category for category in PurchaseCategory if category in value]
+
+    @field_validator("starting_cash")
+    @classmethod
+    def _every_currency(cls, value: dict[Currency, Decimal]) -> dict[Currency, Decimal]:
+        return {**_no_starting_cash(), **value}
+
+
 class SecuritySettings(SectionModel):
     """Sign-in rules for everyone in the organisation."""
 
@@ -799,6 +840,12 @@ SECTIONS: dict[str, SectionSpec] = {
             key="documents",
             title="Documents",
             model=DocumentSettings,
+            write_roles=frozenset({UserRole.ADMIN, UserRole.MANAGER}),
+        ),
+        SectionSpec(
+            key="reports",
+            title="Reports",
+            model=ReportSettings,
             write_roles=frozenset({UserRole.ADMIN, UserRole.MANAGER}),
         ),
         SectionSpec(

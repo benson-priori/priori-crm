@@ -11,8 +11,10 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 from app.common.audit import record_audit_event
+from app.common.database import assert_version
 from app.common.document_service import BaseDocumentService
 from app.common.exceptions import BadRequestException
+from app.common.exchange_rate import checked_exchange_rate
 from app.common.financial import (
     DocumentTotals,
     apply_document_totals,
@@ -149,6 +151,11 @@ class PricedDocumentService(BaseDocumentService):
         raw_lines = changes.pop("line_items", None)
         issued = self._is_issued(document)
         before = self._audit_image(document) if issued else {}
+        if changes.get("currency", document.currency) != document.currency and hasattr(
+            document, "exchange_rate"
+        ):
+            # The rate was for the currency the document is leaving.
+            document.exchange_rate = None
 
         if raw_lines is not None:
             lines, totals = self._price_lines(raw_lines, tax_point, pricing)
@@ -173,6 +180,37 @@ class PricedDocumentService(BaseDocumentService):
 
         if issued:
             self._record_edit(document, before)
+
+    def set_exchange_rate(
+        self, document_id: Any, rate: Decimal | None, expected_version: int
+    ) -> Any:
+        """Set or clear the rate that converts a document for the VAT report.
+
+        Allowed whatever is paid, because it changes no amount on the document.
+        A cancelled one is in no report, so it is left alone. Audited.
+        """
+        self.require_privileged_actor("set exchange rates")
+        assert_version(self._db, self._send_model, document_id, expected_version)
+        document = self._get_locked(document_id)
+        if document.stored_status == "canceled":
+            raise BadRequestException(
+                detail=f"This {self._document_noun} is cancelled.", field="status"
+            )
+        before = document.exchange_rate
+        document.exchange_rate = checked_exchange_rate(document.currency, rate)
+        if document.exchange_rate != before:
+            document.version += 1
+            self._db.flush()
+            record_audit_event(
+                self._db,
+                actor_id=self._actor_id,
+                entity_type=self._document_noun,
+                entity_id=document.id,
+                action="exchange_rate_set",
+                before={"exchange_rate": None if before is None else str(before)},
+                after={"exchange_rate": None if rate is None else str(rate)},
+            )
+        return document
 
     def _audit_image(self, document: Any) -> dict[str, Any]:
         """The figures and parties of a document, as stored in the audit trail."""

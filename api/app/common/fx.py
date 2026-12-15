@@ -10,6 +10,8 @@ Conventions (calibrated against the verbatim design exports on branch
 - Rates are expressed as *units of currency per 1 USD* and come from the
   organisation's Money and tax settings; an organisation that never set
   them gets :data:`app.constants.settings_defaults.DEFAULT_FX_UNITS_PER_USD`.
+- The VAT report converts foreign documents to shillings at their own
+  exchange rate, or at this one, and then says so (:func:`tax_currency_rate`).
 - Conversions are DISPLAY-ONLY. Nothing converted here is ever persisted as
   a document amount; quotes are stored solely in their own (USD/KES)
   currency and totals are computed by the existing document services.
@@ -20,6 +22,7 @@ Conventions (calibrated against the verbatim design exports on branch
 from decimal import Decimal
 
 from app.common.financial import quantize_money
+from app.constants.enums import TAX_CURRENCY
 
 
 def units_per_usd(currency: str) -> Decimal:
@@ -32,6 +35,15 @@ def units_per_usd(currency: str) -> Decimal:
     from app.modules.settings import cache
 
     return cache.current().money.units_per_usd(currency)
+
+
+def tax_currency_rate(currency: str) -> Decimal:
+    """Shillings for one unit of ``currency``, from the organisation's settings.
+
+    The VAT report's estimate for a document without its own exchange rate.
+    """
+    rate = units_per_usd(TAX_CURRENCY) / units_per_usd(currency)
+    return rate.quantize(Decimal("0.000001"))
 
 
 def usd_equivalent(amount: Decimal, currency: str) -> Decimal:

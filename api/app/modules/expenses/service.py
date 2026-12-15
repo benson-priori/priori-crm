@@ -20,6 +20,7 @@ from app.common.exceptions import (
     DatabaseException,
     NotFoundException,
 )
+from app.common.exchange_rate import checked_exchange_rate
 from app.common.financial import DocumentTotals
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.priced_document import items_summary
@@ -116,6 +117,7 @@ class ExpenseService(PurchaseDocumentService):
         "discount_percentage",
         "vat_enabled",
         "vat_rate",
+        "exchange_rate",
     )
     _calculation_response_cls = ExpenseCalculationResponse
 
@@ -250,14 +252,16 @@ class ExpenseService(PurchaseDocumentService):
         )
         sent = data.model_fields_set
         pricing = self._pricing(data)
+        currency = self._document_currency(
+            vendor, data.currency if "currency" in sent else None
+        )
         lines, totals = self._price_lines(data.line_items, data.expense_date, pricing)
         expense = self._save(
             lines,
             totals,
             vendor_id=vendor.id,
-            currency=self._document_currency(
-                vendor, data.currency if "currency" in sent else None
-            ),
+            currency=currency,
+            exchange_rate=checked_exchange_rate(currency, data.exchange_rate),
             expense_date=data.expense_date,
             due_date=data.due_date
             or vendor_billing.terms_due_date(self._db, vendor, data.expense_date),

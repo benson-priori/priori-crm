@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     # per process and reject oversized synchronous report workbooks.
     EXPORT_MAX_CONCURRENCY: int = Field(default=4, ge=1, le=64)
     REPORT_EXPORT_MAX_ROWS: int = Field(default=100_000, ge=1, le=1_000_000)
+    REPORT_PDF_MAX_ROWS: int = Field(default=2_000, ge=1, le=20_000)
     TAX_REPORT_EXPORT_MAX_ROWS: int = Field(default=10_000, ge=1, le=100_000)
 
     # File Storage

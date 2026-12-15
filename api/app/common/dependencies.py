@@ -512,18 +512,6 @@ PlatformServiceDep = Annotated[
 ]
 
 
-def get_statements_service(db: DbSession, current_user: CurrentUser):
-    """Provide a StatementsService scoped to the current request and acting user."""
-    from app.modules.statements.service import StatementsService
-
-    return StatementsService(db, current_user=current_user)
-
-
-StatementsServiceDep = Annotated[
-    "StatementsService", Depends(get_statements_service)  # noqa: F821
-]
-
-
 def get_dashboard_service(db: DbSession, current_user: CurrentUser):
     """Provide a DashboardService scoped to the current request and acting user."""
     from app.modules.dashboard.service import DashboardService
@@ -564,6 +552,19 @@ def get_reports_service(db: DbSession, current_user: CurrentUser):
 
 
 ReportsServiceDep = Annotated["ReportsService", Depends(get_reports_service)]  # noqa: F821
+
+
+def get_statements_service(db: DbSession, current_user: CurrentUser):
+    """The income statement and cashflow, on the same kind of snapshot."""
+    from app.modules.statements.service import StatementsService
+
+    _start_report_snapshot(db)
+    return StatementsService(db, current_user=current_user)
+
+
+StatementsServiceDep = Annotated[
+    "StatementsService", Depends(get_statements_service)  # noqa: F821
+]
 
 
 def get_sales_desk_service(db: DbSession, current_user: CurrentUser):

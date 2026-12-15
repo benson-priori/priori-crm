@@ -27,6 +27,7 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
@@ -439,6 +440,36 @@ def delete_expense(
 
 
 # ACTIONS
+
+
+@router.put(
+    "/{expense_id}/exchange-rate",
+    response_model=ExpenseResponse,
+    summary="Set the exchange rate",
+    description=(
+        "Set or clear the rate that converts a foreign-currency expense to "
+        "shillings in the VAT report. Allowed once it is paid too, because no "
+        "amount on the expense changes."
+    ),
+    responses={
+        200: {"description": "Exchange rate saved"},
+        400: {"description": "It is in shillings already, or cancelled"},
+        403: {"description": "Insufficient role to set exchange rates"},
+        404: {"description": "Expense not found"},
+        409: {"description": "Version conflict (concurrent edit detected)"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def set_expense_exchange_rate(
+    expense_id: UUID,
+    body: ExchangeRateUpdate,
+    service: ExpenseServiceDep,
+    expected_version: Annotated[int, Query(alias="expectedVersion")],
+) -> ExpenseResponse:
+    expense = service.set_exchange_rate(
+        expense_id, body.exchange_rate, expected_version
+    )
+    return ExpenseResponse.model_validate(expense)
 
 
 @router.post(

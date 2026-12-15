@@ -12,16 +12,30 @@ from app.common import tenancy
 from app.common.audit import record_audit_event
 from app.common.dependencies import CurrentUser, DbSession
 from app.common.exceptions import BadRequestException, ForbiddenException
+from app.common.report_periods import Comparison
 from app.common.reporting_time import reporting_date
 from app.constants.enums import PRIVILEGED_ROLES, UserRole
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
+from app.modules.settings import cache
+from app.modules.statements.schemas import RangePreset, ReportPeriod
 
 logger = logging.getLogger(__name__)
 
 REPORT_VIEW_ROLES = PRIVILEGED_ROLES
 REPORT_EXPORT_ROLES = PRIVILEGED_ROLES
 _REPORT_AUDIT_NAMESPACE = uuid.UUID("1d859bbe-b71b-4b37-9ab7-b6dc8eb81e68")
-_FILTER_KEYS = ("status", "source", "strict", "page", "per_page", "withTotal")
+_FILTER_KEYS = (
+    "status",
+    "source",
+    "direction",
+    "section",
+    "customerId",
+    "vendorId",
+    "estimatedOnly",
+    "page",
+    "per_page",
+    "withTotal",
+)
+_EXPORT_SUFFIXES = ("/export", "/pdf")
 
 
 def _report_type(path: str) -> str:
@@ -29,6 +43,10 @@ def _report_type(path: str) -> str:
         return "aged_receivables"
     if "/aged-payables" in path:
         return "aged_payables"
+    if "/statements/cashflow" in path:
+        return "cashflow"
+    if "/statements/" in path:
+        return "income_statement"
     if "/purchases" in path:
         return "purchases"
     if "/taxes" in path:
@@ -40,19 +58,20 @@ def _period_context(request: Request) -> dict[str, str | None]:
     if "/aged-" in request.url.path:
         return {"as_of_date": reporting_date().isoformat()}
 
-    raw_range = request.query_params.get("range", RangePreset.THIS_MONTH.value)
+    raw_range = request.query_params.get("range", RangePreset.THIS_YEAR.value)
     raw_from = request.query_params.get("dateFrom")
     raw_to = request.query_params.get("dateTo")
     try:
-        period = ResolvedPeriod.resolve(
+        period = ReportPeriod.resolve(
             RangePreset(raw_range),
             date.fromisoformat(raw_from) if raw_from else None,
             date.fromisoformat(raw_to) if raw_to else None,
-            today=reporting_date(),
+            Comparison(request.query_params.get("compare", Comparison.PREVIOUS)),
         )
         return {
             "date_from": period.date_from.isoformat(),
             "date_to": period.date_to.isoformat(),
+            "comparison": period.comparison.value,
         }
     except (BadRequestException, ValueError, TypeError):
         # Endpoint validation remains authoritative; the audit trail keeps the
@@ -111,11 +130,9 @@ def _payload(
         "failure": failure,
         "report_type": report_type,
         "period": period,
-        "currency": (
-            "KES"
-            if report_type == "vat_reconciliation_estimate"
-            else request.query_params.get("currency", "KES")
-        ),
+        # Absent from the request: the organisation's reporting currency.
+        "currency": request.query_params.get("currency")
+        or cache.current().money.reporting_currency,
         "filters": _filters(request),
         "export_metrics": getattr(request.state, "report_export_metrics", None),
         "deployment_boundary": "multi_tenant",
@@ -145,7 +162,8 @@ def authorize_and_audit_report_access(
     current_user: CurrentUser,
 ) -> Generator[None, None, None]:
     """Default-deny report access with same-session, fail-closed auditing."""
-    action = "report_export" if request.url.path.endswith("/export") else "report_view"
+    exported = request.url.path.endswith(_EXPORT_SUFFIXES)
+    action = "report_export" if exported else "report_view"
     report_type = _report_type(request.url.path)
     period = _period_context(request)
     try:

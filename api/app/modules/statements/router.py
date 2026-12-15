@@ -1,91 +1,56 @@
-"""Financial statements API endpoints.
+"""Income statement and cashflow endpoints.
 
-Read-only reporting endpoints backing the Income Statements and Cashflow
-pages. See ``app.modules.statements.queries`` for the accounting basis.
-All endpoints require an authenticated user (via StatementsServiceDep).
+Restricted to managers and administrators, and audited, like every report.
 """
 
-import logging
-from datetime import date
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query, Request
+from fastapi.responses import FileResponse
 
-from app.common.dependencies import ReportCurrency, StatementsServiceDep
-from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.dependencies import DbSession, ReportCurrency, StatementsServiceDep
+from app.common.pagination import PaginatedResponse
+from app.common.report_document import ReportFormat
 from app.common.routing import CommitOnSuccessRoute
+from app.modules.reports.audit import authorize_and_audit_report_access
+from app.modules.reports.documents import cashflow, income_statement
+from app.modules.reports.exports import send_report
+from app.modules.reports.params import PageParams, ReportPeriodParam, SearchParam
 from app.modules.statements.schemas import (
     CashflowCounts,
     CashflowEntry,
+    CashflowResponse,
+    IncomeSection,
     IncomeStatementResponse,
-    RangePreset,
-    ResolvedPeriod,
+    IncomeStatementTransaction,
     StatementOverviewResponse,
 )
 
-logger = logging.getLogger(__name__)
-
-router = APIRouter(route_class=CommitOnSuccessRoute)
-
-# Shared query-parameter annotations
-RangeParam = Annotated[
-    RangePreset,
-    Query(alias="range", description="Reporting period preset"),
-]
-DateFromParam = Annotated[
-    date | None,
-    Query(alias="dateFrom", description="Window start (range=custom only)"),
-]
-DateToParam = Annotated[
-    date | None,
-    Query(alias="dateTo", description="Window end (range=custom only)"),
-]
-#: The ``currency`` query, else the organisation's reporting currency.
-CurrencyParam = ReportCurrency
-SearchParam = Annotated[
-    str | None,
-    Query(
-        max_length=200,
-        description="Substring match on entity name or document reference",
-    ),
-]
-AccountCategoryParam = Annotated[
-    str | None,
-    Query(
-        alias="accountCategory",
-        max_length=500,
-        description=(
-            "Drill-down: only documents containing a line item with this "
-            "account category"
-        ),
-    ),
-]
+router = APIRouter(
+    route_class=CommitOnSuccessRoute,
+    dependencies=[Depends(authorize_and_audit_report_access, scope="function")],
+    responses={400: {"description": "Invalid period parameters"}},
+)
 
 
 @router.get(
     "/overview",
     response_model=StatementOverviewResponse,
-    summary="Financial overview metrics",
+    summary="Financial overview",
     description=(
-        "Total revenue, total expenses, net profit and profit margin for "
-        "the selected period, each with a delta against the immediately "
-        "preceding period of equal length. Deltas and margin are null "
-        "(not a division-by-zero error) when the baseline is zero."
+        "Revenue, expenses, net profit and margin of the income statement: "
+        "accrual, excluding VAT."
     ),
-    responses={
-        200: {"description": "Overview metrics"},
-        400: {"description": "Invalid period parameters"},
-    },
 )
 def get_overview(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: StatementsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
+    period: ReportPeriodParam,
 ) -> StatementOverviewResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_overview(period, currency)
+
+
+# Income statement
 
 
 @router.get(
@@ -93,72 +58,129 @@ def get_overview(
     response_model=IncomeStatementResponse,
     summary="Income statement",
     description=(
-        "Operating revenue and operating expense line items grouped by "
-        "account category for the selected period, with section totals "
-        "that always equal the sum of their lines."
+        "Revenue by item, cost of sales and operating expenses by category, gross "
+        "and net profit with their margins. Accrual, after discounts, excluding "
+        "VAT. Each section's total equals the sum of its lines."
     ),
-    responses={
-        200: {"description": "Income statement sections"},
-        400: {"description": "Invalid period parameters"},
-    },
 )
 def get_income_statement(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: StatementsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
+    period: ReportPeriodParam,
 ) -> IncomeStatementResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
     return service.get_income_statement(period, currency)
 
 
 @router.get(
-    "/cashflow",
-    response_model=PaginatedResponse[CashflowEntry],
-    summary="Cashflow ledger",
-    description=(
-        "Paginated, signed ledger of recognized documents (income "
-        "positive, expense negative). Supports category tabs, search and "
-        "the account-category drill-down from the income statement. "
-        "total/total_pages are null unless withTotal=true."
-    ),
-    responses={
-        200: {"description": "Paginated cashflow entries"},
-        400: {"description": "Invalid period parameters"},
-    },
+    "/income-statement/transactions",
+    response_model=PaginatedResponse[IncomeStatementTransaction],
+    summary="Documents behind the income statement",
+    description="What each invoice and expense adds to each line, newest first.",
 )
-def list_cashflow(
-    currency: CurrencyParam,
+def list_income_transactions(
+    currency: ReportCurrency,
     service: StatementsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    category: Annotated[
-        Literal["all", "income", "expense"],
-        Query(description="Filter-tab category"),
-    ] = "all",
-    account_category: AccountCategoryParam = None,
+    period: ReportPeriodParam,
+    params: PageParams,
+    section: Annotated[
+        IncomeSection | None, Query(description="Only this section")
+    ] = None,
+    line: Annotated[
+        str | None, Query(max_length=500, description="Only the line with this key")
+    ] = None,
     search: SearchParam = None,
-    page: Annotated[int, Query(ge=1, le=1000, description="Page number")] = 1,
-    per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    with_total: Annotated[
-        bool,
-        Query(
-            alias="withTotal",
-            description="Also compute total/total_pages (extra COUNT)",
-        ),
-    ] = False,
-) -> PaginatedResponse[CashflowEntry]:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    return service.list_cashflow(
+) -> PaginatedResponse[IncomeStatementTransaction]:
+    return service.list_income_transactions(
+        period, currency, params, section=section, line=line, search=search
+    )
+
+
+@router.get(
+    "/income-statement/export",
+    summary="Income statement as Excel",
+    response_class=FileResponse,
+)
+async def export_income_statement(
+    currency: ReportCurrency,
+    service: StatementsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
         period,
         currency,
-        params,
-        category=category,
-        search=search,
-        account_category=account_category,
+        lambda asked: income_statement(service, asked),
+    )
+
+
+@router.get(
+    "/income-statement/pdf",
+    summary="Income statement as PDF",
+    response_class=FileResponse,
+)
+async def print_income_statement(
+    currency: ReportCurrency,
+    service: StatementsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        period,
+        currency,
+        lambda asked: income_statement(service, asked),
+    )
+
+
+# Cashflow
+
+
+@router.get(
+    "/cashflow",
+    response_model=CashflowResponse,
+    summary="Cashflow",
+    description=(
+        "Opening cash, cash in by customer, cash out by expense category, and "
+        "closing cash. Cash basis: every payment recorded in the period, on its "
+        "own date."
+    ),
+)
+def get_cashflow(
+    currency: ReportCurrency,
+    service: StatementsServiceDep,
+    period: ReportPeriodParam,
+) -> CashflowResponse:
+    return service.get_cashflow(period, currency)
+
+
+@router.get(
+    "/cashflow/transactions",
+    response_model=PaginatedResponse[CashflowEntry],
+    summary="Payments behind the cashflow",
+    description="Payments received (positive) and paid (negative), newest first.",
+)
+def list_cash_transactions(
+    currency: ReportCurrency,
+    service: StatementsServiceDep,
+    period: ReportPeriodParam,
+    params: PageParams,
+    direction: Annotated[
+        Literal["in", "out"] | None, Query(description="Received or paid only")
+    ] = None,
+    group: Annotated[
+        str | None, Query(max_length=100, description="Only the line with this key")
+    ] = None,
+    search: SearchParam = None,
+) -> PaginatedResponse[CashflowEntry]:
+    return service.list_cash_transactions(
+        period, currency, params, direction=direction, group=group, search=search
     )
 
 
@@ -166,26 +188,52 @@ def list_cashflow(
     "/cashflow/counts",
     response_model=CashflowCounts,
     summary="Cashflow filter-tab counts",
-    description=(
-        "Entry counts per category (all / income / expense) under the "
-        "current period, search and drill-down filters. Kept off the "
-        "list endpoint so the page query never pays a mandatory count."
-    ),
-    responses={
-        200: {"description": "Category counts"},
-        400: {"description": "Invalid period parameters"},
-    },
 )
 def get_cashflow_counts(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: StatementsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    account_category: AccountCategoryParam = None,
+    period: ReportPeriodParam,
+    group: Annotated[
+        str | None, Query(max_length=100, description="Only the line with this key")
+    ] = None,
     search: SearchParam = None,
 ) -> CashflowCounts:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    return service.get_cashflow_counts(
-        period, currency, search=search, account_category=account_category
+    return service.get_cashflow_counts(period, currency, group=group, search=search)
+
+
+@router.get(
+    "/cashflow/export", summary="Cashflow as Excel", response_class=FileResponse
+)
+async def export_cashflow(
+    currency: ReportCurrency,
+    service: StatementsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
+        period,
+        currency,
+        lambda asked: cashflow(service, asked),
+    )
+
+
+@router.get("/cashflow/pdf", summary="Cashflow as PDF", response_class=FileResponse)
+async def print_cashflow(
+    currency: ReportCurrency,
+    service: StatementsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        period,
+        currency,
+        lambda asked: cashflow(service, asked),
     )

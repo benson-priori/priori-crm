@@ -17,10 +17,11 @@ from app.common.exceptions import (
     DatabaseException,
     NotFoundException,
 )
+from app.common.exchange_rate import checked_exchange_rate
 from app.common.financial import DocumentTotals
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
-from app.common.sales_document import SalesDocumentService
+from app.common.sales_document import AUDITED_FIELDS, SalesDocumentService
 from app.constants.enums import InvoiceStatus, PaymentMethod, UserRole
 from app.modules.customers import billing
 from app.modules.invoices.models import Invoice, InvoiceLineItem, Payment
@@ -57,6 +58,7 @@ class InvoiceService(SalesDocumentService):
     MAX_INVOICE_NUMBER_RETRIES = 3
 
     _document_noun = "invoice"
+    _audited_fields = (*AUDITED_FIELDS, "exchange_rate")
     _reference_collision_markers = ("invoice_number", "invoice_reference")
     _email_terms: ClassVar[dict[str, str]] = {
         "noun": "invoice",
@@ -114,6 +116,9 @@ class InvoiceService(SalesDocumentService):
                 amount_paid=Decimal("0.00"),
                 balance_due=values["total_due"],
                 rfq_number=data.rfq_number,
+                exchange_rate=checked_exchange_rate(
+                    values["currency"], data.exchange_rate
+                ),
                 **values,
             )
             self._db.add(invoice)

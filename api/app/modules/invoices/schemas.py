@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
     reporting_date,
@@ -250,6 +251,15 @@ class InvoiceCreate(BaseModel):
         description="Terms & conditions — max 2000 characters",
     )
 
+    exchange_rate: ExchangeRate | None = Field(
+        None,
+        alias="exchangeRate",
+        description=(
+            "Shillings per unit of a foreign document currency, for the VAT "
+            "report. Left out, the organisation's rate is used as an estimate."
+        ),
+    )
+
     # Discount (optional)
     discount_type: DiscountType | None = Field(
         None,
@@ -467,6 +477,7 @@ class InvoiceResponse(BaseModel):
     discount_percentage: Decimal | None = None
     vat_enabled: bool = False
     vat_rate: Decimal | None = None
+    exchange_rate: Decimal | None = None
     tax_total: Decimal
     total_due: Decimal
     amount_paid: Decimal

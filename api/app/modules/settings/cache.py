@@ -27,6 +27,7 @@ from app.modules.settings.sections import (
     LocaleSettings,
     MoneySettings,
     PaymentSettings,
+    ReportSettings,
     SalesDeskSettings,
     SecuritySettings,
     resolve_section,
@@ -48,6 +49,7 @@ class ResolvedSettings:
     locale: LocaleSettings
     money: MoneySettings
     documents: DocumentSettings
+    reports: ReportSettings
     sales_desk: SalesDeskSettings
     security: SecuritySettings
 
@@ -64,6 +66,7 @@ _SECTION_FIELDS = (
     "locale",
     "money",
     "documents",
+    "reports",
     "sales_desk",
     "security",
 )

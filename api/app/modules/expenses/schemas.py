@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
     reporting_date,
@@ -293,6 +294,15 @@ class ExpenseCreate(BaseModel):
     )
     vat_enabled: bool = Field(False, alias="vatEnabled")
     vat_rate: Decimal | None = Field(None, ge=0, le=1, alias="vatRate")
+    exchange_rate: ExchangeRate | None = Field(
+        None,
+        alias="exchangeRate",
+        description=(
+            "Shillings per unit of a foreign document currency, for the VAT "
+            "report. Left out, the organisation's rate is used as an estimate."
+        ),
+    )
+
     payment: ExpenseAlreadyPaid | None = Field(
         None, description="Send when the whole expense is already paid"
     )
@@ -438,6 +448,7 @@ class ExpenseResponse(BaseModel):
     discount_value: Decimal
     vat_enabled: bool
     vat_rate: Decimal | None = None
+    exchange_rate: Decimal | None = None
     tax_total: Decimal
     total_due: Decimal
     amount_paid: Decimal

@@ -136,6 +136,10 @@ class Currency(StrEnum):
     USD = "USD"  # US Dollar
 
 
+#: VAT is declared to KRA in shillings, whatever currency a document is in.
+TAX_CURRENCY = Currency.KES
+
+
 class BillingCurrency(StrEnum):
     """Currencies for which a customer billing profile exists in accounting.
 

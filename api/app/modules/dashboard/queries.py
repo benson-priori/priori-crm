@@ -1,23 +1,16 @@
 """Read-side SQL for the dashboard module.
 
-Single accounting basis: ``DashboardRepository`` *extends*
-``StatementsRepository`` so every dashboard number derives from the same
-recognition predicates and window conditions as the statements pages
-(``Invoice.is_posted`` / ``Expense.is_posted``;
-DRAFT and CANCELED documents are excluded everywhere).
+Every number comes from posted documents (``Invoice.is_posted`` /
+``Expense.is_posted``; DRAFT and CANCELED documents are excluded everywhere).
 
 Measurement bases (documented per query):
 
-- the summary income/expense cards reuse the inherited tax-inclusive
-  ``period_totals`` aggregate (``total_due``), matching the cashflow
-  ledger;
-- the cashflow series and recent transactions use tax-inclusive
-  ``total_due`` (cash view), matching the statements cashflow ledger;
-- top sales still aggregates pre-tax ``line_total`` per item, matching
-  the income statement's revenue lines. There is no gross-per-line
-  figure to group by yet, so this one figure remains net until that is
-  added — tracked as a follow-up alongside the category breakdowns in
-  ``statements/queries.py``.
+- the summary income/expense cards, the cashflow series and the recent
+  transactions use tax-inclusive ``total_due``;
+- top sales aggregates pre-tax ``line_total`` per item.
+
+The income statement and the cashflow report use other bases (excluding VAT,
+and payments); the dashboard keeps its own until it is redesigned.
 
 Scalability: aggregation is pushed into SQL. The chart series groups by
 day in SQL (portable across PostgreSQL and SQLite — no ``date_trunc``)
@@ -28,28 +21,38 @@ Read-only: this module never flushes or commits.
 """
 
 import logging
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from decimal import Decimal
+from typing import Final
 
 from sqlalchemy import func, literal, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
 from app.common.exceptions import DatabaseException
 from app.constants.enums import CustomerStatus
 from app.modules.customers.models import Customer
 from app.modules.expenses.models import Expense, ExpenseLineItem
 from app.modules.invoices.models import Invoice, InvoiceLineItem
-from app.modules.statements.queries import (
-    CATEGORY_EXPENSE,
-    CATEGORY_INCOME,
-    SOURCE_TYPE_EXPENSE,
-    SOURCE_TYPE_INVOICE,
-    StatementsRepository,
-    customer_display_name,
-)
+from app.modules.reports.books import customer_display_name
 from app.modules.vendors.models import Vendor
 
 logger = logging.getLogger(__name__)
+
+SOURCE_TYPE_INVOICE: Final = "quote_invoice"
+SOURCE_TYPE_EXPENSE: Final = "expense"
+
+CATEGORY_INCOME: Final = "income"
+CATEGORY_EXPENSE: Final = "expense"
+
+
+@dataclass(frozen=True)
+class PeriodTotals:
+    """Aggregated tax-inclusive totals for one reporting window."""
+
+    revenue: Decimal
+    expenses: Decimal
 
 
 def _utc_window(date_from: date, date_to: date) -> tuple[datetime, datetime]:
@@ -63,13 +66,59 @@ def _utc_window(date_from: date, date_to: date) -> tuple[datetime, datetime]:
     return start, end
 
 
-class DashboardRepository(StatementsRepository):
-    """Dashboard read queries on top of the statements accounting basis.
+class DashboardRepository:
+    """Dashboard read queries over posted invoices and expenses."""
 
-    Inherits ``period_totals`` (summary income/expense cards) and the
-    shared invoice/expense window predicates, so the dashboard can never
-    drift from the statements read model.
-    """
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    # Shared predicates
+
+    @staticmethod
+    def _invoice_conds(date_from: date, date_to: date, currency: str) -> list:
+        return [
+            Invoice.is_posted,
+            Invoice.transaction_date >= date_from,
+            Invoice.transaction_date <= date_to,
+            Invoice.currency == currency,
+        ]
+
+    @staticmethod
+    def _expense_conds(date_from: date, date_to: date, currency: str) -> list:
+        return [
+            Expense.is_posted,
+            Expense.expense_date >= date_from,
+            Expense.expense_date <= date_to,
+            Expense.currency == currency,
+        ]
+
+    # Overview totals
+
+    def period_totals(
+        self, date_from: date, date_to: date, currency: str
+    ) -> PeriodTotals:
+        """Tax-inclusive revenue and expense totals for one window.
+
+        Sums document-level total_due (amount + VAT).
+        """
+        try:
+            revenue = (
+                self._db.query(func.coalesce(func.sum(Invoice.total_due), Decimal("0")))
+                .filter(*self._invoice_conds(date_from, date_to, currency))
+                .scalar()
+            )
+            expenses = (
+                self._db.query(func.coalesce(func.sum(Expense.total_due), Decimal("0")))
+                .filter(*self._expense_conds(date_from, date_to, currency))
+                .scalar()
+            )
+            return PeriodTotals(
+                revenue=Decimal(str(revenue)),
+                expenses=Decimal(str(expenses)),
+            )
+        except SQLAlchemyError as exc:
+            logger.exception("Database error calculating statement totals")
+            raise DatabaseException("Failed to calculate statement totals") from exc
 
     def receivables(self, date_from: date, date_to: date, currency: str) -> Decimal:
         """Outstanding receivables on recognized invoices in the window.

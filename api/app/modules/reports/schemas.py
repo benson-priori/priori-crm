@@ -1,181 +1,266 @@
 """Pydantic response schemas for the reports module.
 
-Reuses ResolvedPeriod and RangePreset from statements.schemas — the single
-source of truth for period semantics and validation.
-
-Decimal amounts are serialized as strings by Pydantic's default JSON encoder
-for Decimal. The frontend uses Number(row.amount) to convert.
+Decimal amounts are serialized as strings. The period reports carry a
+:class:`ReportPeriod`; paid, balance, outstanding, overdue and status are as of
+its last day (or today, when it ends later).
 
 Aged AR/AP schemas are point-in-time (no period range): as_of_date marks
-the snapshot date (today UTC). AgingBuckets carries the five standard buckets
+the snapshot date. AgingBuckets carries the five standard buckets
 used by all accounting systems (QuickBooks, Xero, Sage).
 """
 
 from datetime import date
 from decimal import Decimal
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from app.common.pagination import PaginationMetadata
+from app.common.report_periods import Granularity
 from app.constants.enums import Currency
-from app.modules.statements.schemas import ResolvedPeriod
+from app.modules.statements.schemas import ReportPeriod, change_percent
 
-# Shared base
+# Shared
 
 
-class ReportBase(BaseModel):
-    """Shared period and currency context in every report response."""
+class ReportMetrics(BaseModel):
+    """The totals of a report, over one period."""
 
-    period: ResolvedPeriod
+    def changes_from(self, previous: Self | None) -> dict[str, float | None]:
+        """Percent change of every amount and count against ``previous``."""
+        if previous is None:
+            return {}
+        return {
+            name: change_percent(
+                Decimal(getattr(self, name)), Decimal(getattr(previous, name))
+            )
+            for name in type(self).model_fields
+        }
+
+
+class PeriodReport[Metrics: ReportMetrics](BaseModel):
+    """A report's totals beside those of the comparison period."""
+
+    period: ReportPeriod
     currency: Currency
+    metrics: Metrics
+    comparison: Metrics | None = Field(
+        None, description="The same totals over the comparison period"
+    )
+    changes: dict[str, float | None] = Field(
+        default_factory=dict,
+        description=(
+            "Percent change of each metric; empty without a comparison, null where "
+            "the comparison is zero"
+        ),
+    )
+
+
+class BilledBucket(BaseModel):
+    """Documents and payments of one week or month of the chart."""
+
+    bucket_start: date
+    bucket_end: date
+    billed: Decimal = Field(description="Including VAT, by document date")
+    paid: Decimal = Field(description="By payment date")
 
 
 # Sales Report Schemas
 
 
-class SalesSummaryMetrics(BaseModel):
-    """Top-line sales metrics for summary MetricCards."""
+class SalesSummaryMetrics(ReportMetrics):
+    """Top-line sales figures."""
 
-    subtotal: Decimal = Field(
-        description="Pre-tax gross line totals before document-level discounts"
-    )
-    discount_total: Decimal = Field(
-        description="Total document-level discounts applied (subtotal - net_revenue)"
-    )
+    subtotal: Decimal = Field(description="Line totals before discount and VAT")
+    discount_total: Decimal = Field(description="Discounts given")
     net_revenue: Decimal = Field(
-        description="Net revenue after discount, pre-tax (SUM of total_due - tax_total)"
+        description="Total sales: after the discount, excluding VAT"
     )
-    tax_collected: Decimal = Field(description="Sum of Invoice.tax_total")
-    total_invoiced: Decimal = Field(
-        description="Sum of Invoice.total_due (tax-inclusive)"
-    )
+    tax_collected: Decimal = Field(description="VAT on the invoices")
+    total_invoiced: Decimal = Field(description="Including VAT")
     invoice_count: int
+    collected: Decimal = Field(
+        description="Payments received in the period, for any invoice"
+    )
+    payment_count: int
     outstanding_balance: Decimal = Field(
-        description="Sum of balance_due for SENT/PARTIAL/OVERDUE invoices"
+        description="Owed on every invoice dated up to the period end"
     )
-    overdue_balance: Decimal = Field(
-        description="Sum of balance_due for OVERDUE invoices only"
+    overdue_balance: Decimal
+    overdue_count: int
+    customer_credit: Decimal = Field(
+        description="Paid beyond what was invoiced; not taken off outstanding"
     )
 
 
-class RevenueByCustomer(BaseModel):
-    customer_id: UUID = Field(
-        description="Stable customer ID for row keys (avoids merging duplicate names)",
-    )
+class SalesByCustomer(BaseModel):
+    """A customer with activity in the period or a balance at its end."""
+
+    customer_id: UUID
     customer_name: str
     invoice_count: int
-    amount: Decimal
+    net_revenue: Decimal
+    invoiced: Decimal
+    collected: Decimal
+    outstanding: Decimal
+    overdue: Decimal
+    credit: Decimal
 
 
-class RevenueByCategory(BaseModel):
-    category: str
-    document_count: int
-    amount: Decimal
+class SalesByItem(BaseModel):
+    """Net sales of one item; the items add up to total sales."""
+
+    item: str
+    invoice_count: int
+    net_revenue: Decimal
 
 
-class SalesReportSummaryResponse(ReportBase):
-    """Sales report overview: metrics + breakdowns."""
+class SalesReportSummaryResponse(PeriodReport[SalesSummaryMetrics]):
+    """Sales report: totals, then by customer and by item."""
 
-    metrics: SalesSummaryMetrics
-    revenue_by_customer: list[RevenueByCustomer]
-    revenue_by_category: list[RevenueByCategory]
+    customers: list[SalesByCustomer]
+    items: list[SalesByItem]
+    granularity: Granularity
+    buckets: list[BilledBucket]
 
 
 class SalesLedgerEntry(BaseModel):
-    """One invoice row in the sales ledger."""
+    """One invoice, as it stood at the period end."""
 
     id: UUID
+    customer_id: UUID
     customer_name: str
     reference: str
     number: str
+    due_date: date
     date: date
     status: str
     currency: str
-    subtotal: Decimal = Field(
-        description="Invoice.subtotal — pre-tax gross of line items"
-    )
-    discount: Decimal = Field(description="Document-level discount applied")
-    net_revenue: Decimal = Field(description="subtotal - discount (pre-tax net)")
-    amount: Decimal = Field(description="Invoice.total_due (tax-inclusive)")
-    tax: Decimal = Field(description="Invoice.tax_total")
-    balance_due: Decimal
+    subtotal: Decimal
+    discount: Decimal
+    net_revenue: Decimal = Field(description="After the discount, excluding VAT")
+    tax: Decimal
+    amount: Decimal = Field(description="Including VAT")
+    amount_paid: Decimal
+    balance_due: Decimal = Field(description="Negative when overpaid")
 
 
-class SalesStatusCounts(BaseModel):
-    """Per-status counts for the sales filter tabs (recognized statuses only)."""
+class StatusCounts(BaseModel):
+    """Documents per status at the period end, for the filter tabs."""
 
     all: int
-    sent: int = 0
     partial: int = 0
     paid: int = 0
     overdue: int = 0
 
 
+class SalesStatusCounts(StatusCounts):
+    sent: int = 0
+
+
+class PurchasesStatusCounts(StatusCounts):
+    pending: int = 0
+
+
 # Purchases Report Schemas
 
 
-class PurchasesSummaryMetrics(BaseModel):
-    """Actual expense metrics plus separately identified PO commitments."""
+class PurchasesSummaryMetrics(ReportMetrics):
+    """Expense figures, with purchase orders kept apart as commitments."""
 
-    actual_spend: Decimal = Field(
-        description="Pre-tax actual spend, net of discount, from expenses only"
-    )
-    po_commitments: Decimal = Field(
-        description="Pre-tax value of approved and sent POs not yet billed; not spend or AP"
-    )
+    total_expenses: Decimal = Field(description="Including VAT")
+    actual_spend: Decimal = Field(description="After the discount, excluding VAT")
     input_vat_estimate: Decimal = Field(
-        description="Expense VAT before invoice/customs eligibility reconciliation"
-    )
-    po_commitment_tax: Decimal = Field(
-        description="Tax embedded in PO commitments; never deductible input VAT"
+        description="VAT on the expenses, before checking what can be claimed"
     )
     expense_count: int
-    po_commitment_count: int
+    paid: Decimal = Field(description="Payments made in the period, for any expense")
+    payment_count: int
     outstanding_payables: Decimal = Field(
-        description="Positive unpaid expense balances only; excludes POs"
+        description="Owed on every expense dated up to the period end"
     )
+    overdue_payables: Decimal
+    overdue_count: int
+    vendor_credit: Decimal = Field(
+        description="Paid beyond what was billed; not taken off outstanding"
+    )
+    po_count: int
+    po_ordered: Decimal = Field(
+        description="Orders placed in the period, including VAT: commitments, not spend"
+    )
+    po_billed: Decimal
+    po_not_yet_billed: Decimal
 
 
-class SpendByVendor(BaseModel):
+class PurchasesByVendor(BaseModel):
+    """A vendor with activity in the period or a balance at its end."""
+
     vendor_id: UUID
     vendor_name: str
-    amount: Decimal
+    expense_count: int
+    actual_spend: Decimal
+    billed: Decimal
+    paid: Decimal
+    outstanding: Decimal
+    overdue: Decimal
+    credit: Decimal
 
 
-class PurchasesReportSummaryResponse(ReportBase):
-    """Purchases report overview: metrics + top vendor breakdown."""
+class PurchasesByCategory(BaseModel):
+    """Expenses of one category; the categories add up to the totals."""
 
-    metrics: PurchasesSummaryMetrics
-    spend_by_vendor: list[SpendByVendor]
+    category: str
+    expense_count: int
+    net: Decimal
+    total: Decimal
+
+
+class PurchasesReportSummaryResponse(PeriodReport[PurchasesSummaryMetrics]):
+    """Purchases report: totals, then by vendor and by category."""
+
+    vendors: list[PurchasesByVendor]
+    categories: list[PurchasesByCategory]
+    granularity: Granularity
+    buckets: list[BilledBucket]
 
 
 class PurchasesLedgerEntry(BaseModel):
-    """One row in the combined expenses + POs ledger."""
+    """One expense, as it stood at the period end."""
 
-    source_id: UUID
-    source_type: Literal["expense", "purchase_order"]
-    entity_name: str
+    id: UUID
+    vendor_id: UUID
+    vendor_name: str
     reference: str
     number: str
-    category: Literal["expense", "purchase_order"]
-    entry_date: date
+    vendor_reference: str | None
+    po_reference: str | None
+    category: str
+    due_date: date
+    date: date
     status: str
     currency: str
-    amount: Decimal = Field(
-        description="Tax-inclusive: an expense's total, or what is not yet billed of a PO"
-    )
+    net: Decimal = Field(description="After the discount, excluding VAT")
     tax: Decimal
-    balance_due: Decimal
+    amount: Decimal = Field(description="Including VAT")
+    amount_paid: Decimal
+    balance_due: Decimal = Field(description="Negative when overpaid")
 
 
-class PurchasesSourceCounts(BaseModel):
-    """Per-source counts for the purchases filter tabs."""
+class PurchaseOrderEntry(BaseModel):
+    """One order, with what is billed on it so far."""
 
-    all: int
-    expense: int
-    purchase_order: int
+    id: UUID
+    vendor_id: UUID
+    vendor_name: str
+    reference: str
+    number: str
+    date: date
+    status: str
+    currency: str
+    ordered: Decimal = Field(description="Including VAT")
+    billed: Decimal
+    not_yet_billed: Decimal = Field(description="Ordered less billed, never negative")
 
 
 # Tax Report Schemas
@@ -190,17 +275,19 @@ VAT_FILING_WARNING = (
 )
 
 
-class TaxSummaryMetrics(BaseModel):
+class TaxSummaryMetrics(ReportMetrics):
     """Estimated VAT position before KRA evidence reconciliation."""
 
-    vat_collected: Decimal = Field(
-        description="Sales VAT collected (SUM Invoice.tax_total)"
+    taxable_sales: Decimal = Field(description="Standard-rated sales, excluding VAT")
+    vat_collected: Decimal = Field(description="Output VAT, on invoices")
+    taxable_purchases: Decimal = Field(
+        description="Standard-rated expenses, excluding VAT"
     )
     input_vat_estimate: Decimal = Field(
-        description="VAT from expense records only, before evidence eligibility review"
+        description="Input VAT, on expense records only, before eligibility review"
     )
     net_vat_estimate: Decimal = Field(
-        description="vat_collected - input_vat_estimate; reconciliation estimate only"
+        description="Output less input VAT: payable when positive, else recoverable"
     )
 
 
@@ -222,39 +309,53 @@ class TaxByTypeRow(BaseModel):
     )
 
 
-class ReportCompleteness(BaseModel):
-    """Whether the estimate covers every VAT document in the requested period."""
+class TaxConversion(BaseModel):
+    """Foreign-currency documents the report in shillings includes."""
 
-    status: Literal["complete", "partial"]
-    excluded_document_count: int = Field(default=0, ge=0)
-    excluded_currencies: list[str] = Field(default_factory=list)
-    reasons: list[str] = Field(default_factory=list)
-
-
-class ExcludedTaxTransaction(BaseModel):
-    """One foreign-currency VAT document awaiting tax-point KES evidence."""
-
-    document_id: UUID
-    document_type: Literal["invoice", "expense"]
-    reference: str
-    number: str
-    transaction_date: date
-    currency: str
-    original_amount: Decimal
-    original_vat_amount: Decimal
-    reason: str
+    currencies: list[str] = Field(default_factory=list)
+    converted_document_count: int = 0
+    estimated_document_count: int = Field(
+        0,
+        description=(
+            "Of those, the ones without an exchange rate of their own, converted "
+            "at the organisation's rate (Settings > Money and tax)"
+        ),
+    )
+    settings_rates: dict[str, Decimal] = Field(
+        default_factory=dict,
+        description="The organisation's rate for each of the currencies",
+    )
 
 
-class TaxReportResponse(ReportBase):
+class TaxReportResponse(PeriodReport[TaxSummaryMetrics]):
     """Tax report: VAT position + per-type breakdowns for sales and purchases."""
 
     report_label: Literal["VAT reconciliation estimate"] = VAT_RECONCILIATION_LABEL
     filing_warning: str = VAT_FILING_WARNING
     limitations: list[str] = Field(default_factory=list)
-    completeness: ReportCompleteness
-    metrics: TaxSummaryMetrics
+    conversion: TaxConversion
     sales_by_tax_type: list[TaxByTypeRow]
     purchases_by_tax_type: list[TaxByTypeRow]
+
+
+class TaxTransaction(BaseModel):
+    """One document's VAT, in the report's currency."""
+
+    document_id: UUID
+    document_type: Literal["invoice", "expense"]
+    reference: str
+    number: str
+    date: date
+    party_name: str
+    vendor_reference: str | None
+    net: Decimal
+    standard_rated: Decimal = Field(description="The part taxed at 16%")
+    tax_amount: Decimal
+    original_currency: str
+    exchange_rate: Decimal = Field(description="1 when nothing was converted")
+    rate_estimated: bool = Field(
+        description="Converted at the organisation's rate: the document has none"
+    )
 
 
 # Aged Receivables Schemas

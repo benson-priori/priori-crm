@@ -1,44 +1,15 @@
-"""Read-side SQL for the reports module.
+"""Read-side SQL for purchase orders, VAT and ageing.
 
-Accounting basis
-----------------
-Shares the recognition predicates from statements.queries — the single
-source of truth for what counts as recognized revenue and expense. Both
-modules must agree; importing rather than redefining prevents drift.
+Sales and purchases themselves are read through ``books.py``.
 
-  Invoice.is_posted  — issued and not cancelled
-  Expense.is_posted  — recorded and not cancelled
+Purchase orders are commitments, never spend: they are listed beside the
+expenses with what no expense bills yet.
 
-Purchase orders are commitments, never spend. They are listed beside the
-expenses for what no expense bills yet, so nothing is counted twice: billing an
-order moves its value from commitments to spend.
-
-Revenue: net of discount, pre-tax — SUM(Invoice.total_due - Invoice.tax_total).
-Formula: Invoice.total_due = subtotal - discount + tax_total, therefore
-total_due - tax_total = subtotal - discount = net revenue after discount.
-Invoice.discount_value is a @property, NOT a stored column; never reference
-it in SQL. The discount is derived as: subtotal - (total_due - tax_total).
-Spend is the same expression on Expense.
-
-Tax: sales VAT is sourced from issued invoices. Potential input VAT is sourced
-only from expense records; purchase orders remain commitments and never enter
-input-VAT or accounts-payable totals. Per-type breakdowns retain both the
-classification and explicit stored rate. Zero-rated documents remain visible.
-
-Purchases ledger: union_all of expenses and POs, mirroring the cashflow
-module's pattern. All pagination (OFFSET/LIMIT) and ordering happen in SQL.
-
-PurchaseOrder.total (not total_due) — the PO model uses `total` for its
-tax-inclusive amount (confirmed purchase_orders/models.py:240).
-
-PurchaseOrderLineItem.po_id — the FK column is `po_id` not `purchase_order_id`
-(confirmed purchase_orders/models.py:434).
-
-Vendor.tax_id_pin — the KRA PIN field on Vendor is `tax_id_pin` not `kra_pin`
-(confirmed vendors/models.py:131).
-
-customer_display_name() — imported from statements.queries so search and
-display can never drift between reports and statements pages.
+VAT: output VAT comes from issued invoices and input VAT from recorded
+expenses only. In shillings the report covers every document: one in another
+currency is converted piece by piece, at its own exchange rate or else at the
+organisation's rate, and then counts as estimated. In any other currency it
+covers that currency's documents only and converts nothing.
 
 Aged AR/AP: point-in-time (no date range). Every query receives one explicit
 organization-local ``as_of_date`` bind; database/session timezones are irrelevant.
@@ -47,47 +18,56 @@ Read-only: this module never flushes or commits.
 """
 
 import logging
-from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import (
     Date,
+    Numeric,
     Select,
+    and_,
     bindparam,
     case,
-    exists,
+    cast,
+    false,
     func,
     literal,
-    or_,
     select,
     union_all,
 )
+from sqlalchemy import Text as _TEXT
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
 
 from app.common.exceptions import DatabaseException
+from app.common.fx import tax_currency_rate
 from app.common.search import build_search_clause
 from app.constants.enums import (
+    TAX_CURRENCY,
     Currency,
-    InvoiceStatus,
     PurchaseOrderStatus,
     TaxType,
 )
 from app.modules.customers.models import Customer
-from app.modules.expenses.models import Expense, ExpenseLineItem
-from app.modules.invoices.models import Invoice, InvoiceLineItem
+from app.modules.expenses.models import Expense
+from app.modules.invoices.models import Invoice
 from app.modules.purchase_orders.models import PurchaseOrder
-
-# Single source of truth — import, never redefine
-from app.modules.statements.queries import (
+from app.modules.reports.books import (
+    PURCHASES,
+    SALES,
+    Book,
+    ReportReader,
     customer_display_name,
+    source_literal,
+    total,
 )
 from app.modules.vendors.models import Vendor
 
 logger = logging.getLogger(__name__)
+
+#: VAT stored before the base of each line was: shown without a base or a rate.
+UNRECONCILED = "unreconciled_historical"
 
 
 def _invoice_outstanding_conds() -> list[Any]:
@@ -149,973 +129,266 @@ def _document_tax_type(vat_rate_column: Any) -> Any:
     )
 
 
-# Shared period-filter condition lists (mirrors StatementsRepository pattern)
+class ReportsRepository(ReportReader):
+    """Read-side queries the books do not cover."""
 
+    # Purchase orders
 
-def _invoice_conds(date_from: date, date_to: date, currency: str) -> list:
-    """Invoice recognition predicates — mirrors StatementsRepository._invoice_conds."""
-    return [
-        Invoice.is_posted,
-        Invoice.transaction_date >= date_from,
-        Invoice.transaction_date <= date_to,
-        Invoice.currency == currency,
-    ]
-
-
-def _expense_conds(date_from: date, date_to: date, currency: str) -> list:
-    """Expense recognition predicates — mirrors StatementsRepository._expense_conds."""
-    return [
-        Expense.is_posted,
-        Expense.expense_date >= date_from,
-        Expense.expense_date <= date_to,
-        Expense.currency == currency,
-    ]
-
-
-def _po_conds(date_from: date, date_to: date, currency: str) -> list:
-    """Approved or sent orders with something no expense bills yet."""
-    return [
-        PurchaseOrder.stored_status.in_(
-            [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.SENT]
-        ),
-        PurchaseOrder.unbilled_share() > 0,
-        PurchaseOrder.order_date >= date_from,
-        PurchaseOrder.order_date <= date_to,
-        PurchaseOrder.currency == currency,
-    ]
-
-
-# Data containers (frozen dataclasses — immutable, hashable)
-
-
-@dataclass(frozen=True)
-class SalesSummary:
-    """Aggregated sales metrics for one reporting window."""
-
-    subtotal: Decimal  # SUM(Invoice.subtotal) — gross of discount, pre-tax
-    discount_total: Decimal  # subtotal - net_revenue (derived)
-    net_revenue: Decimal  # SUM(total_due - tax_total) — post-discount, pre-tax
-    tax_collected: Decimal  # SUM(Invoice.tax_total)
-    total_invoiced: Decimal  # SUM(Invoice.total_due) — tax-inclusive
-    invoice_count: int
-    outstanding_balance: Decimal  # SUM(balance_due) for SENT/PARTIAL/OVERDUE
-    overdue_balance: Decimal  # SUM(balance_due) for OVERDUE only
-
-
-@dataclass(frozen=True)
-class PurchasesSummary:
-    """Actual expense activity plus separately classified PO commitments."""
-
-    actual_spend: Decimal  # expense records only, pre-tax
-    po_commitments: Decimal  # issued/paid PO subtotal, not actual spend/AP
-    input_vat_estimate: Decimal  # expense VAT before evidence eligibility review
-    po_commitment_tax: Decimal  # informational only; never deductible VAT
-    expense_count: int
-    po_commitment_count: int
-    outstanding_payables: Decimal  # unpaid expenses only
-
-
-@dataclass(frozen=True)
-class TaxSummary:
-    """VAT reconciliation estimate for one reporting window."""
-
-    vat_collected: Decimal  # sales VAT
-    input_vat_estimate: Decimal  # expense VAT, not yet evidence-qualified
-    net_vat_estimate: Decimal  # output VAT less input estimate
-
-
-# ReportsRepository
-
-
-class ReportsRepository:
-    """Read-side aggregate and ledger queries for the reports module.
-
-    Read-only: never flushes or commits. All aggregation is pushed into SQL.
-    Follows the same structure and conventions as StatementsRepository.
-    """
-
-    def __init__(self, db: Session) -> None:
-        self._db = db
-
-    # Sales: Summary
-
-    def sales_summary(
-        self, date_from: date, date_to: date, currency: str
-    ) -> SalesSummary:
-        """
-        Aggregated sales metrics.
-
-        Single document-level query. Revenue = SUM(total_due - tax_total) which
-        equals subtotal - discount (net of document-level discounts, pre-tax).
-        Invoice.discount_value is a @property not a column — never used in SQL.
-        """
-
-        inv_conds = _invoice_conds(date_from, date_to, currency)
-        try:
-            doc_stmt = (
-                select(
-                    func.coalesce(func.sum(Invoice.subtotal), Decimal("0")).label(
-                        "subtotal"
-                    ),
-                    func.coalesce(
-                        func.sum(Invoice.total_due - Invoice.tax_total), Decimal("0")
-                    ).label("net_revenue"),
-                    func.coalesce(func.sum(Invoice.tax_total), Decimal("0")).label(
-                        "tax"
-                    ),
-                    func.coalesce(func.sum(Invoice.total_due), Decimal("0")).label(
-                        "total"
-                    ),
-                    func.count(Invoice.id).label("count"),
-                    func.coalesce(
-                        func.sum(Invoice.balance_due).filter(
-                            *_invoice_outstanding_conds()
-                        ),
-                        Decimal("0"),
-                    ).label("outstanding"),
-                    func.coalesce(
-                        func.sum(Invoice.balance_due).filter(
-                            Invoice.status == InvoiceStatus.OVERDUE,
-                        ),
-                        Decimal("0"),
-                    ).label("overdue"),
-                )
-                .select_from(Invoice)
-                .where(*inv_conds)
-            )
-            row = self._db.execute(doc_stmt).one()
-
-            subtotal_d = Decimal(str(row.subtotal))
-            net_revenue_d = Decimal(str(row.net_revenue))
-
-            return SalesSummary(
-                subtotal=subtotal_d,
-                discount_total=subtotal_d - net_revenue_d,
-                net_revenue=net_revenue_d,
-                tax_collected=Decimal(str(row.tax)),
-                total_invoiced=Decimal(str(row.total)),
-                invoice_count=int(row.count),
-                outstanding_balance=Decimal(str(row.outstanding)),
-                overdue_balance=Decimal(str(row.overdue)),
-            )
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in sales_summary")
-            raise DatabaseException("Failed to calculate sales summary") from exc
-
-    # Sales: Breakdowns
-
-    def revenue_by_customer(
-        self, date_from: date, date_to: date, currency: str, *, limit: int = 10
-    ) -> list:
-        """Top N customers by net revenue (total_due - tax_total), post-discount.
-
-        Groups by Customer.id alongside the display name so two customers
-        that share a name remain separate rows.
-        """
-        inv_conds = _invoice_conds(date_from, date_to, currency)
-        entity = customer_display_name()
-        try:
-            amount = func.coalesce(
-                func.sum(Invoice.total_due - Invoice.tax_total), Decimal("0")
-            ).label("amount")
-            stmt = (
-                select(
-                    Customer.id.label("customer_id"),
-                    entity.label("customer_name"),
-                    func.count(Invoice.id).label("invoice_count"),
-                    amount,
-                )
-                .select_from(Invoice)
-                .join(Customer, Invoice.customer_id == Customer.id)
-                .where(*inv_conds)
-                .group_by(Customer.id, entity)
-                .order_by(amount.desc())
-                .limit(limit)
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in revenue_by_customer")
-            raise DatabaseException("Failed to aggregate revenue by customer") from exc
-
-    def revenue_by_category(
-        self, date_from: date, date_to: date, currency: str
-    ) -> list:
-        """Revenue grouped by item_name (account/product category).
-
-        Allocates document-level discounts proportionally so that the
-        category breakdown reconciles with the summary's net revenue.
-        For each line: net_amount = line_total * (total_due - tax_total) / subtotal.
-        When subtotal is 0 the line contributes 0.
-        """
-        inv_conds = _invoice_conds(date_from, date_to, currency)
-        try:
-            net_line = (
-                InvoiceLineItem.line_total
-                * (Invoice.total_due - Invoice.tax_total)
-                / func.nullif(Invoice.subtotal, 0)
-            )
-            amount = func.coalesce(func.sum(net_line), Decimal("0")).label("amount")
-            stmt = (
-                select(
-                    InvoiceLineItem.item_name.label("category"),
-                    func.count(func.distinct(Invoice.id)).label("document_count"),
-                    amount,
-                )
-                .select_from(InvoiceLineItem)
-                .join(Invoice, InvoiceLineItem.invoice_id == Invoice.id)
-                .where(*inv_conds)
-                .group_by(InvoiceLineItem.item_name)
-                .order_by(amount.desc())
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in revenue_by_category")
-            raise DatabaseException("Failed to aggregate revenue by category") from exc
-
-    # Sales: Ledger
-
-    def _sales_ledger_statement(
+    def purchase_orders(
         self,
-        date_from: date,
-        date_to: date,
+        start: date,
+        end: date,
         currency: str,
         *,
+        vendor_id: UUID | None = None,
         search: str | None = None,
-        status: str | None = None,
     ) -> Select:
-        """Paginated list of recognized invoices. Fetch `per_page + 1` for sentinel."""
-        entity = customer_display_name()
-        conds = _invoice_conds(date_from, date_to, currency)
-        if status and status != "all":
-            conds.append(Invoice.status == status)
-        if search:
-            clause = build_search_clause(
-                search,
-                entity,
-                Invoice.invoice_reference,
-                Invoice.invoice_number,
-            )
-            if clause is not None:
-                conds.append(clause)
+        """Orders placed in a period, newest first; not drafts or cancelled ones.
+
+        Not yet billed is never negative: billing more than was ordered does
+        not make up for another order.
+        """
+        order = PurchaseOrder
+        conditions = [
+            order.stored_status.not_in(
+                [PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.CANCELED]
+            ),
+            order.order_date.between(start, end),
+            order.currency == currency,
+        ]
+        if vendor_id is not None:
+            conditions.append(order.vendor_id == vendor_id)
+        clause = build_search_clause(
+            search or "", Vendor.vendor_name, order.po_reference, order.po_number
+        )
+        if clause is not None:
+            conditions.append(clause)
         return (
             select(
-                Invoice.id.label("id"),
-                entity.label("customer_name"),
-                Invoice.invoice_reference.label("reference"),
-                Invoice.invoice_number.label("number"),
-                Invoice.transaction_date.label("date"),
-                Invoice.status.label("status"),
-                Invoice.currency.label("currency"),
-                Invoice.subtotal.label("subtotal"),
-                (Invoice.subtotal - (Invoice.total_due - Invoice.tax_total)).label(
-                    "discount"
+                order.id.label("id"),
+                order.po_reference.label("reference"),
+                order.po_number.label("number"),
+                order.order_date.label("date"),
+                Vendor.id.label("party_id"),
+                Vendor.vendor_name.label("party_name"),
+                order.total.label("ordered"),
+                order.billed_total.label("billed"),
+                func.greatest(order.total - order.billed_total, 0).label(
+                    "not_yet_billed"
                 ),
-                (Invoice.total_due - Invoice.tax_total).label("net_revenue"),
-                Invoice.total_due.label("amount"),
-                Invoice.tax_total.label("tax"),
-                Invoice.balance_due.label("balance_due"),
+                order.status.label("status"),
             )
-            .select_from(Invoice)
-            .join(Customer, Invoice.customer_id == Customer.id)
-            .where(*conds)
-            .order_by(Invoice.transaction_date.desc(), Invoice.id.desc())
+            .join(Vendor, order.vendor_id == Vendor.id)
+            .where(*conditions)
+            .order_by(order.order_date.desc(), order.po_reference.desc(), order.id)
         )
 
-    def sales_ledger(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        search: str | None = None,
-        status: str | None = None,
-        offset: int = 0,
-        limit: int = 11,
-    ) -> list:
-        """Paginated list of recognized invoices. Fetch `per_page + 1` for sentinel."""
-        try:
-            stmt = (
-                self._sales_ledger_statement(
-                    date_from, date_to, currency, search=search, status=status
-                )
-                .offset(offset)
-                .limit(limit)
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in sales_ledger")
-            raise DatabaseException("Failed to load sales ledger") from exc
+    def purchase_order_totals(self, orders: Select) -> Any:
+        """``(count, ordered, billed, not yet billed)`` of some orders."""
+        rows = orders.order_by(None).subquery()
+        return self.one(
+            select(
+                func.count(),
+                total(rows.c.ordered),
+                total(rows.c.billed),
+                total(rows.c.not_yet_billed),
+            ).select_from(rows)
+        )
 
-    def iter_sales_ledger(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        batch_size: int,
-    ) -> Iterator[Any]:
-        """Stream every matching sales row in deterministic order."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be positive")
-        try:
-            stmt = self._sales_ledger_statement(date_from, date_to, currency)
-            result = self._db.execute(stmt.execution_options(stream_results=True))
-            yield from result.yield_per(batch_size)
-        except SQLAlchemyError as exc:
-            logger.exception("Database error streaming sales_ledger")
-            raise DatabaseException("Failed to export sales ledger") from exc
+    # VAT
 
-    def sales_ledger_total(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        search: str | None = None,
-        status: str | None = None,
-    ) -> int:
-        """Exact row count for the sales ledger (used when withTotal=true)."""
-        entity = customer_display_name()
-        conds = _invoice_conds(date_from, date_to, currency)
-        if status and status != "all":
-            conds.append(Invoice.status == status)
-        if search:
-            clause = build_search_clause(
-                search,
-                entity,
-                Invoice.invoice_reference,
-                Invoice.invoice_number,
-            )
-            if clause is not None:
-                conds.append(clause)
-        try:
-            stmt = (
-                select(func.count())
-                .select_from(Invoice)
-                .join(Customer, Invoice.customer_id == Customer.id)
-                .where(*conds)
-            )
-            return int(self._db.execute(stmt).scalar() or 0)
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in sales_ledger_total")
-            raise DatabaseException("Failed to count sales ledger") from exc
+    def _tax_pieces(self, book: Book, start: date, end: date, currency: str) -> Any:
+        """Each document's VAT by tax type, in the report's currency.
 
-    def sales_status_counts(
-        self, date_from: date, date_to: date, currency: str
-    ) -> dict[str, int]:
-        """Per-status counts for the filter tabs. Counts recognized statuses only."""
-        conds = _invoice_conds(date_from, date_to, currency)
-        try:
-            stmt = (
-                select(Invoice.status.label("shown_status"), func.count().label("cnt"))
-                .select_from(Invoice)
-                .where(*conds)
-                .group_by("shown_status")
-            )
-            rows = self._db.execute(stmt).all()
-            return {row.shown_status: row.cnt for row in rows}
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in sales_status_counts")
-            raise DatabaseException("Failed to count sales by status") from exc
-
-    # Purchases: Summary
-
-    def purchases_summary(
-        self, date_from: date, date_to: date, currency: str
-    ) -> PurchasesSummary:
-        """Actual expense metrics plus PO commitments kept outside AP/VAT."""
-        exp_conds = _expense_conds(date_from, date_to, currency)
-        po_conds = _po_conds(date_from, date_to, currency)
-        try:
-            # Expense doc-level: tax, count, outstanding. The open-balance
-            # predicate is shared with aged payables so credits never reduce AP.
-
-            exp_meta_stmt = (
-                select(
-                    func.coalesce(
-                        func.sum(Expense.total_due - Expense.tax_total), Decimal("0")
-                    ).label("spend"),
-                    func.coalesce(func.sum(Expense.tax_total), Decimal("0")).label(
-                        "tax"
+        A piece is a line, or the whole document when VAT is charged on it as
+        a whole. ``base`` is the taxable value; VAT stored without one has a
+        base of 0, and only its ``net`` says what it was charged on. A
+        zero-rated document stays visible, and a rate outside the known ones
+        is ``vat_custom`` rather than mislabelled.
+        """
+        document, line = book.document, book.line
+        conditions = [document.is_posted, book.dated.between(start, end)]
+        rate: Any = literal(Decimal(1), Numeric(14, 6))
+        estimated: Any = false()
+        if currency == TAX_CURRENCY:
+            foreign = document.currency != TAX_CURRENCY
+            rate = func.coalesce(
+                document.exchange_rate,
+                case(
+                    *(
+                        (document.currency == other, tax_currency_rate(other))
+                        for other in Currency
+                        if other != TAX_CURRENCY
                     ),
-                    func.count(Expense.id).label("cnt"),
-                    func.coalesce(
-                        func.sum(Expense.balance_due).filter(
-                            *_expense_outstanding_conds()
-                        ),
-                        Decimal("0"),
-                    ).label("outstanding"),
-                )
-                .select_from(Expense)
-                .where(*exp_conds)
+                    else_=Decimal(1),
+                ),
             )
-            exp_meta = self._db.execute(exp_meta_stmt).one()
+            estimated = and_(foreign, document.exchange_rate.is_(None))
+        else:
+            conditions.append(document.currency == currency)
 
-            # Commitments: surfaced on their own, never added to actual spend,
-            # AP or input VAT.
-            share = PurchaseOrder.unbilled_share()
-            po_net = PurchaseOrder.total - PurchaseOrder.tax_total
-            po_meta = self._db.execute(
+        no_lines = line.id.is_(None)
+        untaxed = and_(no_lines, document.tax_total == 0)
+        line_net = func.round(
+            line.line_total * book.net / func.nullif(document.subtotal, 0), 2
+        )
+        by_line = (
+            select(
+                document.id.label("document_id"),
+                case(
+                    (untaxed, TaxType.NO_TAX.value),
+                    (line.taxable_value.is_(None), UNRECONCILED),
+                    else_=line.tax_type,
+                ).label("tax_type"),
+                case(
+                    (line.taxable_value.is_(None), None),
+                    else_=_line_tax_rate(line.tax_type),
+                ).label("tax_rate"),
+                case((untaxed, book.net), else_=line.taxable_value).label("base"),
+                case((no_lines, document.tax_total), else_=line.tax_amount).label(
+                    "tax"
+                ),
+                case(
+                    (no_lines, book.net),
+                    else_=func.coalesce(line.taxable_value, line_net, 0),
+                ).label("net"),
+            )
+            .select_from(document)
+            .outerjoin(line, book.line_document_id == document.id)
+            .where(*conditions, document.vat_enabled.is_(False))
+        )
+        as_a_whole = select(
+            document.id,
+            _document_tax_type(document.vat_rate),
+            document.vat_rate,
+            book.net,
+            document.tax_total,
+            book.net,
+        ).where(*conditions, document.vat_enabled.is_(True))
+        piece = union_all(by_line, as_a_whole).subquery("piece")
+
+        def converted(column: Any) -> Any:
+            return func.round(func.coalesce(column, 0) * rate, 2)
+
+        party_reference = getattr(document, "vendor_reference", None)
+        return (
+            select(
+                source_literal(book),
+                document.id.label("document_id"),
+                book.reference.label("reference"),
+                book.number.label("number"),
+                book.dated.label("date"),
+                book.party_name.label("party_name"),
+                (literal(None) if party_reference is None else party_reference)
+                .cast(_TEXT)
+                .label("party_reference"),
+                document.currency.label("currency"),
+                cast(rate, Numeric(14, 6)).label("exchange_rate"),
+                estimated.label("rate_estimated"),
+                piece.c.tax_type,
+                piece.c.tax_rate,
+                converted(piece.c.base).label("base"),
+                converted(piece.c.tax).label("tax"),
+                converted(piece.c.net).label("net"),
+            )
+            .select_from(piece)
+            .join(document, document.id == piece.c.document_id)
+            .join(book.party, book.party_id == book.party.id)
+        )
+
+    def tax_by_type(
+        self, book: Book, start: date, end: date, currency: str
+    ) -> list[Any]:
+        """``(tax_type, tax_rate, documents, base, tax)``, most VAT first."""
+        piece = self._tax_pieces(book, start, end, currency).subquery("pieces")
+        tax = func.sum(piece.c.tax)
+        return self.rows(
+            select(
+                piece.c.tax_type,
+                piece.c.tax_rate,
+                func.count(func.distinct(piece.c.document_id)).label("documents"),
+                func.sum(piece.c.base).label("base"),
+                tax.label("tax"),
+            )
+            .group_by(piece.c.tax_type, piece.c.tax_rate)
+            .order_by(tax.desc(), piece.c.tax_type, piece.c.tax_rate.nulls_last())
+        )
+
+    def tax_conversions(self, start: date, end: date) -> list[Any]:
+        """``(currency, documents, documents at the organisation's rate)``.
+
+        Only the currencies that the report in shillings had to convert.
+        """
+        documents = union_all(
+            *(
                 select(
-                    func.coalesce(
-                        func.sum(func.round(po_net * share, 2)), Decimal("0")
-                    ).label("net"),
-                    func.coalesce(
-                        func.sum(func.round(PurchaseOrder.tax_total * share, 2)),
-                        Decimal("0"),
-                    ).label("tax"),
-                    func.count(PurchaseOrder.id).label("cnt"),
+                    book.document.currency.label("currency"),
+                    book.document.exchange_rate.label("exchange_rate"),
+                ).where(
+                    book.document.is_posted,
+                    book.dated.between(start, end),
+                    book.document.currency != TAX_CURRENCY,
                 )
-                .select_from(PurchaseOrder)
-                .where(*po_conds)
-            ).one()
-
-            return PurchasesSummary(
-                actual_spend=Decimal(str(exp_meta.spend)),
-                po_commitments=Decimal(str(po_meta.net)),
-                input_vat_estimate=Decimal(str(exp_meta.tax)),
-                po_commitment_tax=Decimal(str(po_meta.tax)),
-                expense_count=int(exp_meta.cnt),
-                po_commitment_count=int(po_meta.cnt),
-                outstanding_payables=Decimal(str(exp_meta.outstanding)),
+                for book in (SALES, PURCHASES)
             )
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in purchases_summary")
-            raise DatabaseException("Failed to calculate purchases summary") from exc
-
-    # Purchases: Breakdowns
-
-    def spend_by_vendor(
-        self, date_from: date, date_to: date, currency: str, *, limit: int = 10
-    ) -> list:
-        """Top N vendors by expense spend (pre-tax, net of discount)."""
-        exp_conds = _expense_conds(date_from, date_to, currency)
-        try:
-            amount = func.coalesce(
-                func.sum(Expense.total_due - Expense.tax_total), Decimal("0")
-            ).label("amount")
-            stmt = (
-                select(
-                    Vendor.id.label("vendor_id"),
-                    Vendor.vendor_name.label("vendor_name"),
-                    amount,
-                )
-                .select_from(Expense)
-                .join(Vendor, Expense.vendor_id == Vendor.id)
-                .where(*exp_conds)
-                .group_by(Vendor.id, Vendor.vendor_name)
-                .order_by(amount.desc())
-                .limit(limit)
+        ).subquery("foreign_documents")
+        return self.rows(
+            select(
+                documents.c.currency,
+                func.count(),
+                func.count().filter(documents.c.exchange_rate.is_(None)),
             )
+            .group_by(documents.c.currency)
+            .order_by(documents.c.currency)
+        )
 
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in spend_by_vendor")
-            raise DatabaseException("Failed to aggregate spend by vendor") from exc
-
-    # Purchases: Ledger (union_all of expenses + POs)
-
-    def _purchases_subquery(
+    def tax_transactions(
         self,
-        date_from: date,
-        date_to: date,
+        start: date,
+        end: date,
         currency: str,
         *,
-        source: str = "all",
-        search: str | None = None,
-    ):
-        """
-        Build the union_all subquery for the purchases ledger.
-
-        An order is listed for what no expense bills yet, and owes nothing.
-        """
-        branches: list[Select] = []
-
-        if source in ("all", "expense"):
-            exp_conds = _expense_conds(date_from, date_to, currency)
-            if search:
-                clause = build_search_clause(
-                    search,
-                    Vendor.vendor_name,
-                    Expense.expense_reference,
-                    Expense.expense_number,
-                )
-                if clause is not None:
-                    exp_conds.append(clause)
-            branches.append(
-                select(
-                    Expense.id.label("source_id"),
-                    literal("expense").label("source_type"),
-                    Vendor.vendor_name.label("entity_name"),
-                    Expense.expense_reference.label("reference"),
-                    Expense.expense_number.label("number"),
-                    literal("expense").label("category"),
-                    Expense.expense_date.label("entry_date"),
-                    Expense.status.label("status"),
-                    Expense.currency.label("currency"),
-                    Expense.total_due.label("amount"),  # Expense uses total_due ✓
-                    Expense.tax_total.label("tax"),
-                    Expense.balance_due.label("balance_due"),
-                )
-                .select_from(Expense)
-                .join(Vendor, Expense.vendor_id == Vendor.id)
-                .where(*exp_conds)
-            )
-
-        if source in ("all", "purchase_order"):
-            po_conds = _po_conds(date_from, date_to, currency)
-            if search:
-                clause = build_search_clause(
-                    search,
-                    Vendor.vendor_name,
-                    PurchaseOrder.po_reference,
-                    PurchaseOrder.po_number,
-                )
-                if clause is not None:
-                    po_conds.append(clause)
-            share = PurchaseOrder.unbilled_share()
-            branches.append(
-                select(
-                    PurchaseOrder.id.label("source_id"),
-                    literal("purchase_order").label("source_type"),
-                    Vendor.vendor_name.label("entity_name"),
-                    PurchaseOrder.po_reference.label("reference"),
-                    PurchaseOrder.po_number.label("number"),
-                    literal("purchase_order").label("category"),
-                    PurchaseOrder.order_date.label("entry_date"),
-                    PurchaseOrder.status.label("status"),
-                    PurchaseOrder.currency.label("currency"),
-                    func.round(PurchaseOrder.total * share, 2).label("amount"),
-                    func.round(PurchaseOrder.tax_total * share, 2).label("tax"),
-                    literal(Decimal("0.00")).label("balance_due"),
-                )
-                .select_from(PurchaseOrder)
-                .join(Vendor, PurchaseOrder.vendor_id == Vendor.id)
-                .where(*po_conds)
-            )
-
-        # Fallback guard: if branches is empty (bad `source` value), return
-        # a subquery that always produces zero rows.
-        if not branches:
-            branches.append(
-                select(
-                    Expense.id.label("source_id"),
-                    literal("expense").label("source_type"),
-                    Vendor.vendor_name.label("entity_name"),
-                    Expense.expense_reference.label("reference"),
-                    Expense.expense_number.label("number"),
-                    literal("expense").label("category"),
-                    Expense.expense_date.label("entry_date"),
-                    Expense.status.label("status"),
-                    Expense.currency.label("currency"),
-                    Expense.total_due.label("amount"),
-                    Expense.tax_total.label("tax"),
-                    Expense.balance_due.label("balance_due"),
-                )
-                .select_from(Expense)
-                .where(Expense.id.is_(None))  # always-false predicate
-            )
-
-        sel = branches[0] if len(branches) == 1 else union_all(*branches)
-        return sel.subquery("purchase_entries")
-
-    def _purchases_ledger_statement(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        source: str = "all",
-        search: str | None = None,
+        source: str | None = None,
+        estimated_only: bool = False,
     ) -> Select:
-        sub = self._purchases_subquery(
-            date_from, date_to, currency, source=source, search=search
+        """One row per document, sales before purchases, newest first."""
+        piece = union_all(
+            *(
+                self._tax_pieces(book, start, end, currency)
+                for book in (SALES, PURCHASES)
+                if source in (None, book.source_type)
+            )
+        ).subquery("pieces")
+        identity = (
+            piece.c.source_type,
+            piece.c.document_id,
+            piece.c.reference,
+            piece.c.number,
+            piece.c.date,
+            piece.c.party_name,
+            piece.c.party_reference,
+            piece.c.currency,
+            piece.c.exchange_rate,
+            piece.c.rate_estimated,
         )
-        return select(sub).order_by(sub.c.entry_date.desc(), sub.c.source_id.desc())
-
-    def purchases_ledger(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        source: str = "all",
-        search: str | None = None,
-        offset: int = 0,
-        limit: int = 11,
-    ) -> list:
-        """Return one over-fetched purchases page in stable date/ID order."""
-        try:
-            stmt = (
-                self._purchases_ledger_statement(
-                    date_from, date_to, currency, source=source, search=search
-                )
-                .offset(offset)
-                .limit(limit)
+        statement = (
+            select(
+                *identity,
+                func.sum(piece.c.net).label("net"),
+                total(piece.c.base, piece.c.tax_type == TaxType.VAT_16.value).label(
+                    "standard_rated"
+                ),
+                func.sum(piece.c.tax).label("tax"),
             )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in purchases_ledger")
-            raise DatabaseException("Failed to load purchases ledger") from exc
-
-    def iter_purchases_ledger(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        batch_size: int,
-    ) -> Iterator[Any]:
-        """Stream every matching purchase row in deterministic order."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be positive")
-        try:
-            stmt = self._purchases_ledger_statement(date_from, date_to, currency)
-            result = self._db.execute(stmt.execution_options(stream_results=True))
-            yield from result.yield_per(batch_size)
-        except SQLAlchemyError as exc:
-            logger.exception("Database error streaming purchases_ledger")
-            raise DatabaseException("Failed to export purchases ledger") from exc
-
-    def purchases_ledger_total(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        source: str = "all",
-        search: str | None = None,
-    ) -> int:
-        """Exact count for the purchases ledger (used when withTotal=true)."""
-        try:
-            sub = self._purchases_subquery(
-                date_from, date_to, currency, source=source, search=search
-            )
-            return int(
-                self._db.execute(select(func.count()).select_from(sub)).scalar() or 0
-            )
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in purchases_ledger_total")
-            raise DatabaseException("Failed to count purchases ledger") from exc
-
-    def purchases_source_counts(
-        self,
-        date_from: date,
-        date_to: date,
-        currency: str,
-        *,
-        search: str | None = None,
-    ) -> dict[str, int]:
-        """Per-source counts for the filter tabs (always uses source='all')."""
-        try:
-            sub = self._purchases_subquery(
-                date_from, date_to, currency, source="all", search=search
-            )
-            rows = self._db.execute(
-                select(sub.c.source_type, func.count()).group_by(sub.c.source_type)
-            ).all()
-            counts: dict[str, int] = {row[0]: row[1] for row in rows}
-            expense = counts.get("expense", 0)
-            po = counts.get("purchase_order", 0)
-            return {"all": expense + po, "expense": expense, "purchase_order": po}
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in purchases_source_counts")
-            raise DatabaseException("Failed to count purchases by source") from exc
-
-    # Tax Report
-
-    def _foreign_currency_vat_subquery(self, date_from: date, date_to: date):
-        """Build one row per unsupported foreign-currency VAT document."""
-        vat_types = (
-            TaxType.VAT_16,
-            TaxType.PETROLEUM_VAT_13,
-            TaxType.PETROLEUM_VAT_8,
-            TaxType.VAT_8,
-            TaxType.VAT_0,
-        )
-        invoice_line_vat = exists(
-            select(1).where(
-                InvoiceLineItem.invoice_id == Invoice.id,
-                InvoiceLineItem.tax_type.in_(vat_types),
+            .group_by(*identity)
+            .order_by(
+                piece.c.source_type.desc(),
+                piece.c.date.desc(),
+                piece.c.reference.desc(),
+                piece.c.document_id,
             )
         )
-        expense_line_vat = exists(
-            select(1).where(
-                ExpenseLineItem.expense_id == Expense.id,
-                ExpenseLineItem.tax_type.in_(vat_types),
-            )
-        )
-        invoice_stmt = select(
-            Invoice.id.label("document_id"),
-            literal("invoice").label("document_type"),
-            Invoice.invoice_reference.label("reference"),
-            Invoice.invoice_number.label("number"),
-            Invoice.transaction_date.label("transaction_date"),
-            Invoice.currency.label("currency"),
-            Invoice.total_due.label("original_amount"),
-            Invoice.tax_total.label("original_vat_amount"),
-        ).where(
-            Invoice.is_posted,
-            Invoice.transaction_date.between(date_from, date_to),
-            Invoice.currency != Currency.KES,
-            or_(
-                Invoice.vat_enabled.is_(True),
-                Invoice.tax_total != 0,
-                invoice_line_vat,
-            ),
-        )
-        expense_stmt = select(
-            Expense.id.label("document_id"),
-            literal("expense").label("document_type"),
-            Expense.expense_reference.label("reference"),
-            Expense.expense_number.label("number"),
-            Expense.expense_date.label("transaction_date"),
-            Expense.currency.label("currency"),
-            Expense.total_due.label("original_amount"),
-            Expense.tax_total.label("original_vat_amount"),
-        ).where(
-            Expense.is_posted,
-            Expense.expense_date.between(date_from, date_to),
-            Expense.currency != Currency.KES,
-            or_(
-                Expense.vat_enabled.is_(True),
-                Expense.tax_total != 0,
-                expense_line_vat,
-            ),
-        )
-        return union_all(invoice_stmt, expense_stmt).subquery(
-            "foreign_currency_vat_documents"
-        )
-
-    def foreign_currency_vat_summary(
-        self, date_from: date, date_to: date
-    ) -> tuple[int, list[str]]:
-        """Return the excluded document count and affected currencies."""
-        try:
-            sub = self._foreign_currency_vat_subquery(date_from, date_to)
-            rows = self._db.execute(
-                select(
-                    sub.c.currency,
-                    func.count().label("document_count"),
-                ).group_by(sub.c.currency)
-            ).all()
-            return (
-                sum(int(row.document_count) for row in rows),
-                sorted(str(row.currency) for row in rows),
-            )
-        except SQLAlchemyError as exc:
-            logger.exception("Database error summarizing foreign-currency VAT")
-            raise DatabaseException(
-                "Failed to summarize excluded VAT transactions"
-            ) from exc
-
-    def foreign_currency_vat_currencies(
-        self, date_from: date, date_to: date
-    ) -> list[str]:
-        """Compatibility wrapper returning only affected currencies."""
-        _, currencies = self.foreign_currency_vat_summary(date_from, date_to)
-        return currencies
-
-    def foreign_currency_vat_transactions(
-        self,
-        date_from: date,
-        date_to: date,
-        *,
-        offset: int = 0,
-        limit: int = 26,
-    ) -> list:
-        """Return a deterministic page of unsupported VAT documents."""
-        try:
-            sub = self._foreign_currency_vat_subquery(date_from, date_to)
-            stmt = (
-                select(sub)
-                .order_by(
-                    sub.c.transaction_date.desc(),
-                    sub.c.document_type.asc(),
-                    sub.c.document_id.desc(),
-                )
-                .offset(offset)
-                .limit(limit)
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error listing excluded VAT transactions")
-            raise DatabaseException("Failed to load excluded VAT transactions") from exc
-
-    def iter_foreign_currency_vat_transactions(
-        self,
-        date_from: date,
-        date_to: date,
-        *,
-        batch_size: int,
-    ) -> Iterator[Any]:
-        """Stream every unsupported VAT document for the Excel appendix."""
-        if batch_size < 1:
-            raise ValueError("batch_size must be positive")
-        try:
-            sub = self._foreign_currency_vat_subquery(date_from, date_to)
-            stmt = select(sub).order_by(
-                sub.c.transaction_date.desc(),
-                sub.c.document_type.asc(),
-                sub.c.document_id.desc(),
-            )
-            result = self._db.execute(stmt.execution_options(stream_results=True))
-            yield from result.yield_per(batch_size)
-        except SQLAlchemyError as exc:
-            logger.exception("Database error streaming excluded VAT transactions")
-            raise DatabaseException(
-                "Failed to export excluded VAT transactions"
-            ) from exc
-
-    def tax_summary(self, date_from: date, date_to: date, currency: str) -> TaxSummary:
-        """Output VAT less expense-only input-VAT estimate."""
-        inv_conds = _invoice_conds(date_from, date_to, currency)
-        exp_conds = _expense_conds(date_from, date_to, currency)
-        try:
-            # Sales VAT: SUM(Invoice.tax_total) — no join needed, stored field
-            sales_vat_stmt = (
-                select(func.coalesce(func.sum(Invoice.tax_total), Decimal("0")))
-                .select_from(Invoice)
-                .where(*inv_conds)
-            )
-            vat_collected = self._db.execute(sales_vat_stmt).scalar() or Decimal("0")
-
-            # Purchase VAT (expenses)
-            exp_vat_stmt = (
-                select(func.coalesce(func.sum(Expense.tax_total), Decimal("0")))
-                .select_from(Expense)
-                .where(*exp_conds)
-            )
-            exp_vat = self._db.execute(exp_vat_stmt).scalar() or Decimal("0")
-
-            vat_collected_d = Decimal(str(vat_collected))
-            input_vat_d = Decimal(str(exp_vat))
-
-            return TaxSummary(
-                vat_collected=vat_collected_d,
-                input_vat_estimate=input_vat_d,
-                net_vat_estimate=vat_collected_d - input_vat_d,
-            )
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in tax_summary")
-            raise DatabaseException("Failed to calculate tax summary") from exc
-
-    def tax_by_type_sales(self, date_from: date, date_to: date, currency: str) -> list:
-        """Sales VAT breakdown by tax_type and rate."""
-        return self._tax_by_type(
-            Invoice,
-            InvoiceLineItem,
-            InvoiceLineItem.invoice_id,
-            _invoice_conds(date_from, date_to, currency),
-        )
-
-    def tax_by_type_purchases(
-        self, date_from: date, date_to: date, currency: str
-    ) -> list:
-        """Purchase VAT breakdown by tax_type and rate."""
-        return self._tax_by_type(
-            Expense,
-            ExpenseLineItem,
-            ExpenseLineItem.expense_id,
-            _expense_conds(date_from, date_to, currency),
-        )
-
-    def _tax_by_type(
-        self, document: Any, line: Any, line_document_id: Any, conds: list[Any]
-    ) -> list:
-        """VAT of some documents by tax_type, from their lines or as a whole.
-
-        Document-level VAT participates even when its amount is zero, so a
-        zero-rated document remains visible. Rates outside the known enum are
-        classified as ``vat_custom`` rather than being mislabeled ``no_tax``.
-        """
-        try:
-            line_tax_rate = _line_tax_rate(line.tax_type)
-            line_branch = (
-                select(
-                    line.tax_type.label("tax_type"),
-                    line_tax_rate.label("tax_rate"),
-                    func.count(func.distinct(document.id)).label("document_count"),
-                    func.coalesce(func.sum(line.tax_amount), Decimal("0")).label(
-                        "tax_amount"
-                    ),
-                    func.coalesce(func.sum(line.taxable_value), Decimal("0")).label(
-                        "taxable_value"
-                    ),
-                )
-                .select_from(line)
-                .join(document, line_document_id == document.id)
-                .where(
-                    *conds,
-                    document.vat_enabled.is_(False),
-                    line.taxable_value.is_not(None),
-                )
-                .group_by(line.tax_type, line_tax_rate)
-            )
-
-            legacy_branch = (
-                select(
-                    literal("unreconciled_historical").label("tax_type"),
-                    literal(None).label("tax_rate"),
-                    func.count(func.distinct(document.id)).label("document_count"),
-                    func.coalesce(func.sum(line.tax_amount), Decimal("0")).label(
-                        "tax_amount"
-                    ),
-                    literal(Decimal("0")).label("taxable_value"),
-                )
-                .select_from(line)
-                .join(document, line_document_id == document.id)
-                .where(
-                    *conds,
-                    document.vat_enabled.is_(False),
-                    line.taxable_value.is_(None),
-                )
-                .having(func.count(func.distinct(document.id)) > 0)
-            )
-
-            document_tax_type = _document_tax_type(document.vat_rate)
-            doc_branch = (
-                select(
-                    document_tax_type.label("tax_type"),
-                    document.vat_rate.label("tax_rate"),
-                    func.count(document.id).label("document_count"),
-                    func.coalesce(func.sum(document.tax_total), Decimal("0")).label(
-                        "tax_amount"
-                    ),
-                    func.coalesce(
-                        func.sum(document.total_due - document.tax_total), Decimal("0")
-                    ).label("taxable_value"),
-                )
-                .select_from(document)
-                .where(
-                    *conds,
-                    document.vat_enabled.is_(True),
-                )
-                .group_by(document_tax_type, document.vat_rate)
-            )
-
-            combined = union_all(line_branch, legacy_branch, doc_branch).subquery(
-                "tax_by_type"
-            )
-            stmt = (
-                select(
-                    combined.c.tax_type,
-                    combined.c.tax_rate,
-                    func.sum(combined.c.document_count).label("document_count"),
-                    func.sum(combined.c.tax_amount).label("tax_amount"),
-                    func.sum(combined.c.taxable_value).label("taxable_value"),
-                )
-                .group_by(combined.c.tax_type, combined.c.tax_rate)
-                .order_by(
-                    func.sum(combined.c.tax_amount).desc(),
-                    combined.c.tax_type.asc(),
-                    combined.c.tax_rate.asc().nulls_last(),
-                )
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in tax_by_type")
-            raise DatabaseException("Failed to aggregate tax by type") from exc
+        return statement.where(piece.c.rate_estimated) if estimated_only else statement
 
     # Aged Receivables
 

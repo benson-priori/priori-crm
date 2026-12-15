@@ -1,135 +1,67 @@
-"""Reports API endpoints.
+"""Reports API endpoints: sales, purchases, VAT and the aged balances.
 
-Read-only reporting endpoints backing the Sales, Purchases, Tax, and
-Aged AR/AP pages. Restricted to users with MANAGER or ADMIN roles.
-
-Period semantics: all period endpoints use the same RangePreset and
-ResolvedPeriod infrastructure as the statements module (single source of
-truth). The frontend sends range=custom with explicit dateFrom/dateTo for
-month/quarter/year modes via ReportPeriodPicker.
-
-Aged AR/AP endpoints: point-in-time, no period filter.
+Restricted to managers and administrators, and audited. The period reports take
+the period and comparison of ``params.py``, as the statements do. The aged
+balances are point-in-time and take no period.
 """
 
-import logging
-import os
-import tempfile
-from collections.abc import Iterator
-from datetime import date
-from pathlib import Path
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query, Request
-from fastapi.responses import FileResponse, StreamingResponse
-from starlette.background import BackgroundTask
+from fastapi.responses import FileResponse
 
-from app.common.dependencies import ReportCurrency, ReportsServiceDep
-from app.common.excel import ExcelExporter
-from app.common.export_limiter import run_export
+from app.common.dependencies import DbSession, ReportCurrency, ReportsServiceDep
 from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.report_document import ReportFormat
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import Currency
 from app.lib.config import settings
 from app.modules.reports.audit import authorize_and_audit_report_access
+from app.modules.reports.documents import purchases_report, sales_report, vat_report
+from app.modules.reports.exports import send_report
+from app.modules.reports.params import (
+    CustomerParam,
+    PageParams,
+    ReportPeriodParam,
+    SearchParam,
+    VendorParam,
+)
 from app.modules.reports.schemas import (
     AgedPayablesDetailResponse,
     AgedPayablesSummaryResponse,
     AgedReceivablesDetailResponse,
     AgedReceivablesSummaryResponse,
-    ExcludedTaxTransaction,
+    PurchaseOrderEntry,
     PurchasesLedgerEntry,
     PurchasesReportSummaryResponse,
-    PurchasesSourceCounts,
+    PurchasesStatusCounts,
     SalesLedgerEntry,
     SalesReportSummaryResponse,
     SalesStatusCounts,
     TaxReportResponse,
+    TaxTransaction,
 )
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(
     route_class=CommitOnSuccessRoute,
-    dependencies=[
-        Depends(authorize_and_audit_report_access, scope="function"),
-    ],
+    dependencies=[Depends(authorize_and_audit_report_access, scope="function")],
 )
 
-_exporter = ExcelExporter()
-_XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-
-
-def _temporary_xlsx_path() -> str:
-    fd, path = tempfile.mkstemp(prefix="report-export-", suffix=".xlsx")
-    os.close(fd)
-    return path
-
-
-def _remove_export(path: str) -> None:
-    try:
-        Path(path).unlink(missing_ok=True)
-    except OSError:
-        logger.warning(
-            "Failed to remove report export",
-            exc_info=True,
-            extra={"path": path},
-        )
-
-
-def _file_response(path: str, filename: str) -> FileResponse:
-    return FileResponse(
-        path,
-        media_type=_XLSX_MEDIA_TYPE,
-        filename=filename,
-        background=BackgroundTask(_remove_export, path),
-    )
-
-
-# Shared query-parameter annotations (mirrors statements router)
-
-RangeParam = Annotated[
-    RangePreset,
-    Query(alias="range", description="Reporting period preset"),
-]
-DateFromParam = Annotated[
-    date | None,
-    Query(alias="dateFrom", description="Window start (range=custom only)"),
-]
-DateToParam = Annotated[
-    date | None,
-    Query(alias="dateTo", description="Window end (range=custom only)"),
-]
-#: The ``currency`` query, else the organisation's reporting currency.
-CurrencyParam = ReportCurrency
-SearchParam = Annotated[
-    str | None,
-    Query(
-        max_length=200,
-        description="Substring match on entity name or document reference",
-    ),
-]
 PageParam = Annotated[int, Query(ge=1, le=1000, description="Page number")]
 PerPageParam = Annotated[int, Query(ge=1, le=100, description="Items per page")]
-WithTotalParam = Annotated[
-    bool,
-    Query(
-        alias="withTotal", description="Also compute total/total_pages (extra COUNT)"
-    ),
+#: The statuses a report shows: drafts and cancelled documents are left out.
+InvoiceStatusParam = Annotated[
+    Literal["sent", "partial", "paid", "overdue"] | None,
+    Query(alias="status", description="Only invoices with this status"),
 ]
-StrictTaxParam = Annotated[
-    bool,
-    Query(
-        description=(
-            "Reject partial VAT reconciliations when unsupported foreign-currency "
-            "documents are present"
-        )
-    ),
+ExpenseStatusParam = Annotated[
+    Literal["pending", "partial", "paid", "overdue"] | None,
+    Query(alias="status", description="Only expenses with this status"),
 ]
 
 
-# Sales: Summary
+# Sales Report
 
 
 @router.get(
@@ -137,126 +69,103 @@ StrictTaxParam = Annotated[
     response_model=SalesReportSummaryResponse,
     summary="Sales report summary",
     description=(
-        "Net revenue (after discounts), tax collected, total invoiced, "
-        "outstanding and overdue balances for the selected period. "
-        "Includes top-customer and category breakdowns."
+        "Sales, collections and balances, by customer and by item, with a chart. "
+        "Sales count by invoice date, collections by payment date. Outstanding and "
+        "overdue cover every invoice dated up to the period end."
     ),
-    responses={
-        200: {"description": "Sales summary"},
-        400: {"description": "Invalid period parameters"},
-    },
 )
 def get_sales_summary(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
+    period: ReportPeriodParam,
+    customer_id: CustomerParam = None,
 ) -> SalesReportSummaryResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    return service.get_sales_summary(period, currency)
-
-
-# Sales: Ledger
+    return service.get_sales_summary(period, currency, customer_id=customer_id)
 
 
 @router.get(
     "/sales/ledger",
     response_model=PaginatedResponse[SalesLedgerEntry],
-    summary="Sales ledger",
-    description=(
-        "Paginated invoice ledger with subtotal, discount, net revenue, "
-        "tax and balance columns. Supports search and status filter tabs. "
-        "total/total_pages null unless withTotal=true."
-    ),
+    summary="Sales by invoice",
+    description="The invoices of the period as they stood at its end, newest first.",
 )
 def list_sales_ledger(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    status: Annotated[str | None, Query(description="Invoice status filter")] = None,
+    period: ReportPeriodParam,
+    params: PageParams,
+    status: InvoiceStatusParam = None,
     search: SearchParam = None,
-    page: PageParam = 1,
-    per_page: PerPageParam = 10,
-    with_total: WithTotalParam = False,
+    customer_id: CustomerParam = None,
 ) -> PaginatedResponse[SalesLedgerEntry]:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     return service.list_sales_ledger(
-        period, currency, params, search=search, status=status
+        period,
+        currency,
+        params,
+        status=status,
+        search=search,
+        customer_id=customer_id,
     )
 
 
 @router.get(
     "/sales/counts",
     response_model=SalesStatusCounts,
-    summary="Sales filter-tab counts",
-    description=(
-        "Per-status counts (all/sent/partial/paid/overdue) under the "
-        "current period and currency. Kept off the ledger endpoint so the "
-        "page query never pays a mandatory COUNT."
-    ),
+    summary="Sales status filter-tab counts",
 )
 def get_sales_counts(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
+    period: ReportPeriodParam,
+    search: SearchParam = None,
+    customer_id: CustomerParam = None,
 ) -> SalesStatusCounts:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    return service.get_sales_status_counts(period, currency)
+    return service.get_sales_status_counts(
+        period, currency, search=search, customer_id=customer_id
+    )
 
 
 @router.get(
-    "/sales/export",
-    summary="Export sales ledger to Excel",
-    description="Download the full sales ledger (no pagination) as .xlsx.",
-    response_class=FileResponse,
+    "/sales/export", summary="Sales report as Excel", response_class=FileResponse
 )
 async def export_sales(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
+    period: ReportPeriodParam,
     request: Request,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-) -> StreamingResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-
-    path = _temporary_xlsx_path()
-
-    def build_export() -> int:
-        preflight_count = service.get_sales_ledger_total(period, currency)
-        service.validate_export_size(preflight_count, "Sales")
-        actual_count = 0
-
-        def counted_rows() -> Iterator[SalesLedgerEntry]:
-            nonlocal actual_count
-            for row in service.export_sales_ledger(
-                period, currency, batch_size=settings.BATCH_SIZE
-            ):
-                actual_count += 1
-                yield row
-
-        _exporter.export_sales_report(counted_rows(), str(currency), destination=path)
-        return actual_count
-
-    try:
-        actual_count = await run_export(build_export)
-    except BaseException:
-        _remove_export(path)
-        raise
-
-    request.state.report_export_metrics = {"exported_data_row_count": actual_count}
-    request.state.report_export_path = path
-    filename = f"sales-report-{period.date_from}-{period.date_to}.xlsx"
-    return _file_response(path, filename)
+    db: DbSession,
+    customer_id: CustomerParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
+        period,
+        currency,
+        partial(sales_report, service, customer_id=customer_id),
+    )
 
 
-# Purchases: Summary
+@router.get("/sales/pdf", summary="Sales report as PDF", response_class=FileResponse)
+async def print_sales(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+    customer_id: CustomerParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        period,
+        currency,
+        partial(sales_report, service, customer_id=customer_id),
+    )
+
+
+# Purchases Report
 
 
 @router.get(
@@ -264,119 +173,120 @@ async def export_sales(
     response_model=PurchasesReportSummaryResponse,
     summary="Purchases report summary",
     description=(
-        "Actual expense spend, expense-only outstanding payables, and potential "
-        "input VAT. Purchase orders are shown separately as commitments."
+        "Expenses, payments and balances, by vendor and by category, with a chart. "
+        "Purchase orders are commitments and never part of the expense figures."
     ),
 )
 def get_purchases_summary(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
+    period: ReportPeriodParam,
+    vendor_id: VendorParam = None,
 ) -> PurchasesReportSummaryResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    return service.get_purchases_summary(period, currency)
-
-
-# Purchases: Ledger
+    return service.get_purchases_summary(period, currency, vendor_id=vendor_id)
 
 
 @router.get(
     "/purchases/ledger",
     response_model=PaginatedResponse[PurchasesLedgerEntry],
-    summary="Purchases ledger",
-    description=(
-        "Paginated combined expense + purchase-order ledger. "
-        "Supports source filter (all/expense/purchase_order) and search. "
-        "total/total_pages null unless withTotal=true."
-    ),
+    summary="Purchases by expense",
+    description="The expenses of the period as they stood at its end, newest first.",
 )
 def list_purchases_ledger(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    source: Annotated[
-        Literal["all", "expense", "purchase_order"],
-        Query(description="Source filter"),
-    ] = "all",
+    period: ReportPeriodParam,
+    params: PageParams,
+    status: ExpenseStatusParam = None,
     search: SearchParam = None,
-    page: PageParam = 1,
-    per_page: PerPageParam = 10,
-    with_total: WithTotalParam = False,
+    vendor_id: VendorParam = None,
 ) -> PaginatedResponse[PurchasesLedgerEntry]:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     return service.list_purchases_ledger(
-        period, currency, params, source=source, search=search
+        period, currency, params, status=status, search=search, vendor_id=vendor_id
     )
 
 
 @router.get(
     "/purchases/counts",
-    response_model=PurchasesSourceCounts,
-    summary="Purchases filter-tab counts",
-    description="Per-source counts (all/expense/purchase_order).",
+    response_model=PurchasesStatusCounts,
+    summary="Expense status filter-tab counts",
 )
 def get_purchases_counts(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
+    period: ReportPeriodParam,
     search: SearchParam = None,
-) -> PurchasesSourceCounts:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    return service.get_purchases_source_counts(period, currency, search=search)
+    vendor_id: VendorParam = None,
+) -> PurchasesStatusCounts:
+    return service.get_purchases_status_counts(
+        period, currency, search=search, vendor_id=vendor_id
+    )
+
+
+@router.get(
+    "/purchases/orders",
+    response_model=PaginatedResponse[PurchaseOrderEntry],
+    summary="Purchase order commitments",
+    description=(
+        "Orders placed in the period, with what is billed on each so far. Every "
+        "order except drafts and cancelled ones."
+    ),
+)
+def list_purchase_orders(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    period: ReportPeriodParam,
+    params: PageParams,
+    search: SearchParam = None,
+    vendor_id: VendorParam = None,
+) -> PaginatedResponse[PurchaseOrderEntry]:
+    return service.list_purchase_orders(
+        period, currency, params, search=search, vendor_id=vendor_id
+    )
 
 
 @router.get(
     "/purchases/export",
-    summary="Export purchases ledger to Excel",
+    summary="Purchases report as Excel",
     response_class=FileResponse,
 )
 async def export_purchases(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
+    period: ReportPeriodParam,
     request: Request,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-) -> StreamingResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
+    db: DbSession,
+    vendor_id: VendorParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
+        period,
+        currency,
+        partial(purchases_report, service, vendor_id=vendor_id),
+    )
 
-    path = _temporary_xlsx_path()
 
-    def build_export() -> int:
-        preflight_count = service.get_purchases_ledger_total(period, currency)
-        service.validate_export_size(preflight_count, "Purchases")
-        actual_count = 0
-
-        def counted_rows() -> Iterator[PurchasesLedgerEntry]:
-            nonlocal actual_count
-            for row in service.export_purchases_ledger(
-                period, currency, batch_size=settings.BATCH_SIZE
-            ):
-                actual_count += 1
-                yield row
-
-        _exporter.export_purchases_report(
-            counted_rows(), str(currency), destination=path
-        )
-        return actual_count
-
-    try:
-        actual_count = await run_export(build_export)
-    except BaseException:
-        _remove_export(path)
-        raise
-
-    request.state.report_export_metrics = {"exported_data_row_count": actual_count}
-    request.state.report_export_path = path
-    filename = f"purchases-report-{period.date_from}-{period.date_to}.xlsx"
-    return _file_response(path, filename)
+@router.get(
+    "/purchases/pdf", summary="Purchases report as PDF", response_class=FileResponse
+)
+async def print_purchases(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+    vendor_id: VendorParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        period,
+        currency,
+        partial(purchases_report, service, vendor_id=vendor_id),
+    )
 
 
 # Tax Report
@@ -385,123 +295,84 @@ async def export_purchases(
 @router.get(
     "/taxes",
     response_model=TaxReportResponse,
-    summary="Tax (VAT) reconciliation estimate",
+    summary="VAT report (estimate)",
     description=(
-        "A KES VAT reconciliation estimate, not a VAT return or filing-ready "
-        "output. Confirm against eTIMS, customs records, credit/debit notes, "
-        "and the KRA auto-populated return. By default, unsupported foreign-"
-        "currency VAT documents are excluded and disclosed as a partial result; "
-        "strict=true rejects an incomplete reconciliation with HTTP 422."
+        "Output VAT less input VAT by type, as an estimate before eTIMS and customs "
+        "matching. In KES it covers every document: foreign ones are converted at "
+        "their own exchange rate or, without one, at the organisation's rate, and "
+        "counted as estimated. In another currency it covers only that currency."
     ),
-    responses={422: {"description": "Strict reconciliation is incomplete"}},
 )
 def get_tax_report(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    strict: StrictTaxParam = False,
+    period: ReportPeriodParam,
 ) -> TaxReportResponse:
-    # VAT is a KES obligation in Kenya — always report in KES regardless of
-    # the query parameter, matching the export endpoint and frontend usage.
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    return service.get_tax_report(period, Currency.KES, strict=strict)
+    return service.get_tax_report(period, currency)
 
 
 @router.get(
-    "/taxes/excluded",
-    response_model=PaginatedResponse[ExcludedTaxTransaction],
-    summary="List transactions excluded from the VAT reconciliation estimate",
-    description=(
-        "Paginated foreign-currency VAT documents excluded because immutable KES "
-        "tax-point conversion evidence is unavailable."
-    ),
+    "/taxes/transactions",
+    response_model=PaginatedResponse[TaxTransaction],
+    summary="Documents behind the VAT report",
 )
-def list_excluded_tax_transactions(
+def list_tax_transactions(
+    currency: ReportCurrency,
     service: ReportsServiceDep,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    page: PageParam = 1,
-    per_page: PerPageParam = 25,
-) -> PaginatedResponse[ExcludedTaxTransaction]:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    params = PaginationParams(page=page, per_page=per_page, with_total=True)
-    return service.list_excluded_tax_transactions(period, params)
-
-
-@router.get(
-    "/taxes/export",
-    summary="Export VAT reconciliation estimate to Excel",
-    response_class=FileResponse,
-)
-async def export_taxes(
-    service: ReportsServiceDep,
-    request: Request,
-    range_preset: RangeParam = RangePreset.THIS_MONTH,
-    date_from: DateFromParam = None,
-    date_to: DateToParam = None,
-    strict: StrictTaxParam = False,
-) -> StreamingResponse:
-    period = ResolvedPeriod.resolve(range_preset, date_from, date_to)
-    path = _temporary_xlsx_path()
-
-    def build_export() -> tuple[str, dict[str, int]]:
-        report = service.get_tax_report(period, Currency.KES, strict=strict)
-        fixed_row_count = (
-            3 + len(report.sales_by_tax_type) + len(report.purchases_by_tax_type)
-        )
-        service.validate_export_size(
-            fixed_row_count + report.completeness.excluded_document_count,
-            "VAT reconciliation",
-            max_rows=settings.TAX_REPORT_EXPORT_MAX_ROWS,
-        )
-
-        actual_excluded_count = 0
-
-        def counted_excluded_rows() -> Iterator[ExcludedTaxTransaction]:
-            nonlocal actual_excluded_count
-            if report.completeness.status != "partial":
-                return
-            for row in service.iter_excluded_tax_transactions(
-                period, batch_size=settings.BATCH_SIZE
-            ):
-                actual_excluded_count += 1
-                service.validate_export_size(
-                    fixed_row_count + actual_excluded_count,
-                    "VAT reconciliation",
-                    max_rows=settings.TAX_REPORT_EXPORT_MAX_ROWS,
-                )
-                yield row
-
-        _exporter.export_tax_report(
-            report,
-            "KES",
-            counted_excluded_rows(),
-            destination=path,
-        )
-        return report.completeness.status, {
-            "summary_metric_row_count": 3,
-            "sales_breakdown_row_count": len(report.sales_by_tax_type),
-            "purchase_breakdown_row_count": len(report.purchases_by_tax_type),
-            "excluded_document_count": actual_excluded_count,
-            "workbook_data_row_count": fixed_row_count + actual_excluded_count,
-        }
-
-    try:
-        completeness_status, export_metrics = await run_export(build_export)
-    except BaseException:
-        _remove_export(path)
-        raise
-
-    request.state.report_export_metrics = export_metrics
-    request.state.report_export_path = path
-    prefix = "partial-" if completeness_status == "partial" else ""
-    filename = (
-        f"{prefix}vat-reconciliation-estimate-{period.date_from}-{period.date_to}.xlsx"
+    period: ReportPeriodParam,
+    params: PageParams,
+    source: Annotated[
+        Literal["invoice", "expense"] | None,
+        Query(description="Only sales or only purchases"),
+    ] = None,
+    estimated_only: Annotated[
+        bool,
+        Query(
+            alias="estimatedOnly",
+            description="Only documents converted without a rate of their own",
+        ),
+    ] = False,
+) -> PaginatedResponse[TaxTransaction]:
+    return service.list_tax_transactions(
+        period, currency, params, source=source, estimated_only=estimated_only
     )
-    return _file_response(path, filename)
+
+
+@router.get("/taxes/export", summary="VAT report as Excel", response_class=FileResponse)
+async def export_taxes(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
+        period,
+        currency,
+        partial(vat_report, service),
+        max_rows=settings.TAX_REPORT_EXPORT_MAX_ROWS,
+    )
+
+
+@router.get("/taxes/pdf", summary="VAT report as PDF", response_class=FileResponse)
+async def print_taxes(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    period: ReportPeriodParam,
+    request: Request,
+    db: DbSession,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        period,
+        currency,
+        partial(vat_report, service),
+    )
 
 
 # Aged Receivables
@@ -519,7 +390,7 @@ async def export_taxes(
     ),
 )
 def get_aged_receivables(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
 ) -> AgedReceivablesSummaryResponse:
     as_of_date = reporting_date()
@@ -536,7 +407,7 @@ def get_aged_receivables(
     ),
 )
 def list_aged_receivables_detail(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
     page: PageParam = 1,
     per_page: PerPageParam = 25,
@@ -560,7 +431,7 @@ def list_aged_receivables_detail(
     ),
 )
 def get_aged_payables(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
 ) -> AgedPayablesSummaryResponse:
     as_of_date = reporting_date()
@@ -574,7 +445,7 @@ def get_aged_payables(
     description="Individual outstanding expense rows with bucket and days overdue.",
 )
 def list_aged_payables_detail(
-    currency: CurrencyParam,
+    currency: ReportCurrency,
     service: ReportsServiceDep,
     page: PageParam = 1,
     per_page: PerPageParam = 25,
