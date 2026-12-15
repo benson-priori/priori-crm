@@ -477,15 +477,6 @@
         "title": "BilledBucket",
         "type": "object"
       },
-      "BillingCurrency": {
-        "description": "Currencies for which a customer billing profile exists in accounting.\n\nThe same two as :class:`Currency`: every customer is registered once\nwith exactly one USD and one KES billing profile (deal-desk parity).",
-        "enum": [
-          "USD",
-          "KES"
-        ],
-        "title": "BillingCurrency",
-        "type": "string"
-      },
       "BillingPaymentTerms": {
         "description": "Payment-terms options offered on a customer billing profile.",
         "enum": [
@@ -960,7 +951,9 @@
             "$ref": "#/components/schemas/Figure"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "granularity": {
             "$ref": "#/components/schemas/Granularity"
@@ -1007,7 +1000,9 @@
             "type": "array"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "granularity": {
             "$ref": "#/components/schemas/Granularity"
@@ -1431,15 +1426,6 @@
         "title": "CountMetric",
         "type": "object"
       },
-      "Currency": {
-        "description": "Supported currencies (ISO 4217): Kenyan shillings and US dollars only.",
-        "enum": [
-          "KES",
-          "USD"
-        ],
-        "title": "Currency",
-        "type": "string"
-      },
       "CustomerCreate": {
         "description": "Request body for creating a new customer.",
         "examples": [
@@ -1556,9 +1542,11 @@
             "title": "Creditlimit"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency",
             "default": "KES",
-            "description": "Default currency"
+            "description": "Default currency",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "customerType": {
             "$ref": "#/components/schemas/CustomerType",
@@ -1668,13 +1656,15 @@
           "primaryCurrency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BillingCurrency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Which billing profile (USD|KES) is the default"
+            "description": "Currency of the default billing profile",
+            "title": "Primarycurrency"
           },
           "tenantDomain": {
             "anyOf": [
@@ -2582,12 +2572,14 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Currency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Currency"
           },
           "customerType": {
             "anyOf": [
@@ -2696,12 +2688,14 @@
           "primaryCurrency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BillingCurrency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Primarycurrency"
           },
           "tenantDomain": {
             "anyOf": [
@@ -2776,7 +2770,9 @@
             "description": "Outstanding receivables: SUM(balance_due) over recognized invoices issued in the window."
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "expenses": {
             "$ref": "#/components/schemas/OverviewMetric",
@@ -2901,7 +2897,9 @@
       "DashboardTransactionsResponse": {
         "properties": {
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "items": {
             "items": {
@@ -3070,8 +3068,10 @@
         "description": "Request body for creating a new deal.",
         "properties": {
           "currency": {
-            "$ref": "#/components/schemas/BillingCurrency",
-            "description": "Deal currency (USD|KES); must be one of the customer's billing-profile currencies"
+            "description": "Deal currency; must be turned on for the organisation. The customer gets a billing profile in it if they have none",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "customerId": {
             "description": "Customer (company) this deal belongs to",
@@ -3231,18 +3231,20 @@
         "type": "object"
       },
       "DealQuoteCreateRequest": {
-        "description": "Request body for POST /deals/{id}/quotes (prefill flow).\n\nCustomer, reference and totals are server-derived; the currency\ndefaults to the deal currency and picks the customer's USD or KES\nbilling profile.",
+        "description": "Request body for POST /deals/{id}/quotes (prefill flow).\n\nCustomer, reference and totals are server-derived; the currency\ndefaults to the deal currency and picks the customer's matching\nbilling profile.",
         "properties": {
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Currency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Billing currency (USD or KES); defaults to the deal currency."
+            "description": "Billing currency; defaults to the deal currency.",
+            "title": "Currency"
           },
           "dueDate": {
             "anyOf": [
@@ -3886,13 +3888,15 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BillingCurrency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "New deal currency; must be one of the customer's billing-profile currencies"
+            "description": "New deal currency; must be turned on for the organisation. The customer gets a billing profile in it if they have none",
+            "title": "Currency"
           },
           "ownerId": {
             "anyOf": [
@@ -4396,9 +4400,11 @@
             "description": "Defaults to the vendor's category"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency",
             "default": "KES",
-            "description": "ISO 4217 currency code \u2014 locked after first save"
+            "description": "ISO 4217 currency code \u2014 locked after first save",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "description": {
             "anyOf": [
@@ -5896,7 +5902,9 @@
             "type": "array"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "gross_margin": {
             "$ref": "#/components/schemas/Margin"
@@ -6077,9 +6085,11 @@
         },
         "properties": {
           "currency": {
-            "$ref": "#/components/schemas/Currency",
             "default": "KES",
-            "description": "Invoice currency"
+            "description": "Invoice currency",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "customerId": {
             "description": "Customer receiving this invoice",
@@ -7072,12 +7082,14 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Currency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Currency"
           },
           "customerId": {
             "anyOf": [
@@ -7653,13 +7665,15 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/BillingCurrency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Deal currency (USD|KES); must be one of the customer's billing-profile currencies. Defaults to the customer's primary billing currency."
+            "description": "Deal currency; must be turned on for the organisation. Defaults to the customer's primary billing currency.",
+            "title": "Currency"
           },
           "customer": {
             "anyOf": [
@@ -11759,7 +11773,9 @@
             "description": "The same totals over the comparison period"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "granularity": {
             "$ref": "#/components/schemas/Granularity"
@@ -12049,9 +12065,11 @@
         },
         "properties": {
           "currency": {
-            "$ref": "#/components/schemas/Currency",
             "default": "KES",
-            "description": "Quote currency"
+            "description": "Quote currency",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "customerId": {
             "description": "Customer receiving this quote",
@@ -13076,12 +13094,14 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Currency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Currency"
           },
           "customerId": {
             "anyOf": [
@@ -13920,7 +13940,7 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Display-only FX convention: units of each currency (USD, KES) per 1 USD.",
+            "description": "Display-only FX convention: units of each currency set up here per 1 USD.",
             "title": "Fx Units Per Usd",
             "type": "object"
           },
@@ -13983,7 +14003,9 @@
             "description": "The same totals over the comparison period"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "customers": {
             "items": {
@@ -14178,6 +14200,11 @@
           "colours": {
             "additionalProperties": true,
             "title": "Colours",
+            "type": "object"
+          },
+          "currencies": {
+            "additionalProperties": true,
+            "title": "Currencies",
             "type": "object"
           },
           "documents": {
@@ -14720,7 +14747,9 @@
         "description": "The four figures above the income statement and the cashflow.\n\nAccrual and excluding VAT: the same amounts as the income statement.",
         "properties": {
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "net_profit": {
             "$ref": "#/components/schemas/Figure"
@@ -15049,7 +15078,9 @@
             "$ref": "#/components/schemas/TaxConversion"
           },
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "filing_warning": {
             "default": "This estimate is not a VAT return or filing-ready output. Confirm it against eTIMS records, customs records, credit and debit notes, and the KRA auto-populated return before filing.",
@@ -15382,7 +15413,9 @@
       "TopSalesResponse": {
         "properties": {
           "currency": {
-            "$ref": "#/components/schemas/Currency"
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
           },
           "items": {
             "items": {
@@ -15770,13 +15803,15 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Currency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "default": "KES"
+            "default": "KES",
+            "title": "Currency"
           },
           "email": {
             "anyOf": [
@@ -16653,13 +16688,15 @@
           "currency": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Currency"
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "default": "KES"
+            "default": "KES",
+            "title": "Currency"
           },
           "email": {
             "anyOf": [
@@ -18294,7 +18331,9 @@
             "name": "currency",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/BillingCurrency"
+              "pattern": "^[A-Z]{3}$",
+              "title": "Currency",
+              "type": "string"
             }
           },
           {
@@ -18378,7 +18417,9 @@
             "name": "currency",
             "required": true,
             "schema": {
-              "$ref": "#/components/schemas/BillingCurrency"
+              "pattern": "^[A-Z]{3}$",
+              "title": "Currency",
+              "type": "string"
             }
           }
         ],
@@ -18823,7 +18864,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -18932,7 +18974,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19055,7 +19098,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19178,7 +19222,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -19403,7 +19448,7 @@
         ]
       },
       "post": {
-        "description": "Create a pipeline deal for an existing customer. The deal currency must be one of the customer's billing-profile currencies (USD/KES).",
+        "description": "Create a pipeline deal for an existing customer. The deal currency must be turned on for the organisation; the customer gets a billing profile in it if they have none.",
         "operationId": "create_deal_api_v1_deals_post",
         "requestBody": {
           "content": {
@@ -19921,7 +19966,7 @@
     },
     "/api/v1/deals/{deal_id}/quotes": {
       "post": {
-        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (USD or KES, defaulting to the deal currency), line prices derived server-side from the organisation's products catalogue (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
+        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (defaulting to the deal currency), line prices derived server-side from the organisation's products catalogue (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
         "operationId": "create_deal_quote_api_v1_deals__deal_id__quotes_post",
         "parameters": [
           {
@@ -28572,7 +28617,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -28657,7 +28703,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -28714,7 +28761,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -28799,7 +28847,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -28875,7 +28924,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29029,7 +29079,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29164,7 +29215,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29336,7 +29388,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29531,7 +29584,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29706,7 +29760,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29835,7 +29890,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -29989,7 +30045,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30124,7 +30181,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30296,7 +30354,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30471,7 +30530,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30581,7 +30641,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30697,7 +30758,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30806,7 +30868,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -30949,7 +31012,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -31277,9 +31341,11 @@
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
               "default": "USD",
-              "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)"
+              "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)",
+              "pattern": "^[A-Z]{3}$",
+              "title": "Currency",
+              "type": "string"
             }
           }
         ],
@@ -31577,9 +31643,11 @@
             "name": "currency",
             "required": false,
             "schema": {
-              "$ref": "#/components/schemas/Currency",
               "default": "USD",
-              "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)"
+              "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)",
+              "pattern": "^[A-Z]{3}$",
+              "title": "Currency",
+              "type": "string"
             }
           }
         ],
@@ -31876,7 +31944,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32033,7 +32102,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32152,7 +32222,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32264,7 +32335,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32437,7 +32509,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32597,7 +32670,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32716,7 +32790,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32828,7 +32903,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -32997,7 +33073,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"
@@ -33157,7 +33234,8 @@
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/Currency"
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
                 },
                 {
                   "type": "null"

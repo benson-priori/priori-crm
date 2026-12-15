@@ -8,7 +8,7 @@
 
 import { apiDelete, apiDownload, apiGet, apiPost, apiPut, flattenPaginated } from "@/lib/api";
 import type { Schema } from "@/lib/apiTypes";
-import type { CurrencyOption } from "@/lib/constants";
+import type { Currency } from "@/lib/enums";
 import type { PaginatedApiResponse, PaginatedResult } from "@/lib/types";
 import { createSearchParams } from "@/lib/utils";
 
@@ -35,7 +35,7 @@ export interface InvoiceCreatePayload {
   customerId: string;
   transactionDate: string;
   dueDate: string;
-  currency: CurrencyOption;
+  currency: Currency;
   vatEnabled?: boolean;
   vatRate?: number | null;
   vatComplianceRef?: string | null;

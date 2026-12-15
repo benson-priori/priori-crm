@@ -4,7 +4,8 @@ import type { components } from "../api-schema";
 export type UserRole = "admin" | "manager" | "member";
 export type CustomerStatus = "active" | "inactive" | "deleted";
 export type CustomerType = components["schemas"]["CustomerType"];
-export type Currency = components["schemas"]["Currency"];
+/** An ISO 4217 code: any currency the organisation has set up. */
+export type Currency = string;
 export type TransactionType = "sale" | "refund" | "payment" | "adjustment";
 export type InvoiceStatus = "draft" | "sent" | "partial" | "paid" | "overdue" | "canceled";
 export type PaymentMethod = "cash" | "bank_transfer" | "check" | "card" | "mobile_money" | "other";
