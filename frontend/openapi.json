@@ -2101,14 +2101,46 @@
         "type": "object"
       },
       "CustomerStatement": {
-        "description": "Complete customer statement.",
+        "description": "Complete customer statement, in the customer's currency only.",
         "properties": {
+          "ageing": {
+            "$ref": "#/components/schemas/StatementAgeing"
+          },
           "customer": {
             "$ref": "#/components/schemas/CustomerResponse"
+          },
+          "customer_credit": {
+            "description": "Paid beyond the total of overpaid invoices",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Customer Credit",
+            "type": "string"
+          },
+          "customer_name": {
+            "title": "Customer Name",
+            "type": "string"
           },
           "generated_at": {
             "format": "date-time",
             "title": "Generated At",
+            "type": "string"
+          },
+          "outstanding_invoices": {
+            "description": "Invoices with a balance on the last day, oldest due first",
+            "items": {
+              "$ref": "#/components/schemas/OutstandingInvoice"
+            },
+            "title": "Outstanding Invoices",
+            "type": "array"
+          },
+          "outstanding_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Outstanding Total",
+            "type": "string"
+          },
+          "overdue_amount": {
+            "description": "Overdue part of the balance due, after customer credit",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue Amount",
             "type": "string"
           },
           "period_end": {
@@ -2119,6 +2151,21 @@
           "period_start": {
             "format": "date",
             "title": "Period Start",
+            "type": "string"
+          },
+          "reconciled": {
+            "description": "outstanding_total less customer_credit equals balance_due. Show a warning when false.",
+            "title": "Reconciled",
+            "type": "boolean"
+          },
+          "reconciliation_difference": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Reconciliation Difference",
+            "type": "string"
+          },
+          "statement_number": {
+            "description": "Computed, e.g. SOA-0001-20261202",
+            "title": "Statement Number",
             "type": "string"
           },
           "summary": {
@@ -2133,11 +2180,20 @@
           }
         },
         "required": [
+          "statement_number",
           "customer",
+          "customer_name",
           "period_start",
           "period_end",
           "summary",
           "transactions",
+          "outstanding_invoices",
+          "outstanding_total",
+          "customer_credit",
+          "ageing",
+          "overdue_amount",
+          "reconciled",
+          "reconciliation_difference",
           "generated_at"
         ],
         "title": "CustomerStatement",
@@ -7514,6 +7570,63 @@
           }
         },
         "title": "OrganisationUpdate",
+        "type": "object"
+      },
+      "OutstandingInvoice": {
+        "description": "An invoice still owing on the statement's last day.",
+        "properties": {
+          "balance": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance",
+            "type": "string"
+          },
+          "days_overdue": {
+            "description": "0 when not yet due",
+            "title": "Days Overdue",
+            "type": "integer"
+          },
+          "due_date": {
+            "format": "date",
+            "title": "Due Date",
+            "type": "string"
+          },
+          "invoice_date": {
+            "format": "date",
+            "title": "Invoice Date",
+            "type": "string"
+          },
+          "invoice_id": {
+            "format": "uuid",
+            "title": "Invoice Id",
+            "type": "string"
+          },
+          "invoice_number": {
+            "title": "Invoice Number",
+            "type": "string"
+          },
+          "paid": {
+            "description": "Paid by the statement's last day",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Paid",
+            "type": "string"
+          },
+          "total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "invoice_id",
+          "invoice_number",
+          "invoice_date",
+          "due_date",
+          "total",
+          "paid",
+          "balance",
+          "days_overdue"
+        ],
+        "title": "OutstandingInvoice",
         "type": "object"
       },
       "OverviewMetric": {
@@ -13203,6 +13316,45 @@
         "title": "StageStripColumn",
         "type": "object"
       },
+      "StatementAgeing": {
+        "description": "What is still owed, by days past the due date (credit not deducted).",
+        "properties": {
+          "current": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Current",
+            "type": "string"
+          },
+          "days_1_30": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Days 1 30",
+            "type": "string"
+          },
+          "days_31_60": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Days 31 60",
+            "type": "string"
+          },
+          "days_61_90": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Days 61 90",
+            "type": "string"
+          },
+          "over_90": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Over 90",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current",
+          "days_1_30",
+          "days_31_60",
+          "days_61_90",
+          "over_90"
+        ],
+        "title": "StatementAgeing",
+        "type": "object"
+      },
       "StatementOverviewResponse": {
         "description": "Overview cards shared by the income statement and cashflow pages.",
         "properties": {
@@ -13235,6 +13387,20 @@
         ],
         "title": "StatementOverviewResponse",
         "type": "object"
+      },
+      "StatementRange": {
+        "description": "Period presets of a statement of account (handoff \u00a75.2).",
+        "enum": [
+          "last_12_months",
+          "this_month",
+          "last_month",
+          "this_quarter",
+          "this_year",
+          "all",
+          "custom"
+        ],
+        "title": "StatementRange",
+        "type": "string"
       },
       "StatementSummary": {
         "description": "Account summary for statement header.",
@@ -13291,9 +13457,66 @@
             "title": "Description",
             "type": "string"
           },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "First item of an invoice, or how a payment was made",
+            "title": "Detail"
+          },
+          "invoice_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The invoice, or the one a payment is for",
+            "title": "Invoice Id"
+          },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Number"
+          },
           "payment": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Payment",
+            "type": "string"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "INV- or PMT- number",
+            "title": "Reference"
+          },
+          "source_type": {
+            "enum": [
+              "opening_balance",
+              "invoice",
+              "payment"
+            ],
+            "title": "Source Type",
             "type": "string"
           }
         },
@@ -13302,7 +13525,8 @@
           "description",
           "amount",
           "payment",
-          "balance"
+          "balance",
+          "source_type"
         ],
         "title": "StatementTransaction",
         "type": "object"
@@ -16470,7 +16694,7 @@
     },
     "/api/v1/customers/{customer_id}/statement": {
       "get": {
-        "description": "Generate statement of accounts for a date range.",
+        "description": "Statement of account for a period (the last 12 months by default): every invoice and payment with a running balance, the invoices still unpaid on the last day, their ageing, and whether the two agree.",
         "operationId": "generate_customer_statement_api_v1_customers__customer_id__statement_get",
         "parameters": [
           {
@@ -16484,7 +16708,7 @@
             }
           },
           {
-            "description": "Period start date",
+            "description": "First day (default: 12 months before the last day)",
             "in": "query",
             "name": "period_start",
             "required": false,
@@ -16498,12 +16722,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Period start date",
+              "description": "First day (default: 12 months before the last day)",
               "title": "Period Start"
             }
           },
           {
-            "description": "Period end date",
+            "description": "Last day (default: today)",
             "in": "query",
             "name": "period_end",
             "required": false,
@@ -16517,8 +16741,26 @@
                   "type": "null"
                 }
               ],
-              "description": "Period end date",
+              "description": "Last day (default: today)",
               "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
             }
           }
         ],
@@ -16526,10 +16768,15 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/CustomerStatement"
+                }
               }
             },
             "description": "Successful Response"
+          },
+          "404": {
+            "description": "Customer not found"
           },
           "422": {
             "content": {
@@ -16555,7 +16802,7 @@
     },
     "/api/v1/customers/{customer_id}/statement/excel": {
       "get": {
-        "description": "Export the customer statement-of-accounts for a date range (defaults to the last 12 months) as an .xlsx workbook: period and account summary block plus one row per ledger transaction. The workbook is rendered off the event loop.",
+        "description": "The statement as an .xlsx workbook: summary, account activity, unpaid invoices and ageing. Same period parameters as the statement.",
         "operationId": "export_customer_statement_excel_api_v1_customers__customer_id__statement_excel_get",
         "parameters": [
           {
@@ -16569,7 +16816,7 @@
             }
           },
           {
-            "description": "Period start date",
+            "description": "First day (default: 12 months before the last day)",
             "in": "query",
             "name": "period_start",
             "required": false,
@@ -16583,12 +16830,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Period start date",
+              "description": "First day (default: 12 months before the last day)",
               "title": "Period Start"
             }
           },
           {
-            "description": "Period end date",
+            "description": "Last day (default: today)",
             "in": "query",
             "name": "period_end",
             "required": false,
@@ -16602,8 +16849,26 @@
                   "type": "null"
                 }
               ],
-              "description": "Period end date",
+              "description": "Last day (default: today)",
               "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
             }
           }
         ],
@@ -16644,7 +16909,7 @@
     },
     "/api/v1/customers/{customer_id}/statement/pdf": {
       "get": {
-        "description": "Generate and stream the customer statement-of-accounts PDF for a date range (defaults to the last 12 months). Renders the same content as the Statements tab: owner branding header, account summary and the chronological transactions ledger with a running balance. Owner branding always comes from the live profile.",
+        "description": "The statement as an A4 document with the organisation's current branding and payment details. Same period parameters as the statement; the file is named after the statement number.",
         "operationId": "download_customer_statement_pdf_api_v1_customers__customer_id__statement_pdf_get",
         "parameters": [
           {
@@ -16658,7 +16923,7 @@
             }
           },
           {
-            "description": "Period start date",
+            "description": "First day (default: 12 months before the last day)",
             "in": "query",
             "name": "period_start",
             "required": false,
@@ -16672,12 +16937,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Period start date",
+              "description": "First day (default: 12 months before the last day)",
               "title": "Period Start"
             }
           },
           {
-            "description": "Period end date",
+            "description": "Last day (default: today)",
             "in": "query",
             "name": "period_end",
             "required": false,
@@ -16691,8 +16956,26 @@
                   "type": "null"
                 }
               ],
-              "description": "Period end date",
+              "description": "Last day (default: today)",
               "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
             }
           }
         ],

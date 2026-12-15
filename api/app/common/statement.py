@@ -7,10 +7,14 @@ generic algorithm.  Both CustomerService and VendorService delegate to
 this module rather than reimplementing the same loop.
 """
 
+from calendar import monthrange
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from enum import StrEnum
 
+from app.common.exceptions import BadRequestException
 from app.common.financial import quantize_money
 from app.common.reporting_time import reporting_date
 
@@ -22,10 +26,10 @@ DEFAULT_STATEMENT_PERIOD_DAYS = 365
 #: against them — must not move the balance. Plain strings so the predicate
 #: applies to invoices (draft/canceled) and expenses (canceled) alike.
 #:
-#: This is the single source of truth for exclusions applied symmetrically to
-#: the debit side (documents) and credit side (payments recorded against them)
-#: in both customer and vendor statement services. Asymmetric or per-service
-#: copies of this rule are how opening balances can drift after cancellations.
+#: The vendor statement applies it to the debit side (documents) and the credit
+#: side (payments recorded against them) alike, or opening balances would drift
+#: after cancellations. The customer statement uses ``Invoice.is_posted``, the
+#: same rule on the invoice itself.
 EXCLUDED_STATEMENT_STATUSES: tuple[str, ...] = ("draft", "canceled")
 
 
@@ -44,6 +48,163 @@ def default_statement_period(
     if period_start is None:
         period_start = period_end - timedelta(days=DEFAULT_STATEMENT_PERIOD_DAYS)
     return period_start, period_end
+
+
+class StatementRange(StrEnum):
+    """Period presets of a statement of account (handoff §5.2)."""
+
+    LAST_12_MONTHS = "last_12_months"
+    THIS_MONTH = "this_month"
+    LAST_MONTH = "last_month"
+    THIS_QUARTER = "this_quarter"
+    THIS_YEAR = "this_year"
+    ALL = "all"
+    CUSTOM = "custom"
+
+
+def _twelve_months_before(day: date) -> date:
+    """The same calendar day a year earlier (29 February becomes the 28th)."""
+    year = day.year - 1
+    return date(year, day.month, min(day.day, monthrange(year, day.month)[1]))
+
+
+def resolve_statement_period(
+    preset: StatementRange | None,
+    period_start: date | None,
+    period_end: date | None,
+    *,
+    first_activity: Callable[[date], date],
+) -> tuple[date, date]:
+    """The first and last day a statement covers.
+
+    Without a preset the dates are used as given; a missing end is today and
+    a missing start is 12 months before the end. Presets end today (last month
+    ends with the month) and follow the organisation's time zone and financial
+    year, as the reports do. ``first_activity(end)`` gives the first day of an
+    account's history and is only called for ``ALL``.
+    """
+    if preset in (None, StatementRange.CUSTOM):
+        if preset and (period_start is None or period_end is None):
+            raise BadRequestException(
+                "range=custom requires both period_start and period_end",
+                field="period_start",
+            )
+        end = period_end or reporting_date()
+        start = period_start or _twelve_months_before(end)
+        if start > end:
+            raise BadRequestException(
+                "period_start must be on or before period_end", field="period_start"
+            )
+        return start, end
+
+    if period_start is not None or period_end is not None:
+        raise BadRequestException(
+            "period_start/period_end are only supported with range=custom",
+            field="range",
+        )
+    today = reporting_date()
+    if preset is StatementRange.LAST_12_MONTHS:
+        return _twelve_months_before(today), today
+    if preset is StatementRange.ALL:
+        return first_activity(today), today
+
+    from app.modules.statements.schemas import RangePreset, ResolvedPeriod
+
+    period = ResolvedPeriod.resolve(RangePreset(preset.value), today=today)
+    return period.date_from, period.date_to
+
+
+def statement_number(prefix: str, account_code: str | None, period_end: date) -> str:
+    """The computed, never stored reference, e.g. ``SOA-0001-20261202``."""
+    digits = (account_code or "").rpartition("-")[2]
+    parts = (prefix, digits, f"{period_end:%Y%m%d}")
+    return "-".join(part for part in parts if part)
+
+
+@dataclass(frozen=True, slots=True)
+class OpenItem:
+    """A posted document with what was paid on it by the statement's end."""
+
+    source_id: str
+    reference: str
+    issued: date
+    due_date: date
+    total: Decimal
+    paid: Decimal
+
+    @property
+    def balance(self) -> Decimal:
+        return quantize_money(self.total - self.paid)
+
+    def days_overdue(self, as_of: date) -> int:
+        """Whole days past the due date; 0 on the due date itself."""
+        return max((as_of - self.due_date).days, 0)
+
+
+@dataclass(frozen=True, slots=True)
+class Ageing:
+    """What is still owed, by days past the due date."""
+
+    current: Decimal
+    days_1_30: Decimal
+    days_31_60: Decimal
+    days_61_90: Decimal
+    over_90: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class OpenPosition:
+    """The unpaid documents behind a closing balance."""
+
+    outstanding: list[OpenItem]
+    outstanding_total: Decimal
+    credit: Decimal
+    ageing: Ageing
+    overdue: Decimal
+    difference: Decimal
+
+    @property
+    def reconciled(self) -> bool:
+        return self.difference == 0
+
+
+def _ageing_bucket(days_overdue: int) -> int:
+    """Position in ``Ageing``: current, 1-30, 31-60, 61-90, over 90."""
+    return next(
+        (i for i, last in enumerate((0, 30, 60, 90)) if days_overdue <= last), 4
+    )
+
+
+def open_position(
+    items: Iterable[OpenItem], *, as_of: date, closing_balance: Decimal
+) -> OpenPosition:
+    """Split posted documents into what is owed and what is in credit.
+
+    An overpaid document owes nothing; what was paid beyond its total is the
+    account's ``credit``. So ``outstanding_total - credit`` must equal the
+    ledger's closing balance, and ``difference`` is what is left unexplained,
+    such as a payment dated before its invoice. ``overdue`` is the part of the
+    balance due that is late: never more than the balance, because credit
+    counts against it.
+    """
+    items = list(items)
+    outstanding = sorted(
+        (item for item in items if item.balance > 0),
+        key=lambda item: (item.due_date, item.reference),
+    )
+    credit = sum((-i.balance for i in items if i.balance < 0), Decimal("0.00"))
+    buckets = [Decimal("0.00")] * 5
+    for item in outstanding:
+        buckets[_ageing_bucket(item.days_overdue(as_of))] += item.balance
+    total = sum(buckets, Decimal("0.00"))
+    return OpenPosition(
+        outstanding=outstanding,
+        outstanding_total=total,
+        credit=credit,
+        ageing=Ageing(*buckets),
+        overdue=max(min(total - buckets[0], closing_balance), Decimal("0.00")),
+        difference=quantize_money(closing_balance - (total - credit)),
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +258,8 @@ class StatementGenerator:
             opening_balance: Balance carried forward from before period_start.
             period_start: First day of the statement period (used in opening row).
             debits: Charge entries (invoices, expenses) within the period.
-            credits: Payment entries within the period.
+            credits: Payment entries within the period. Entries of one kind
+                on the same day keep the order they are passed in.
 
         Returns:
             (transactions, summary) where:

@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
@@ -468,6 +469,15 @@ class StatementTransaction(BaseModel):
     amount: Decimal
     payment: Decimal
     balance: Decimal
+    source_type: Literal["opening_balance", "invoice", "payment"]
+    reference: str | None = Field(None, description="INV- or PMT- number")
+    detail: str | None = Field(
+        None, description="First item of an invoice, or how a payment was made"
+    )
+    invoice_id: UUID | None = Field(
+        None, description="The invoice, or the one a payment is for"
+    )
+    invoice_number: str | None = None
 
 
 class StatementSummary(BaseModel):
@@ -477,6 +487,31 @@ class StatementSummary(BaseModel):
     invoiced_amount: Decimal
     amount_paid: Decimal
     balance_due: Decimal
+
+
+class OutstandingInvoice(BaseModel):
+    """An invoice still owing on the statement's last day."""
+
+    invoice_id: UUID
+    invoice_number: str
+    invoice_date: date
+    due_date: date
+    total: Decimal
+    paid: Decimal = Field(description="Paid by the statement's last day")
+    balance: Decimal
+    days_overdue: int = Field(description="0 when not yet due")
+
+
+class StatementAgeing(BaseModel):
+    """What is still owed, by days past the due date (credit not deducted)."""
+
+    current: Decimal
+    days_1_30: Decimal
+    days_31_60: Decimal
+    days_61_90: Decimal
+    over_90: Decimal
+
+    model_config = {"from_attributes": True}
 
 
 class CustomerDeleteCheckResponse(BaseModel):
@@ -544,11 +579,29 @@ class CustomerDeleteResponse(BaseModel):
 
 
 class CustomerStatement(BaseModel):
-    """Complete customer statement."""
+    """Complete customer statement, in the customer's currency only."""
 
+    statement_number: str = Field(description="Computed, e.g. SOA-0001-20261202")
     customer: CustomerResponse
+    customer_name: str
     period_start: date
     period_end: date
     summary: StatementSummary
     transactions: list[StatementTransaction]
+    outstanding_invoices: list[OutstandingInvoice] = Field(
+        description="Invoices with a balance on the last day, oldest due first"
+    )
+    outstanding_total: Decimal
+    customer_credit: Decimal = Field(
+        description="Paid beyond the total of overpaid invoices"
+    )
+    ageing: StatementAgeing
+    overdue_amount: Decimal = Field(
+        description="Overdue part of the balance due, after customer credit"
+    )
+    reconciled: bool = Field(
+        description="outstanding_total less customer_credit equals balance_due. "
+        "Show a warning when false."
+    )
+    reconciliation_difference: Decimal
     generated_at: datetime

@@ -6,7 +6,7 @@ from typing import Any
 
 from sqlalchemy import ColumnElement, and_, case, func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
-from sqlalchemy.orm import contains_eager
+from sqlalchemy.orm import contains_eager, lazyload, selectinload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
@@ -21,12 +21,17 @@ from app.common.exceptions import (
 )
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reference import ReferenceGenerator
+from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
 from app.common.statement import (
-    EXCLUDED_STATEMENT_STATUSES,
     CreditEntry,
     DebitEntry,
+    OpenItem,
     StatementGenerator,
+    StatementRange,
+    open_position,
+    resolve_statement_period,
+    statement_number,
 )
 from app.common.statistics import status_counts
 from app.common.validators import validate_tax_pin
@@ -35,6 +40,7 @@ from app.constants.enums import (
     BillingPaymentTerms,
     CustomerStatus,
     CustomerType,
+    PaymentMethod,
 )
 from app.modules.customers.models import Customer, CustomerBillingProfile
 from app.modules.customers.profile_backfill import (
@@ -51,10 +57,17 @@ from app.modules.customers.schemas import (
     CustomerSummary,
     CustomerUpdate,
     FinancialSummary,
+    OutstandingInvoice,
+    StatementAgeing,
     StatementSummary,
     StatementTransaction,
 )
-from app.modules.invoices.models import Invoice, InvoiceStatus, Payment
+from app.modules.invoices.models import (
+    Invoice,
+    InvoiceLineItem,
+    InvoiceStatus,
+    Payment,
+)
 from app.modules.invoices.schemas import (
     CustomerPayment,
     InvoiceResponse,
@@ -63,6 +76,31 @@ from app.modules.invoices.schemas import (
 from app.modules.quotes.models import Quote, QuoteStatus
 
 logger = logging.getLogger(__name__)
+
+_PAYMENT_METHOD_LABELS: dict[str, str] = {
+    PaymentMethod.CASH: "Cash",
+    PaymentMethod.BANK_TRANSFER: "Bank transfer",
+    PaymentMethod.CHECK: "Cheque",
+    PaymentMethod.CARD: "Card",
+    PaymentMethod.MOBILE_MONEY: "Mobile money",
+    PaymentMethod.OTHER: "Other",
+}
+
+
+def _items_summary(invoice: Invoice) -> str | None:
+    """What an invoice is for: ``IT support retainer and 2 more items``."""
+    if not invoice.line_items:
+        return None
+    first, more = invoice.line_items[0].item_name, len(invoice.line_items) - 1
+    if not more:
+        return str(first)
+    return f"{first} and {more} more item{'' if more == 1 else 's'}"
+
+
+def _payment_summary(payment: Payment) -> str:
+    """How a payment was made: ``Bank transfer TRX-1``."""
+    method = _PAYMENT_METHOD_LABELS.get(payment.payment_method, "Other")
+    return " ".join(filter(None, (method, payment.reference)))
 
 
 class CustomerService(ServiceBase):
@@ -1252,129 +1290,206 @@ class CustomerService(ServiceBase):
     def generate_statement(
         self,
         customer_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
     ) -> CustomerStatement:
-        """Generate a statement of accounts for a customer."""
+        """Statement of account for a customer (handoff §5.2).
+
+        Posted invoices and the payments on them, in the customer's currency
+        only. See ``resolve_statement_period`` for how the period is chosen.
+        """
         try:
-            # Verify customer exists
             customer = self.get_by_id(customer_id)
-
-            # Calculate opening balance (all transactions before period_start)
-            opening_balance = self._calculate_balance_at_date(customer_id, period_start)
-
-            # Get all invoices in period
-            period_invoices = (
-                self._db.query(Invoice)
-                .filter(
-                    Invoice.customer_id == customer_id,
-                    Invoice.transaction_date >= period_start,
-                    Invoice.transaction_date <= period_end,
-                )
-                .order_by(Invoice.transaction_date)
-                .all()
+            period_start, period_end = resolve_statement_period(
+                preset,
+                period_start,
+                period_end,
+                first_activity=lambda end: self._first_activity(customer, end),
             )
-
-            # Get all payments in period
-            period_payments = (
-                self._db.query(Payment)
-                .join(Invoice)
-                .filter(
-                    Invoice.customer_id == customer_id,
-                    Payment.payment_date >= period_start,
-                    Payment.payment_date <= period_end,
-                )
-                .order_by(Payment.payment_date)
-                .all()
-            )
-
-            # Build entries for the shared generator
-            debits = [
-                DebitEntry(
-                    date=inv.transaction_date,
-                    description=f"Invoice {inv.invoice_number}",
-                    amount=inv.total_due,
-                )
-                for inv in period_invoices
-            ]
-            credits = [
-                CreditEntry(
-                    date=pmt.payment_date,
-                    description=(
-                        f"Payment Received — {customer.currency} {pmt.amount} "
-                        f"for {pmt.invoice.invoice_number}"
-                    ),
-                    amount=pmt.amount,
-                )
-                for pmt in period_payments
-            ]
-
-            # Delegate to shared StatementGenerator
-            txns, summary_data = StatementGenerator.generate(
-                opening_balance=opening_balance,
-                period_start=period_start,
-                debits=debits,
-                credits=credits,
-            )
-
-            transactions = [
-                StatementTransaction(
-                    date=t["date"],
-                    description=t["description"],
-                    amount=t["amount"],
-                    payment=t["payment"],
-                    balance=t["balance"],
-                )
-                for t in txns
-            ]
-
-            summary = StatementSummary(
-                opening_balance=summary_data["opening_balance"],
-                invoiced_amount=summary_data["invoiced_amount"],
-                amount_paid=summary_data["amount_paid"],
-                balance_due=summary_data["balance_due"],
-            )
-
-            return CustomerStatement(
-                customer=CustomerResponse.model_validate(customer),
-                period_start=period_start,
-                period_end=period_end,
-                summary=summary,
-                transactions=transactions,
-                generated_at=datetime.now(UTC),
-            )
-
-        except NotFoundException:
-            raise
+            return self._build_statement(customer, period_start, period_end)
         except SQLAlchemyError as e:
             logger.exception(f"Error generating statement for {customer_id}")
             raise DatabaseException("Failed to generate statement") from e
 
+    def _build_statement(
+        self, customer: Customer, period_start: date, period_end: date
+    ) -> CustomerStatement:
+        invoices = {
+            str(invoice.id): invoice
+            for invoice in self._db.query(Invoice)
+            .options(
+                lazyload("*"),
+                selectinload(Invoice.line_items).load_only(InvoiceLineItem.item_name),
+            )
+            .filter(
+                *self._on_statement(customer),
+                Invoice.transaction_date.between(period_start, period_end),
+            )
+            .order_by(Invoice.transaction_date, Invoice.invoice_number)
+        }
+        payments = {
+            str(payment.id): payment
+            for payment in self._db.query(Payment)
+            .join(Payment.invoice)
+            .options(contains_eager(Payment.invoice).lazyload("*"))
+            .filter(
+                *self._on_statement(customer),
+                Payment.payment_date.between(period_start, period_end),
+            )
+            .order_by(Payment.payment_date, Payment.payment_number, Payment.id)
+        }
+
+        rows, totals = StatementGenerator.generate(
+            opening_balance=self._calculate_balance_at_date(customer.id, period_start),
+            period_start=period_start,
+            debits=[
+                DebitEntry(
+                    date=invoice.transaction_date,
+                    description=f"Invoice {invoice.invoice_number}",
+                    amount=invoice.total_due,
+                    source_type="invoice",
+                    source_id=source_id,
+                    reference=invoice.invoice_number,
+                    detail=_items_summary(invoice),
+                )
+                for source_id, invoice in invoices.items()
+            ],
+            credits=[
+                CreditEntry(
+                    date=payment.payment_date,
+                    description=(
+                        f"Payment Received — {customer.currency} {payment.amount} "
+                        f"for {payment.invoice.invoice_number}"
+                    ),
+                    amount=payment.amount,
+                    source_type="payment",
+                    source_id=source_id,
+                    reference=payment.payment_number,
+                    detail=_payment_summary(payment),
+                )
+                for source_id, payment in payments.items()
+            ],
+        )
+
+        def transaction(row: dict[str, Any]) -> StatementTransaction:
+            source_id = row.pop("source_id")
+            payment = payments.get(source_id)
+            invoice = payment.invoice if payment else invoices.get(source_id)
+            return StatementTransaction(
+                **row,
+                invoice_id=invoice.id if invoice else None,
+                invoice_number=invoice.invoice_number if invoice else None,
+            )
+
+        position = open_position(
+            self._invoices_as_of(customer, period_end),
+            as_of=period_end,
+            closing_balance=totals["balance_due"],
+        )
+        return CustomerStatement(
+            statement_number=statement_number(
+                "SOA", customer.customer_code, period_end
+            ),
+            customer=CustomerResponse.model_validate(customer),
+            customer_name=customer.display_name,
+            period_start=period_start,
+            period_end=period_end,
+            summary=StatementSummary(**totals),
+            transactions=[transaction(row) for row in rows],
+            outstanding_invoices=[
+                OutstandingInvoice(
+                    invoice_id=uuid.UUID(item.source_id),
+                    invoice_number=item.reference,
+                    invoice_date=item.issued,
+                    due_date=item.due_date,
+                    total=item.total,
+                    paid=item.paid,
+                    balance=item.balance,
+                    days_overdue=item.days_overdue(period_end),
+                )
+                for item in position.outstanding
+            ],
+            outstanding_total=position.outstanding_total,
+            customer_credit=position.credit,
+            ageing=StatementAgeing.model_validate(position.ageing),
+            overdue_amount=position.overdue,
+            reconciled=position.reconciled,
+            reconciliation_difference=position.difference,
+            generated_at=datetime.now(UTC),
+        )
+
+    @staticmethod
+    def _on_statement(customer: Customer) -> tuple[Any, ...]:
+        """The invoices a statement counts, and so the payments on them."""
+        return (
+            Invoice.customer_id == customer.id,
+            Invoice.is_posted,
+            Invoice.currency == customer.currency,
+        )
+
+    def _invoices_as_of(self, customer: Customer, as_of: date) -> list[OpenItem]:
+        """Invoices with a balance, owed or in credit, on ``as_of``."""
+        _, balance = Invoice.as_of_columns(as_of)
+        rows = self._db.query(
+            Invoice.id,
+            Invoice.invoice_number,
+            Invoice.transaction_date,
+            Invoice.due_date,
+            Invoice.total_due,
+            balance.label("balance"),
+        ).filter(
+            *self._on_statement(customer),
+            Invoice.transaction_date <= as_of,
+            balance != 0,
+        )
+        return [
+            OpenItem(
+                source_id=str(row.id),
+                reference=row.invoice_number,
+                issued=row.transaction_date,
+                due_date=row.due_date,
+                total=row.total_due,
+                paid=row.total_due - row.balance,
+            )
+            for row in rows
+        ]
+
+    def _first_activity(self, customer: Customer, end: date) -> date:
+        """First day with an entry, or the day the customer was added."""
+        on_statement = self._on_statement(customer)
+        days = (
+            self._db.query(func.min(Invoice.transaction_date))
+            .filter(*on_statement)
+            .scalar(),
+            self._db.query(func.min(Payment.payment_date))
+            .join(Payment.invoice)
+            .filter(*on_statement)
+            .scalar(),
+        )
+        first = min(
+            (day for day in days if day is not None),
+            default=reporting_date(customer.created_at),
+        )
+        return min(first, end)
+
     def _calculate_balance_at_date(
-        self,
-        customer_id: uuid.UUID,
-        as_of_date: date,
+        self, customer_id: uuid.UUID, as_of: date
     ) -> Decimal:
-        """Calculate customer balance as of a specific date (invoiced - paid)."""
-        # Sum invoice totals before date, excluding DRAFT/CANCELED so the
-        # opening balance matches _update_customer_balance and the persisted
-        # Customer.balance.
-        invoiced = self._db.query(func.sum(Invoice.total_due)).filter(
-            Invoice.customer_id == customer_id,
-            Invoice.transaction_date < as_of_date,
-            Invoice.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        # Sum payments before date with the SAME status predicate as the
-        # debit side: a payment recorded against a since-canceled
-        # invoice must not push the opening balance negative.
-        paid = self._db.query(func.sum(Payment.amount)).join(Invoice).filter(
-            Invoice.customer_id == customer_id,
-            Payment.payment_date < as_of_date,
-            Invoice.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        return Decimal(str(invoiced)) - Decimal(str(paid))
+        """Invoiced less paid on the statement's invoices, before ``as_of``."""
+        on_statement = self._on_statement(self.get_by_id(customer_id))
+        invoiced = (
+            self._db.query(func.sum(Invoice.total_due))
+            .filter(*on_statement, Invoice.transaction_date < as_of)
+            .scalar()
+        )
+        paid = (
+            self._db.query(func.sum(Payment.amount))
+            .join(Payment.invoice)
+            .filter(*on_statement, Payment.payment_date < as_of)
+            .scalar()
+        )
+        return Decimal(str(invoiced or "0.00")) - Decimal(str(paid or "0.00"))
 
     # PDF GENERATION
 
@@ -1406,8 +1521,9 @@ class CustomerService(ServiceBase):
     def generate_statement_pdf(
         self,
         customer_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
     ) -> tuple[bytes, CustomerStatement]:
         """Generate the statement-of-accounts PDF for a customer and period.
 
@@ -1415,5 +1531,27 @@ class CustomerService(ServiceBase):
         bytes, so the download endpoint never re-queries just for the
         attachment filename.
         """
-        statement = self.generate_statement(customer_id, period_start, period_end)
+        statement = self.generate_statement(
+            customer_id, period_start, period_end, preset
+        )
         return self._render_pdf(statement), statement
+
+    def generate_statement_excel(
+        self,
+        customer_id: uuid.UUID,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+    ) -> tuple[bytes, CustomerStatement]:
+        """The statement as an Excel workbook, with its data."""
+        from app.common.excel import ExcelExporter
+        from app.modules.owner.service import OwnerService
+
+        statement = self.generate_statement(
+            customer_id, period_start, period_end, preset
+        )
+        organisation = OwnerService(self._db).current_profile().full_name
+        return (
+            ExcelExporter().export_customer_statement(statement, organisation),
+            statement,
+        )

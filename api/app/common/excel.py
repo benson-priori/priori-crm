@@ -18,7 +18,11 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from app.common.document_format import currency_label, excel_date_format
+from app.common.document_format import (
+    currency_label,
+    excel_date_format,
+    format_document_date,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -27,6 +31,7 @@ _HEADER_FONT = Font(name="Calibri", bold=True, color="FFFFFF", size=10)
 _HEADER_FILL = PatternFill(start_color="1A1A2E", end_color="1A1A2E", fill_type="solid")
 _HEADER_ALIGN = Alignment(horizontal="center", vertical="center", wrap_text=True)
 _BODY_FONT = Font(name="Calibri", size=10)
+_BOLD_FONT = Font(name="Calibri", bold=True, size=10)
 _MONEY_FORMAT = "#,##0.00"
 _DATE_FORMAT = "DD MMM YYYY"
 _THIN_BORDER = Border(
@@ -522,128 +527,137 @@ class ExcelExporter:
 
         return self._to_bytes(wb)
 
-    def export_customer_statement(self, statement) -> bytes:
-        """Export a customer statement of accounts to .xlsx bytes."""
+    def export_customer_statement(
+        self, statement: Any, organisation_name: str
+    ) -> bytes:
+        """Export a ``CustomerStatement`` to .xlsx bytes (handoff §6).
 
-        def get(obj, key, default=None):
-            if isinstance(obj, dict):
-                return obj.get(key, default)
-            return getattr(obj, key, default)
-
-        customer = get(statement, "customer")
-        summary = get(statement, "summary")
-        transactions = get(statement, "transactions", [])
-
-        customer_name = (
-            get(customer, "company_name")
-            or f"{get(customer, 'first_name', '')} {get(customer, 'last_name', '')}".strip()
-            or get(customer, "email")
-            or "Customer"
-        )
-
-        currency = get(customer, "currency", "")
+        One sheet: who and which period, the summary, the activity, the unpaid
+        invoices and their ageing.
+        """
+        customer = statement.customer
+        summary = statement.summary
+        opening, *entries = statement.transactions
+        end = format_document_date(statement.period_end, "%d %b %Y")
+        credit = -statement.customer_credit
 
         wb = Workbook()
         ws = wb.active
         ws.title = "Statement"
+        for column, width in zip("ABCDEFGH", (20, 16, 52, *[16] * 5), strict=True):
+            ws.column_dimensions[column].width = width
 
-        ws.merge_cells("A1:E1")
-        title = _write_safe_cell(
-            ws, row=1, column=1, value=f"{customer_name} — Statement of Accounts"
+        row = 0
+
+        def write(*values: Any, bold: bool = False, header: bool = False) -> None:
+            """Write one row below the last; an empty call leaves a gap."""
+            nonlocal row
+            row += 1
+            for column, value in enumerate(values, 1):
+                if value is None:
+                    continue
+                cell = _write_safe_cell(ws, row=row, column=column, value=value)
+                cell.font = _BOLD_FONT if bold else _BODY_FONT
+                if header:
+                    cell.font = _HEADER_FONT
+                    cell.fill = _HEADER_FILL
+                    cell.alignment = _HEADER_ALIGN
+                elif isinstance(value, Decimal):
+                    cell.number_format = _MONEY_FORMAT
+                elif isinstance(value, date):
+                    cell.number_format = excel_date_format(_DATE_FORMAT)
+                    cell.alignment = Alignment(horizontal="left")
+
+        write(organisation_name, bold=True)
+        write("Statement of account", bold=True)
+        write()
+        write("Customer", statement.customer_name)
+        write("Account", customer.customer_code)
+        write("Statement no.", statement.statement_number)
+        write("Period start", statement.period_start)
+        write("Period end", statement.period_end)
+        write("Currency", customer.currency)
+        write()
+        write("Opening balance", summary.opening_balance)
+        write("Invoices", summary.invoiced_amount)
+        write("Payments", summary.amount_paid)
+        write("Balance due", summary.balance_due, bold=True)
+        write()
+
+        write(
+            "Date",
+            "Reference",
+            "Description",
+            "Debit",
+            "Credit",
+            "Balance",
+            header=True,
         )
-        title.font = Font(name="Calibri", bold=True, size=14, color="2C1A54")
-        title.alignment = Alignment(horizontal="left", vertical="center")
+        write(opening.date, None, "Opening balance", None, None, opening.balance)
+        for entry in entries:
+            paid = entry.source_type == "payment"
+            description = (
+                "Payment" if paid else "Invoice",
+                entry.detail,
+                f"for {entry.invoice_number}" if paid else None,
+            )
+            write(
+                entry.date,
+                entry.reference,
+                " · ".join(filter(None, description)),
+                None if paid else entry.amount,
+                entry.payment if paid else None,
+                entry.balance,
+            )
+        write(
+            statement.period_end,
+            None,
+            "Closing balance",
+            summary.invoiced_amount,
+            summary.amount_paid,
+            summary.balance_due,
+            bold=True,
+        )
+        write()
 
-        ws.cell(row=2, column=1, value="Period Start")
-        ws.cell(row=2, column=2, value=get(statement, "period_start"))
-        ws.cell(row=3, column=1, value="Period End")
-        ws.cell(row=3, column=2, value=get(statement, "period_end"))
+        write(f"Unpaid invoices at {end}", bold=True)
+        write(
+            "Invoice",
+            "Date",
+            "Due",
+            "Amount",
+            "Paid",
+            "Balance",
+            "Days overdue",
+            header=True,
+        )
+        for invoice in statement.outstanding_invoices:
+            write(
+                invoice.invoice_number,
+                invoice.invoice_date,
+                invoice.due_date,
+                invoice.total,
+                invoice.paid,
+                invoice.balance,
+                invoice.days_overdue,
+            )
+        if credit:
+            write("Less customer credit", None, None, None, None, credit)
+        write()
 
-        for row in (2, 3):
-            ws.cell(row=row, column=1).font = Font(name="Calibri", bold=True)
-            ws.cell(row=row, column=2).number_format = excel_date_format(_DATE_FORMAT)
-
-        summary_start = 5
-        summary_rows = [
-            ("Opening Balance", get(summary, "opening_balance")),
-            ("Invoiced Amount", get(summary, "invoiced_amount")),
-            ("Amount Paid", get(summary, "amount_paid")),
-            ("Balance Due", get(summary, "balance_due")),
+        ageing = statement.ageing
+        columns = [
+            ("Current", ageing.current),
+            ("1-30 days", ageing.days_1_30),
+            ("31-60 days", ageing.days_31_60),
+            ("61-90 days", ageing.days_61_90),
+            ("Over 90 days", ageing.over_90),
         ]
-
-        for offset, (label, value) in enumerate(summary_rows):
-            row = summary_start + offset
-            ws.cell(row=row, column=1, value=label).font = Font(
-                name="Calibri", bold=True
-            )
-            value_cell = ws.cell(row=row, column=2, value=float(value or 0))
-            value_cell.number_format = _MONEY_FORMAT
-            value_cell.alignment = Alignment(horizontal="right")
-
-        header_row = summary_start + len(summary_rows) + 2
-        headers = ["Date", "Details", "Amount", "Payment", "Balance"]
-
-        for col_idx, header in enumerate(headers, 1):
-            cell = ws.cell(row=header_row, column=col_idx, value=header)
-            cell.font = _HEADER_FONT
-            cell.fill = _HEADER_FILL
-            cell.alignment = _HEADER_ALIGN
-
-        row_idx = header_row + 1
-
-        for tx in transactions:
-            ws.cell(row=row_idx, column=1, value=get(tx, "date"))
-            _write_safe_cell(
-                ws, row=row_idx, column=2, value=get(tx, "description", "")
-            )
-            ws.cell(row=row_idx, column=3, value=float(get(tx, "amount", 0) or 0))
-            ws.cell(row=row_idx, column=4, value=float(get(tx, "payment", 0) or 0))
-            ws.cell(row=row_idx, column=5, value=float(get(tx, "balance", 0) or 0))
-
-            ws.cell(row=row_idx, column=1).number_format = excel_date_format(
-                _DATE_FORMAT
-            )
-
-            for col_idx in (3, 4, 5):
-                ws.cell(row=row_idx, column=col_idx).number_format = _MONEY_FORMAT
-                ws.cell(row=row_idx, column=col_idx).alignment = Alignment(
-                    horizontal="right"
-                )
-
-            for col_idx in range(1, 6):
-                ws.cell(row=row_idx, column=col_idx).font = _BODY_FONT
-                ws.cell(row=row_idx, column=col_idx).border = _THIN_BORDER
-
-            row_idx += 1
-
-        row_idx += 1
-        ws.cell(row=row_idx, column=4, value="Balance Due").font = Font(
-            name="Calibri", bold=True
-        )
-        balance_cell = ws.cell(
-            row=row_idx,
-            column=5,
-            value=float(get(summary, "balance_due", 0) or 0),
-        )
-        balance_cell.font = Font(name="Calibri", bold=True)
-        balance_cell.number_format = _MONEY_FORMAT
-        balance_cell.alignment = Alignment(horizontal="right")
-
-        note = ws.cell(row=row_idx + 2, column=1, value=f"Currency: {currency}")
-        note.font = Font(name="Calibri", italic=True, size=9, color="817D7D")
-
-        widths = {
-            "A": 16,
-            "B": 45,
-            "C": 16,
-            "D": 16,
-            "E": 16,
-        }
-
-        for col, width in widths.items():
-            ws.column_dimensions[col].width = width
-
-        ws.freeze_panes = f"A{header_row + 1}"
+        if credit:
+            columns.append(("Credit", credit))
+        columns.append(("Total due", statement.outstanding_total + credit))
+        write("Ageing", *(label for label, _ in columns), header=True)
+        write(None, *(amount for _, amount in columns))
 
         return self._to_bytes(wb)
 

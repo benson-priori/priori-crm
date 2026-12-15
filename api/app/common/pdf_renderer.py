@@ -103,13 +103,11 @@ class DocumentPdfRenderer:
         Statements have no owner snapshot (they are generated on demand
         for a period), so branding always resolves from the live profile.
         """
-        from app.common.pdf import DocumentPDFGenerator
+        from app.common.statement_pdf import customer_statement_pdf
 
         owner_info, logo_bytes = self.load_live_branding()
-        return DocumentPDFGenerator().generate_customer_statement_pdf(
-            statement,
-            owner=owner_info,
-            logo_bytes=logo_bytes,
+        return customer_statement_pdf(
+            statement, owner=owner_info, logo_bytes=logo_bytes
         )
 
     def render_vendor_statement(self, statement: Any) -> bytes:

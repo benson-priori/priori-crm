@@ -20,7 +20,7 @@ from app.common.exceptions import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.common.statement import default_statement_period
+from app.common.statement import StatementRange
 from app.constants.enums import BillingCurrency, UserRole
 from app.modules.customers.schemas import (
     BillingProfileResponse,
@@ -30,6 +30,7 @@ from app.modules.customers.schemas import (
     CustomerDeleteResponse,
     CustomerDetailResponse,
     CustomerResponse,
+    CustomerStatement,
     CustomerStatusCounts,
     CustomerSummary,
     CustomerUpdate,
@@ -40,6 +41,20 @@ from app.modules.invoices.schemas import CustomerPayment
 logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
+
+# The period of a statement, shared by the statement and its two exports.
+PeriodStartParam = Annotated[
+    date | None,
+    Query(description="First day (default: 12 months before the last day)"),
+]
+PeriodEndParam = Annotated[date | None, Query(description="Last day (default: today)")]
+StatementRangeParam = Annotated[
+    StatementRange | None,
+    Query(
+        alias="range",
+        description="Period preset, instead of dates (custom = the two dates)",
+    ),
+]
 
 
 @router.post(
@@ -464,27 +479,32 @@ def get_customer_payments(
 @router.get(
     "/{customer_id}/statement",
     summary="Generate customer statement",
-    description="Generate statement of accounts for a date range.",
+    description=(
+        "Statement of account for a period (the last 12 months by default): "
+        "every invoice and payment with a running balance, the invoices still "
+        "unpaid on the last day, their ageing, and whether the two agree."
+    ),
+    responses={404: {"description": "Customer not found"}},
 )
 def generate_customer_statement(
     customer_id: UUID,
     service: CustomerServiceDep,
-    period_start: Annotated[date | None, Query(description="Period start date")] = None,
-    period_end: Annotated[date | None, Query(description="Period end date")] = None,
-):
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+) -> CustomerStatement:
     """Generate a statement of accounts."""
-    # Default to the last 12 months (shared with the vendor statement).
-    period_start, period_end = default_statement_period(period_start, period_end)
-
-    return service.generate_statement(customer_id, period_start, period_end)
+    statement: CustomerStatement = service.generate_statement(
+        customer_id, period_start, period_end, range_preset
+    )
+    return statement
 
 
 def _safe_filename_token(value: str) -> str:
-    """Reduce a free-text value to a safe Content-Disposition filename token.
+    """Reduce a value to a safe Content-Disposition filename token.
 
     Keeps alphanumerics, dash and underscore; collapses everything else to
-    underscores so a customer name with spaces, slashes or quotes can never
-    break the header or escape the filename.
+    underscores so a value can never break the header or escape the filename.
     """
     import re
 
@@ -492,13 +512,13 @@ def _safe_filename_token(value: str) -> str:
     return token or "customer"
 
 
-def _statement_display_name(statement) -> str:
-    """Resolve the customer display name used in export filenames."""
-    customer = statement.customer
-    return (
-        customer.company_name
-        or f"{customer.first_name or ''} {customer.last_name or ''}".strip()
-        or customer.email
+def _statement_file(content: bytes, name: str, media_type: str) -> StreamingResponse:
+    import io
+
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 
 
@@ -506,11 +526,9 @@ def _statement_display_name(statement) -> str:
     "/{customer_id}/statement/pdf",
     summary="Download customer statement as PDF",
     description=(
-        "Generate and stream the customer statement-of-accounts PDF for a "
-        "date range (defaults to the last 12 months). Renders the same "
-        "content as the Statements tab: owner branding header, account "
-        "summary and the chronological transactions ledger with a running "
-        "balance. Owner branding always comes from the live profile."
+        "The statement as an A4 document with the organisation's current "
+        "branding and payment details. Same period parameters as the "
+        "statement; the file is named after the statement number."
     ),
     responses={
         200: {"description": "PDF file", "content": {"application/pdf": {}}},
@@ -521,39 +539,29 @@ def _statement_display_name(statement) -> str:
 async def download_customer_statement_pdf(
     customer_id: UUID,
     service: CustomerServiceDep,
-    period_start: Annotated[date | None, Query(description="Period start date")] = None,
-    period_end: Annotated[date | None, Query(description="Period end date")] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
 ) -> StreamingResponse:
-    import io
-
     from app.common.export_limiter import run_export
 
-    # Default to the last 12 months (shared with the vendor statement).
-    period_start, period_end = default_statement_period(period_start, period_end)
-
-    # Cap concurrent PDF builds and run the statement build + blocking
-    # render in a worker thread. The statement is returned too, so the
-    # filename never needs a second query.
+    # Cap concurrent builds and run the queries and the blocking render in a
+    # worker thread. The statement comes back too, for the file name.
     pdf_data, statement = await run_export(
-        service.generate_statement_pdf, customer_id, period_start, period_end
+        service.generate_statement_pdf,
+        customer_id,
+        period_start,
+        period_end,
+        range_preset,
     )
-
     emit_event(
         "customer_statement_pdf_downloaded",
         {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
     )
-
-    display_name = _statement_display_name(statement)
-    filename = (
-        f"CustomerStatement_{_safe_filename_token(display_name)}_"
-        f"{period_start.isoformat()}_to_{period_end.isoformat()}.pdf"
-    )
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
+    return _statement_file(
+        pdf_data,
+        f"{_safe_filename_token(statement.statement_number)}.pdf",
+        "application/pdf",
     )
 
 
@@ -561,10 +569,8 @@ async def download_customer_statement_pdf(
     "/{customer_id}/statement/excel",
     summary="Export customer statement to Excel",
     description=(
-        "Export the customer statement-of-accounts for a date range "
-        "(defaults to the last 12 months) as an .xlsx workbook: period and "
-        "account summary block plus one row per ledger transaction. The "
-        "workbook is rendered off the event loop."
+        "The statement as an .xlsx workbook: summary, account activity, unpaid "
+        "invoices and ageing. Same period parameters as the statement."
     ),
     responses={
         200: {
@@ -579,37 +585,26 @@ async def download_customer_statement_pdf(
 async def export_customer_statement_excel(
     customer_id: UUID,
     service: CustomerServiceDep,
-    period_start: Annotated[date | None, Query(description="Period start date")] = None,
-    period_end: Annotated[date | None, Query(description="Period end date")] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
 ) -> StreamingResponse:
-    import io
-
-    from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
 
-    # Default to the last 12 months (shared with the vendor statement).
-    period_start, period_end = default_statement_period(period_start, period_end)
-
-    statement = service.generate_statement(customer_id, period_start, period_end)
-
-    # Cap concurrency and build the workbook off the event loop.
-    exporter = ExcelExporter()
-    xlsx_bytes = await run_export(exporter.export_customer_statement, statement)
-
+    xlsx_bytes, statement = await run_export(
+        service.generate_statement_excel,
+        customer_id,
+        period_start,
+        period_end,
+        range_preset,
+    )
     emit_event(
         "customer_statement_excel_exported",
         {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
     )
-
-    display_name = _statement_display_name(statement)
-    filename = (
-        f"CustomerStatement_{_safe_filename_token(display_name)}_"
-        f"{period_start.isoformat()}_to_{period_end.isoformat()}.xlsx"
-    )
-    return StreamingResponse(
-        io.BytesIO(xlsx_bytes),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
+    account = _safe_filename_token(statement.customer.customer_code or "")
+    return _statement_file(
+        xlsx_bytes,
+        f"Statement_{account}_{statement.period_start}_to_{statement.period_end}.xlsx",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     )
