@@ -58,7 +58,6 @@ _PRIORI_PURPLE = colors.HexColor("#912b90")
 _TABLE_LINE = colors.HexColor("#E3E3E3")
 # Thin grey rule separating the sender block from the recipient block.
 _HEADER_RULE = colors.HexColor("#D4D4D4")
-_LINK_BLUE = colors.HexColor("#1155CC")
 _PRIORI_LIGHT_PURPLE = colors.HexColor("#DAA3C8")
 _PRIORI_LIGHT_FILL = colors.HexColor("#F5EDF4")
 
@@ -281,6 +280,22 @@ _CLOSING_VAL_STYLE = ParagraphStyle(
 )
 
 
+def _text(value: object) -> str:
+    """Plain text made safe for a Paragraph, which reads its input as markup."""
+    return xml_escape(str(value))
+
+
+def _plain(value: object, style: ParagraphStyle) -> Paragraph:
+    """A paragraph that prints ``value`` exactly as written.
+
+    ReportLab parses paragraph text as markup: a stray tag in an item name
+    would drop text, stop the document, or have the server open the file an
+    ``<img>`` names. Use ``Paragraph`` directly only for markup written here,
+    with every value in it passed through ``_text``.
+    """
+    return Paragraph(_text(value), style)
+
+
 def _split_lines(value) -> list[str]:
     """Split a possibly multi-line text field (e.g. a free-text address
     block) into individual non-empty lines for separate Paragraphs."""
@@ -316,17 +331,6 @@ def _address_lines(value) -> list[str]:
     return _split_lines(value)
 
 
-def _clickable(url: str) -> str:
-    """Render a URL as a clickable link for a Paragraph.
-
-    Stored websites are usually bare hosts ("priori.co.ke"); a PDF link
-    annotation needs a scheme or the viewer will not make it active, so one
-    is added for the href while the visible text stays as typed.
-    """
-    href = url if "://" in url else f"https://{url}"
-    return f'<link href="{href}" color="{_LINK_BLUE.hexval()}">{url}</link>'
-
-
 def _sender_block(owner) -> list:
     """Sender (owner) block for the top right, under the document title.
 
@@ -353,7 +357,7 @@ def _sender_block(owner) -> list:
 
     flow: list = []
     name = getattr(owner, "full_name", None) or settings.APP_NAME
-    flow.append(Paragraph(str(name), _SENDER_NAME_STYLE))
+    flow.append(_plain(str(name), _SENDER_NAME_STYLE))
 
     # Order follows the reference document: street, email, postal box, then
     # city and country. location_watermark holds the street address and
@@ -362,18 +366,18 @@ def _sender_block(owner) -> list:
     # Phone, tax PIN and website are absent by design. The tax PIN appears
     # against the VAT line in the totals, where it qualifies the charge.
     for line in _address_lines(getattr(owner, "location_watermark", None)):
-        flow.append(Paragraph(line, _SENDER_LINE_STYLE))
+        flow.append(_plain(line, _SENDER_LINE_STYLE))
 
     email = getattr(owner, "email", None)
     if email:
-        flow.append(Paragraph(str(email), _SENDER_LINE_STYLE))
+        flow.append(_plain(str(email), _SENDER_LINE_STYLE))
 
     for line in _address_lines(getattr(owner, "address", None)):
-        flow.append(Paragraph(line, _SENDER_LINE_STYLE))
+        flow.append(_plain(line, _SENDER_LINE_STYLE))
 
     city_country = _city_country_line(owner)
     if city_country:
-        flow.append(Paragraph(city_country, _SENDER_LINE_STYLE))
+        flow.append(_plain(city_country, _SENDER_LINE_STYLE))
 
     return flow
 
@@ -388,18 +392,18 @@ def _recipient_block(label: str, name: str, party) -> list:
     competing with the sender block opposite.
     """
     flow: list = [
-        Paragraph(label, _RECIPIENT_LABEL_STYLE),
-        Paragraph(str(name), _RECIPIENT_NAME_STYLE),
+        _plain(label, _RECIPIENT_LABEL_STYLE),
+        _plain(str(name), _RECIPIENT_NAME_STYLE),
     ]
     if party is None:
         return flow
 
     for line in _address_lines(getattr(party, "address", None)):
-        flow.append(Paragraph(line, _RECIPIENT_LINE_STYLE))
+        flow.append(_plain(line, _RECIPIENT_LINE_STYLE))
 
     city_country = _city_country_line(party)
     if city_country:
-        flow.append(Paragraph(city_country, _RECIPIENT_LINE_STYLE))
+        flow.append(_plain(city_country, _RECIPIENT_LINE_STYLE))
 
     return flow
 
@@ -421,11 +425,6 @@ _BRAND_TAGLINE_STYLE = ParagraphStyle(
 )
 
 
-def _text(value) -> str:
-    """Plain text made safe for a Paragraph, which reads its input as markup."""
-    return xml_escape(str(value))
-
-
 def _brand_block(owner, has_logo: bool) -> list:
     """Name and tagline under (or instead of) the logo, top left.
 
@@ -439,10 +438,10 @@ def _brand_block(owner, has_logo: bool) -> list:
     if not name and not has_logo:
         name = getattr(owner, "full_name", None)
     if name:
-        flow.append(Paragraph(_text(name), _BRAND_NAME_STYLE))
+        flow.append(_plain(name, _BRAND_NAME_STYLE))
     tagline = getattr(owner, "tagline", None)
     if tagline:
-        flow.append(Paragraph(_text(tagline), _BRAND_TAGLINE_STYLE))
+        flow.append(_plain(tagline, _BRAND_TAGLINE_STYLE))
     return flow
 
 
@@ -479,8 +478,8 @@ def _payment_details_block(details: dict | None, content_width: float) -> list:
     table = Table(
         [
             [
-                Paragraph(_text(label), _LABEL_STYLE),
-                Paragraph(_text(value), _BODY_STYLE),
+                _plain(label, _LABEL_STYLE),
+                _plain(value, _BODY_STYLE),
             ]
             for label, value in rows
         ],
@@ -499,7 +498,7 @@ def _payment_details_block(details: dict | None, content_width: float) -> list:
     )
     return [
         Spacer(1, 10 * mm),
-        Paragraph("How to pay", _SECTION_LABEL_STYLE),
+        _plain("How to pay", _SECTION_LABEL_STYLE),
         Spacer(1, 3 * mm),
         table,
     ]
@@ -556,8 +555,8 @@ def _totals_table(
     label_col = min(widest + _TOTALS_CELL_PADDING + 2, content_width - amount_col)
     data = [
         [
-            Paragraph(f"{label}:", _TOTAL_LBL_BOLD_STYLE if last else _TOTAL_LBL_STYLE),
-            Paragraph(amount, _VAL_BOLD_STYLE if last else _VAL_STYLE),
+            _plain(f"{label}:", _TOTAL_LBL_BOLD_STYLE if last else _TOTAL_LBL_STYLE),
+            _plain(amount, _VAL_BOLD_STYLE if last else _VAL_STYLE),
         ]
         for label, amount, last in (
             (lbl, amt, index == len(rows) - 1) for index, (lbl, amt) in enumerate(rows)
@@ -605,10 +604,10 @@ def _items_table(line_items, content_width: float) -> Table:
     types per line would no longer show that distinction here.
     """
     header = [
-        Paragraph("Item Description", _ITEM_HEADER_STYLE),
-        Paragraph("Qty", _ITEM_HEADER_CENTER_STYLE),
-        Paragraph("Rate", _ITEM_HEADER_CENTER_STYLE),
-        Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
+        _plain("Item Description", _ITEM_HEADER_STYLE),
+        _plain("Qty", _ITEM_HEADER_CENTER_STYLE),
+        _plain("Rate", _ITEM_HEADER_CENTER_STYLE),
+        _plain("Amount", _ITEM_HEADER_RIGHT_STYLE),
     ]
     rows = [header]
     for item in line_items:
@@ -618,10 +617,10 @@ def _items_table(line_items, content_width: float) -> Table:
         )
         rows.append(
             [
-                Paragraph(label, _ITEM_STYLE),
-                Paragraph(f"{item.quantity:,.2f}", _IQ_STYLE),
-                Paragraph(f"{item.unit_price:,.2f}", _IQ_STYLE),
-                Paragraph(f"{item.line_total:,.2f}", _ITEM_NUM_STYLE),
+                _plain(label, _ITEM_STYLE),
+                _plain(f"{item.quantity:,.2f}", _IQ_STYLE),
+                _plain(f"{item.unit_price:,.2f}", _IQ_STYLE),
+                _plain(f"{item.line_total:,.2f}", _ITEM_NUM_STYLE),
             ]
         )
 
@@ -769,285 +768,6 @@ class DocumentPDFGenerator:
             include_balance=include_balance,
         )
 
-    def generate_customer_statement_pdf(
-        self,
-        statement,
-        owner=None,
-        logo_bytes: bytes | None = None,
-    ) -> bytes:
-        """Return PDF bytes for a customer statement of accounts."""
-
-        def get(obj, key, default=None):
-            if isinstance(obj, dict):
-                return obj.get(key, default)
-            return getattr(obj, key, default)
-
-        def money(value) -> Decimal:
-            if isinstance(value, Decimal):
-                return value
-            return Decimal(str(value or "0.00"))
-
-        customer = get(statement, "customer")
-        summary = get(statement, "summary")
-        transactions = get(statement, "transactions", [])
-
-        currency = get(customer, "currency", "") or ""
-        customer_name = (
-            get(customer, "company_name")
-            or f"{get(customer, 'first_name', '')} {get(customer, 'last_name', '')}".strip()
-            or get(customer, "email")
-            or "Customer"
-        )
-
-        buf = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buf,
-            pagesize=A4,
-            leftMargin=_PAGE_MARGIN_LEFT,
-            rightMargin=_PAGE_MARGIN_RIGHT,
-            topMargin=_PAGE_MARGIN_TOP,
-            bottomMargin=_PAGE_MARGIN_BOTTOM,
-        )
-        doc.addPageTemplates(
-            [
-                PageTemplate(
-                    id="normal",
-                    frames=[
-                        Frame(
-                            doc.leftMargin,
-                            doc.bottomMargin,
-                            doc.width,
-                            doc.height,
-                            leftPadding=0,
-                            rightPadding=0,
-                            topPadding=0,
-                            bottomPadding=0,
-                            id="normal",
-                        )
-                    ],
-                )
-            ]
-        )
-
-        content_width = doc.width
-        elements: list = []
-
-        owner_name = getattr(owner, "full_name", None) or settings.APP_NAME
-        elements.extend(
-            self._document_header(
-                owner=owner,
-                logo_bytes=logo_bytes,
-                title="STATEMENT OF ACCOUNTS",
-                content_width=content_width,
-            )
-        )
-
-        period_start = get(statement, "period_start")
-        period_end = get(statement, "period_end")
-
-        period_text = ""
-        if period_start and period_end:
-            period_text = (
-                f"{format_document_date(period_start, '%b %d, %Y')} - "
-                f"{format_document_date(period_end, '%b %d, %Y')}"
-            )
-
-        rule_table = Table([[""]], colWidths=[content_width])
-        rule_table.setStyle(
-            TableStyle([("LINEBELOW", (0, 0), (-1, 0), 1.25, _PURE_BLACK)])
-        )
-        elements.append(rule_table)
-        elements.append(Spacer(1, 8 * mm))
-
-        customer_cell: list = [
-            Paragraph("To", _SECTION_LABEL_STYLE),
-            Spacer(1, 2),
-            Paragraph(str(customer_name), _LABEL_STYLE),
-        ]
-
-        for field in (get(customer, "phone"), get(customer, "email")):
-            for line in _split_lines(field):
-                customer_cell.append(Paragraph(line, _BODY_STYLE))
-
-        summary_rows = [
-            [
-                Paragraph("Opening Balance", _BODY_STYLE),
-                Paragraph(
-                    f"{currency} {money(get(summary, 'opening_balance')):,.2f}",
-                    _SUMMARY_VAL_STYLE,
-                ),
-            ],
-            [
-                Paragraph("Invoiced Amount", _BODY_STYLE),
-                Paragraph(
-                    f"{currency} {money(get(summary, 'invoiced_amount')):,.2f}",
-                    _SUMMARY_VAL_STYLE,
-                ),
-            ],
-            [
-                Paragraph("Amount Paid", _BODY_STYLE),
-                Paragraph(
-                    f"{currency} {money(get(summary, 'amount_paid')):,.2f}",
-                    _SUMMARY_VAL_STYLE,
-                ),
-            ],
-            [
-                Paragraph("Balance Due", _LABEL_STYLE),
-                Paragraph(
-                    f"{currency} {money(get(summary, 'balance_due')):,.2f}",
-                    _VAL_BOLD_STYLE,
-                ),
-            ],
-        ]
-
-        right_cell: list = []
-        if period_text:
-            right_cell.append(Paragraph(period_text, _META_VAL_STYLE))
-            right_cell.append(Spacer(1, 4 * mm))
-        right_cell.append(Paragraph("ACCOUNT SUMMARY", _SECTION_LABEL_STYLE))
-
-        summary_table = Table(summary_rows, colWidths=[48 * mm, 42 * mm])
-        summary_table.setStyle(
-            TableStyle(
-                [
-                    ("TOPPADDING", (0, 0), (-1, -1), 6),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("BACKGROUND", (0, 0), (-1, 2), _brand_accent()),
-                    ("LINEBELOW", (0, 0), (-1, 2), 0.5, colors.white),
-                    ("LINEABOVE", (0, -1), (-1, -1), 1, _brand_dark()),
-                    ("TOPPADDING", (0, -1), (-1, -1), 8),
-                ]
-            )
-        )
-
-        right_cell.append(summary_table)
-
-        intro_table = Table(
-            [[customer_cell, right_cell]],
-            colWidths=[content_width - 90 * mm, 90 * mm],
-            hAlign="LEFT",
-        )
-        intro_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
-            )
-        )
-        if period_text:
-            elements.append(Paragraph(period_text, _META_VAL_STYLE))
-            elements.append(Spacer(1, 4 * mm))
-
-        elements.append(intro_table)
-        elements.append(Spacer(1, 10 * mm))
-
-        rows = [
-            [
-                Paragraph("Date", _ITEM_HEADER_STYLE),
-                Paragraph("Details", _ITEM_HEADER_STYLE),
-                Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
-                Paragraph("Payment", _ITEM_HEADER_RIGHT_STYLE),
-                Paragraph("Balance", _ITEM_HEADER_RIGHT_STYLE),
-            ]
-        ]
-
-        for tx in transactions:
-            tx_date = get(tx, "date")
-            date_str = format_document_date(tx_date, "%b %d, %Y")
-
-            rows.append(
-                [
-                    Paragraph(date_str, _ITEM_STYLE),
-                    Paragraph(str(get(tx, "description", "")), _ITEM_STYLE),
-                    Paragraph(f"{money(get(tx, 'amount')):,.2f}", _STMT_NUM_STYLE),
-                    Paragraph(f"{money(get(tx, 'payment')):,.2f}", _STMT_NUM_STYLE),
-                    Paragraph(f"{money(get(tx, 'balance')):,.2f}", _STMT_NUM_STYLE),
-                ]
-            )
-
-        stmt_table = Table(
-            rows,
-            colWidths=[
-                28 * mm,
-                content_width - 118 * mm,
-                30 * mm,
-                30 * mm,
-                30 * mm,
-            ],
-            repeatRows=1,
-        )
-        row_style = [
-            ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
-            ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("TOPPADDING", (0, 0), (-1, -1), 8),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-            ("LEFTPADDING", (0, 0), (-1, -1), 8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ]
-
-        for i in range(1, len(rows)):
-            if i % 2 == 0:
-                row_style.append(("BACKGROUND", (0, i), (-1, i), _brand_tint()))
-        stmt_table.setStyle(TableStyle(row_style))
-
-        elements.append(stmt_table)
-        elements.append(Spacer(1, 6 * mm))
-
-        balance_rows = [
-            [
-                Paragraph("Balance Due", _CLOSING_LBL_STYLE),
-                Paragraph(
-                    f"{currency} {money(get(summary, 'balance_due')):,.2f}",
-                    _CLOSING_VAL_STYLE,
-                ),
-            ]
-        ]
-
-        balance_table = Table(
-            [[Spacer(1, 1), Table(balance_rows, colWidths=[35 * mm, 35 * mm])]],
-            colWidths=[content_width - 70 * mm, 70 * mm],
-        )
-        balance_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
-            )
-        )
-
-        elements.append(balance_table)
-        elements.append(Spacer(1, 10 * mm))
-
-        if currency:
-            elements.append(Paragraph(f"<i>Currency: {currency}</i>", _SUB_STYLE))
-        elements.append(Spacer(1, 2 * mm))
-        elements.append(
-            Paragraph(
-                f"<i>Please remit payment to {owner_name} within 30 days of "
-                f"invoice date. Contact {get(customer, 'email') or ''} with any queries.</i>",
-                _SUB_STYLE,
-            )
-        )
-
-        doc.build(elements)
-        pdf_bytes = buf.getvalue()
-        buf.close()
-
-        logger.info(
-            "Generated customer statement PDF: %s (%d bytes)",
-            customer_name,
-            len(pdf_bytes),
-        )
-
-        return pdf_bytes
-
     def generate_vendor_statement_pdf(
         self,
         statement,
@@ -1140,9 +860,9 @@ class DocumentPDFGenerator:
         )
 
         vendor_cell: list = [
-            Paragraph("To", _SECTION_LABEL_STYLE),
+            _plain("To", _SECTION_LABEL_STYLE),
             Spacer(1, 2),
-            Paragraph(str(vendor_name), _LABEL_STYLE),
+            _plain(str(vendor_name), _LABEL_STYLE),
         ]
 
         for field in (
@@ -1151,33 +871,33 @@ class DocumentPDFGenerator:
             get(vendor, "email"),
         ):
             for line in _split_lines(field):
-                vendor_cell.append(Paragraph(line, _BODY_STYLE))
+                vendor_cell.append(_plain(line, _BODY_STYLE))
 
         summary_rows = [
             [
-                Paragraph("Opening Balance", _BODY_STYLE),
-                Paragraph(
+                _plain("Opening Balance", _BODY_STYLE),
+                _plain(
                     f"{currency} {money(get(summary, 'opening_balance')):,.2f}",
                     _SUMMARY_VAL_STYLE,
                 ),
             ],
             [
-                Paragraph("Invoiced Amount", _BODY_STYLE),
-                Paragraph(
+                _plain("Invoiced Amount", _BODY_STYLE),
+                _plain(
                     f"{currency} {money(get(summary, 'invoiced_amount')):,.2f}",
                     _SUMMARY_VAL_STYLE,
                 ),
             ],
             [
-                Paragraph("Amount Paid", _BODY_STYLE),
-                Paragraph(
+                _plain("Amount Paid", _BODY_STYLE),
+                _plain(
                     f"{currency} {money(get(summary, 'amount_paid')):,.2f}",
                     _SUMMARY_VAL_STYLE,
                 ),
             ],
             [
-                Paragraph("Balance Due", _LABEL_STYLE),
-                Paragraph(
+                _plain("Balance Due", _LABEL_STYLE),
+                _plain(
                     f"{currency} {money(get(summary, 'balance_due')):,.2f}",
                     _VAL_BOLD_STYLE,
                 ),
@@ -1188,7 +908,7 @@ class DocumentPDFGenerator:
         summary_header = Table(
             [
                 [
-                    Paragraph(
+                    _plain(
                         "ACCOUNT SUMMARY",
                         ParagraphStyle(
                             "SummaryHeader",
@@ -1252,11 +972,11 @@ class DocumentPDFGenerator:
 
         rows = [
             [
-                Paragraph("Date", _ITEM_HEADER_STYLE),
-                Paragraph("Details", _ITEM_HEADER_STYLE),
-                Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
-                Paragraph("Payment", _ITEM_HEADER_RIGHT_STYLE),
-                Paragraph("Balance", _ITEM_HEADER_RIGHT_STYLE),
+                _plain("Date", _ITEM_HEADER_STYLE),
+                _plain("Details", _ITEM_HEADER_STYLE),
+                _plain("Amount", _ITEM_HEADER_RIGHT_STYLE),
+                _plain("Payment", _ITEM_HEADER_RIGHT_STYLE),
+                _plain("Balance", _ITEM_HEADER_RIGHT_STYLE),
             ]
         ]
 
@@ -1266,11 +986,11 @@ class DocumentPDFGenerator:
 
             rows.append(
                 [
-                    Paragraph(date_str, _ITEM_STYLE),
-                    Paragraph(tx_details(tx), _ITEM_STYLE),
-                    Paragraph(f"{money(get(tx, 'amount')):,.2f}", _STMT_NUM_STYLE),
-                    Paragraph(f"{money(get(tx, 'payment')):,.2f}", _STMT_NUM_STYLE),
-                    Paragraph(f"{money(get(tx, 'balance')):,.2f}", _STMT_NUM_STYLE),
+                    _plain(date_str, _ITEM_STYLE),
+                    _plain(tx_details(tx), _ITEM_STYLE),
+                    _plain(f"{money(get(tx, 'amount')):,.2f}", _STMT_NUM_STYLE),
+                    _plain(f"{money(get(tx, 'payment')):,.2f}", _STMT_NUM_STYLE),
+                    _plain(f"{money(get(tx, 'balance')):,.2f}", _STMT_NUM_STYLE),
                 ]
             )
 
@@ -1299,8 +1019,8 @@ class DocumentPDFGenerator:
 
         balance_rows = [
             [
-                Paragraph("Balance Due", _CLOSING_LBL_STYLE),
-                Paragraph(
+                _plain("Balance Due", _CLOSING_LBL_STYLE),
+                _plain(
                     f"{currency} {money(get(summary, 'balance_due')):,.2f}",
                     _CLOSING_VAL_STYLE,
                 ),
@@ -1325,12 +1045,14 @@ class DocumentPDFGenerator:
         elements.append(Spacer(1, 10 * mm))
 
         if currency:
-            elements.append(Paragraph(f"<i>Currency: {currency}</i>", _SUB_STYLE))
+            elements.append(
+                Paragraph(f"<i>Currency: {_text(currency)}</i>", _SUB_STYLE)
+            )
         elements.append(Spacer(1, 2 * mm))
         elements.append(
             Paragraph(
-                f"<i>Generated by {owner_name}. Contact "
-                f"{getattr(owner, 'email', None) or ''} with any queries.</i>",
+                f"<i>Generated by {_text(owner_name)}. Contact "
+                f"{_text(getattr(owner, 'email', None) or '')} with any queries.</i>",
                 _SUB_STYLE,
             )
         )
@@ -1388,22 +1110,22 @@ class DocumentPDFGenerator:
         )
 
         vendor_name = getattr(vendor, "vendor_name", str(getattr(vendor, "id", "")))
-        elements.append(Paragraph("For:", _SECTION_LABEL_STYLE))
-        elements.append(Paragraph(str(vendor_name), _LABEL_STYLE))
+        elements.append(_plain("For:", _SECTION_LABEL_STYLE))
+        elements.append(_plain(str(vendor_name), _LABEL_STYLE))
         if period_start and period_end:
             period = (
                 f"{format_document_date(period_start, '%b %d, %Y')} — "
                 f"{format_document_date(period_end, '%b %d, %Y')}"
             )
             elements.append(Spacer(1, 1.5 * mm))
-            elements.append(Paragraph(period, _SUB_STYLE))
+            elements.append(_plain(period, _SUB_STYLE))
         elements.append(Spacer(1, 6 * mm))
 
         header_row = [
-            Paragraph("Reference", _ITEM_HEADER_STYLE),
-            Paragraph("Date", _ITEM_HEADER_STYLE),
-            Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
-            Paragraph("Status", _ITEM_HEADER_RIGHT_STYLE),
+            _plain("Reference", _ITEM_HEADER_STYLE),
+            _plain("Date", _ITEM_HEADER_STYLE),
+            _plain("Amount", _ITEM_HEADER_RIGHT_STYLE),
+            _plain("Status", _ITEM_HEADER_RIGHT_STYLE),
         ]
         rows = [header_row]
         for it in items:
@@ -1413,10 +1135,10 @@ class DocumentPDFGenerator:
             state = str(getattr(it, "payment_state", "")).capitalize()
             rows.append(
                 [
-                    Paragraph(str(getattr(it, "ref_no", "")), _ITEM_STYLE),
-                    Paragraph(date_str, _ITEM_STYLE),
-                    Paragraph(f"{amount:,.2f}", _STMT_NUM_STYLE),
-                    Paragraph(state, _STMT_NUM_STYLE),
+                    _plain(str(getattr(it, "ref_no", "")), _ITEM_STYLE),
+                    _plain(date_str, _ITEM_STYLE),
+                    _plain(f"{amount:,.2f}", _STMT_NUM_STYLE),
+                    _plain(state, _STMT_NUM_STYLE),
                 ]
             )
 
@@ -1451,20 +1173,20 @@ class DocumentPDFGenerator:
 
         totals_rows = [
             [
-                Paragraph("Total", _TOTAL_LBL_STYLE),
-                Paragraph(_money("total"), _VAL_BOLD_STYLE),
+                _plain("Total", _TOTAL_LBL_STYLE),
+                _plain(_money("total"), _VAL_BOLD_STYLE),
             ],
             [
-                Paragraph("Paid", _TOTAL_LBL_STYLE),
-                Paragraph(_money("paid_total"), _VAL_BOLD_STYLE),
+                _plain("Paid", _TOTAL_LBL_STYLE),
+                _plain(_money("paid_total"), _VAL_BOLD_STYLE),
             ],
             [
-                Paragraph("Pending", _TOTAL_LBL_STYLE),
-                Paragraph(_money("pending_total"), _VAL_BOLD_STYLE),
+                _plain("Pending", _TOTAL_LBL_STYLE),
+                _plain(_money("pending_total"), _VAL_BOLD_STYLE),
             ],
             [
-                Paragraph("Count", _TOTAL_LBL_STYLE),
-                Paragraph(str(totals.get("count", 0)), _VAL_BOLD_STYLE),
+                _plain("Count", _TOTAL_LBL_STYLE),
+                _plain(str(totals.get("count", 0)), _VAL_BOLD_STYLE),
             ],
         ]
         totals_wrapper = Table(
@@ -1484,7 +1206,7 @@ class DocumentPDFGenerator:
 
         elements.append(Spacer(1, 12 * mm))
         footer_text = f"Generated by {owner_name} • {format_document_date(reporting_date(), '%d %b %Y')}"
-        elements.append(Paragraph(footer_text, _SUB_STYLE))
+        elements.append(_plain(footer_text, _SUB_STYLE))
 
         doc.build(elements)
         pdf_bytes = buf.getvalue()
@@ -1544,7 +1266,7 @@ class DocumentPDFGenerator:
         ]
         meta_inner = Table(
             [
-                [Paragraph(label, _LABEL_STYLE), Paragraph(value, _META_VAL_STYLE)]
+                [_plain(label, _LABEL_STYLE), _plain(value, _META_VAL_STYLE)]
                 for label, value in meta_rows
             ],
             colWidths=[32.5 * mm, 30 * mm],
@@ -1576,57 +1298,7 @@ class DocumentPDFGenerator:
         elements.append(vm_table)
         elements.append(Spacer(1, 8 * mm))
 
-        header_row = [
-            Paragraph("Item Description", _ITEM_HEADER_STYLE),
-            Paragraph("Qty", _ITEM_HEADER_CENTER_STYLE),
-            Paragraph("Rate", _ITEM_HEADER_CENTER_STYLE),
-            Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
-        ]
-        rows = [header_row]
-        for item in po.line_items:
-            description = getattr(item, "description", None)
-            label = (
-                f"{item.item_name} ({description})"
-                if description
-                else str(item.item_name)
-            )
-            rows.append(
-                [
-                    Paragraph(label, _ITEM_STYLE),
-                    Paragraph(f"{item.quantity:,.2f}", _IQ_STYLE),
-                    Paragraph(f"{item.unit_price:,.2f}", _IQ_STYLE),
-                    Paragraph(f"{item.line_total:,.2f}", _ITEM_NUM_STYLE),
-                ]
-            )
-
-        items_table = Table(
-            rows,
-            colWidths=[
-                content_width - (_QTY_COL_MM + _RATE_COL_MM + _AMOUNT_COL_MM) * mm,
-                _QTY_COL_MM * mm,
-                _RATE_COL_MM * mm,
-                _AMOUNT_COL_MM * mm,
-            ],
-            repeatRows=1,
-        )
-        items_table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
-                    ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
-                    # Heavier rule under the last item: closes the list off, so
-                    # the totals beneath read as a separate block rather than
-                    # as two more rows of the same table.
-                    ("LINEBELOW", (0, -1), (-1, -1), 2, _TABLE_LINE),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 10),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                    ("RIGHTPADDING", (3, 0), (3, -1), 8),
-                ]
-            )
-        )
-        elements.append(items_table)
+        elements.append(_items_table(po.line_items, content_width))
         elements.append(Spacer(1, 5 * mm))
 
         # PO-level VAT (PO-27): render "VAT {rate}% ({compliance ref})" from the
@@ -1669,11 +1341,11 @@ class DocumentPDFGenerator:
         ]:
             if content:
                 elements.append(Spacer(1, 10 * mm))
-                elements.append(Paragraph(title, _SECTION_LABEL_STYLE))
+                elements.append(_plain(title, _SECTION_LABEL_STYLE))
                 elements.append(Spacer(1, 3 * mm))
                 lines = _split_lines(content)
                 for i, ln in enumerate(lines):
-                    elements.append(Paragraph(ln, _BODY_STYLE))
+                    elements.append(_plain(ln, _BODY_STYLE))
                     if i < len(lines) - 1:
                         elements.append(Spacer(1, 2 * mm))
 
@@ -1712,12 +1384,12 @@ class DocumentPDFGenerator:
             left_cell.append(Spacer(1, 2 * mm))
         left_cell.extend(_brand_block(owner, has_logo=logo_flowable is not None))
 
-        right_cell: list = [Paragraph(title, _TITLE_STYLE)]
+        right_cell: list = [_plain(title, _TITLE_STYLE)]
         # Statements qualify their title with the period they cover; it belongs
         # with the title rather than in the sender block below it.
         if subtitle:
             right_cell.append(Spacer(1, 1 * mm))
-            right_cell.append(Paragraph(subtitle, _META_VAL_STYLE))
+            right_cell.append(_plain(subtitle, _META_VAL_STYLE))
         right_cell.append(Spacer(1, 3 * mm))
         right_cell.extend(_sender_block(owner))
 
@@ -1767,9 +1439,9 @@ class DocumentPDFGenerator:
         vendor = po.vendor
         vendor_name = getattr(vendor, "vendor_name", str(po.vendor_id))
         vendor_cell: list = [
-            Paragraph("Vendor Address:", _LABEL_STYLE),
+            _plain("Vendor Address:", _LABEL_STYLE),
             Spacer(1, 3 * mm),
-            Paragraph(str(vendor_name), _SUB_STYLE),
+            _plain(str(vendor_name), _SUB_STYLE),
             Spacer(1, 1.5 * mm),
         ]
         for field in (
@@ -1779,7 +1451,7 @@ class DocumentPDFGenerator:
         ):
             lines = _split_lines(field)
             for i, line in enumerate(lines):
-                vendor_cell.append(Paragraph(line, _SUB_STYLE))
+                vendor_cell.append(_plain(line, _SUB_STYLE))
                 if i < len(lines) - 1:
                     vendor_cell.append(Spacer(1, 1.2 * mm))
 
@@ -1792,7 +1464,7 @@ class DocumentPDFGenerator:
         ]
         meta_inner = Table(
             [
-                [Paragraph(label, _LABEL_STYLE), Paragraph(value, _META_VAL_STYLE)]
+                [_plain(label, _LABEL_STYLE), _plain(value, _META_VAL_STYLE)]
                 for label, value in meta_rows
             ],
             colWidths=[32.5 * mm, 30 * mm],
@@ -1871,18 +1543,18 @@ class DocumentPDFGenerator:
 
         # SUMMARY
         summary_rows = [
-            [Paragraph("SUMMARY", _SECTION_LABEL_STYLE), ""],
+            [_plain("SUMMARY", _SECTION_LABEL_STYLE), ""],
             [
-                Paragraph("PO Amount", _LABEL_STYLE),
-                Paragraph(f"{currency} {total:,.2f}", _SUMMARY_VAL_STYLE),
+                _plain("PO Amount", _LABEL_STYLE),
+                _plain(f"{currency} {total:,.2f}", _SUMMARY_VAL_STYLE),
             ],
             [
-                Paragraph("Paid", _LABEL_STYLE),
-                Paragraph(f"{currency} {amount_paid:,.2f}", _SUMMARY_VAL_STYLE),
+                _plain("Paid", _LABEL_STYLE),
+                _plain(f"{currency} {amount_paid:,.2f}", _SUMMARY_VAL_STYLE),
             ],
             [
-                Paragraph("Balance", _LABEL_STYLE),
-                Paragraph(f"{currency} {balance:,.2f}", _SUMMARY_VAL_STYLE),
+                _plain("Balance", _LABEL_STYLE),
+                _plain(f"{currency} {balance:,.2f}", _SUMMARY_VAL_STYLE),
             ],
         ]
         summary_table = Table(
@@ -1905,10 +1577,10 @@ class DocumentPDFGenerator:
         elements.append(Spacer(1, 8 * mm))
 
         header_row = [
-            Paragraph("Date", _ITEM_HEADER_STYLE),
-            Paragraph("Details", _ITEM_HEADER_STYLE),
-            Paragraph("Amount", _ITEM_HEADER_RIGHT_STYLE),
-            Paragraph("Balance", _ITEM_HEADER_RIGHT_STYLE),
+            _plain("Date", _ITEM_HEADER_STYLE),
+            _plain("Details", _ITEM_HEADER_STYLE),
+            _plain("Amount", _ITEM_HEADER_RIGHT_STYLE),
+            _plain("Balance", _ITEM_HEADER_RIGHT_STYLE),
         ]
         rows = [header_row]
 
@@ -1930,10 +1602,10 @@ class DocumentPDFGenerator:
         running_balance = total
         rows.append(
             [
-                Paragraph(billed_date, _ITEM_STYLE),
-                Paragraph(line_details, _ITEM_STYLE),
-                Paragraph(f"{total:,.2f}", _STMT_NUM_STYLE),
-                Paragraph(f"{running_balance:,.2f}", _STMT_NUM_STYLE),
+                _plain(billed_date, _ITEM_STYLE),
+                _plain(line_details, _ITEM_STYLE),
+                _plain(f"{total:,.2f}", _STMT_NUM_STYLE),
+                _plain(f"{running_balance:,.2f}", _STMT_NUM_STYLE),
             ]
         )
 
@@ -1947,10 +1619,10 @@ class DocumentPDFGenerator:
             )
             rows.append(
                 [
-                    Paragraph(pay_date, _ITEM_STYLE),
-                    Paragraph(detail, _ITEM_STYLE),
-                    Paragraph(f"-{payment.amount:,.2f}", _STMT_NUM_STYLE),
-                    Paragraph(f"{running_balance:,.2f}", _STMT_NUM_STYLE),
+                    _plain(pay_date, _ITEM_STYLE),
+                    _plain(detail, _ITEM_STYLE),
+                    _plain(f"-{payment.amount:,.2f}", _STMT_NUM_STYLE),
+                    _plain(f"{running_balance:,.2f}", _STMT_NUM_STYLE),
                 ]
             )
 
@@ -1979,8 +1651,8 @@ class DocumentPDFGenerator:
         closing = Table(
             [
                 [
-                    Paragraph("Balance:", _CLOSING_LBL_STYLE),
-                    Paragraph(f"{currency} {balance:,.2f}", _CLOSING_VAL_STYLE),
+                    _plain("Balance:", _CLOSING_LBL_STYLE),
+                    _plain(f"{currency} {balance:,.2f}", _CLOSING_VAL_STYLE),
                 ]
             ],
             colWidths=[content_width - 30 * mm, 30 * mm],
@@ -2071,7 +1743,7 @@ class DocumentPDFGenerator:
         ]
         meta_inner = Table(
             [
-                [Paragraph(label, _LABEL_STYLE), Paragraph(str(value), _META_VAL_STYLE)]
+                [_plain(label, _LABEL_STYLE), _plain(str(value), _META_VAL_STYLE)]
                 for label, value in meta_rows
             ],
             colWidths=[32.5 * mm, 30 * mm],
@@ -2187,11 +1859,11 @@ class DocumentPDFGenerator:
         ]:
             if content:
                 elements.append(Spacer(1, 10 * mm))
-                elements.append(Paragraph(title, _SECTION_LABEL_STYLE))
+                elements.append(_plain(title, _SECTION_LABEL_STYLE))
                 elements.append(Spacer(1, 3 * mm))
                 lines = _split_lines(content)
                 for i, ln in enumerate(lines):
-                    elements.append(Paragraph(ln, _BODY_STYLE))
+                    elements.append(_plain(ln, _BODY_STYLE))
                     if i < len(lines) - 1:
                         elements.append(Spacer(1, 2 * mm))
 
