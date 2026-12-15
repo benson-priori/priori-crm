@@ -276,9 +276,9 @@ export default function SalesReportPage() {
                           ),
                         },
                         { key: "invoice_count", header: "Invoices", className: "text-right font-medium" },
-                        { key: "amount", header: `Revenue (${currency})`, className: "text-right font-medium", render: (r) => fmt(r.amount) },
+                        { key: "net_revenue", header: `Revenue (${currency})`, className: "text-right font-medium", render: (r) => fmt(r.net_revenue) },
                       ]}
-                      data={summary.revenue_by_customer}
+                      data={summary.customers}
                       rowKey={(r) => r.customer_id}
                       // Half-width card: the shared 600px floor would scroll here.
                       tableClassName="min-w-0"
@@ -293,19 +293,19 @@ export default function SalesReportPage() {
                     <Table
                       columns={[
                         {
-                          key: "category",
-                          header: "Category",
+                          key: "item",
+                          header: "Item",
                           render: (r) => (
-                            <span className="block max-w-[170px] truncate font-medium" title={r.category}>
-                              {r.category}
+                            <span className="block max-w-[170px] truncate font-medium" title={r.item}>
+                              {r.item}
                             </span>
                           ),
                         },
-                        { key: "document_count", header: "Invoices", className: "text-right font-medium" },
-                        { key: "amount", header: `Revenue (${currency})`, className: "text-right font-medium", render: (r) => fmt(r.amount) },
+                        { key: "invoice_count", header: "Invoices", className: "text-right font-medium" },
+                        { key: "net_revenue", header: `Revenue (${currency})`, className: "text-right font-medium", render: (r) => fmt(r.net_revenue) },
                       ]}
-                      data={summary.revenue_by_category}
-                      rowKey={(r) => r.category}
+                      data={summary.items}
+                      rowKey={(r) => r.item}
                       tableClassName="min-w-0"
                       emptyMessage="No data for this period."
                     />

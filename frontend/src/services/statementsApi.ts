@@ -23,11 +23,11 @@ import type { PaginatedApiResponse } from "@/lib/types";
 // Response contracts (generated from the FastAPI OpenAPI schema).
 export type StatementOverview = Schema<"StatementOverviewResponse">;
 export type IncomeStatement = Schema<"IncomeStatementResponse">;
-export type IncomeStatementLine = Schema<"IncomeStatementLine">;
+export type IncomeStatementLine = Schema<"StatementLine">;
 export type CashflowEntry = Schema<"CashflowEntry">;
 export type CashflowCounts = Schema<"CashflowCounts">;
 
-export type CashflowCategory = "all" | "income" | "expense";
+export type CashflowDirection = "all" | "in" | "out";
 
 export const RANGE_PRESETS = [
   "last_7_days",
@@ -77,7 +77,7 @@ export function getStatementOverview(
   );
 }
 
-/** Operating revenue/expense lines grouped by account category. */
+/** Revenue by item; cost of sales and operating expenses by category. */
 export function getIncomeStatement(
   period: PeriodFilter,
   currency: string = DEFAULT_CURRENCY
@@ -91,16 +91,14 @@ export function getIncomeStatement(
 export interface CashflowListParams {
   period: PeriodFilter;
   currency?: string;
-  category?: CashflowCategory;
-  /** Drill-down filter carried over from an income-statement row click. */
-  accountCategory?: string;
+  direction?: CashflowDirection;
   search?: string;
   page?: number;
   perPage?: number;
 }
 
 /**
- * Paginated signed ledger (income positive, expense negative).
+ * Paginated payments: received positive, paid negative.
  *
  * `withTotal=true` is requested because the page-number Pagination UI
  * needs total_pages; the backend keeps the COUNT opt-in so cheaper
@@ -109,16 +107,14 @@ export interface CashflowListParams {
 export function getCashflow({
   period,
   currency = DEFAULT_CURRENCY,
-  category = "all",
-  accountCategory,
+  direction = "all",
   search,
   page = 1,
   perPage = 10,
 }: CashflowListParams) {
-  return apiGet<PaginatedApiResponse<CashflowEntry>>("statements/cashflow", {
+  return apiGet<PaginatedApiResponse<CashflowEntry>>("statements/cashflow/transactions", {
     ...buildPeriodParams(period, currency),
-    category,
-    accountCategory,
+    direction: direction === "all" ? undefined : direction,
     search,
     page,
     per_page: perPage,
@@ -129,7 +125,6 @@ export function getCashflow({
 export interface CashflowCountsParams {
   period: PeriodFilter;
   currency?: string;
-  accountCategory?: string;
   search?: string;
 }
 
@@ -140,12 +135,10 @@ export interface CashflowCountsParams {
 export function getCashflowCounts({
   period,
   currency = DEFAULT_CURRENCY,
-  accountCategory,
   search,
 }: CashflowCountsParams) {
   return apiGet<CashflowCounts>("statements/cashflow/counts", {
     ...buildPeriodParams(period, currency),
-    accountCategory,
     search,
   });
 }

@@ -5,8 +5,8 @@ import { SearchInput } from "@/components/ui/SearchInput";
 import { Table } from "@/components/ui/Table";
 import { useReportingDate } from "@/hooks/useReportingDate";
 import {
+     defaultReportPeriod,
      isReportPeriodReady,
-     reportPeriodFromSearchParams,
      resolveReportPeriod,
      type ReportPeriodFilter,
 } from "@/lib/reportUtils";
@@ -14,24 +14,23 @@ import { formatDisplayDate } from "@/lib/utils";
 import {
      getCashflow,
      getCashflowCounts,
-     type CashflowCategory,
+     type CashflowDirection,
      type CashflowCounts,
      type CashflowEntry,
 } from "@/services/statementsApi";
-import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate } from "react-router-dom";
 import { OverviewComponent } from "../components/OverviewComponent";
 import { defaultRowsPerPage } from "@/lib/formats";
 
-const CATEGORY_VALUES: readonly CashflowCategory[] = ["all", "income", "expense"];
+const DIRECTIONS: readonly CashflowDirection[] = ["all", "in", "out"];
 
-function isCashflowCategory(value: string | null): value is CashflowCategory {
-     return value != null && (CATEGORY_VALUES as readonly string[]).includes(value);
+function isCashflowDirection(value: string): value is CashflowDirection {
+     return (DIRECTIONS as readonly string[]).includes(value);
 }
 
 /**
- * Ledger amounts are signed by the API (income positive, expense negative);
+ * Ledger amounts are signed by the API (received positive, paid negative);
  * format the magnitude and keep the sign, matching the design.
  */
 const formatAmount = (amount: number): string => {
@@ -44,23 +43,11 @@ const formatAmount = (amount: number): string => {
 
 export default function CashflowPage() {
      const navigate = useNavigate();
-     const [searchParams] = useSearchParams();
-
-     // Filters may arrive via the URL (income-statement drill-down).
-     // reportPeriodFromSearchParams falls back to the default for anything
-     // missing, unparseable or stale, so a hand-edited URL cannot leave the
-     // page permanently un-ready.
      const reportingDay = useReportingDate();
      const [period, setPeriod] = useState<ReportPeriodFilter>(() =>
-          reportPeriodFromSearchParams(searchParams, reportingDay)
+          defaultReportPeriod(reportingDay)
      );
-     const [categoryFilter, setCategoryFilter] = useState<CashflowCategory>(() => {
-          const category = searchParams.get("category");
-          return isCashflowCategory(category) ? category : "all";
-     });
-     const [accountCategory, setAccountCategory] = useState<string | null>(
-          () => searchParams.get("accountCategory"),
-     );
+     const [direction, setDirection] = useState<CashflowDirection>("all");
 
      const [search, setSearch] = useState("");
      const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -69,7 +56,7 @@ export default function CashflowPage() {
 
      const [entries, setEntries] = useState<CashflowEntry[]>([]);
      const [totalPages, setTotalPages] = useState(1);
-     const [counts, setCounts] = useState<CashflowCounts>({ all: 0, income: 0, expense: 0 });
+     const [counts, setCounts] = useState<CashflowCounts>({ all: 0, cash_in: 0, cash_out: 0 });
      const [isLoading, setIsLoading] = useState(true);
      const [error, setError] = useState<string | null>(null);
 
@@ -99,8 +86,7 @@ export default function CashflowPage() {
           setError(null);
           getCashflow({
                period: { range: "custom", dateFrom, dateTo },
-               category: categoryFilter,
-               accountCategory: accountCategory ?? undefined,
+               direction,
                search: debouncedSearch || undefined,
                page: currentPage,
                perPage,
@@ -121,22 +107,20 @@ export default function CashflowPage() {
           periodReady,
           dateFrom,
           dateTo,
-          categoryFilter,
-          accountCategory,
+          direction,
           debouncedSearch,
           currentPage,
           perPage,
      ]);
 
      // Tab counts (separate endpoint so the list query never pays a
-     // mandatory COUNT). Counts ignore the active category tab by design.
+     // mandatory COUNT). Counts ignore the active tab by design.
      const countsSeq = useRef(0);
      useEffect(() => {
           if (!periodReady) return;
           const seq = ++countsSeq.current;
           getCashflowCounts({
                period: { range: "custom", dateFrom, dateTo },
-               accountCategory: accountCategory ?? undefined,
                search: debouncedSearch || undefined,
           })
                .then((data) => {
@@ -146,15 +130,15 @@ export default function CashflowPage() {
                     // Counts are decorative; the list error banner covers failures.
                     console.error("Failed to fetch cashflow counts:", err);
                });
-     }, [periodReady, dateFrom, dateTo, accountCategory, debouncedSearch]);
+     }, [periodReady, dateFrom, dateTo, debouncedSearch]);
 
      // Any filter change restarts pagination from the first page.
      useEffect(() => {
           setCurrentPage(1);
-     }, [categoryFilter, debouncedSearch, accountCategory, dateFrom, dateTo]);
+     }, [direction, debouncedSearch, dateFrom, dateTo]);
 
-     const handleCategoryChange = useCallback((key: string) => {
-          if (isCashflowCategory(key)) setCategoryFilter(key);
+     const handleDirectionChange = useCallback((key: string) => {
+          if (isCashflowDirection(key)) setDirection(key);
      }, []);
 
      const handlePerPageChange = useCallback((value: number) => {
@@ -164,16 +148,16 @@ export default function CashflowPage() {
 
      const handleRowClick = useCallback(
           (entry: CashflowEntry) => {
-               const route = entry.source_type === "quote_invoice" ? "/invoices" : "/expenses";
+               const route = entry.source_type === "invoice" ? "/invoices" : "/expenses";
                navigate(`${route}/${entry.source_id}`);
           },
           [navigate],
      );
 
-     const categoryTabs = [
+     const directionTabs = [
           { key: "all", label: "All", count: counts.all },
-          { key: "income", label: "Income", count: counts.income },
-          { key: "expense", label: "Expense", count: counts.expense },
+          { key: "in", label: "Received", count: counts.cash_in },
+          { key: "out", label: "Paid", count: counts.cash_out },
      ];
 
      const columns = [
@@ -186,24 +170,24 @@ export default function CashflowPage() {
                ),
           },
           {
-               key: "entityName",
-               header: "Entity/Activity",
+               key: "partyName",
+               header: "Customer/Vendor",
                render: (item: CashflowEntry) => (
-                    <span className="text-gray-800">{item.entity_name}</span>
+                    <span className="text-gray-800">{item.party_name}</span>
                ),
           },
           {
-               key: "refNo",
-               header: "Ref/Description",
+               key: "reference",
+               header: "Reference",
                render: (item: CashflowEntry) => (
-                    <span className="text-gray-500">{item.ref_no}</span>
+                    <span className="text-gray-500">{[item.reference, item.document_reference].filter(Boolean).join(" · ")}</span>
                ),
           },
           {
                key: "category",
                header: "Category",
                render: (item: CashflowEntry) => (
-                    <span>{item.category === "income" ? "Income" : "Expense"}</span>
+                    <span>{item.direction === "in" ? "Cash in" : item.group}</span>
                ),
           },
           {
@@ -241,20 +225,10 @@ export default function CashflowPage() {
                <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
                     <div className="flex items-center gap-3 flex-wrap">
                          <FilterTabs
-                              tabs={categoryTabs}
-                              activeTab={categoryFilter}
-                              onTabChange={handleCategoryChange}
+                              tabs={directionTabs}
+                              activeTab={direction}
+                              onTabChange={handleDirectionChange}
                          />
-                         {accountCategory && (
-                              <button
-                                   onClick={() => setAccountCategory(null)}
-                                   className="flex items-center gap-1 px-3 py-1.5 rounded-full bg-pink-25 border border-gray-200 text-sm text-priori-purple cursor-pointer"
-                                   title="Clear account category filter"
-                              >
-                                   {accountCategory}
-                                   <X size={14} />
-                              </button>
-                         )}
                     </div>
 
                     <div className="flex items-center gap-4 w-full xl:w-auto">

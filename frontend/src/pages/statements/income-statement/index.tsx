@@ -5,7 +5,6 @@ import { useReportingDate } from "@/hooks/useReportingDate";
 import {
      defaultReportPeriod,
      isReportPeriodReady,
-     reportPeriodToSearchParams,
      resolveReportPeriod,
      type ReportPeriodFilter,
 } from "@/lib/reportUtils";
@@ -15,12 +14,10 @@ import {
      type IncomeStatement,
      type IncomeStatementLine,
 } from "@/services/statementsApi";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
 import { OverviewComponent } from "../components/OverviewComponent";
 
 export default function IncomeStatementsPage() {
-     const navigate = useNavigate();
      const reportingDay = useReportingDate();
      const [period, setPeriod] = useState<ReportPeriodFilter>(() =>
           defaultReportPeriod(reportingDay)
@@ -61,20 +58,6 @@ export default function IncomeStatementsPage() {
                });
      }, [periodReady, dateFrom, dateTo]);
 
-     // Drill down into the cashflow ledger filtered to this account
-     // category, carrying the current period (including custom dates).
-     const handleRowClick = useCallback(
-          (item: IncomeStatementLine, category: "income" | "expense") => {
-               const params = new URLSearchParams({
-                    category,
-                    accountCategory: item.account_category,
-                    ...reportPeriodToSearchParams(period),
-               });
-               navigate(`/cashflow?${params.toString()}`);
-          },
-          [navigate, period],
-     );
-
      const buildColumns = (amountClass: string) => [
           {
                key: "number",
@@ -85,17 +68,17 @@ export default function IncomeStatementsPage() {
                ),
           },
           {
-               key: "accountCategory",
-               header: "Account Category",
+               key: "label",
+               header: "Item/Category",
                render: (item: IncomeStatementLine) => (
-                    <span className="text-gray-800">{item.account_category}</span>
+                    <span className="text-gray-800">{item.label}</span>
                ),
           },
           {
-               key: "description",
-               header: "Description",
+               key: "documents",
+               header: "Documents",
                render: (item: IncomeStatementLine) => (
-                    <span className="text-gray-500">{item.description ?? "—"}</span>
+                    <span className="text-gray-500">{item.transaction_count}</span>
                ),
           },
           {
@@ -113,31 +96,31 @@ export default function IncomeStatementsPage() {
      const revenueColumns = buildColumns("text-success-600");
      const expenseColumns = buildColumns("text-error-600");
 
-     const revenueFooter = statement ? (
-          <tfoot>
-               <tr className="bg-gray-50 border-t-2 border-green-200">
-                    <td colSpan={3} className="p-3 text-base font-bold text-gray-800">
-                         Total Revenue
-                    </td>
-                    <td className="p-3 text-base font-bold text-success-600 text-right">
-                         {money(Number(statement.operating_revenue.total))}
-                    </td>
-               </tr>
-          </tfoot>
-     ) : null;
-
-     const expenseFooter = statement ? (
-          <tfoot>
-               <tr className="bg-gray-50 border-t-2 border-red-200">
-                    <td colSpan={3} className="p-3 text-base font-bold text-gray-800">
-                         Total Expenses
-                    </td>
-                    <td className="p-3 text-base font-bold text-error-600 text-right">
-                         {money(Number(statement.operating_expenses.total))}
-                    </td>
-               </tr>
-          </tfoot>
-     ) : null;
+     const sections = statement
+          ? [
+               {
+                    title: "Revenue",
+                    section: statement.revenue,
+                    columns: revenueColumns,
+                    row: "bg-green-25 hover:bg-success-50",
+                    total: "text-success-600",
+               },
+               {
+                    title: "Cost of sales",
+                    section: statement.cost_of_sales,
+                    columns: expenseColumns,
+                    row: "bg-red-25 hover:bg-error-50",
+                    total: "text-error-600",
+               },
+               {
+                    title: "Operating expenses",
+                    section: statement.operating_expenses,
+                    columns: expenseColumns,
+                    row: "bg-red-25 hover:bg-error-50",
+                    total: "text-error-600",
+               },
+          ]
+          : [];
 
      return (
           <div className="space-y-6">
@@ -153,65 +136,31 @@ export default function IncomeStatementsPage() {
                     <LoadingState message="Loading income statement..." />
                ) : statement ? (
                     <>
-                              <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
-                                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                                        <h4 className="text-sm leading-5 text-gray-900 font-semibold">Revenue</h4>
-                                   </div>
-                                   {error && (
-                                        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
-                                             {error}
-                                        </div>
-                                   )
-                                   }
-
-                                   {
-                                        isLoading ? (
-                                             <LoadingState message="Loading revenue..." />
-                                        ) : (
-                                             <Table
-                                                  columns={revenueColumns}
-                                                  data={statement.operating_revenue.line_items}
-                                                  rowKey={(item) => item.account_category}
-                                                  onRowClick={(item) => handleRowClick(item, "income")}
-                                                  rowClassName={() => "bg-green-25 hover:bg-success-50"}
-                                                  footer={revenueFooter}
-                                                  emptyMessage="No revenue found for the selected period."
-                                                  className="border border-gray-200 rounded-xl"
-                                             />
-                                        )
-                                   }
-                              </Card >
-
-
-                              <Card padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
-                                   <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                                        <h4 className="text-sm leading-5 text-gray-900 font-semibold">Expenses</h4>
-                                   </div >
-
-                                   {error && (
-                                        <div className="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700">
-                                             {error}
-                                        </div>
-                                   )
-                                   }
-
-                                   {
-                                        isLoading ? (
-                                             <LoadingState message="Loading expenses..." />
-                                        ) : (
-                                             <Table
-                                                  columns={expenseColumns}
-                                                  data={statement.operating_expenses.line_items}
-                                                  rowKey={(item) => item.account_category}
-                                                  onRowClick={(item) => handleRowClick(item, "expense")}
-                                                  rowClassName={() => "bg-red-25 hover:bg-error-50"}
-                                                  footer={expenseFooter}
-                                                  emptyMessage="No expenses found for the selected period."
-                                                  className="border border-gray-200 rounded-xl"
-                                             />
-                                        )
-                                   }
-                              </Card >
+                         {sections.map(({ title, section, columns, row, total }) => (
+                              <Card key={title} padding="lg" className="relative flex flex-col gap-4 rounded-2xl">
+                                   <h4 className="text-sm leading-5 text-gray-900 font-semibold">{title}</h4>
+                                   <Table
+                                        columns={columns}
+                                        data={section.lines}
+                                        rowKey={(item) => item.key}
+                                        rowClassName={() => row}
+                                        footer={
+                                             <tfoot>
+                                                  <tr className="bg-gray-50 border-t-2 border-gray-200">
+                                                       <td colSpan={3} className="p-3 text-base font-bold text-gray-800">
+                                                            Total {title.toLowerCase()}
+                                                       </td>
+                                                       <td className={`p-3 text-base font-bold text-right ${total}`}>
+                                                            {money(Number(section.total.amount))}
+                                                       </td>
+                                                  </tr>
+                                             </tfoot>
+                                        }
+                                        emptyMessage={`No ${title.toLowerCase()} for the selected period.`}
+                                        className="border border-gray-200 rounded-xl"
+                                   />
+                              </Card>
+                         ))}
                     </>
                ) : !error ? (
                     <div className="p-4 bg-white border border-gray-200 rounded-2xl text-gray-500">

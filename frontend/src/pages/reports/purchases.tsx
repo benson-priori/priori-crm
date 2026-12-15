@@ -7,11 +7,7 @@
  * Period picker in header -- controls Summary and Ledger tabs.
  * Aged Payables tab is point-in-time (no period filter).
  *
- * Ledger source filter: All / Expenses / Purchase Orders
- * Row click navigates to /expenses/:id or /purchase-orders/:id
- * based on source_type.
- *
- * Aged Payables note: POs appear in "Current" only (no due_date on PO model).
+ * The ledger lists expenses; purchase orders are commitments, shown as totals.
  *
  * No charts. MetricCards + sortable Tables + Pagination.
  */
@@ -47,7 +43,7 @@ import {
   type AgedPayablesSummaryResponse,
   type PurchasesLedgerEntry,
   type PurchasesReportSummaryResponse,
-  type PurchasesSourceCounts,
+  type PurchasesStatusCounts,
 } from "@/services/reportsApi";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -72,13 +68,13 @@ export default function PurchasesReportPage() {
   const [summaryError, setSummaryError] = useState<string | null>(null);
 
   const [ledger, setLedger] = useState<PurchasesLedgerEntry[]>([]);
-  const [counts, setCounts] = useState<PurchasesSourceCounts | null>(null);
+  const [counts, setCounts] = useState<PurchasesStatusCounts | null>(null);
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerTotal, setLedgerTotal] = useState<number | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(defaultRowsPerPage);
-  const [sourceFilter, setSourceFilter] = useState<"all" | "expense" | "purchase_order">("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [search, setSearch] = useState("");
   const debouncedSearch = useDebounce(search, 300);
   const [isExporting, setIsExporting] = useState(false);
@@ -135,14 +131,13 @@ export default function PurchasesReportPage() {
 
     Promise.all([
       getPurchasesLedger(period, currency, {
-        source: sourceFilter === "all" ? undefined : sourceFilter,
+        status: statusFilter === "all" ? undefined : statusFilter,
         search: debouncedSearch || undefined,
         page,
         perPage,
         withTotal: true,
       }, reportingDay),
       getPurchasesCounts(period, currency, {
-        source: sourceFilter === "all" ? undefined : sourceFilter,
         search: debouncedSearch || undefined,
       }, reportingDay),
     ])
@@ -160,11 +155,11 @@ export default function PurchasesReportPage() {
       .finally(() => { if (!cancelled) setLedgerLoading(false); });
 
     return () => { cancelled = true; };
-  }, [periodKey, sourceFilter, debouncedSearch, page, perPage, reportingDay]);
+  }, [periodKey, statusFilter, debouncedSearch, page, perPage, reportingDay]);
 
   useEffect(() => {
     setPage(1);
-  }, [periodKey, sourceFilter, debouncedSearch, perPage]);
+  }, [periodKey, statusFilter, debouncedSearch, perPage]);
 
   const { sortedData: sortedLedger, sortKey, sortDirection, handleSort } =
     useTableSort(ledger);
@@ -191,20 +186,16 @@ export default function PurchasesReportPage() {
   };
 
   const handleLedgerRowClick = useCallback(
-    (r: PurchasesLedgerEntry) => {
-      if (r.source_type === "expense") {
-        navigate(`/expenses/${r.source_id}`);
-      } else {
-        navigate(`/purchase-orders/${r.source_id}`);
-      }
-    },
+    (r: PurchasesLedgerEntry) => navigate(`/expenses/${r.id}`),
     [navigate]
   );
 
-  const sourceTabs = useMemo(() => [
+  const statusTabs = useMemo(() => [
     { key: "all", label: "All", count: counts?.all },
-    { key: "expense", label: "Expenses", count: counts?.expense },
-    { key: "purchase_order", label: "Purchase Orders", count: counts?.purchase_order },
+    { key: "pending", label: "Unpaid", count: counts?.pending },
+    { key: "partial", label: "Partial", count: counts?.partial },
+    { key: "paid", label: "Paid", count: counts?.paid },
+    { key: "overdue", label: "Overdue", count: counts?.overdue },
   ], [counts]);
 
   const agedVendors = agedData?.vendors ?? [];
@@ -265,11 +256,11 @@ export default function PurchasesReportPage() {
               <div className="space-y-6">
                 <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                   <MetricCard label="Actual Spend" value={fmt(summary.metrics.actual_spend)} change={null} />
-                  <MetricCard label="PO Commitments" value={fmt(summary.metrics.po_commitments)} change={null} />
+                  <MetricCard label="Purchase Orders" value={fmt(summary.metrics.po_ordered)} change={null} />
                   <MetricCard label="Potential Input VAT" value={fmt(summary.metrics.input_vat_estimate)} change={null} />
-                  <MetricCard label="Tax in PO Commitments" value={fmt(summary.metrics.po_commitment_tax)} change={null} />
+                  <MetricCard label="Orders Not Yet Billed" value={fmt(summary.metrics.po_not_yet_billed)} change={null} />
                   <MetricCard label="Expenses" value={String(summary.metrics.expense_count)} change={null} />
-                  <MetricCard label="PO Commitment Count" value={String(summary.metrics.po_commitment_count)} change={null} />
+                  <MetricCard label="Purchase Order Count" value={String(summary.metrics.po_count)} change={null} />
                   <MetricCard label="Outstanding Payables" value={fmt(summary.metrics.outstanding_payables)} change={null} />
                 </div>
 
@@ -283,13 +274,13 @@ export default function PurchasesReportPage() {
                     columns={[
                       { key: "vendor_name", header: "Vendor", className: "font-medium" },
                       {
-                        key: "amount",
+                        key: "actual_spend",
                         header: `Spend (${currency})`,
                         className: "text-right font-medium",
-                        render: (r) => fmt((r as { amount: string }).amount),
+                        render: (r) => fmt(r.actual_spend),
                       },
                     ]}
-                    data={summary.spend_by_vendor}
+                    data={summary.vendors}
                     rowKey={(row) => row.vendor_id}
                     emptyMessage="No vendor data for this period."
                   />
@@ -310,9 +301,9 @@ export default function PurchasesReportPage() {
           <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
             <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
               <FilterTabs
-                tabs={sourceTabs}
-                activeTab={sourceFilter}
-                onTabChange={(k) => setSourceFilter(k as typeof sourceFilter)}
+                tabs={statusTabs}
+                activeTab={statusFilter}
+                onTabChange={setStatusFilter}
               />
               <div className="flex flex-col xl:flex-row items-center gap-4">
                 <SearchInput
@@ -334,32 +325,21 @@ export default function PurchasesReportPage() {
                 <Table
                   columns={[
                     {
-                      key: "entry_date",
+                      key: "date",
                       header: "Date",
                       className: "font-medium",
-                      sortKey: "entry_date",
-                      render: (r) => formatDisplayDate(r.entry_date),
+                      sortKey: "date",
+                      render: (r) => formatDisplayDate(r.date),
                     },
                       {
                         key: "reference", header: "Reference",
                         className: "font-medium",
                       },
                       {
-                        key: "entity_name", header: "Vendor",
-                        className: "font-medium", sortKey: "entity_name"
+                        key: "vendor_name", header: "Vendor",
+                        className: "font-medium", sortKey: "vendor_name"
                       },
-                    {
-                      key: "source_type",
-                      header: "Type",
-                      className: "font-medium",
-                      render: (r) => {
-                        return (
-                          <span className="text-xs font-medium text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full capitalize">
-                            {r.source_type === "purchase_order" ? "PO" : "Expense"}
-                          </span>
-                        );
-                      },
-                    },
+                    { key: "category", header: "Category", className: "font-medium" },
                     {
                       key: "status",
                       header: "Status",
@@ -395,7 +375,7 @@ export default function PurchasesReportPage() {
                     },
                   ]}
                   data={sortedLedger}
-                  rowKey={(r) => r.source_id}
+                  rowKey={(r) => r.id}
                   onRowClick={handleLedgerRowClick}
                   sortable
                   sortKey={sortKey ?? undefined}

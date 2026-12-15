@@ -40,25 +40,25 @@ export interface SalesSummaryMetrics {
   overdue_balance: string;
 }
 
-export interface RevenueByCustomer {
+export interface SalesByCustomer {
   customer_id: string;
   customer_name: string;
   invoice_count: number;
-  amount: string;
+  net_revenue: string;
 }
 
-export interface RevenueByCategory {
-  category: string;
-  document_count: number;
-  amount: string;
+export interface SalesByItem {
+  item: string;
+  invoice_count: number;
+  net_revenue: string;
 }
 
 export interface SalesReportSummaryResponse {
-  period: ResolvedPeriod;
+  period: ReportPeriod;
   currency: string;
   metrics: SalesSummaryMetrics;
-  revenue_by_customer: RevenueByCustomer[];
-  revenue_by_category: RevenueByCategory[];
+  customers: SalesByCustomer[];
+  items: SalesByItem[];
 }
 
 export interface SalesLedgerEntry {
@@ -87,48 +87,50 @@ export interface SalesStatusCounts {
 
 // Purchases schemas
 
-export interface PurchasesSummaryMetrics {
-  actual_spend: string;
-  po_commitments: string;
-  input_vat_estimate: string;
-  po_commitment_tax: string;
-  expense_count: number;
-  po_commitment_count: number;
-  outstanding_payables: string;
+export interface PurchasesStatusCounts {
+  all: number;
+  pending: number;
+  partial: number;
+  paid: number;
+  overdue: number;
 }
 
-export interface SpendByVendor {
+export interface PurchasesSummaryMetrics {
+  total_expenses: string;
+  actual_spend: string;
+  input_vat_estimate: string;
+  expense_count: number;
+  outstanding_payables: string;
+  po_count: number;
+  po_ordered: string;
+  po_not_yet_billed: string;
+}
+
+export interface PurchasesByVendor {
   vendor_id: string;
   vendor_name: string;
-  amount: string;
+  actual_spend: string;
 }
 
 export interface PurchasesReportSummaryResponse {
-  period: ResolvedPeriod;
+  period: ReportPeriod;
   currency: string;
   metrics: PurchasesSummaryMetrics;
-  spend_by_vendor: SpendByVendor[];
+  vendors: PurchasesByVendor[];
 }
 
 export interface PurchasesLedgerEntry {
-  source_id: string;
-  source_type: "expense" | "purchase_order";
-  entity_name: string;
+  id: string;
+  vendor_name: string;
   reference: string;
   number: string;
-  category: "expense" | "purchase_order";
-  entry_date: string;
+  category: string;
+  date: string;
   status: string;
   currency: string;
   amount: string;
   tax: string;
   balance_due: string;
-}
-
-export interface PurchasesSourceCounts {
-  all: number;
-  expense: number;
-  purchase_order: number;
 }
 
 // Tax schemas
@@ -147,35 +149,20 @@ export interface TaxByTypeRow {
   document_count: number;
 }
 
-export interface ReportCompleteness {
-  status: "complete" | "partial";
-  excluded_document_count: number;
-  excluded_currencies: string[];
-  reasons: string[];
+export interface TaxConversion {
+  currencies: string[];
+  converted_document_count: number;
+  estimated_document_count: number;
+  settings_rates: Record<string, string>;
 }
-
-export interface ExcludedTaxTransaction {
-  document_id: string;
-  document_type: "invoice" | "expense";
-  reference: string;
-  number: string;
-  transaction_date: string;
-  currency: string;
-  original_amount: string;
-  original_vat_amount: string;
-  reason: string;
-}
-
-export type ExcludedTaxTransactionsResponse =
-  PaginatedApiResponse<ExcludedTaxTransaction>;
 
 export interface TaxReportResponse {
-  period: ResolvedPeriod;
+  period: ReportPeriod;
   currency: string;
   report_label: "VAT reconciliation estimate";
   filing_warning: string;
   limitations: string[];
-  completeness: ReportCompleteness;
+  conversion: TaxConversion;
   metrics: TaxSummaryMetrics;
   sales_by_tax_type: TaxByTypeRow[];
   purchases_by_tax_type: TaxByTypeRow[];
@@ -252,12 +239,15 @@ export interface AgedPayablesSummaryResponse {
 
 // Shared backend period type (in responses)
 
-export interface ResolvedPeriod {
+export interface ReportPeriod {
   range: string;
   date_from: string;
   date_to: string;
-  previous_date_from: string;
-  previous_date_to: string;
+  label: string;
+  comparison: string;
+  compare_from: string | null;
+  compare_to: string | null;
+  compare_label: string | null;
 }
 
 // Aging utilities
@@ -401,7 +391,7 @@ export function getPurchasesLedger(
   period: ReportPeriodFilter,
   currency = DEFAULT_CURRENCY,
   options: {
-    source?: "all" | "expense" | "purchase_order";
+    status?: string;
     search?: string;
     perPage?: number;
     cursor?: string;
@@ -412,7 +402,7 @@ export function getPurchasesLedger(
 ) {
   return apiGet<PaginatedApiResponse<PurchasesLedgerEntry>>("reports/purchases/ledger", {
     ...periodParams(period, currency, reportingDate),
-    source: options.source,
+    status: options.status,
     search: options.search,
     cursor: options.cursor,
     page: options.page,
@@ -426,14 +416,12 @@ export function getPurchasesCounts(
   currency = DEFAULT_CURRENCY,
   options: {
     search?: string;
-    source?: "all" | "expense" | "purchase_order";
   } = {},
   reportingDate?: string
 ) {
-  return apiGet<PurchasesSourceCounts>("reports/purchases/counts", {
+  return apiGet<PurchasesStatusCounts>("reports/purchases/counts", {
     ...periodParams(period, currency, reportingDate),
     search: options.search,
-    source: options.source,
   });
 }
 
@@ -460,35 +448,22 @@ export async function exportPurchasesReport(
 
 export function getTaxReport(
   period: ReportPeriodFilter,
-  options: { strict?: boolean; reportingDate?: string } = {}
+  options: { reportingDate?: string } = {}
 ) {
-  return apiGet<TaxReportResponse>("reports/taxes", {
-    ...periodParams(period, "KES", options.reportingDate),
-    strict: options.strict ?? false,
-  });
-}
-
-export function getExcludedTaxTransactions(
-  period: ReportPeriodFilter,
-  options: { strict?: boolean; page?: number } = {},
-  perPage = 25,
-  reportingDate?: string
-) {
-  return apiGet<PaginatedApiResponse<ExcludedTaxTransaction>>("reports/taxes/excluded", {
-    ...periodParams(period, "KES", reportingDate),
-    page: options.page,
-    per_page: perPage,
-  });
+  return apiGet<TaxReportResponse>(
+    "reports/taxes",
+    periodParams(period, "KES", options.reportingDate)
+  );
 }
 
 export async function exportTaxes(
   period: ReportPeriodFilter,
-  options: { strict?: boolean; reportingDate?: string } = {}
+  options: { reportingDate?: string } = {}
 ) {
-  const download = await apiDownloadWithFilename("reports/taxes/export", {
-    ...periodParams(period, "KES", options.reportingDate),
-    strict: options.strict,
-  });
+  const download = await apiDownloadWithFilename(
+    "reports/taxes/export",
+    periodParams(period, "KES", options.reportingDate)
+  );
   const p = buildReportPeriodParams(period, "KES", options.reportingDate);
   saveBlob(
     download.blob,
