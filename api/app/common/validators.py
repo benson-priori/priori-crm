@@ -158,7 +158,10 @@ def validate_tax_pin(
     if not pin:
         return None
     pin = pin.strip().upper()
-    if (country or "").upper() == "KE" and not KRA_PIN_PATTERN.fullmatch(pin):
+    if (country or "").strip().upper() in {
+        "KE",
+        "KENYA",
+    } and not KRA_PIN_PATTERN.fullmatch(pin):
         raise ValidationException(
             detail="A KRA PIN is a letter, nine digits and a letter, such as P051234567Q.",
             errors=[{"field": field, "reason": "invalid_kra_pin"}],

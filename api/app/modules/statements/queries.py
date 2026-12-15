@@ -9,9 +9,8 @@ views can never disagree:
 - ``Invoice.is_posted`` — an invoice contributes revenue once
   issued (sent / partial / paid / overdue), dated by ``transaction_date``.
   DRAFT and CANCELED invoices are excluded everywhere.
-- ``RECOGNIZED_EXPENSE_STATUSES`` — an expense contributes once recorded
-  (pending / paid / overdue), dated by ``expense_date``. CANCELED
-  expenses are excluded everywhere.
+- ``Expense.is_posted`` — an expense contributes once recorded, dated by
+  ``expense_date``. CANCELED expenses are excluded everywhere.
 
 Amounts:
 
@@ -23,7 +22,8 @@ Amounts:
   gross-per-line figure to group by yet, so the category rows will not
   sum to the (now gross) overview total until that is added. Tracked as
   a follow-up. Document-level invoice discounts are not allocated to
-  lines in v1 (revenue is reported gross of discounts).
+  lines in v1 (revenue is reported gross of discounts), nor are expense
+  discounts.
 - The cashflow ledger lists the same recognized documents, one row per
   document, at their tax-inclusive ``total_due`` (income positive,
   expense negative).
@@ -52,7 +52,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.exceptions import DatabaseException
 from app.common.search import build_search_clause
-from app.constants.enums import CustomerType, ExpenseStatus
+from app.constants.enums import CustomerType
 from app.modules.customers.models import Customer
 from app.modules.expenses.models import Expense, ExpenseLineItem
 from app.modules.invoices.models import Invoice, InvoiceLineItem
@@ -60,13 +60,6 @@ from app.modules.statements.schemas import CashflowCounts
 from app.modules.vendors.models import Vendor
 
 logger = logging.getLogger(__name__)
-
-#: Expense statuses that contribute expenses. Excludes CANCELED.
-RECOGNIZED_EXPENSE_STATUSES: Final[tuple[ExpenseStatus, ...]] = (
-    ExpenseStatus.PENDING,
-    ExpenseStatus.PAID,
-    ExpenseStatus.OVERDUE,
-)
 
 SOURCE_TYPE_INVOICE: Final = "quote_invoice"
 SOURCE_TYPE_EXPENSE: Final = "expense"
@@ -133,7 +126,7 @@ class StatementsRepository:
     @staticmethod
     def _expense_conds(date_from: date, date_to: date, currency: str) -> list:
         return [
-            Expense.status.in_(RECOGNIZED_EXPENSE_STATUSES),
+            Expense.is_posted,
             Expense.expense_date >= date_from,
             Expense.expense_date <= date_to,
             Expense.currency == currency,

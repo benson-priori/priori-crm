@@ -3,7 +3,7 @@
 Single accounting basis: ``DashboardRepository`` *extends*
 ``StatementsRepository`` so every dashboard number derives from the same
 recognition predicates and window conditions as the statements pages
-(``Invoice.is_posted`` / ``RECOGNIZED_EXPENSE_STATUSES``;
+(``Invoice.is_posted`` / ``Expense.is_posted``;
 DRAFT and CANCELED documents are excluded everywhere).
 
 Measurement bases (documented per query):

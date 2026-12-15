@@ -1,8 +1,8 @@
 """The compact A4 statement of account (handoff §6, ``soaDoc``).
 
 ``build_statement_pdf`` draws the layout from a ``StatementDocument``, which
-names the party, the columns and the open documents. ``customer_statement_pdf``
-fills it for a customer; a vendor statement only needs its own filler.
+names the party, the columns and the open documents; ``customer_statement_pdf``
+and ``vendor_statement_pdf`` fill it.
 
 Every text that a user entered goes through ``_text`` or ``_fit``, because
 ReportLab reads paragraph text as markup.
@@ -114,6 +114,8 @@ class StatementDocument:
     credit: Decimal
     rows: Sequence[StatementRow]
     open_rows: Sequence[StatementOpenRow]
+    #: How to pay the organisation: only for those who owe it.
+    show_payment_details: bool = True
 
 
 def customer_statement_pdf(
@@ -178,6 +180,71 @@ def customer_statement_pdf(
                 overdue=invoice.days_overdue > 0,
             )
             for invoice in statement.outstanding_invoices
+        ],
+    )
+    return build_statement_pdf(document, owner=owner, logo_bytes=logo_bytes)
+
+
+def vendor_statement_pdf(
+    statement: Any, owner: Any = None, logo_bytes: bytes | None = None
+) -> bytes:
+    """PDF bytes for a ``VendorStatement``."""
+    vendor = statement.vendor
+    party_lines = [
+        _one_line(vendor.address, vendor.city),
+        f"KRA PIN {vendor.tax_id_pin}" if vendor.tax_id_pin else "",
+    ]
+    document = StatementDocument(
+        title="Vendor Statement",
+        number=statement.statement_number,
+        period_start=statement.period_start,
+        period_end=statement.period_end,
+        currency=vendor.currency,
+        party_label="Vendor",
+        party_name=vendor.vendor_name,
+        party_lines=[line for line in party_lines if line],
+        account=vendor.vendor_code or "",
+        terms_days=vendor.payment_terms_days,
+        charge_label="Billed",
+        charge_noun="bill",
+        balance_label="Balance owed",
+        open_title="Unpaid bills",
+        open_noun="Bill",
+        credit_label="Less vendor credit",
+        footer_label="Queries",
+        show_payment_details=False,
+        opening=statement.summary.opening_balance,
+        charged=statement.summary.invoiced_amount,
+        paid=statement.summary.amount_paid,
+        closing=statement.summary.balance_due,
+        overdue=statement.overdue_amount,
+        credit=statement.vendor_credit,
+        rows=[
+            StatementRow(
+                date=entry.transaction_date,
+                reference=entry.reference or "Payment",
+                note=(
+                    f"for {entry.expense_reference}"
+                    if entry.source_type == "expense_payment"
+                    else entry.detail or ""
+                ),
+                charge=entry.amount if entry.source_type == "expense" else None,
+                paid=entry.payment if entry.source_type == "expense_payment" else None,
+                balance=entry.balance,
+            )
+            for entry in statement.transactions
+            if entry.source_type != "opening_balance"
+        ],
+        open_rows=[
+            StatementOpenRow(
+                reference=expense.expense_reference,
+                issued=expense.expense_date,
+                due_date=expense.due_date,
+                total=expense.total,
+                balance=expense.balance,
+                overdue=expense.days_overdue > 0,
+            )
+            for expense in statement.outstanding_expenses
         ],
     )
     return build_statement_pdf(document, owner=owner, logo_bytes=logo_bytes)
@@ -706,6 +773,8 @@ def _footer(document: StatementDocument, owner: Any) -> Table:
         f"{label}: {value}"
         for label, value in _payment_details_rows(
             getattr(owner, "payment_details", None)
+            if document.show_payment_details
+            else None
         )
         if value
     ] or [getattr(owner, "email", None) or ""]

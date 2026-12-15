@@ -120,10 +120,10 @@ class PurchasesSummaryMetrics(BaseModel):
     """Actual expense metrics plus separately identified PO commitments."""
 
     actual_spend: Decimal = Field(
-        description="Pre-tax actual spend from expense records only"
+        description="Pre-tax actual spend, net of discount, from expenses only"
     )
     po_commitments: Decimal = Field(
-        description="Pre-tax issued/paid PO commitments; not actual spend or AP"
+        description="Pre-tax value of approved and sent POs not yet billed; not spend or AP"
     )
     input_vat_estimate: Decimal = Field(
         description="Expense VAT before invoice/customs eligibility reconciliation"
@@ -164,7 +164,7 @@ class PurchasesLedgerEntry(BaseModel):
     status: str
     currency: str
     amount: Decimal = Field(
-        description="Tax-inclusive total (Expense.total_due or PurchaseOrder.total)"
+        description="Tax-inclusive: an expense's total, or what is not yet billed of a PO"
     )
     tax: Decimal
     balance_due: Decimal

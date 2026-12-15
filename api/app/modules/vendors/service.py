@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import case, func, literal_column, null
+from sqlalchemy import case, func, literal_column
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.common.audit import record_audit_event
@@ -25,20 +25,20 @@ from app.common.exceptions import (
     NotFoundException,
 )
 from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.reference import ReferenceGenerator
 from app.common.search import build_search_clause
-from app.common.statement import (
-    EXCLUDED_STATEMENT_STATUSES,
-    CreditEntry,
-    DebitEntry,
-    StatementGenerator,
-)
+from app.common.statement import StatementRange
 from app.common.statistics import status_counts
+from app.common.validators import validate_tax_pin
 from app.constants.enums import (
     Currency,
     ExpenseStatus,
+    PurchaseCategory,
     PurchaseOrderStatus,
     VendorStatus,
 )
+from app.modules.expenses.models import Expense, ExpensePayment
+from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.vendors.models import Vendor
 from app.modules.vendors.schemas import (
     ContactSearchResponse,
@@ -49,44 +49,15 @@ from app.modules.vendors.schemas import (
     VendorFilterParams,
     VendorPayablesSummary,
     VendorStatement,
-    VendorStatementSummary,
-    VendorStatementTransaction,
     VendorStatusCounts,
     VendorSummary,
     VendorTransactionFilterParams,
     VendorTransactionSummary,
     VendorUpdate,
 )
+from app.modules.vendors.statement import render_pdf, vendor_statement
 
 logger = logging.getLogger(__name__)
-
-# Single source of truth for which expense/bill statuses count as an open
-# payable. Derived from ExpenseStatus so it can never drift back to the
-# fictional "partial"/"sent" values: a payable is open unless it
-# has been PAID or CANCELED.
-OPEN_PAYABLE_STATUSES: tuple[str, ...] = (
-    ExpenseStatus.PENDING,
-    ExpenseStatus.OVERDUE,
-)
-OVERDUE_PAYABLE_STATUS: str = ExpenseStatus.OVERDUE
-CLOSED_PAYABLE_STATUSES: tuple[str, ...] = (
-    ExpenseStatus.PAID,
-    ExpenseStatus.CANCELED,
-)
-
-# Detail-card status filters. Each card collapses lifecycle statuses into a
-# paid/pending split, so we exclude the statuses that are neither: a PO card
-# omits DRAFT (not yet a commitment — "no draft/sent" surfaced separately),
-# and a bill card omits CANCELED (voided).
-CARD_PO_STATUSES: tuple[str, ...] = (
-    PurchaseOrderStatus.SENT,
-    PurchaseOrderStatus.PAID,
-)
-CARD_BILL_STATUSES: tuple[str, ...] = (
-    ExpenseStatus.PENDING,
-    ExpenseStatus.OVERDUE,
-    ExpenseStatus.PAID,
-)
 
 
 class VendorService(StateMachineMixin, ServiceBase):
@@ -119,91 +90,79 @@ class VendorService(StateMachineMixin, ServiceBase):
             )
         return vendor
 
-    def _compute_payables_for_vendor(self, vendor_id: uuid.UUID) -> dict[str, Decimal]:
-        """Compute total_unpaid and overdue_total for a single vendor."""
-        from app.modules.expenses.models import Expense
+    def _ensure_name_is_free(self, name: str, ignore: uuid.UUID | None = None) -> None:
+        """Vendor names are unique in an organisation, whatever their case.
 
-        try:
-            expense_rows = self._db.query(
-                Expense.balance_due.label("balance"),
-                Expense.status.label("status"),
-            ).filter(Expense.vendor_id == vendor_id)
-            union_q = expense_rows.subquery()
-
-            row = self._db.query(
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                union_q.c.status.in_(OPEN_PAYABLE_STATUSES),
-                                union_q.c.balance,
-                            ),
-                            else_=Decimal("0.00"),
-                        )
-                    ),
-                    Decimal("0.00"),
-                ).label("total_unpaid"),
-                func.coalesce(
-                    func.sum(
-                        case(
-                            (
-                                union_q.c.status == OVERDUE_PAYABLE_STATUS,
-                                union_q.c.balance,
-                            ),
-                            else_=Decimal("0.00"),
-                        )
-                    ),
-                    Decimal("0.00"),
-                ).label("overdue_total"),
-            ).one()
-
-            return {
-                "total_unpaid": Decimal(str(row.total_unpaid)),
-                "overdue_total": Decimal(str(row.overdue_total)),
-            }
-
-        except SQLAlchemyError as e:
-            logger.exception("Error computing payables for vendor %s", vendor_id)
-            raise DatabaseException("Failed to compute vendor payables") from e
-
-    def _compute_payables_bulk(
-        self, vendor_ids: list[uuid.UUID]
-    ) -> dict[uuid.UUID, Decimal]:
+        Organisations may already hold duplicates from before this rule, so it
+        is enforced here, under a lock, and not by a database index.
         """
-        Compute total_unpaid (payables) for a list of vendors.
+        ReferenceGenerator(self._db).lock("vendor_name")
+        taken = self._db.query(Vendor.id).filter(
+            func.lower(func.trim(Vendor.vendor_name)) == func.lower(name.strip())
+        )
+        if ignore is not None:
+            taken = taken.filter(Vendor.id != ignore)
+        if taken.first() is not None:
+            raise ConflictException(
+                detail=f"A vendor called '{name.strip()}' already exists",
+                field="vendor_name",
+            )
+
+    def _has_documents(self, vendor_id: uuid.UUID) -> bool:
+        """Whether any expense or purchase order names the vendor."""
+        return any(
+            self._db.query(model.id).filter(model.vendor_id == vendor_id).first()
+            is not None
+            for model in (Expense, PurchaseOrder)
+        )
+
+    def _compute_payables(
+        self, vendor_ids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, dict[str, Decimal]]:
+        """What is owed, and overdue, on each vendor's expenses.
+
+        An overpaid expense owes nothing; its credit does not reduce what is
+        owed on the others here. The statement shows it as one line.
         """
         if not vendor_ids:
             return {}
-
-        from app.modules.expenses.models import Expense
-
         try:
-            expense_rows = self._db.query(
-                Expense.vendor_id.label("vendor_id"),
-                Expense.balance_due.label("balance"),
-                Expense.status.label("status"),
-            ).filter(
-                Expense.vendor_id.in_(vendor_ids),
-                Expense.status.in_(OPEN_PAYABLE_STATUSES),
-            )
-            union_q = expense_rows.subquery()
-
             rows = (
                 self._db.query(
-                    union_q.c.vendor_id,
-                    func.coalesce(func.sum(union_q.c.balance), Decimal("0.00")).label(
-                        "total_unpaid"
+                    Expense.vendor_id,
+                    func.sum(Expense.balance_due),
+                    func.sum(
+                        case(
+                            (
+                                Expense.status == ExpenseStatus.OVERDUE,
+                                Expense.balance_due,
+                            ),
+                            else_=0,
+                        )
                     ),
                 )
-                .group_by(union_q.c.vendor_id)
+                .filter(
+                    Expense.vendor_id.in_(vendor_ids),
+                    Expense.is_posted,
+                    Expense.balance_due > 0,
+                )
+                .group_by(Expense.vendor_id)
                 .all()
             )
-
-            return {row.vendor_id: Decimal(str(row.total_unpaid)) for row in rows}
-
         except SQLAlchemyError as e:
-            logger.exception("Error computing bulk payables")
+            logger.exception("Error computing vendor payables")
             raise DatabaseException("Failed to compute vendor payables") from e
+        return {
+            vendor_id: {
+                "total_unpaid": Decimal(str(unpaid)),
+                "overdue_total": Decimal(str(overdue)),
+            }
+            for vendor_id, unpaid, overdue in rows
+        }
+
+    def _compute_payables_for_vendor(self, vendor_id: uuid.UUID) -> dict[str, Decimal]:
+        nothing = {"total_unpaid": Decimal("0.00"), "overdue_total": Decimal("0.00")}
+        return self._compute_payables([vendor_id]).get(vendor_id, nothing)
 
     def _check_duplicate_email(
         self,
@@ -219,31 +178,6 @@ class VendorService(StateMachineMixin, ServiceBase):
         if exclude_vendor_id:
             query = query.filter(Vendor.id != exclude_vendor_id)
         return query.first()
-
-    def _has_open_transactions(self, vendor_id: uuid.UUID) -> bool:
-        """
-        Return True if the vendor has any pending or overdue transactions.
-
-        """
-        from app.modules.expenses.models import Expense
-
-        try:
-            expense_count = (
-                self._db.query(func.count(Expense.id))
-                .filter(
-                    Expense.vendor_id == vendor_id,
-                    Expense.status.in_(OPEN_PAYABLE_STATUSES),
-                )
-                .scalar()
-            ) or 0
-
-            return expense_count > 0
-
-        except SQLAlchemyError as e:
-            logger.exception(
-                "Error checking open transactions for vendor %s", vendor_id
-            )
-            raise DatabaseException("Failed to check vendor transactions") from e
 
     def _attach_payables(
         self,
@@ -272,6 +206,9 @@ class VendorService(StateMachineMixin, ServiceBase):
         """
         Create a new vendor record.
         """
+        self._ensure_name_is_free(data.vendor_name)
+        tax_id_pin = validate_tax_pin(data.tax_id_pin, data.country, field="taxIdPin")
+
         # Duplicate email guard
         if data.email:
             existing = self._check_duplicate_email(data.email)
@@ -289,6 +226,11 @@ class VendorService(StateMachineMixin, ServiceBase):
 
         try:
             vendor = Vendor(
+                vendor_code=ReferenceGenerator(self._db).next_number(
+                    "VEN", "vendor_code"
+                ),
+                category=data.category or PurchaseCategory.OTHER,
+                payment_terms_days=data.payment_terms_days,
                 vendor_name=data.vendor_name.strip(),
                 address=data.address,
                 email=data.email if data.email else None,
@@ -298,7 +240,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                 website=data.website,
                 currency=data.currency.upper() if data.currency else Currency.KES,
                 vat_number=data.vat_number,
-                tax_id_pin=data.tax_id_pin,
+                tax_id_pin=tax_id_pin,
                 notes=data.notes,
                 status=VendorStatus.ACTIVE,
                 contact_id=data.contact_id,
@@ -368,10 +310,14 @@ class VendorService(StateMachineMixin, ServiceBase):
                 if filters.status:
                     query = query.filter(Vendor.status == filters.status)
 
+                if filters.category:
+                    query = query.filter(Vendor.category == filters.category)
+
                 if filters.search:
                     search_clause = build_search_clause(
                         filters.search,
                         Vendor.vendor_name,
+                        Vendor.vendor_code,
                         Vendor.email,
                         Vendor.phone_primary,
                         Vendor.phone_secondary,
@@ -391,17 +337,21 @@ class VendorService(StateMachineMixin, ServiceBase):
 
             # Batch payables lookup
             vendor_ids = [v.id for v in vendors]
-            payables_map = self._compute_payables_bulk(vendor_ids)
+            payables_map = self._compute_payables(vendor_ids)
 
             items = [
                 VendorSummary(
                     id=v.id,
+                    vendor_code=v.vendor_code,
                     vendor_name=v.vendor_name,
+                    category=v.category,
                     email=v.email,
                     phone_primary=v.phone_primary,
                     status=v.status,
                     currency=v.currency,
-                    payables=payables_map.get(v.id, Decimal("0.00")),
+                    payables=payables_map.get(v.id, {}).get(
+                        "total_unpaid", Decimal("0.00")
+                    ),
                     created_at=v.created_at,
                 )
                 for v in vendors
@@ -462,17 +412,11 @@ class VendorService(StateMachineMixin, ServiceBase):
         PO leg filters on vendor_id and is backed by the (vendor_id, status)
         index. (Bills join here once that module lands, same shape.)
 
-        A purchase order is a non-payable commitment — only the Bill it is
-        converted to drives financials — so its balance is reported
-        as 0.00, mirroring how non-payable docs present a balance. POs are
-        deliberately absent from generate_statement / the cashflow
-        aggregates, which query expenses only.
+        A purchase order is a commitment, so it reports a balance of 0.00: only
+        the expenses that bill it are owed.
         """
         # Confirm vendor exists first so we return 404, not an empty list
         self._get_vendor_or_404(vendor_id)
-
-        from app.modules.expenses.models import Expense
-        from app.modules.purchase_orders.models import PurchaseOrder
 
         try:
             expense_q = self._db.query(
@@ -578,38 +522,30 @@ class VendorService(StateMachineMixin, ServiceBase):
         page: int = 1,
         per_page: int = 10,
     ) -> VendorCardSummary:
-        """Total POs card: POs for the vendor in the period, paid/pending split.
+        """Total POs card: what is on order, split into billed and not yet billed.
 
-        DRAFT POs are excluded (a draft is not yet a commitment). Aggregates
-        are computed in SQL over the whole filtered set; only the requested
-        page of rows is materialised.
+        Counts approved and sent orders, received ones included: a draft or
+        pending order is not a commitment yet, and a cancelled one no longer.
         """
-        from app.modules.purchase_orders.models import PurchaseOrder
-
         vendor = self._get_vendor_or_404(vendor_id)
         try:
             base = self._db.query(PurchaseOrder).filter(
                 PurchaseOrder.vendor_id == vendor_id,
-                PurchaseOrder.status.in_(CARD_PO_STATUSES),
+                PurchaseOrder.stored_status.in_(
+                    [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.SENT]
+                ),
                 PurchaseOrder.order_date >= period_start,
                 PurchaseOrder.order_date <= period_end,
             )
-
-            agg = base.with_entities(
+            unbilled = func.round(
+                PurchaseOrder.total * PurchaseOrder.unbilled_share(), 2
+            )
+            total, pending_total, count = base.with_entities(
                 func.coalesce(func.sum(PurchaseOrder.total), Decimal("0.00")),
-                func.coalesce(
-                    func.sum(
-                        func.least(PurchaseOrder.amount_paid, PurchaseOrder.total)
-                    ),
-                    Decimal("0.00"),
-                ),
-                func.coalesce(
-                    func.sum(func.greatest(PurchaseOrder.balance_due, 0)),
-                    Decimal("0.00"),
-                ),
+                func.coalesce(func.sum(unbilled), Decimal("0.00")),
                 func.count(),
             ).one()
-            total, paid_total, pending_total, count = agg
+            paid_total = total - pending_total
 
             offset, total_pages = self._paginate(page, per_page, count)
             rows = (
@@ -625,7 +561,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                     ref_no=po.po_reference,
                     date=po.order_date,
                     amount=Decimal(str(po.total)),
-                    payment_state="paid" if po.is_paid else "pending",
+                    payment_state="billed" if po.is_fully_billed else "not_billed",
                 )
                 for po in rows
             ]
@@ -661,13 +597,11 @@ class VendorService(StateMachineMixin, ServiceBase):
         expenses are excluded (voided). Paid vs pending is derived from the
         expense status/balance.
         """
-        from app.modules.expenses.models import Expense
-
         vendor = self._get_vendor_or_404(vendor_id)
         try:
             base = self._db.query(Expense).filter(
                 Expense.vendor_id == vendor_id,
-                Expense.status.in_(CARD_BILL_STATUSES),
+                Expense.is_posted,
                 Expense.expense_date >= period_start,
                 Expense.expense_date <= period_end,
             )
@@ -732,76 +666,42 @@ class VendorService(StateMachineMixin, ServiceBase):
     ) -> VendorCardSummary:
         """Total Payments card: everything paid to the vendor in the period.
 
-        Unions PO payments (via PO -> vendor) and expense payments (via
-        Expense -> vendor) into one source-tagged list. A payment is a settled
-        event, so every row is 'paid' and pending_total is always 0.
+        A payment is a settled event, so every row is 'paid' and pending_total
+        is always 0.
         """
-        from app.modules.expenses.models import Expense, ExpensePayment
-        from app.modules.purchase_orders.models import (
-            PurchaseOrder,
-            PurchaseOrderPayment,
-        )
-
         vendor = self._get_vendor_or_404(vendor_id)
         try:
-            # invoice_number only exists on PO payments; expense payments carry
-            # NULL. parent_id is the source document (PO / Expense) so the row's
-            # "View" action can route to it. payment_ref is the payment's own
-            # reference (cheque / txn id).
-            po_leg = (
+            base = (
                 self._db.query(
-                    PurchaseOrderPayment.id.label("id"),
-                    literal_column("'po_payment'").label("source"),
-                    PurchaseOrder.po_reference.label("ref_no"),
-                    PurchaseOrderPayment.payment_date.label("date"),
-                    (
-                        PurchaseOrderPayment.amount * PurchaseOrderPayment.exchange_rate
-                    ).label("amount"),
-                    PurchaseOrderPayment.invoice_number.label("invoice_number"),
-                    PurchaseOrderPayment.reference.label("payment_ref"),
-                    PurchaseOrder.id.label("parent_id"),
-                )
-                .join(PurchaseOrder, PurchaseOrderPayment.po_id == PurchaseOrder.id)
-                .filter(
-                    PurchaseOrder.vendor_id == vendor_id,
-                    PurchaseOrderPayment.payment_date >= period_start,
-                    PurchaseOrderPayment.payment_date <= period_end,
-                )
-            )
-            expense_leg = (
-                self._db.query(
-                    ExpensePayment.id.label("id"),
-                    literal_column("'expense_payment'").label("source"),
+                    ExpensePayment.id,
                     Expense.expense_reference.label("ref_no"),
                     ExpensePayment.payment_date.label("date"),
-                    ExpensePayment.amount.label("amount"),
-                    null().label("invoice_number"),
+                    ExpensePayment.amount,
+                    func.coalesce(
+                        ExpensePayment.invoice_number, Expense.vendor_reference
+                    ).label("invoice_number"),
                     ExpensePayment.reference.label("payment_ref"),
                     Expense.id.label("parent_id"),
                 )
                 .join(Expense, ExpensePayment.expense_id == Expense.id)
                 .filter(
                     Expense.vendor_id == vendor_id,
+                    Expense.is_posted,
                     ExpensePayment.payment_date >= period_start,
                     ExpensePayment.payment_date <= period_end,
                 )
             )
-
-            union_q = po_leg.union_all(expense_leg).subquery()
-
-            total, count = (
-                self._db.query(
-                    func.coalesce(func.sum(union_q.c.amount), Decimal("0.00")),
-                    func.count(),
-                )
-                .select_from(union_q)
-                .one()
-            )
+            total, count = base.with_entities(
+                func.coalesce(func.sum(ExpensePayment.amount), Decimal("0.00")),
+                func.count(),
+            ).one()
 
             offset, total_pages = self._paginate(page, per_page, count)
             rows = (
-                self._db.query(union_q)
-                .order_by(union_q.c.date.desc())
+                base.order_by(
+                    ExpensePayment.payment_date.desc(),
+                    ExpensePayment.payment_number.desc(),
+                )
                 .offset(offset)
                 .limit(per_page)
                 .all()
@@ -809,7 +709,7 @@ class VendorService(StateMachineMixin, ServiceBase):
             items = [
                 VendorCardItem(
                     id=row.id,
-                    source=row.source,
+                    source="expense_payment",
                     ref_no=row.ref_no,
                     date=row.date,
                     amount=Decimal(str(row.amount)),
@@ -881,6 +781,13 @@ class VendorService(StateMachineMixin, ServiceBase):
         "bills": "Total Bills",
     }
 
+    @staticmethod
+    def _split_labels(card: str) -> tuple[str, str]:
+        """What the two parts of a card's total are called."""
+        if card == "purchase_orders":
+            return "Billed", "Not yet billed"
+        return "Paid", "Pending"
+
     def build_card_excel(
         self,
         vendor_id: uuid.UUID,
@@ -901,6 +808,7 @@ class VendorService(StateMachineMixin, ServiceBase):
             vendor_name=vendor.vendor_name,
             currency=vendor.currency,
             items=items,
+            split_labels=self._split_labels(card),
             totals={
                 "total": summary.total,
                 "paid_total": summary.paid_total,
@@ -944,6 +852,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                 "count": summary.count,
             },
             currency=vendor.currency,
+            split_labels=self._split_labels(card),
             owner=owner_info,
             logo_bytes=logo_bytes,
         )
@@ -958,6 +867,35 @@ class VendorService(StateMachineMixin, ServiceBase):
         return f"{safe_vendor}_{safe_card}"
 
     # UPDATE
+
+    def _check_edit(self, vendor: Vendor, changes: dict[str, Any]) -> None:
+        """Refuse an edit that breaks a vendor rule; null means "unchanged"."""
+        for name in ("vendor_name", "currency", "category"):
+            if name in changes and changes[name] is None:
+                del changes[name]
+
+        new_name = changes.get("vendor_name", vendor.vendor_name)
+        if new_name.strip().lower() != vendor.vendor_name.strip().lower():
+            self._ensure_name_is_free(new_name, ignore=vendor.id)
+
+        # The row is locked, and every document that pins the currency locks
+        # it too (vendors/billing.py), so none can appear meanwhile.
+        currency = changes.get("currency", vendor.currency)
+        if currency != vendor.currency and self._has_documents(vendor.id):
+            raise BadRequestException(
+                detail=(
+                    "The currency is locked after the first purchase order or "
+                    f"expense. This vendor is billed in {vendor.currency}."
+                ),
+                field="currency",
+            )
+
+        # A PIN saved before the format was checked does not block other
+        # edits; a new one, or a move to Kenya, is checked.
+        pin = changes.get("tax_id_pin", vendor.tax_id_pin)
+        country = changes.get("country", vendor.country)
+        if (pin, country) != (vendor.tax_id_pin, vendor.country):
+            changes["tax_id_pin"] = validate_tax_pin(pin, country, field="taxIdPin")
 
     def update(
         self,
@@ -980,6 +918,8 @@ class VendorService(StateMachineMixin, ServiceBase):
             update_data = data.model_dump(exclude_unset=True)
             if not update_data:
                 return self._attach_payables(vendor)
+
+            self._check_edit(vendor, update_data)
 
             # Duplicate email check for the new email
             if update_data.get("email"):
@@ -1017,7 +957,7 @@ class VendorService(StateMachineMixin, ServiceBase):
 
             return self._attach_payables(vendor)
 
-        except (NotFoundException, ConflictException):
+        except AppException:
             raise
         except IntegrityError as e:
             self._db.rollback()
@@ -1111,12 +1051,11 @@ class VendorService(StateMachineMixin, ServiceBase):
         try:
             vendor = self._get_vendor_or_404(vendor_id)
 
-            #  Open-transaction guard
-            if self._has_open_transactions(vendor_id):
+            if self._has_documents(vendor_id):
                 raise BadRequestException(
                     detail=(
-                        "This vendor has open transactions. "
-                        "Please resolve all outstanding balances before deleting."
+                        "This vendor has purchase orders or expenses, so it "
+                        "cannot be deleted. Deactivate it instead."
                     ),
                     field="vendor_id",
                 )
@@ -1262,249 +1201,48 @@ class VendorService(StateMachineMixin, ServiceBase):
                 resource="contact",
             )
 
+    # STATEMENT
+
     def generate_statement(
         self,
         vendor_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
     ) -> VendorStatement:
-        """Generate a statement of accounts for a vendor."""
+        """Statement of account for a vendor (see ``vendors/statement.py``)."""
         vendor = self.get_by_id(vendor_id)
-
-        from app.modules.expenses.models import Expense, ExpensePayment
-        from app.modules.purchase_orders.models import (
-            PurchaseOrder,
-            PurchaseOrderPayment,
-        )
-
-        opening_balance = self._calculate_balance_at_date(vendor_id, period_start)
-
-        period_expenses = (
-            self._db.query(Expense)
-            .filter(
-                Expense.vendor_id == vendor_id,
-                Expense.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-                Expense.expense_date >= period_start,
-                Expense.expense_date <= period_end,
-            )
-            .order_by(Expense.expense_date)
-            .all()
-        )
-
-        period_payments = (
-            self._db.query(ExpensePayment)
-            .join(Expense)
-            .filter(
-                Expense.vendor_id == vendor_id,
-                ExpensePayment.payment_date >= period_start,
-                ExpensePayment.payment_date <= period_end,
-                Expense.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-            )
-            .order_by(ExpensePayment.payment_date)
-            .all()
-        )
-
-        period_purchase_orders = (
-            self._db.query(PurchaseOrder)
-            .filter(
-                PurchaseOrder.vendor_id == vendor_id,
-                PurchaseOrder.status.in_(CARD_PO_STATUSES),
-                PurchaseOrder.order_date >= period_start,
-                PurchaseOrder.order_date <= period_end,
-            )
-            .order_by(PurchaseOrder.order_date)
-            .all()
-        )
-
-        period_po_payments = (
-            self._db.query(PurchaseOrderPayment)
-            .join(PurchaseOrder)
-            .filter(
-                PurchaseOrder.vendor_id == vendor_id,
-                PurchaseOrder.status.in_(CARD_PO_STATUSES),
-                PurchaseOrderPayment.payment_date >= period_start,
-                PurchaseOrderPayment.payment_date <= period_end,
-            )
-            .order_by(PurchaseOrderPayment.payment_date)
-            .all()
-        )
-
-        # Build entries for the shared generator
-        debits = [
-            DebitEntry(
-                date=exp.expense_date,
-                description="Expense",
-                amount=exp.total_due,
-                source_type="expense",
-                source_id=str(exp.id),
-                reference=exp.expense_number,
-                detail=exp.expense_reference,
-            )
-            for exp in period_expenses
-        ]
-        debits.extend(
-            DebitEntry(
-                date=po.order_date,
-                description="Purchase Order",
-                amount=po.total,
-                source_type="purchase_order",
-                source_id=str(po.id),
-                reference=po.po_number,
-                detail=po.po_reference,
-            )
-            for po in period_purchase_orders
-        )
-        credits = [
-            CreditEntry(
-                date=pmt.payment_date,
-                description="Payment Made",
-                amount=pmt.amount,
-                source_type="expense_payment",
-                source_id=str(pmt.id),
-                reference=pmt.reference,
-                detail=f"{vendor.currency} {pmt.amount} for {pmt.expense.expense_number}",
-            )
-            for pmt in period_payments
-        ]
-        credits.extend(
-            CreditEntry(
-                date=pmt.payment_date,
-                description="Payment Made",
-                amount=pmt.amount * pmt.exchange_rate,
-                source_type="po_payment",
-                source_id=str(pmt.id),
-                reference=pmt.reference,
-                detail=f"{vendor.currency} {pmt.amount * pmt.exchange_rate} for {pmt.purchase_order.po_number}",
-            )
-            for pmt in period_po_payments
-        )
-
-        # Delegate to shared StatementGenerator
-        txns, summary_data = StatementGenerator.generate(
-            opening_balance=opening_balance,
-            period_start=period_start,
-            debits=debits,
-            credits=credits,
-        )
-
-        transactions = [
-            VendorStatementTransaction(
-                date=t["date"],
-                description=t["description"],
-                source_type=t["source_type"],
-                source_id=t.get("source_id"),
-                reference=t.get("reference"),
-                detail=t.get("detail"),
-                amount=t["amount"],
-                payment=t["payment"],
-                balance=t["balance"],
-            )
-            for t in txns
-        ]
-
-        summary = VendorStatementSummary(
-            opening_balance=summary_data["opening_balance"],
-            invoiced_amount=summary_data["invoiced_amount"],
-            amount_paid=summary_data["amount_paid"],
-            balance_due=summary_data["balance_due"],
-        )
-
-        return VendorStatement(
-            vendor=vendor,
-            period_start=period_start,
-            period_end=period_end,
-            summary=summary,
-            transactions=transactions,
-        )
+        try:
+            return vendor_statement(self._db, vendor, period_start, period_end, preset)
+        except SQLAlchemyError as e:
+            logger.exception("Error generating statement for vendor %s", vendor_id)
+            raise DatabaseException("Failed to generate statement") from e
 
     def generate_statement_pdf(
         self,
         vendor_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
     ) -> tuple[bytes, VendorStatement]:
-        """Generate the vendor statement PDF and return it with its data."""
-        statement = self.generate_statement(vendor_id, period_start, period_end)
-        return self._render_pdf(statement), statement
+        """The statement as a PDF, with its data."""
+        statement = self.generate_statement(vendor_id, period_start, period_end, preset)
+        return render_pdf(self._db, statement), statement
 
     def generate_statement_excel(
         self,
         vendor_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
     ) -> tuple[bytes, VendorStatement]:
-        """Generate the vendor statement Excel workbook and return its data."""
+        """The statement as an Excel workbook, with its data."""
         from app.common.excel import ExcelExporter
+        from app.modules.owner.service import OwnerService
 
-        statement = self.generate_statement(vendor_id, period_start, period_end)
-        return ExcelExporter().export_vendor_statement(statement), statement
-
-    def _calculate_balance_at_date(
-        self,
-        vendor_id: uuid.UUID,
-        as_of_date: date,
-    ) -> Decimal:
-        """Calculate vendor balance as of a specific date (invoiced - paid)."""
-        from app.modules.expenses.models import Expense, ExpensePayment
-        from app.modules.purchase_orders.models import (
-            PurchaseOrder,
-            PurchaseOrderPayment,
-        )
-
-        # Same status predicate on both sides as the customer statement canceled
-        # expenses and payments against them must not move the opening balance.
-        invoiced = self._db.query(func.sum(Expense.total_due)).filter(
-            Expense.vendor_id == vendor_id,
-            Expense.expense_date < as_of_date,
-            Expense.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        po_amount = self._db.query(func.sum(PurchaseOrder.total)).filter(
-            PurchaseOrder.vendor_id == vendor_id,
-            PurchaseOrder.order_date < as_of_date,
-            PurchaseOrder.status.in_(CARD_PO_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        paid = self._db.query(func.sum(ExpensePayment.amount)).join(Expense).filter(
-            Expense.vendor_id == vendor_id,
-            ExpensePayment.payment_date < as_of_date,
-            Expense.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        po_paid = self._db.query(
-            func.sum(PurchaseOrderPayment.amount * PurchaseOrderPayment.exchange_rate)
-        ).join(PurchaseOrder).filter(
-            PurchaseOrder.vendor_id == vendor_id,
-            PurchaseOrderPayment.payment_date < as_of_date,
-            PurchaseOrder.status.in_(CARD_PO_STATUSES),
-        ).scalar() or Decimal("0.00")
-
+        statement = self.generate_statement(vendor_id, period_start, period_end, preset)
+        organisation = OwnerService(self._db).current_profile().full_name
         return (
-            Decimal(str(invoiced))
-            + Decimal(str(po_amount))
-            - Decimal(str(paid))
-            - Decimal(str(po_paid))
+            ExcelExporter().export_vendor_statement(statement, organisation),
+            statement,
         )
-
-    def _render_pdf(self, statement: VendorStatement) -> bytes:
-        """Render a PDF for an already-generated vendor statement.
-
-        Statements are generated on demand for a period and do not carry an
-        immutable owner snapshot, so the renderer resolves live owner branding.
-        Rendering failures are surfaced as explicit application errors so the
-        API returns the same clean failure shape as customer statement PDFs.
-        """
-        from app.common.pdf_renderer import DocumentPdfRenderer
-
-        try:
-            return DocumentPdfRenderer(self._db).render_vendor_statement(statement)
-        except Exception as exc:
-            logger.exception(
-                "Failed to render vendor statement PDF",
-                extra={"vendor_id": str(statement.vendor.id)},
-            )
-            raise AppException(
-                status_code=500,
-                detail="PDF could not be generated. Please try again.",
-                error_code="PDF_GENERATION_FAILED",
-            ) from exc

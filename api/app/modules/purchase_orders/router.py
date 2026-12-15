@@ -28,23 +28,34 @@ from fastapi.responses import StreamingResponse
 
 from app.common import tenancy
 from app.common.analytics import PurchaseOrderEvent, emit_event
-from app.common.dependencies import PurchaseOrderServiceDep, require_privileged
+from app.common.dependencies import (
+    PurchaseOrderServiceDep,
+    require_module,
+    require_privileged,
+)
 from app.common.exceptions import BadRequestException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
+from app.common.statement_api import safe_filename_token
 from app.common.uploads import validate_upload
+from app.constants.enums import (
+    DiscountType,
+    DocumentSource,
+    DocumentType,
+    ModuleKey,
+)
 from app.lib.storage import storage_service
+from app.modules.expenses.schemas import ExpenseResponse
 from app.modules.purchase_orders.schemas import (
+    PurchaseOrderBill,
     PurchaseOrderCalculationResponse,
     PurchaseOrderCreate,
     PurchaseOrderDocumentResponse,
     PurchaseOrderDuplicateResponse,
     PurchaseOrderFilterParams,
     PurchaseOrderLineItemCreate,
-    PurchaseOrderPaymentCreate,
-    PurchaseOrderPaymentResponse,
-    PurchaseOrderPaymentUpdate,
+    PurchaseOrderReceive,
     PurchaseOrderResponse,
     PurchaseOrderSendRequest,
     PurchaseOrderSendResponse,
@@ -68,8 +79,7 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
     summary="Create a new purchase order",
     description=(
         "Create a new purchase order raised against a vendor. Calculates "
-        "subtotal, tax_total and total from the line items. Initial status "
-        "is always DRAFT. No discount in v1."
+        "discount, tax and total from the line items. It starts as a draft."
     ),
     responses={
         201: {"description": "Purchase order created successfully"},
@@ -110,7 +120,10 @@ def list_purchase_orders(
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     filter_status: Annotated[
         str | None,
-        Query(alias="status", description="draft | sent | billed"),
+        Query(
+            alias="status",
+            description="draft | pending | approved | sent | partial | received | canceled",
+        ),
     ] = None,
     vendor_id: Annotated[
         UUID | None,
@@ -134,7 +147,7 @@ def list_purchase_orders(
     ] = None,
     search: Annotated[
         str | None,
-        Query(description="Search PO number, reference, or vendor name"),
+        Query(description="Search number, reference, vendor quote number or vendor"),
     ] = None,
     with_total: Annotated[
         bool,
@@ -222,7 +235,6 @@ async def export_purchase_orders_to_excel(
     # detectable, then trim to the cap for the workbook.
     rows = service.list_for_export(
         filters,
-        include_line_items=include_line_items,
         limit=settings.BATCH_SIZE + 1,
     )
     truncated = len(rows) > settings.BATCH_SIZE
@@ -256,60 +268,6 @@ async def export_purchase_orders_to_excel(
     )
 
 
-@router.get(
-    "/{po_id}/payments/export/excel",
-    summary="Export a purchase order's payments to Excel",
-    description=(
-        "Export all payments recorded against a single purchase order as an "
-        ".xlsx workbook (one row per payment, ordered by payment date). The "
-        "workbook is rendered off the event loop. Returns 404 if the purchase "
-        "order does not exist."
-    ),
-    responses={
-        200: {
-            "description": "Excel file",
-            "content": {
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
-            },
-        },
-        404: {"description": "Purchase order not found"},
-    },
-)
-async def export_purchase_order_payments_to_excel(
-    po_id: UUID,
-    service: PurchaseOrderServiceDep,
-) -> StreamingResponse:
-    import io
-
-    from app.common.excel import ExcelExporter
-    from app.common.export_limiter import run_export
-
-    purchase_order, payments = service.list_payments_for_export(po_id)
-
-    # Fire-and-forget analytics: only the PO id and the row count, no PII.
-    emit_event(
-        PurchaseOrderEvent.PO_PAYMENTS_EXPORTED,
-        {"po_id": str(po_id), "row_count": len(payments)},
-    )
-
-    exporter = ExcelExporter()
-    xlsx_bytes = await run_export(
-        exporter.export_purchase_order_payments, purchase_order, payments
-    )
-
-    filename = (
-        f"PurchaseOrder_{purchase_order.po_reference}_"
-        f"Payments_{reporting_date().strftime('%Y%m%d')}.xlsx"
-    )
-    return StreamingResponse(
-        io.BytesIO(xlsx_bytes),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
-    )
-
-
 # FIXED PATHS  (must precede /{po_id})
 
 
@@ -319,8 +277,7 @@ async def export_purchase_order_payments_to_excel(
     summary="Preview purchase-order totals",
     description=(
         "Calculate subtotal, tax_total and total from line items without "
-        "persisting. Used for real-time frontend recalculation. No discount "
-        "in v1."
+        "persisting. Used for real-time frontend recalculation."
     ),
     responses={
         200: {"description": "Calculated totals"},
@@ -350,6 +307,9 @@ def calculate_purchase_order_totals(
             description="VAT rate as a fraction (e.g. 0.16). Required when vatEnabled.",
         ),
     ] = None,
+    discount_percentage: Annotated[
+        Decimal | None, Query(alias="discountPercentage", ge=0, le=100)
+    ] = None,
 ) -> PurchaseOrderCalculationResponse:
     # Enforce the same validation as the create/update schemas: when VAT is
     # enabled a rate must be supplied. This keeps preview/persist parity for
@@ -370,10 +330,146 @@ def calculate_purchase_order_totals(
 
     return service.calculate_totals(
         line_items,
+        discount_type=DiscountType.PERCENTAGE if discount_percentage else None,
+        discount_percentage=discount_percentage,
         tax_point_date=order_date,
         vat_enabled=vat_enabled,
         vat_rate=vat_rate,
     )
+
+
+def _response(service: PurchaseOrderServiceDep, po_id: UUID) -> PurchaseOrderResponse:
+    """The order as it now stands, with everything the response shows loaded."""
+    return PurchaseOrderResponse.model_validate(service.get_by_id(po_id))
+
+
+#: The version the caller last read; a change since then is refused with a 409.
+RequiredVersion = Annotated[int, Query(alias="expectedVersion")]
+OptionalVersion = Annotated[int | None, Query(alias="expectedVersion")]
+
+_REFUSALS: dict[int | str, dict] = {
+    400: {"description": "Not allowed in the order's current status"},
+    403: {"description": "Insufficient role"},
+    404: {"description": "Purchase order not found"},
+    409: {"description": "The order has changed since it was read"},
+}
+
+
+@router.post(
+    "/{po_id}/submit",
+    response_model=PurchaseOrderResponse,
+    summary="Submit for approval",
+    description="Draft to pending approval.",
+    responses=_REFUSALS,
+)
+def submit_purchase_order(
+    po_id: UUID,
+    service: PurchaseOrderServiceDep,
+    expected_version: OptionalVersion = None,
+) -> PurchaseOrderResponse:
+    service.submit(po_id, expected_version)
+    return _response(service, po_id)
+
+
+@router.post(
+    "/{po_id}/approve",
+    response_model=PurchaseOrderResponse,
+    summary="Approve",
+    description=(
+        "Pending to approved, by an admin or manager. Approving one's own order "
+        "is allowed; who submitted and who approved are both kept."
+    ),
+    responses=_REFUSALS,
+    dependencies=[Depends(require_privileged())],
+)
+def approve_purchase_order(
+    po_id: UUID, service: PurchaseOrderServiceDep, expected_version: RequiredVersion
+) -> PurchaseOrderResponse:
+    service.approve(po_id, expected_version)
+    return _response(service, po_id)
+
+
+@router.post(
+    "/{po_id}/reject",
+    response_model=PurchaseOrderResponse,
+    summary="Reject",
+    description="Pending back to draft, by an admin or manager.",
+    responses=_REFUSALS,
+    dependencies=[Depends(require_privileged())],
+)
+def reject_purchase_order(
+    po_id: UUID,
+    service: PurchaseOrderServiceDep,
+    expected_version: OptionalVersion = None,
+) -> PurchaseOrderResponse:
+    service.reject(po_id, expected_version)
+    return _response(service, po_id)
+
+
+@router.post(
+    "/{po_id}/receive",
+    response_model=PurchaseOrderResponse,
+    summary="Receive items",
+    description=(
+        "Record what arrived on one day, per line and never more than is still "
+        "due. The order then shows as partially received or received."
+    ),
+    responses=_REFUSALS,
+)
+def receive_purchase_order(
+    po_id: UUID,
+    body: PurchaseOrderReceive,
+    service: PurchaseOrderServiceDep,
+    expected_version: RequiredVersion,
+) -> PurchaseOrderResponse:
+    service.receive(po_id, body, expected_version)
+    return _response(service, po_id)
+
+
+@router.post(
+    "/{po_id}/bill",
+    response_model=ExpenseResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Convert to expense",
+    description=(
+        "Create an expense for everything that can be billed now: what was "
+        "received, or the whole order when nothing has been, less what is "
+        "already billed. Cancelling that expense makes it billable again."
+    ),
+    responses=_REFUSALS,
+    dependencies=[
+        Depends(require_privileged()),
+        Depends(require_module(ModuleKey.EXPENSES)),
+    ],
+)
+def bill_purchase_order(
+    po_id: UUID,
+    service: PurchaseOrderServiceDep,
+    expected_version: RequiredVersion,
+    body: PurchaseOrderBill | None = None,
+) -> ExpenseResponse:
+    expense = service.bill(po_id, body or PurchaseOrderBill(), expected_version)
+    return ExpenseResponse.model_validate(expense)
+
+
+@router.post(
+    "/{po_id}/cancel",
+    response_model=PurchaseOrderResponse,
+    summary="Cancel",
+    description=(
+        "Cancel a pending, approved or sent order on which nothing has been "
+        "received or billed. A draft is deleted instead."
+    ),
+    responses=_REFUSALS,
+    dependencies=[Depends(require_privileged())],
+)
+def cancel_purchase_order(
+    po_id: UUID,
+    service: PurchaseOrderServiceDep,
+    expected_version: OptionalVersion = None,
+) -> PurchaseOrderResponse:
+    service.cancel(po_id, expected_version)
+    return _response(service, po_id)
 
 
 @router.post(
@@ -381,8 +477,8 @@ def calculate_purchase_order_totals(
     response_model=PurchaseOrderSendResponse,
     summary="Send purchase order to the vendor by email",
     description=(
-        "Send a DRAFT purchase order to its vendor by email and transition "
-        "it to SENT. The status change and the queued email are committed "
+        "Email an approved purchase order to its vendor and mark it sent. One "
+        "already sent can be sent again. The status change and the queued email are committed "
         "atomically (transactional outbox); SES dispatch then runs outside "
         "the row lock, and a failed first attempt is retried automatically "
         "by the outbox drainer. The recipient defaults to the vendor email "
@@ -390,9 +486,7 @@ def calculate_purchase_order_totals(
     ),
     responses={
         200: {"description": "Purchase order sent (or durably queued)"},
-        400: {
-            "description": ("Not DRAFT, or the vendor has no email address on record")
-        },
+        400: {"description": ("Not approved, or the vendor has no email address")},
         403: {"description": "Insufficient role to send purchase orders"},
         404: {"description": "Purchase order not found"},
     },
@@ -415,105 +509,16 @@ def send_purchase_order(
 
 
 @router.post(
-    "/{po_id}/payments",
-    response_model=PurchaseOrderPaymentResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Record a payment against a purchase order",
-    description=(
-        "Record an auditable payment against a SENT purchase order, reducing "
-        "its balance_due. When the balance reaches zero the purchase order is "
-        "settled to PAID. Overpayment is rejected. A DRAFT purchase order must "
-        "be sent first, and an already-PAID purchase order cannot take further "
-        "payment. Optionally supply documentId to link a proof-of-payment "
-        "document previously uploaded to this purchase order; the document "
-        "must belong to the same PO or a 404 is returned."
-    ),
-    responses={
-        201: {"description": "Payment recorded"},
-        400: {"description": "Not SENT, already paid, or overpayment"},
-        403: {"description": "Insufficient role to record payments"},
-        404: {"description": "Purchase order or proof-of-payment document not found"},
-    },
-    dependencies=[Depends(require_privileged())],
-)
-def record_purchase_order_payment(
-    po_id: UUID,
-    body: PurchaseOrderPaymentCreate,
-    service: PurchaseOrderServiceDep,
-) -> PurchaseOrderPaymentResponse:
-    payment = service.record_payment(po_id, body, user_id=service.actor_id)
-    return PurchaseOrderPaymentResponse.model_validate(payment)
-
-
-@router.put(
-    "/{po_id}/payments/{payment_id}",
-    response_model=PurchaseOrderPaymentResponse,
-    summary="Edit a recorded payment",
-    description=(
-        "Edit a payment recorded against a purchase order. Changing the "
-        "amount re-derives amount_paid / balance_due and may re-open a PAID "
-        "purchase order to SENT or settle a SENT one to PAID. The new amount "
-        "cannot overpay the purchase order. Returns 404 if the payment does "
-        "not belong to the purchase order."
-    ),
-    responses={
-        200: {"description": "Payment updated"},
-        400: {"description": "Overpayment or validation error"},
-        403: {"description": "Insufficient role to edit payments"},
-        404: {"description": "Purchase order or payment not found"},
-    },
-    dependencies=[Depends(require_privileged())],
-)
-def update_purchase_order_payment(
-    po_id: UUID,
-    payment_id: UUID,
-    body: PurchaseOrderPaymentUpdate,
-    service: PurchaseOrderServiceDep,
-) -> PurchaseOrderPaymentResponse:
-    payment = service.update_payment(po_id, payment_id, body, user_id=service.actor_id)
-    return PurchaseOrderPaymentResponse.model_validate(payment)
-
-
-@router.delete(
-    "/{po_id}/payments/{payment_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete a recorded payment",
-    description=(
-        "Delete a payment recorded against a purchase order. amount_paid / "
-        "balance_due are re-derived and, if this payment had settled the "
-        "purchase order, it reverts from PAID to SENT. Any proof-of-payment "
-        "documents grouped under the payment are retained on the purchase "
-        "order (their payment link is cleared). Returns 404 if the payment "
-        "does not belong to the purchase order."
-    ),
-    responses={
-        204: {"description": "Payment deleted"},
-        403: {"description": "Insufficient role to delete payments"},
-        404: {"description": "Purchase order or payment not found"},
-    },
-    dependencies=[Depends(require_privileged())],
-)
-def delete_purchase_order_payment(
-    po_id: UUID,
-    payment_id: UUID,
-    service: PurchaseOrderServiceDep,
-) -> None:
-    service.delete_payment(po_id, payment_id, user_id=service.actor_id)
-
-
-@router.post(
     "/{po_id}/mark-as-sent",
     response_model=PurchaseOrderResponse,
     summary="Mark a purchase order as sent (no email)",
     description=(
-        "Transition a DRAFT purchase order to SENT WITHOUT dispatching an "
-        "email — for when it has been sent to the vendor offline. Stamps "
-        "sent_at and freezes the owner-header snapshot exactly like Send, but "
-        "queues no email. Only DRAFT purchase orders can be marked sent."
+        "Approved to sent without an email, for an order handed to the vendor "
+        "directly. Already sent, it changes nothing."
     ),
     responses={
         200: {"description": "Purchase order marked as sent"},
-        400: {"description": "Not DRAFT"},
+        400: {"description": "Not approved"},
         403: {"description": "Insufficient role to mark purchase orders sent"},
         404: {"description": "Purchase order not found"},
     },
@@ -524,9 +529,7 @@ def mark_purchase_order_as_sent(
     service: PurchaseOrderServiceDep,
 ) -> PurchaseOrderResponse:
     service.mark_as_sent(po_id)
-    # Re-read with vendor + line items eager-loaded for the response.
-    purchase_order = service.get_by_id(po_id)
-    return PurchaseOrderResponse.model_validate(purchase_order)
+    return _response(service, po_id)
 
 
 @router.post(
@@ -535,10 +538,9 @@ def mark_purchase_order_as_sent(
     status_code=status.HTTP_201_CREATED,
     summary="Duplicate purchase order",
     description=(
-        "Create a copy of a purchase order as a new DRAFT. Copies line "
-        "items, currency, notes, Terms & Conditions and the delivery date; "
-        "order_date is reset to today. The Compliance Ref is cleared and "
-        "attached documents are not copied. Available at any status."
+        "Copy a purchase order, whatever its status, into a new draft dated "
+        "today and expected in a week. The vendor must be active. Documents and "
+        "the vendor's quote number are not copied."
     ),
     responses={
         201: {"description": "Purchase order duplicated successfully"},
@@ -605,14 +607,13 @@ def get_purchase_order(
     response_model=PurchaseOrderResponse,
     summary="Update purchase order",
     description=(
-        "Update a purchase order. Only DRAFT purchase orders are editable; "
-        "SENT / BILLED are read-only. currency is locked after the "
-        "first save. Supplying lineItems replaces the full set. Pass "
+        "Edit a draft or pending purchase order. The currency follows the "
+        "vendor. Supplying lineItems replaces the full set. Pass "
         "expectedVersion (from your last GET) for optimistic-lock protection."
     ),
     responses={
         200: {"description": "Purchase order updated"},
-        400: {"description": "Not editable (non-DRAFT) or validation failed"},
+        400: {"description": "Not editable or validation failed"},
         404: {"description": "Purchase order or vendor not found"},
         409: {"description": "Version conflict — concurrent edit detected"},
     },
@@ -640,23 +641,12 @@ def update_purchase_order(
     return PurchaseOrderResponse.model_validate(purchase_order)
 
 
-# NOTE: Cancel is DISABLED in v1. The CANCELED status and
-# PurchaseOrderService.cancel() are retained (dormant) but no route is
-# exposed, so a PO can never be canceled through the API. Re-enabling is a
-# code-only change: restore this endpoint and the SENT->CANCELED edge in
-# PurchaseOrderService.ALLOWED_TRANSITIONS.
-
-
 @router.delete(
     "/{po_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete purchase order",
     description=(
-        "Delete a purchase order. Permitted only for DRAFT purchase orders; "
-        "a SENT or PAID purchase order is a permanent record and cannot be "
-        "deleted. Line items are removed with it. A before-image audit row "
-        "is written atomically with the delete. The X-Delete-Type response "
-        "header reports 'hard'."
+        "Delete a draft for good. Anything later is a record: cancel it instead."
     ),
     responses={
         204: {"description": "Purchase order deleted"},
@@ -671,21 +661,8 @@ def delete_purchase_order(
     service: PurchaseOrderServiceDep,
     response: Response,
 ) -> None:
-    soft_deleted = service.delete(po_id)
-    response.headers["X-Delete-Type"] = "soft" if soft_deleted else "hard"
-
-
-def _safe_filename_token(value: str) -> str:
-    """Reduce a free-text value to a safe Content-Disposition filename token.
-
-    Keeps alphanumerics, dash and underscore; collapses everything else to
-    underscores so a vendor name with spaces, slashes or quotes can never
-    break the header or escape the filename.
-    """
-    import re
-
-    token = re.sub(r"[^A-Za-z0-9_-]+", "_", value).strip("_")
-    return token or "vendor"
+    service.delete(po_id)
+    response.headers["X-Delete-Type"] = "hard"
 
 
 @router.get(
@@ -714,9 +691,8 @@ async def download_purchase_order_pdf(
 
     # Cap concurrent PDF builds and run the blocking render in a worker
     # thread. Loads the PO once (no second query just for the filename).
-    # This is the ORIGINAL document: full amount, no payments shown.
     pdf_data, purchase_order = await run_export(
-        service.generate_pdf_for_download, po_id, False
+        service.generate_pdf_for_download, po_id
     )
 
     emit_event(PurchaseOrderEvent.PO_PDF_DOWNLOADED, {"po_id": str(po_id)})
@@ -724,52 +700,7 @@ async def download_purchase_order_pdf(
     vendor_name = getattr(purchase_order.vendor, "vendor_name", "vendor")
     filename = (
         f"PurchaseOrder_{purchase_order.po_reference}_"
-        f"{_safe_filename_token(vendor_name)}.pdf"
-    )
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
-    )
-
-
-@router.get(
-    "/{po_id}/pdf/statement",
-    summary="Download the current (balance-aware) purchase-order PDF",
-    description=(
-        "Generate and stream the CURRENT purchase-order PDF: the same "
-        "document as /pdf but with Amount Paid and Balance Due rows appended "
-        "to the summary, reflecting payments recorded so far. Read-only and "
-        "available at any status; owner branding comes from the PO's "
-        "immutable snapshot once sent, else the live profile."
-    ),
-    responses={
-        200: {"description": "PDF file", "content": {"application/pdf": {}}},
-        404: {"description": "Purchase order not found"},
-        500: {"description": "PDF could not be generated"},
-    },
-)
-async def download_purchase_order_statement_pdf(
-    po_id: UUID,
-    service: PurchaseOrderServiceDep,
-) -> StreamingResponse:
-    import io
-
-    from app.common.export_limiter import run_export
-
-    # CURRENT document: payments applied + running balance.
-    pdf_data, purchase_order = await run_export(
-        service.generate_pdf_for_download, po_id, True
-    )
-
-    emit_event(PurchaseOrderEvent.PO_PDF_DOWNLOADED, {"po_id": str(po_id)})
-
-    vendor_name = getattr(purchase_order.vendor, "vendor_name", "vendor")
-    filename = (
-        f"PurchaseOrder_{purchase_order.po_reference}_"
-        f"{_safe_filename_token(vendor_name)}_current.pdf"
+        f"{safe_filename_token(vendor_name, 'vendor')}.pdf"
     )
     return StreamingResponse(
         io.BytesIO(pdf_data),
@@ -813,10 +744,8 @@ def list_purchase_order_documents(
         "Attach a supporting document to a purchase order. The file is "
         "validated (type allow-list, max size, magic-byte content sniff) and "
         "written to object storage, then its metadata is persisted. "
-        "Attachments can be added from the View screen at any status "
-        "(including SENT / BILLED) and do not re-open edit mode. "
-        "source must be 'form', 'view' or 'payment_modal' (proof-of-payment "
-        "uploaded in the Record Payment modal). storage_key is never returned."
+        "Files can be added at any status. source: 'form' or 'view'. Payment "
+        "proofs belong on the expense that bills the order."
     ),
     responses={
         201: {"description": "Document uploaded"},
@@ -829,53 +758,19 @@ def upload_purchase_order_document(
     service: PurchaseOrderServiceDep,
     file: UploadFile = File(...),
     source: str = Form("form"),
-    payment_id: UUID | None = Form(None, alias="paymentId"),
-    document_type: str = Form("other", alias="documentType"),
+    document_type: DocumentType = Form(DocumentType.OTHER, alias="documentType"),
 ) -> PurchaseOrderDocumentResponse:
-    from app.constants.enums import DocumentSource
-
     user_id = service.actor_id
 
-    # Classify the attachment: 'invoice' (the bill paid) or 'pop' (proof of
-    # payment) for payment-modal uploads; 'other' for PO-level attachments.
-    from app.constants.enums import DocumentType
-
-    if document_type not in {m.value for m in DocumentType}:
+    # An unknown or payment source is a clear 400, not a database error.
+    if source not in (DocumentSource.FORM, DocumentSource.VIEW):
         raise BadRequestException(
-            detail=f"documentType must be one of: {', '.join(m.value for m in DocumentType)}.",
-            field="documentType",
-        )
-
-    # PO documents support form | view | payment_modal (proof-of-payment
-    # uploaded in the Record Payment modal): reject any other value with a
-    # clear 400 rather than letting the DB CHECK surface an opaque error.
-    try:
-        doc_source = DocumentSource(source)
-    except ValueError as exc:
-        raise BadRequestException(
-            detail="source must be 'form', 'view' or 'payment_modal'.",
-            field="source",
-        ) from exc
-    if doc_source not in (
-        DocumentSource.FORM,
-        DocumentSource.VIEW,
-        DocumentSource.PAYMENT_MODAL,
-    ):
-        raise BadRequestException(
-            detail="source must be 'form', 'view' or 'payment_modal'.",
-            field="source",
+            detail="source must be 'form' or 'view'.", field="source"
         )
 
     # Confirm the PO exists before touching storage — raises NotFoundException
     # otherwise, so we never write an object for a non-existent PO.
     service.get_by_id(po_id)
-
-    # When the upload is proof-of-payment for a specific payment, validate the
-    # payment belongs to this PO before touching storage (scoped lookup raises
-    # 404 on a foreign / unknown payment), so a document can never be grouped
-    # under another PO's payment.
-    if payment_id is not None:
-        service.get_payment(po_id, payment_id)
 
     mime_type = file.content_type or "application/octet-stream"
 
@@ -898,10 +793,9 @@ def upload_purchase_order_document(
         file_size_bytes=file_size_bytes,
         mime_type=mime_type,
         storage_key=storage_key,
-        source=doc_source,
+        source=DocumentSource(source),
         user_id=user_id,
-        payment_id=payment_id,
-        document_type=document_type,
+        document_type=document_type.value,
     )
     return PurchaseOrderDocumentResponse.model_validate(document)
 

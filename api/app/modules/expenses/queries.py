@@ -45,15 +45,20 @@ def apply_expense_filters(query, filters: ExpenseFilterParams | None):
     from app.modules.vendors.models import Vendor
 
     if filters and filters.status:
-        query = query.filter(Expense.status == filters.status)
+        status, _balance = Expense.as_of_columns(filters.as_of)
+        query = query.filter(status == filters.status.value)
     else:
-        query = query.filter(Expense.status != ExpenseStatus.CANCELED)
+        query = query.filter(Expense.is_posted)
 
     if not filters:
         return query
 
     if filters.vendor_id:
         query = query.filter(Expense.vendor_id == filters.vendor_id)
+    if filters.category:
+        query = query.filter(Expense.category == filters.category)
+    if filters.purchase_order_id:
+        query = query.filter(Expense.purchase_order_id == filters.purchase_order_id)
     if filters.date_from:
         query = query.filter(Expense.expense_date >= filters.date_from)
     if filters.date_to:
@@ -69,6 +74,8 @@ def apply_expense_filters(query, filters: ExpenseFilterParams | None):
             filters.search,
             Expense.expense_number,
             Expense.expense_reference,
+            Expense.description,
+            Expense.vendor_reference,
             Vendor.vendor_name,
         )
         if search_clause is not None:
@@ -86,47 +93,26 @@ class ExpenseStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def status_counts(self) -> ExpenseStatusCounts:
-        """
-        Single-query status counts for the filter-tab bar.
+    def status_counts(self, as_of: date | None = None) -> ExpenseStatusCounts:
+        """Counts for the filter-tab bar, by the status the list filters on.
 
-        Every bucket is the stored ``status`` column. Overdue is a real
-        transition (the internal transition-overdue job sets status to
-        OVERDUE), so it is counted like any other status rather than as
-        stored-OVERDUE plus past-due PENDING. The list's Overdue filter
-        returns ``status = 'overdue'`` only, so a superset count would
-        show a bigger tab number than the rows behind it, and pending +
-        overdue would then exceed ``all``. A past-due PENDING expense
-        stays under Pending until the job transitions it — exactly as the
-        table shows it.
-
-        CANCELED is surfaced via its own count, not folded into ``all``,
-        which mirrors the list view: ``apply_expense_filters`` hides
-        CANCELED from the unfiltered (All) list too.
+        Every expense falls in exactly one bucket. Cancelled ones are counted
+        apart and left out of ``all``, as the unfiltered list leaves them out.
         """
         try:
-            rows = (
-                self._db.query(
-                    Expense.status,
+            status, _balance = Expense.as_of_columns(as_of)
+            # Grouped by label: repeating the expression would give it other
+            # bind parameters, which PostgreSQL treats as another expression.
+            counts: dict[str, int] = {
+                row.shown_status: row.cnt
+                for row in self._db.query(
+                    status.label("shown_status"),
                     func.count(Expense.id).label("cnt"),
-                )
-                .group_by(Expense.status)
-                .all()
-            )
-
-            counts: dict[str, int] = {}
-            total = 0
-            for status_val, cnt in rows:
-                counts[status_val] = cnt
-                if status_val != ExpenseStatus.CANCELED:
-                    total += cnt
-
+                ).group_by("shown_status")
+            }
             return ExpenseStatusCounts(
-                all=total,
-                pending=counts.get(ExpenseStatus.PENDING, 0),
-                paid=counts.get(ExpenseStatus.PAID, 0),
-                overdue=counts.get(ExpenseStatus.OVERDUE, 0),
-                canceled=counts.get(ExpenseStatus.CANCELED, 0),
+                all=sum(counts.values()) - counts.get(ExpenseStatus.CANCELED, 0),
+                **counts,
             )
 
         except SQLAlchemyError as exc:
@@ -170,13 +156,7 @@ class ExpenseStatisticsRepository:
                     func.count(
                         case(
                             (
-                                and_(
-                                    Expense.status.in_(
-                                        [ExpenseStatus.PENDING, ExpenseStatus.OVERDUE]
-                                    ),
-                                    Expense.due_date < today,
-                                    Expense.balance_due > 0,
-                                ),
+                                Expense.status == ExpenseStatus.OVERDUE,
                                 Expense.id,
                             )
                         )
@@ -185,16 +165,7 @@ class ExpenseStatisticsRepository:
                         func.sum(
                             case(
                                 (
-                                    and_(
-                                        Expense.status.in_(
-                                            [
-                                                ExpenseStatus.PENDING,
-                                                ExpenseStatus.OVERDUE,
-                                            ]
-                                        ),
-                                        Expense.due_date < today,
-                                        Expense.balance_due > 0,
-                                    ),
+                                    Expense.status == ExpenseStatus.OVERDUE,
                                     Expense.balance_due,
                                 ),
                                 else_=0,
@@ -226,7 +197,7 @@ class ExpenseStatisticsRepository:
                     ).label("avg_days_to_payment"),
                 )
                 .filter(
-                    Expense.status != ExpenseStatus.CANCELED,
+                    Expense.is_posted,
                     Expense.expense_date >= date_from if date_from else True,
                     Expense.expense_date <= date_to if date_to else True,
                 )
@@ -291,7 +262,11 @@ class ExpenseExportQuery:
             query = (
                 self._db.query(Expense)
                 .join(Vendor, Expense.vendor_id == Vendor.id)
-                .options(joinedload(Expense.vendor))
+                .options(
+                    joinedload(Expense.vendor),
+                    joinedload(Expense.purchase_order).lazyload("*"),
+                    selectinload(Expense.payments),
+                )
             )
 
             if include_line_items:

@@ -9,24 +9,32 @@ from decimal import Decimal
 from typing import Any, ClassVar
 
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import joinedload, lazyload
+from sqlalchemy.orm import joinedload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService, document_settings
+from app.common.document_service import document_settings
 from app.common.exceptions import (
     BadRequestException,
+    ConflictException,
     DatabaseException,
     NotFoundException,
 )
-from app.common.financial import (
-    build_line_items,
-    sum_line_totals,
-    validate_line_item_treatments_for_date,
-)
+from app.common.financial import DocumentTotals
 from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.priced_document import items_summary
+from app.common.purchase_document import (
+    PurchaseDocumentService,
+    require_day_between,
+    require_not_future,
+)
 from app.common.reporting_time import reporting_date
-from app.constants.enums import DocumentSource, ExpenseStatus, VendorStatus
+from app.constants.enums import (
+    DocumentSource,
+    DocumentType,
+    ExpenseStatus,
+    PaymentMethod,
+)
 from app.modules.expenses.models import (
     Expense,
     ExpenseDocument,
@@ -48,48 +56,75 @@ from app.modules.expenses.schemas import (
     ExpenseSummary,
     ExpenseUpdate,
 )
+from app.modules.purchase_orders import billing as order_billing
+from app.modules.purchase_orders.models import PurchaseOrder
+from app.modules.purchase_orders.schemas import PurchaseOrderBill
+from app.modules.vendors import billing as vendor_billing
 
 EXPENSE_EAGER_LOAD_OPTIONS = (
     joinedload(Expense.vendor),
     joinedload(Expense.line_items),
     joinedload(Expense.payments),
     joinedload(Expense.documents),
+    joinedload(Expense.purchase_order).lazyload("*"),
 )
 
 logger = logging.getLogger(__name__)
 
 
-class ExpenseService(BaseDocumentService):
+class ExpenseService(PurchaseDocumentService):
     """Service layer for all expense operations.
 
-    Shared state-machine and reference-retry mechanics come from
-    BaseDocumentService; the transition table and reference formats below stay
-    expense-specific. Expenses are vendor-facing and send no customer email,
-    so the email mixin methods are unused here.
+    An expense is a vendor's bill: entered by hand or made by billing a
+    purchase order. Paid, partial and overdue are derived (``Expense.status``),
+    so the only status change is to cancel, and only without payments.
     """
 
-    MAX_RETRIES = 3
-    # Shared reference-retry wiring
-    MAX_REFERENCE_RETRIES = MAX_RETRIES
-
     _document_noun = "expense"
-    _reference_collision_markers = ("expense_number", "expense_reference")
+    _reference_collision_markers = (
+        "expense_number",
+        "expense_reference",
+    )
 
-    # Locked-load wiring (DocumentSendMixin._get_locked). Expenses send no
-    # customer email, so the draft/sent statuses and send hooks stay unset;
-    # only the shared FOR UPDATE row loader is used by the transition paths.
+    # Locked-load wiring (DocumentSendMixin._get_locked). Expenses are not sent.
     _send_model = Expense
+    _line_model = ExpenseLineItem
+    _line_parent = "expense_id"
+    _date_field = "expense_date"
+    _due_field = "due_date"
+    _required_fields = (
+        "vendor_id",
+        "expense_date",
+        "due_date",
+        "line_items",
+        "vat_enabled",
+        "category",
+        "description",
+        "is_recurring",
+    )
+    _audited_fields = (
+        "vendor_id",
+        "expense_date",
+        "due_date",
+        "category",
+        "description",
+        "vendor_reference",
+        "currency",
+        "subtotal",
+        "tax_total",
+        "total_due",
+        "discount_percentage",
+        "vat_enabled",
+        "vat_rate",
+    )
+    _calculation_response_cls = ExpenseCalculationResponse
 
     ALLOWED_TRANSITIONS: ClassVar[dict[ExpenseStatus, list[ExpenseStatus]]] = {
-        ExpenseStatus.PENDING: [
-            ExpenseStatus.PAID,
-            ExpenseStatus.OVERDUE,
-            ExpenseStatus.CANCELED,
-        ],
-        ExpenseStatus.OVERDUE: [ExpenseStatus.PAID, ExpenseStatus.CANCELED],
-        # PAID can still be voided (e.g. a mistaken settlement) -> CANCELED.
+        ExpenseStatus.PENDING: [ExpenseStatus.CANCELED],
+        ExpenseStatus.OVERDUE: [ExpenseStatus.CANCELED],
         ExpenseStatus.PAID: [ExpenseStatus.CANCELED],
-        ExpenseStatus.CANCELED: [],  # terminal
+        ExpenseStatus.PARTIAL: [],
+        ExpenseStatus.CANCELED: [],
     }
 
     def _generate_expense_number(self) -> str:
@@ -115,17 +150,85 @@ class ExpenseService(BaseDocumentService):
             use_max_strategy=True,
         )
 
-    @staticmethod
-    def _build_line_items(
-        raw_items: list[ExpenseLineItemCreate], *, tax_point_date: date
-    ) -> list[dict]:
-        """Delegate to the shared build_line_items helper in common/financial.py."""
-        return build_line_items(raw_items, tax_point_date=tax_point_date)
+    # RULES
+
+    def _is_issued(self, expense: Expense) -> bool:
+        """An expense counts from the moment it is entered: audit every edit."""
+        return True
+
+    def _set_totals(self, expense: Expense, totals: DocumentTotals) -> None:
+        paid = expense.amount_paid or Decimal("0")
+        if totals.total_due < paid:
+            raise BadRequestException(
+                detail=(
+                    "Cannot reduce total below the amount already paid "
+                    f"({expense.currency} {paid})."
+                ),
+                field="line_items",
+            )
+        super()._set_totals(expense, totals)
+        self._settle(expense)
 
     @staticmethod
-    def _sum_line_totals(line_items_data: list[dict]) -> tuple[Decimal, Decimal]:
-        """Delegate to the shared sum_line_totals helper in common/financial.py."""
-        return sum_line_totals(line_items_data)
+    def _settle(expense: Expense, paid_at: datetime | None = None) -> None:
+        """Work out the balance, and stamp the first time nothing is owed."""
+        expense.balance_due = expense.total_due - expense.amount_paid
+        if expense.balance_due > 0:
+            expense.paid_at = None
+        elif expense.paid_at is None:
+            expense.paid_at = paid_at or datetime.now(UTC)
+
+    def _prepare_edit(self, expense: Expense, changes: dict[str, Any]) -> None:
+        if expense.purchase_order_id is not None:
+            self._refuse_order_changes(expense, changes)
+        super()._prepare_edit(expense, changes)
+        if "currency" in changes and expense.has_payments:
+            raise BadRequestException(
+                detail=(
+                    "This expense has payments, so it can only move to a vendor "
+                    f"that is also billed in {expense.currency}."
+                ),
+                field="vendor_id",
+            )
+        new_date = changes.get("expense_date", expense.expense_date)
+        if new_date != expense.expense_date:
+            require_not_future(new_date, what="expense", field="expense_date")
+            first_paid = min((p.payment_date for p in expense.payments), default=None)
+            if first_paid is not None and new_date > first_paid:
+                raise BadRequestException(
+                    detail=(
+                        "The expense date cannot be after its first payment "
+                        f"({first_paid.strftime('%d %B %Y')})."
+                    ),
+                    field="expense_date",
+                )
+
+    @staticmethod
+    def _refuse_order_changes(expense: Expense, changes: dict[str, Any]) -> None:
+        """What bills a purchase order keeps its vendor and lines.
+
+        The same values sent again are no change: older screens always send
+        the whole form.
+        """
+        fields = ("item_name", "description", "quantity", "unit_price", "tax_type")
+        same_lines = [
+            tuple(line[name] for name in fields)
+            for line in changes.get("line_items") or []
+        ] == [
+            tuple(getattr(line, name) for name in fields) for line in expense.line_items
+        ]
+        if same_lines:
+            changes.pop("line_items")
+        for name in ("vendor_id", "line_items"):
+            if name in changes and changes[name] != getattr(expense, name):
+                raise BadRequestException(
+                    detail=(
+                        f"This expense bills purchase order {expense.po_reference}, "
+                        "so its vendor and items cannot be changed. Cancel it and "
+                        "bill the order again instead."
+                    ),
+                    field=name,
+                )
 
     # CREATE
 
@@ -134,93 +237,144 @@ class ExpenseService(BaseDocumentService):
         data: ExpenseCreate,
         user_id: uuid.UUID | None = None,
     ) -> Expense:
+        """Create an expense, with a payment for all of it if already paid.
+
+        Locks the vendor, so their currency cannot change before the expense,
+        which pins it, is saved.
         """
-        Create a new expense record with line items.
-        Initial status is always PENDING.
-        Uses bounded retry for reference number collisions.
-        """
-        from app.modules.vendors.models import Vendor
-
-        vendor = self._db.query(Vendor).filter(Vendor.id == data.vendor_id).first()
-        if not vendor:
-            raise NotFoundException(
-                detail=f"Vendor with ID '{data.vendor_id}' not found",
-                resource="vendor",
-            )
-
-        if vendor.status != VendorStatus.ACTIVE:
-            raise BadRequestException(
-                detail=(
-                    "Cannot create an expense for inactive vendor: "
-                    f"{vendor.vendor_name}"
-                ),
-                field="vendor_id",
-            )
-
-        # Single-currency-per-vendor (mirrors the customer rule on
-        # invoices/quotes): vendor payables and statements sum balance_due
-        # across this vendor's expenses, which is only meaningful in one
-        # currency. Reject an *explicitly* mismatched currency; otherwise
-        # pin to the vendor's currency so a schema default can never
-        # silently drift it.
-        if (
-            "currency" in data.model_fields_set
-            and vendor.currency
-            and data.currency != vendor.currency
-        ):
-            raise BadRequestException(
-                detail=(
-                    f"Expense currency '{data.currency}' does not match the "
-                    f"vendor's currency '{vendor.currency}'. A vendor can "
-                    "only transact in a single currency."
-                ),
-                field="currency",
-            )
-        expense_currency = vendor.currency or data.currency
-
-        # Calculate outside retry loop — deterministic, no DB writes
-        line_items_data = self._build_line_items(
-            data.line_items, tax_point_date=data.expense_date
+        if data.payment is not None:
+            self.require_privileged_actor("record payments")
+        require_not_future(data.expense_date, what="expense", field="expense_date")
+        vendor = vendor_billing.lock_billable_vendor(
+            self._db, data.vendor_id, self._document_noun
         )
-        subtotal, tax_total = self._sum_line_totals(line_items_data)
-        total_due = subtotal + tax_total
+        sent = data.model_fields_set
+        pricing = self._pricing(data)
+        lines, totals = self._price_lines(data.line_items, data.expense_date, pricing)
+        expense = self._save(
+            lines,
+            totals,
+            vendor_id=vendor.id,
+            currency=self._document_currency(
+                vendor, data.currency if "currency" in sent else None
+            ),
+            expense_date=data.expense_date,
+            due_date=data.due_date
+            or vendor_billing.terms_due_date(self._db, vendor, data.expense_date),
+            category=data.category or vendor.category,
+            description=data.description,
+            vendor_reference=data.vendor_reference,
+            is_recurring=data.is_recurring,
+            notes=data.notes,
+            created_by=user_id,
+            **pricing,
+        )
+        if not expense.description:
+            # Older screens have no description field.
+            expense.description = items_summary(expense)
+            self._db.flush()
+        if data.payment is not None:
+            self._apply_payment(
+                expense,
+                ExpensePaymentCreate(
+                    amount=expense.total_due,
+                    payment_date=expense.expense_date,
+                    **data.payment.model_dump(),
+                ),
+                user_id=user_id,
+            )
+        return expense
+
+    def create_from_order(
+        self,
+        order: PurchaseOrder,
+        data: PurchaseOrderBill,
+        user_id: uuid.UUID | None = None,
+    ) -> Expense:
+        """Bill everything on a locked order that can be billed now."""
+        vendor = vendor_billing.lock_billable_vendor(
+            self._db, order.vendor_id, self._document_noun
+        )
+        billable = order.billable_lines
+        pricing = {name: getattr(order, name) for name in self._pricing_fields}
+        lines, totals = self._price_lines(
+            [
+                ExpenseLineItemCreate(
+                    item_name=line.item_name,
+                    description=line.description,
+                    quantity=quantity,
+                    unit_price=line.unit_price,
+                    tax_type=line.tax_type,
+                )
+                for line, quantity in billable
+            ],
+            data.bill_date,
+            pricing,
+        )
+        for priced, (line, quantity) in zip(lines, billable, strict=True):
+            priced["po_line_id"] = line.id
+            line.quantity_billed += quantity
+        expense = self._save(
+            lines,
+            totals,
+            vendor_id=order.vendor_id,
+            purchase_order_id=order.id,
+            currency=order.currency,
+            expense_date=data.bill_date,
+            due_date=data.due_date
+            or vendor_billing.terms_due_date(self._db, vendor, data.bill_date),
+            category=data.category or vendor.category,
+            vendor_reference=data.vendor_reference,
+            is_recurring=False,
+            created_by=user_id,
+            **pricing,
+        )
+        expense.description = f"{order.po_reference} · {items_summary(expense)}"
+        self._db.flush()
+        return expense
+
+    def _pricing(self, data: Any) -> dict[str, Any]:
+        """The pricing fields of a request, with the VAT pair checked."""
+        vat_enabled, vat_rate = self._resolve_vat(
+            data.vat_enabled, data.vat_rate, fields_sent={"vat_enabled"}
+        )
+        return {
+            "discount_percentage": data.discount_percentage,
+            "vat_enabled": vat_enabled,
+            "vat_rate": vat_rate,
+        }
+
+    def _save(
+        self, lines: list[dict], totals: DocumentTotals, **values: Any
+    ) -> Expense:
+        """Store a priced expense under a fresh number."""
+        self._require_positive_total(totals.total_due)
 
         def _build() -> Expense:
             expense = Expense(
                 expense_number=self._generate_expense_number(),
                 expense_reference=self._generate_expense_reference(),
-                vendor_id=data.vendor_id,
-                expense_date=data.expense_date,
-                due_date=data.due_date,
-                currency=expense_currency,
                 status=ExpenseStatus.PENDING,
-                is_recurring=data.is_recurring,
-                subtotal=subtotal,
-                tax_total=tax_total,
-                total_due=total_due,
+                subtotal=totals.subtotal,
+                tax_total=totals.tax_total,
+                total_due=totals.total_due,
                 amount_paid=Decimal("0.00"),
-                balance_due=total_due,
-                notes=data.notes,
-                created_by=user_id,
+                balance_due=totals.total_due,
+                **values,
             )
             self._db.add(expense)
             self._db.flush()
-
-            for item in line_items_data:
-                self._db.add(ExpenseLineItem(expense_id=expense.id, **item))
-            self._db.flush()
+            self._add_lines(expense, lines)
             return expense
 
         expense = self._with_reference_retry(_build, "expense")
-
         logger.info(
             "Created expense: %s",
             expense.expense_number,
             extra={
                 "expense_id": str(expense.id),
-                "vendor_id": str(data.vendor_id),
-                "total_due": float(total_due),
-                "created_by": str(user_id) if user_id else None,
+                "vendor_id": str(expense.vendor_id),
+                "total_due": float(expense.total_due),
             },
         )
         return expense
@@ -285,21 +439,32 @@ class ExpenseService(BaseDocumentService):
         try:
             from app.modules.vendors.models import Vendor
 
-            query = self._db.query(
-                Expense.id,
-                Expense.expense_number,
-                Expense.expense_reference,
-                Expense.vendor_id,
-                Expense.expense_date,
-                Expense.due_date,
-                Expense.status,
-                Expense.currency,
-                Expense.total_due,
-                Expense.balance_due,
-                Expense.is_recurring,
-                Expense.created_at,
-                Vendor.vendor_name.label("vendor_name"),
-            ).join(Vendor, Expense.vendor_id == Vendor.id)
+            as_of = filters.as_of if filters else None
+            status, balance = Expense.as_of_columns(as_of)
+            query = (
+                self._db.query(
+                    Expense.id,
+                    Expense.expense_number,
+                    Expense.expense_reference,
+                    Expense.vendor_id,
+                    Expense.expense_date,
+                    Expense.due_date,
+                    Expense.category,
+                    Expense.description,
+                    Expense.vendor_reference,
+                    Expense.purchase_order_id,
+                    PurchaseOrder.po_reference,
+                    status.label("status"),
+                    Expense.currency,
+                    Expense.total_due,
+                    balance.label("balance_due"),
+                    Expense.is_recurring,
+                    Expense.created_at,
+                    Vendor.vendor_name.label("vendor_name"),
+                )
+                .join(Vendor, Expense.vendor_id == Vendor.id)
+                .outerjoin(PurchaseOrder, Expense.purchase_order_id == PurchaseOrder.id)
+            )
 
             query = self._apply_filters(query, filters)
 
@@ -313,24 +478,11 @@ class ExpenseService(BaseDocumentService):
                 .all()
             )
 
-            items = [
-                ExpenseSummary(
-                    id=row.id,
-                    expense_number=row.expense_number,
-                    expense_reference=row.expense_reference,
-                    vendor_id=row.vendor_id,
-                    vendor_name=row.vendor_name,
-                    expense_date=row.expense_date,
-                    due_date=row.due_date,
-                    status=row.status,
-                    currency=row.currency,
-                    total_due=row.total_due,
-                    balance_due=row.balance_due,
-                    is_recurring=row.is_recurring,
-                    created_at=row.created_at,
-                )
-                for row in rows
-            ]
+            items = []
+            for row in rows:
+                summary = ExpenseSummary.model_validate(row)
+                summary.set_as_of(as_of)
+                items.append(summary)
 
             logger.debug(
                 "Listed expenses (page %d, total %s)",
@@ -365,12 +517,12 @@ class ExpenseService(BaseDocumentService):
             filters, include_line_items=include_line_items, limit=limit
         )
 
-    def get_status_counts(self) -> ExpenseStatusCounts:
+    def get_status_counts(self, as_of: date | None = None) -> ExpenseStatusCounts:
         """Status counts for the filter-tab bar.
 
         Delegates to ExpenseStatisticsRepository.
         """
-        return ExpenseStatisticsRepository(self._db).status_counts()
+        return ExpenseStatisticsRepository(self._db).status_counts(as_of)
 
     def get_statistics(
         self,
@@ -394,9 +546,9 @@ class ExpenseService(BaseDocumentService):
         """
         Update an existing expense with optimistic locking.
 
-        PENDING / OVERDUE: full editing allowed.
-        PAID: read-only — raises BadRequestException.
-        currency: always locked — not present in ExpenseUpdate schema.
+        Editable while something is owed, part-paid included: the balance is
+        worked out again, and the total cannot drop below what is paid. A paid
+        or cancelled expense is read-only. Every edit is audited.
         """
         # Lock row before status check to serialize with concurrent transitions.
         assert_version(self._db, Expense, expense_id, expected_version)
@@ -404,96 +556,23 @@ class ExpenseService(BaseDocumentService):
         expense = self.get_by_id(expense_id)
 
         if not expense.is_editable:
+            reason = "cancelled" if expense.status == ExpenseStatus.CANCELED else "paid"
             raise BadRequestException(
-                detail=(
-                    f"Cannot edit expense in '{expense.status}' status. "
-                    f"Only PENDING and OVERDUE expenses are editable."
-                ),
+                detail=f"This expense cannot be edited because it is {reason}.",
                 field="status",
             )
 
-        update_data = data.model_dump(exclude_unset=True, mode="python")
-
-        if not update_data:
-            return expense  # no-op — nothing to apply
-
-        # Validate vendor change
-        if "vendor_id" in update_data:
-            from app.modules.vendors.models import Vendor
-
-            vendor = (
-                self._db.query(Vendor)
-                .filter(Vendor.id == update_data["vendor_id"])
-                .first()
-            )
-            if not vendor:
-                raise NotFoundException(
-                    detail=f"Vendor '{update_data['vendor_id']}' not found",
-                    resource="vendor",
-                )
-
-        # Cross-field date validation
-        # Pydantic validates only when both dates are in the payload.
-        # Here we also guard the mixed case: one date in payload, one from DB.
-        new_expense_date = update_data.get("expense_date", expense.expense_date)
-        new_due_date = update_data.get("due_date", expense.due_date)
-        if new_due_date < new_expense_date:
-            raise BadRequestException(
-                detail="due_date must be on or after expense_date",
-                field="due_date",
-            )
-
-        if "expense_date" in update_data and "line_items" not in update_data:
-            validate_line_item_treatments_for_date(expense.line_items, new_expense_date)
-
-        # Replace line items
-        if "line_items" in update_data:
-            self._db.query(ExpenseLineItem).filter(
-                ExpenseLineItem.expense_id == expense_id
-            ).delete()
-
-            # Convert raw dicts back to ExpenseLineItemCreate for type safety
-            raw_items: list[dict] = update_data.pop("line_items")
-            typed_items = [ExpenseLineItemCreate(**item) for item in raw_items]
-            line_items_data = self._build_line_items(
-                typed_items, tax_point_date=new_expense_date
-            )
-
-            subtotal, tax_total = self._sum_line_totals(line_items_data)
-            total_due = subtotal + tax_total
-            balance_due = total_due - expense.amount_paid
-
-            if balance_due < Decimal("0.00"):
-                raise BadRequestException(
-                    detail=(
-                        f"Cannot reduce total below the amount already paid "
-                        f"({expense.currency} {expense.amount_paid}). "
-                        f"Remove or reduce payments first."
-                    ),
-                    field="line_items",
-                )
-
-            for item in line_items_data:
-                self._db.add(ExpenseLineItem(expense_id=expense.id, **item))
-
-            update_data["subtotal"] = subtotal
-            update_data["tax_total"] = tax_total
-            update_data["total_due"] = total_due
-            update_data["balance_due"] = balance_due
-
-        # Apply scalar updates
-        for field, value in update_data.items():
-            setattr(expense, field, value)
-
-        expense.version += 1
-        self._db.flush()
+        changes = data.model_dump(exclude_unset=True)
+        if not changes:
+            return expense
+        self._apply_edit(expense, changes)
 
         logger.info(
             "Updated expense: %s",
             expense.expense_number,
             extra={
                 "expense_id": str(expense.id),
-                "updated_fields": list(update_data.keys()),
+                "updated_fields": list(changes.keys()),
                 "new_version": expense.version,
             },
         )
@@ -504,52 +583,47 @@ class ExpenseService(BaseDocumentService):
     def _apply_payment(
         self,
         expense: Expense,
-        amount: Decimal,
-        payment_date,
+        data: ExpensePaymentCreate,
         *,
-        reference: str | None = None,
-        notes: str | None = None,
         document_id: uuid.UUID | None = None,
         user_id: uuid.UUID | None = None,
         paid_at: datetime | None = None,
     ) -> ExpensePayment:
-        """Apply a payment to an already-locked expense and settle if covered.
-
-        Single source of truth for both record_payment and mark_as_paid:
-        creates the audit-trail ExpensePayment, advances amount_paid /
-        balance_due, transitions to PAID when the balance is cleared, and
-        bumps ``version`` exactly once. The caller must have already loaded
-        ``expense`` with ``with_for_update()`` and validated status/amount.
-        """
+        """Add a vendor payment to a locked expense and work out its balance."""
+        require_day_between(
+            data.payment_date,
+            expense.expense_date,
+            what="payment",
+            start="expense",
+            field="payment_date",
+        )
+        # Screens older than payment methods send none, and need no reference.
+        if (
+            "payment_method" in data.model_fields_set
+            and data.payment_method != PaymentMethod.CASH
+            and not data.reference
+        ):
+            raise BadRequestException(
+                detail="A reference is required unless the payment is in cash.",
+                field="reference",
+            )
         payment = ExpensePayment(
             expense_id=expense.id,
-            amount=amount,
-            payment_date=payment_date,
-            reference=reference,
-            notes=notes,
+            payment_number=self._ref_gen().next_number("VP", "vendor_payment_number"),
+            amount=data.amount,
+            payment_date=data.payment_date,
+            payment_method=data.payment_method,
+            reference=data.reference,
+            notes=data.notes,
             document_id=document_id,
             recorded_by=user_id,
         )
         self._db.add(payment)
-
-        expense.amount_paid += amount
-        expense.balance_due = expense.total_due - expense.amount_paid
-
-        if expense.balance_due <= Decimal("0.00"):
-            # Settlement (exact or overpaid). Set status directly (not via
-            # _transition) so the single version bump below is the only
-            # increment for this op. balance_due is NOT clamped: an
-            # overpayment leaves it negative to represent the credit owed back.
-            #
-            # Idempotent for the reconciliation case: a further payment on an
-            # already-PAID expense keeps it PAID and preserves the original
-            # paid_at (only the first settlement stamps the timestamp).
-            expense.status = ExpenseStatus.PAID
-            if expense.paid_at is None:
-                expense.paid_at = paid_at or datetime.now(UTC)
-
+        expense.amount_paid += data.amount
+        self._settle(expense, paid_at)
         expense.version += 1
         self._db.flush()
+        self._db.expire(expense, ["payments"])
 
         # Durable audit trail: commits atomically with the payment.
         record_audit_event(
@@ -560,9 +634,21 @@ class ExpenseService(BaseDocumentService):
             action="payment_recorded",
             after={
                 "payment_id": str(payment.id),
-                "amount": str(amount),
+                "payment_number": payment.payment_number,
+                "amount": str(data.amount),
                 "new_balance": str(expense.balance_due),
                 "new_status": status_value(expense.status),
+            },
+        )
+        logger.info(
+            "Recorded payment %s for expense %s",
+            payment.payment_number,
+            expense.expense_reference,
+            extra={
+                "expense_id": str(expense.id),
+                "payment_id": str(payment.id),
+                "amount": float(data.amount),
+                "new_balance": float(expense.balance_due),
             },
         )
         return payment
@@ -572,86 +658,35 @@ class ExpenseService(BaseDocumentService):
         expense_id: uuid.UUID,
         paid_at: datetime | None = None,
     ) -> Expense:
+        """Record one payment for everything still owed.
+
+        Already settled, it does nothing, so a repeated click is harmless.
+        The row lock makes it wait for a payment being recorded elsewhere.
         """
-        Quick-action: set status to PAID with a full audit trail.
-
-        Creates an ExpensePayment record for the remaining balance_due
-        so that the audit trail is complete
-
-        Uses SELECT FOR UPDATE to prevent TOCTOU race with concurrent
-        record_payment() calls on the same expense row.
-        """
-        # Lock the bare expenses row. Expense.vendor is lazy="joined", which
-        # would otherwise emit a LEFT OUTER JOIN and make Postgres reject
-        # FOR UPDATE ("cannot be applied to the nullable side of an outer
-        # join"). lazyload("*") suppresses the eager join; relationships load
-        # lazily on access afterward.
-        expense = (
-            self._db.query(Expense)
-            .options(lazyload("*"))
-            .filter(Expense.id == expense_id)
-            .with_for_update()
-            .first()
-        )
-        if not expense:
-            raise NotFoundException(
-                detail=f"Expense '{expense_id}' not found",
-                resource="expense",
-            )
-
-        # A CANCELED (voided) expense can never be marked paid.
-        if expense.status == ExpenseStatus.CANCELED:
-            raise BadRequestException(
-                detail="Cannot mark a canceled expense as paid",
-                field="status",
-            )
-
-        now = paid_at or datetime.now(UTC)
-        settlement_amount = expense.balance_due
-
-        # Idempotent reconciliation: an already-settled expense (balance
-        # cleared or overpaid) is a no-op rather than a rejection — the user
-        # may re-run mark-as-paid on something already paid. A non-positive
-        # settlement amount would also violate the amount > 0 CHECK on the
-        # payment row, so never create one here.
-        if settlement_amount <= Decimal("0.00"):
-            # Ensure the status reflects PAID even if it was left PENDING/
-            # OVERDUE with a zero balance for some reason, without recording a
-            # spurious payment.
-            if expense.status != ExpenseStatus.PAID:
-                expense.status = ExpenseStatus.PAID
-                if expense.paid_at is None:
-                    expense.paid_at = now
-                expense.version += 1
-                self._db.flush()
-            logger.info(
-                "mark_as_paid no-op: expense %s already settled",
-                expense.expense_reference,
-                extra={"expense_id": str(expense.id)},
-            )
+        expense: Expense = self._get_locked(expense_id)
+        self._refuse_canceled(expense)
+        if expense.balance_due <= 0:
             return expense
-
         self._apply_payment(
             expense,
-            amount=settlement_amount,
-            payment_date=now.date() if isinstance(now, datetime) else now,
-            reference=f"AUTO-SETTLE-{expense.expense_reference}",
-            notes="Full settlement via mark_as_paid quick action",
-            paid_at=now,
-        )
-
-        logger.info(
-            "Marked expense as paid: %s",
-            expense.expense_reference,
-            extra={
-                "expense_id": str(expense.id),
-                "paid_at": str(expense.paid_at),
-                "payment_amount": str(settlement_amount),
-            },
+            ExpensePaymentCreate(
+                amount=expense.balance_due,
+                payment_date=reporting_date(paid_at) if paid_at else reporting_date(),
+                reference=f"AUTO-SETTLE-{expense.expense_reference}",
+                notes="Full settlement via mark_as_paid quick action",
+            ),
+            user_id=self._actor_id,
+            paid_at=paid_at,
         )
         return expense
 
-    # PAYMENT RECORDING
+    @staticmethod
+    def _refuse_canceled(expense: Expense) -> None:
+        if expense.status == ExpenseStatus.CANCELED:
+            raise BadRequestException(
+                detail="Cannot record payment for a canceled expense",
+                field="status",
+            )
 
     def record_payment(
         self,
@@ -659,64 +694,42 @@ class ExpenseService(BaseDocumentService):
         data: ExpensePaymentCreate,
         user_id: uuid.UUID | None = None,
         document_id: uuid.UUID | None = None,
+        expected_version: int | None = None,
     ) -> ExpensePayment:
+        """Record a vendor payment (VP-0001) against an expense.
+
+        An amount above the balance is accepted on purpose: the app records
+        money that has already left, mistakes included, and the vendor
+        statement then shows the credit.
+
+        The row lock makes two payments at once count one after the other.
+        ``expected_version`` then refuses the second submission of one form;
+        without it, a payment identical to one already there is refused.
         """
-        Record an auditable payment against an expense.
-
-        Status after payment:
-          amount_paid >= total_due → PAID (expense.paid_at set)
-          amount_paid <  total_due → status unchanged (PENDING or OVERDUE)
-        """
-        # Lock the bare expenses row (see mark_as_paid): suppress the
-        # lazy="joined" vendor outer join so Postgres allows FOR UPDATE.
-        expense = (
-            self._db.query(Expense)
-            .options(lazyload("*"))
-            .filter(Expense.id == expense_id)
-            .with_for_update()
-            .first()
-        )
-        if not expense:
-            raise NotFoundException(
-                detail=f"Expense '{expense_id}' not found",
-                resource="expense",
-            )
-
-        # An extra payment may be recorded against an already-PAID / overpaid
-        # expense (reconciliation use case), so there is no PAID rejection
-        # here. A CANCELED expense is the only non-recordable terminal state.
-        if expense.status == ExpenseStatus.CANCELED:
-            raise BadRequestException(
-                detail="Cannot record payment for a canceled expense",
-                field="status",
-            )
-
-        # Overpayment is allowed: this app records payments rather than taking
-        # them. An amount exceeding the balance drives balance_due negative (a
-        # credit owed back) and is no longer rejected.
-
-        payment = self._apply_payment(
-            expense,
-            amount=data.amount,
-            payment_date=data.payment_date,
-            reference=data.reference,
-            notes=data.notes,
-            document_id=document_id,
-            user_id=user_id,
+        expense: Expense = self._get_locked(expense_id)
+        assert_version(self._db, Expense, expense_id, expected_version)
+        self._refuse_canceled(expense)
+        if expected_version is None:
+            self._refuse_repeat(expense, data)
+        return self._apply_payment(
+            expense, data, document_id=document_id, user_id=user_id
         )
 
-        logger.info(
-            "Recorded payment for expense %s",
-            expense.expense_reference,
-            extra={
-                "expense_id": str(expense.id),
-                "payment_id": str(payment.id),
-                "amount": float(data.amount),
-                "new_balance": float(expense.balance_due),
-                "new_status": expense.status,
-            },
-        )
-        return payment
+    @staticmethod
+    def _refuse_repeat(expense: Expense, data: ExpensePaymentCreate) -> None:
+        for paid in expense.payments:
+            if (
+                paid.amount == data.amount
+                and paid.payment_date == data.payment_date
+                and paid.payment_method == data.payment_method
+                and (paid.reference or None) == data.reference
+            ):
+                raise ConflictException(
+                    detail=(
+                        f"{paid.payment_number} already records this payment. If "
+                        "this is another one, give it its own reference."
+                    ),
+                )
 
     # DOCUMENT MANAGEMENT
 
@@ -730,6 +743,7 @@ class ExpenseService(BaseDocumentService):
         source: DocumentSource = DocumentSource.FORM,
         user_id: uuid.UUID | None = None,
         storage: Any | None = None,
+        payment_id: uuid.UUID | None = None,
     ) -> ExpenseDocument:
         """
         Persist document metadata after the file has been written to storage.
@@ -750,10 +764,23 @@ class ExpenseService(BaseDocumentService):
         schedule_delete_on_rollback(self._db, storage or storage_service, storage_key)
 
         # Confirm expense exists — raises NotFoundException if not
-        self.get_by_id(expense_id)
+        expense = self.get_by_id(expense_id)
+        if payment_id is not None and payment_id not in {
+            payment.id for payment in expense.payments
+        }:
+            raise NotFoundException(
+                detail=f"Payment '{payment_id}' not found on this expense",
+                resource="payment",
+            )
 
         document = ExpenseDocument(
             expense_id=expense_id,
+            payment_id=payment_id,
+            document_type=(
+                DocumentType.POP
+                if payment_id or source == DocumentSource.PAYMENT_MODAL
+                else DocumentType.OTHER
+            ),
             filename=filename,
             file_size_bytes=file_size_bytes,
             mime_type=mime_type,
@@ -831,31 +858,34 @@ class ExpenseService(BaseDocumentService):
         )
         return storage_key  # caller deletes from object storage
 
-    # DELETE
+    # CANCEL
 
     def cancel(self, expense_id: uuid.UUID) -> Expense:
-        """Cancel (void) an expense — terminal CANCELED state.
+        """Cancel an expense for good. Only while it has no payments.
 
-        Routes through the state machine so ALLOWED_TRANSITIONS is enforced
-        and the version bump is owned in one place. Idempotency is rejected:
-        an already-CANCELED expense raises rather than transitioning again.
+        One made from a purchase order gives its quantities back, so the
+        order can be billed again.
 
-        Locked load: serializes with record_payment / mark_as_paid so the
-        status check cannot act on a stale row (race-condition contract:
-        all status transitions load FOR UPDATE).
+        Locked load: serializes with payments, so the check cannot act on a
+        stale row.
         """
-        expense = self._get_locked(expense_id)
+        expense: Expense = self._get_locked(expense_id)
 
         if expense.status == ExpenseStatus.CANCELED:
             raise BadRequestException(
                 detail="Expense is already canceled", field="status"
             )
+        if expense.has_payments:
+            raise BadRequestException(
+                detail="An expense with payments cannot be cancelled.",
+                field="status",
+            )
 
         previous_status = expense.status
-        # _transition validates PENDING/OVERDUE/PAID -> CANCELED and bumps
-        # version exactly once.
         self._transition(expense, ExpenseStatus.CANCELED)
+        expense.canceled_at = datetime.now(UTC)
         self._db.flush()
+        order_billing.release_billed(self._db, expense, self._actor_id)
 
         # Durable audit trail .
         record_audit_event(
@@ -875,110 +905,6 @@ class ExpenseService(BaseDocumentService):
         )
         return expense
 
-    def delete(self, expense_id: uuid.UUID) -> bool:
-        """
-        Delete an expense.
-
-        If the expense has payments, it is soft-deleted by transitioning to
-        the terminal CANCELED state (preserving the payment audit trail).
-        Otherwise, it is hard-deleted.
-        Returns True if the expense was soft-deleted so the router can
-        surface the augmented warning text.
-
-        Locked load: serializes with record_payment / mark_as_paid so the
-        had_payments check and the soft/hard-delete decision cannot act on
-        a stale row (race-condition contract: all status transitions load
-        FOR UPDATE). payments/documents load lazily off the locked row.
-        """
-        expense = self._get_locked(expense_id)
-        had_payments = bool(expense.payments)
-        previous_status = expense.status
-
-        try:
-            if had_payments:
-                # Soft-delete via the state machine (CANCELED is first-class),
-                # not a bare status assignment, so the transition is validated
-                # and the version bump happens exactly once.
-                self._transition(expense, ExpenseStatus.CANCELED)
-                record_audit_event(
-                    self._db,
-                    actor_id=self._actor_id,
-                    entity_type="expense",
-                    entity_id=expense.id,
-                    action="soft_deleted",
-                    before={"status": status_value(previous_status)},
-                    after={"status": status_value(ExpenseStatus.CANCELED)},
-                )
-                logger.warning(
-                    "Soft-deleted expense (had payments): %s",
-                    expense.expense_reference,
-                    extra={
-                        "expense_id": str(expense.id),
-                        "had_payments": True,
-                    },
-                )
-            else:
-                # Capture storage keys before the cascading DB delete so we
-                # can purge the underlying files and avoid orphans.
-                storage_keys = [doc.storage_key for doc in expense.documents]
-
-                record_audit_event(
-                    self._db,
-                    actor_id=self._actor_id,
-                    entity_type="expense",
-                    entity_id=expense.id,
-                    action="hard_deleted",
-                    before={
-                        "status": status_value(previous_status),
-                        "expense_number": expense.expense_number,
-                        "total_due": str(expense.total_due),
-                    },
-                )
-                self._db.delete(expense)
-                self._db.flush()
-
-                self._purge_storage_objects(storage_keys)
-
-                logger.info(
-                    "Hard-deleted expense: %s",
-                    expense.expense_reference,
-                    extra={
-                        "expense_id": str(expense.id),
-                        "had_payments": False,
-                        "purged_objects": len(storage_keys),
-                    },
-                )
-                return had_payments
-
-            self._db.flush()
-            return had_payments
-
-        except SQLAlchemyError as exc:
-            logger.exception("Error deleting expense %s", expense_id)
-            raise DatabaseException("Failed to delete expense") from exc
-
-    @staticmethod
-    def _purge_storage_objects(storage_keys: list[str]) -> None:
-        """Best-effort delete of stored objects after a hard delete.
-
-        Storage failures are logged, not raised: the DB record is already
-        gone, so a missed file is a reconciliation concern, not a request
-        failure. A periodic sweep should reconcile any stragglers.
-        """
-        from app.lib.storage import storage_service
-
-        for key in storage_keys:
-            if storage_service.delete_file(key):
-                logger.info(
-                    "Purged orphaned storage object",
-                    extra={"storage_key": key},
-                )
-            else:
-                logger.warning(
-                    "Failed to purge storage object — orphan may remain",
-                    extra={"storage_key": key},
-                )
-
     # DUPLICATE
 
     def duplicate(
@@ -986,126 +912,24 @@ class ExpenseService(BaseDocumentService):
         expense_id: uuid.UUID,
         user_id: uuid.UUID | None = None,
     ) -> Expense:
+        """Copy an expense into a new unpaid one dated today.
+
+        Goes through create(), so tax rules and totals are worked out anew.
+        The due date follows the vendor's terms. The vendor's invoice number
+        and the purchase order belong to the original and are left off.
         """
-        Duplicate an expense as a new PENDING record.
-
-        Rebuilds through create() so current tax eligibility and totals are
-        identical to a newly entered expense.
-        """
-        from datetime import timedelta
-
-        from app.modules.settings import cache
-
         original = self.get_by_id(expense_id)
-        new_expense_date = reporting_date()
-        due_days = cache.load(self._db).documents.expense_due_days
-        payload = ExpenseCreate(
-            vendor_id=original.vendor_id,
-            expense_date=new_expense_date,
-            due_date=new_expense_date + timedelta(days=due_days),
-            currency=original.currency,
-            is_recurring=original.is_recurring,
-            notes=original.notes,
-            line_items=[
-                {
-                    "item_name": item.item_name,
-                    "description": item.description,
-                    "quantity": item.quantity,
-                    "unit_price": item.unit_price,
-                    "tax_type": item.tax_type,
-                }
-                for item in original.line_items
-            ],
+        return self.create(
+            ExpenseCreate(
+                vendor_id=original.vendor_id,
+                expense_date=reporting_date(),
+                currency=original.currency,
+                category=original.category,
+                description=original.description,
+                is_recurring=original.is_recurring,
+                notes=original.notes,
+                line_items=self._copied_lines(original),
+                **{name: getattr(original, name) for name in self._pricing_fields},
+            ),
+            user_id=user_id,
         )
-        return self.create(payload, user_id=user_id)
-
-    # CALCULATION PREVIEW
-
-    @classmethod
-    def calculate_totals(  # type: ignore[override]
-        cls,
-        line_items: list[ExpenseLineItemCreate],
-        *,
-        tax_point_date: date,
-    ) -> ExpenseCalculationResponse:
-        """
-        Calculate totals without persisting — live preview endpoint.
-
-        No discount in v1: total_due = subtotal + tax_total.
-        """
-        calculated_items = cls._build_line_items(
-            line_items, tax_point_date=tax_point_date
-        )
-        subtotal, tax_total = cls._sum_line_totals(calculated_items)
-
-        # Convert Decimals to floats for the response dict structure required
-        formatted_items = []
-        for item in calculated_items:
-            formatted_items.append(
-                {
-                    "item_name": item["item_name"],
-                    "description": item["description"],
-                    "quantity": float(item["quantity"]),
-                    "unit_price": float(item["unit_price"]),
-                    "line_total": float(item["line_total"]),
-                    "tax_type": item["tax_type"],
-                    "tax_amount": float(item["tax_amount"]),
-                }
-            )
-
-        return ExpenseCalculationResponse(
-            subtotal=subtotal,
-            tax_total=tax_total,
-            total_due=subtotal + tax_total,
-            line_items=formatted_items,
-        )
-
-    # NIGHTLY SCHEDULER
-
-    def bulk_transition_overdue(self) -> int:
-        """
-        Bulk-update PENDING expenses past their due_date to OVERDUE.
-
-        Called by the nightly scheduler.
-        Uses synchronize_session=False for efficiency — avoids loading
-        every matched row into Python memory.
-        Explicitly expires all instances so subsequent reads reflect the
-        updated status.
-
-        Deliberate exception to the locked-load transition contract: this
-        is a single atomic UPDATE whose WHERE clause re-checks eligibility
-        row-by-row, so no FOR UPDATE pre-read is needed.
-
-        Returns count of updated rows.
-        """
-
-        try:
-            today = reporting_date()
-
-            updated = (
-                self._db.query(Expense)
-                .filter(
-                    Expense.status == ExpenseStatus.PENDING,
-                    Expense.due_date < today,
-                )
-                .update(
-                    {
-                        Expense.status: ExpenseStatus.OVERDUE,
-                        Expense.version: Expense.version + 1,
-                    },
-                    synchronize_session=False,
-                )
-            )
-            self._db.flush()
-            self._db.expire_all()
-
-            logger.info(
-                "Bulk transitioned %d expenses to OVERDUE",
-                updated,
-                extra={"count": updated, "as_of": str(today)},
-            )
-            return updated
-
-        except SQLAlchemyError as exc:
-            logger.exception("Error in bulk overdue transition")
-            raise DatabaseException("Failed to transition overdue expenses") from exc

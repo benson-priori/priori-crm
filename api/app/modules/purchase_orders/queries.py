@@ -21,7 +21,6 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.common.exceptions import DatabaseException
 from app.common.search import build_search_clause
-from app.constants.enums import PurchaseOrderStatus
 from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderFilterParams,
@@ -60,6 +59,7 @@ def apply_purchase_order_filters(query, filters: PurchaseOrderFilterParams | Non
             filters.search,
             PurchaseOrder.po_number,
             PurchaseOrder.po_reference,
+            PurchaseOrder.vendor_reference,
             Vendor.vendor_name,
         )
         if search_clause is not None:
@@ -78,36 +78,20 @@ class PurchaseOrderStatisticsRepository:
         self._db = db
 
     def status_counts(self) -> PurchaseOrderStatusCounts:
-        """Single-query status counts for the filter-tab bar.
-
-        One grouped COUNT over status — no N+1 and no second round-trip.
-        The PO lifecycle is DRAFT -> SENT -> PAID, so every row is counted
-        in ``all``.
-        """
+        """Every order once, under the status it shows."""
         from sqlalchemy import func
 
         try:
             rows = (
                 self._db.query(
-                    PurchaseOrder.status,
-                    func.count(PurchaseOrder.id).label("cnt"),
+                    PurchaseOrder.status.label("shown_status"),
+                    func.count(PurchaseOrder.id),
                 )
-                .group_by(PurchaseOrder.status)
+                .group_by("shown_status")
                 .all()
             )
-
-            counts: dict[str, int] = {}
-            total = 0
-            for status_val, cnt in rows:
-                counts[status_val] = cnt
-                total += cnt
-
-            return PurchaseOrderStatusCounts(
-                all=total,
-                draft=counts.get(PurchaseOrderStatus.DRAFT, 0),
-                sent=counts.get(PurchaseOrderStatus.SENT, 0),
-                paid=counts.get(PurchaseOrderStatus.PAID, 0),
-            )
+            counts = {str(shown): count for shown, count in rows}
+            return PurchaseOrderStatusCounts(all=sum(counts.values()), **counts)
 
         except SQLAlchemyError as exc:
             logger.exception("Database error getting purchase-order status counts")
@@ -123,13 +107,11 @@ class PurchaseOrderExportQuery:
     def list(
         self,
         filters: PurchaseOrderFilterParams | None = None,
-        include_line_items: bool = False,
         limit: int | None = None,
     ) -> list[PurchaseOrder]:
         """Return full PurchaseOrder ORM rows for Excel export, batch-loaded.
 
-        Vendor eager-joined for the display name; line items via
-        ``selectinload`` only when requested. ``limit`` caps the rows
+        ``limit`` caps the rows
         materialised in memory (the router fetches BATCH_SIZE + 1 to detect
         truncation). Filtering is delegated to the shared
         ``apply_purchase_order_filters`` so it can never drift from the list.
@@ -140,11 +122,13 @@ class PurchaseOrderExportQuery:
             query = (
                 self._db.query(PurchaseOrder)
                 .join(Vendor, PurchaseOrder.vendor_id == Vendor.id)
-                .options(joinedload(PurchaseOrder.vendor))
+                .options(
+                    joinedload(PurchaseOrder.vendor),
+                    # What was received and billed is worked out from these.
+                    selectinload(PurchaseOrder.line_items),
+                    selectinload(PurchaseOrder.expenses).lazyload("*"),
+                )
             )
-
-            if include_line_items:
-                query = query.options(selectinload(PurchaseOrder.line_items))
 
             query = apply_purchase_order_filters(query, filters)
 

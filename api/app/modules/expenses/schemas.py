@@ -9,6 +9,7 @@ from uuid import UUID
 from pydantic import (
     BaseModel,
     Field,
+    PrivateAttr,
     computed_field,
     field_validator,
     model_validator,
@@ -16,11 +17,16 @@ from pydantic import (
 
 from app.common.reporting_time import (
     calculate_days_overdue,
-    check_is_overdue,
     reporting_date,
 )
 from app.common.validators import empty_str_to_none as normalize_empty_str
-from app.constants.enums import Currency, ExpenseStatus, TaxType
+from app.constants.enums import (
+    Currency,
+    ExpenseStatus,
+    PaymentMethod,
+    PurchaseCategory,
+    TaxType,
+)
 
 # VENDOR SUMMARY
 
@@ -104,6 +110,7 @@ class ExpenseLineItemResponse(BaseModel):
     line_total: Decimal
     tax_type: str
     tax_amount: Decimal
+    po_line_id: UUID | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -128,6 +135,8 @@ class ExpenseDocumentResponse(BaseModel):
     file_size_kb: float  # @property on model — readable via from_attributes
     mime_type: str
     source: str
+    document_type: str
+    payment_id: UUID | None = None
     uploaded_at: datetime
     uploaded_by: UUID | None = None
 
@@ -155,6 +164,11 @@ class ExpensePaymentCreate(BaseModel):
         ...,
         alias="paymentDate",
         description="Date the payment was made — required",
+    )
+    payment_method: PaymentMethod = Field(
+        default=PaymentMethod.OTHER,
+        alias="paymentMethod",
+        description="How it was paid. A reference is required unless cash.",
     )
     reference: str | None = Field(
         None,
@@ -185,16 +199,37 @@ class ExpensePaymentCreate(BaseModel):
     }
 
 
+class ExpenseAlreadyPaid(BaseModel):
+    """How an expense entered as already paid was paid, in full, on its date."""
+
+    payment_method: PaymentMethod = Field(..., alias="paymentMethod")
+    reference: str | None = Field(None, max_length=200)
+    notes: str | None = Field(None, max_length=2000)
+
+    @field_validator("reference", "notes", mode="before")
+    @classmethod
+    def empty_str_to_none(cls, v: str | None) -> str | None:
+        return normalize_empty_str(v)
+
+    model_config = {"populate_by_name": True}
+
+
 class ExpensePaymentResponse(BaseModel):
     """Payment record in API responses."""
 
     id: UUID
     expense_id: UUID
+    payment_number: str
     amount: Decimal
     payment_date: date
+    payment_method: str
     reference: str | None = None
     notes: str | None = None
     document_id: UUID | None = None
+    invoice_number: str | None = None
+    original_amount: Decimal | None = None
+    original_currency: str | None = None
+    exchange_rate: Decimal | None = None
     created_at: datetime
     recorded_by: UUID | None = None
 
@@ -217,10 +252,10 @@ class ExpenseCreate(BaseModel):
         alias="expenseDate",
         description="Date the expense was incurred",
     )
-    due_date: date = Field(
-        ...,
+    due_date: date | None = Field(
+        None,
         alias="dueDate",
-        description="Payment due date — must be on or after expense_date",
+        description="On or after expense_date; defaults to the vendor's terms",
     )
     currency: Currency = Field(
         default=Currency.KES,
@@ -243,7 +278,26 @@ class ExpenseCreate(BaseModel):
         description="Vendor-facing or internal notes",
     )
 
-    @field_validator("notes", mode="before")
+    category: PurchaseCategory | None = Field(
+        None, description="Defaults to the vendor's category"
+    )
+    description: str | None = Field(None, max_length=600)
+    vendor_reference: str | None = Field(
+        None,
+        max_length=100,
+        alias="vendorReference",
+        description="The vendor's own invoice number",
+    )
+    discount_percentage: Decimal | None = Field(
+        None, ge=0, le=100, decimal_places=2, alias="discountPercentage"
+    )
+    vat_enabled: bool = Field(False, alias="vatEnabled")
+    vat_rate: Decimal | None = Field(None, ge=0, le=1, alias="vatRate")
+    payment: ExpenseAlreadyPaid | None = Field(
+        None, description="Send when the whole expense is already paid"
+    )
+
+    @field_validator("notes", "description", "vendor_reference", mode="before")
     @classmethod
     def empty_str_to_none(cls, v: str | None) -> str | None:
         return normalize_empty_str(v)
@@ -251,7 +305,7 @@ class ExpenseCreate(BaseModel):
     @model_validator(mode="after")
     def validate_due_date(self) -> "ExpenseCreate":
         """due_date must be on or after expense_date."""
-        if self.due_date < self.expense_date:
+        if self.due_date is not None and self.due_date < self.expense_date:
             raise ValueError("due_date must be on or after expense_date")
         return self
 
@@ -286,13 +340,8 @@ class ExpenseUpdate(BaseModel):
     PATCH semantics via model_dump(exclude_unset=True) in the service —
     identical to QuoteUpdate / InvoiceUpdate pattern.
 
-    currency is deliberately excluded — it is locked after first save.
-    The service update() enforces this by only applying fields present in update_data;
-    since currency never appears in ExpenseUpdate it can never be changed.
-
-    Editing gate enforced in service:
-        PENDING / OVERDUE → editable
-        PAID              → BadRequestException
+    Currency is left out on purpose: it follows the vendor. An expense is
+    editable until it is paid in full or cancelled.
     """
 
     vendor_id: UUID | None = Field(None, alias="vendorId")
@@ -306,7 +355,21 @@ class ExpenseUpdate(BaseModel):
     )
     notes: str | None = Field(None, max_length=5000)
 
-    @field_validator("notes", mode="before")
+    category: PurchaseCategory | None = Field(None)
+    description: str | None = Field(None, max_length=600)
+    vendor_reference: str | None = Field(
+        None,
+        max_length=100,
+        alias="vendorReference",
+        description="The vendor's own invoice number",
+    )
+    discount_percentage: Decimal | None = Field(
+        None, ge=0, le=100, decimal_places=2, alias="discountPercentage"
+    )
+    vat_enabled: bool | None = Field(None, alias="vatEnabled")
+    vat_rate: Decimal | None = Field(None, ge=0, le=1, alias="vatRate")
+
+    @field_validator("notes", "description", "vendor_reference", mode="before")
     @classmethod
     def empty_str_to_none(cls, v: str | None) -> str | None:
         return normalize_empty_str(v)
@@ -333,7 +396,7 @@ class MarkAsPaidRequest(BaseModel):
     Optional body for the Mark-as-Paid action.
 
     paid_at defaults to now() in the service when not provided.
-    This action does NOT create an ExpensePayment record.
+    Records one vendor payment for everything still owed.
     """
 
     paid_at: datetime | None = Field(
@@ -361,11 +424,20 @@ class ExpenseResponse(BaseModel):
 
     expense_date: date
     due_date: date
+    category: str
+    description: str
+    vendor_reference: str | None = None
+    purchase_order_id: UUID | None = None
+    po_reference: str | None = None
     status: str
     currency: str
     is_recurring: bool
 
     subtotal: Decimal
+    discount_percentage: Decimal | None = None
+    discount_value: Decimal
+    vat_enabled: bool
+    vat_rate: Decimal | None = None
     tax_total: Decimal
     total_due: Decimal
     amount_paid: Decimal
@@ -376,6 +448,7 @@ class ExpenseResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     paid_at: datetime | None = None
+    canceled_at: datetime | None = None
     created_by: UUID | None = None
     version: int
 
@@ -385,21 +458,10 @@ class ExpenseResponse(BaseModel):
     payments: list[ExpensePaymentResponse] = Field(default_factory=list)
     documents: list[ExpenseDocumentResponse] = Field(default_factory=list)
 
-    @computed_field
-    @property
-    def is_editable(self) -> bool:
-        """PENDING and OVERDUE are editable; PAID is terminal."""
-        return self.status in (ExpenseStatus.PENDING, ExpenseStatus.OVERDUE)
-
-    @computed_field
-    @property
-    def is_overdue(self) -> bool:
-        return check_is_overdue(self.status, self.due_date)
-
-    @computed_field
-    @property
-    def days_overdue(self) -> int:
-        return calculate_days_overdue(self.status, self.due_date)
+    # Derived on the model
+    is_editable: bool
+    is_overdue: bool
+    days_overdue: int
 
     model_config = {"from_attributes": True}
 
@@ -418,6 +480,11 @@ class ExpenseSummary(BaseModel):
 
     expense_date: date
     due_date: date
+    category: str
+    description: str
+    vendor_reference: str | None = None
+    purchase_order_id: UUID | None = None
+    po_reference: str | None = None
     status: str
     currency: str
     total_due: Decimal
@@ -425,15 +492,26 @@ class ExpenseSummary(BaseModel):
     is_recurring: bool
     created_at: datetime
 
+    _as_of_date: date = PrivateAttr(default_factory=reporting_date)
+
+    def set_as_of(self, as_of: date | None) -> None:
+        """Count days overdue from ``as_of`` instead of today."""
+        if as_of is not None:
+            self._as_of_date = as_of
+
     @computed_field
     @property
     def is_overdue(self) -> bool:
-        return check_is_overdue(self.status, self.due_date)
+        return self.status == ExpenseStatus.OVERDUE
 
     @computed_field
     @property
     def days_overdue(self) -> int:
-        return calculate_days_overdue(self.status, self.due_date)
+        if not self.is_overdue:
+            return 0
+        return calculate_days_overdue(
+            self.status, self.due_date, as_of_date=self._as_of_date
+        )
 
     model_config = {"from_attributes": True}
 
@@ -446,9 +524,10 @@ class ExpenseStatusCounts(BaseModel):
 
     all: int = 0
     pending: int = 0
+    partial: int = 0
     paid: int = 0
-    overdue: int = 0  # stored OVERDUE status (matches the list's status filter)
-    canceled: int = 0  # voided/soft-deleted expenses (excluded from `all`)
+    overdue: int = 0
+    canceled: int = 0  # left out of `all`
 
 
 class ExpenseStatisticsResponse(BaseModel):
@@ -482,6 +561,11 @@ class ExpenseFilterParams(BaseModel):
         None,
         alias="vendorId",
         description="Filter by vendor",
+    )
+    category: PurchaseCategory | None = None
+    purchase_order_id: UUID | None = Field(None, alias="purchaseOrderId")
+    as_of: date | None = Field(
+        None, alias="asOf", description="Work out status and balance on this date"
     )
     date_from: date | None = Field(
         None,
@@ -524,11 +608,12 @@ class ExpenseCalculationResponse(BaseModel):
     """
     Totals preview — POST /expenses/calculate.
 
-    No discount in v1: total_due = subtotal + tax_total.
+    total_due = subtotal - discount + tax_total.
     Mirrors QuoteCalculationResponse / InvoiceCalculationResponse.
     """
 
     subtotal: Decimal
+    discount_value: Decimal
     tax_total: Decimal
     total_due: Decimal
     line_items: list[dict] = Field(

@@ -13,7 +13,7 @@ Creates, in dependency order:
     3. Vendor             (active vendor, KES)
     4. Quote              (draft sales quotation for the customer)
     5. Invoice            (sent, then a partial payment -> status 'partial')
-    6. Purchase order     (sent, then a payment recorded)
+    6. Purchase order     (sent, received, billed; the bill is part paid)
     7. Overpayment demo   (an extra invoice payment -> negative balance_due)
     8. Statement          (prints the customer statement summary)
 
@@ -38,11 +38,14 @@ from decimal import Decimal
 from app.common import tenancy
 from app.common.database import get_db_context
 from app.common.reporting_time import reporting_date
-from app.constants.enums import Currency, CustomerType, PaymentMethod, TaxType
+from app.constants.enums import Currency, CustomerType, PaymentMethod, TaxType, UserRole
 from app.lib.config import settings
+from app.modules.auth.models import User
 from app.modules.customers.models import Customer
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
+from app.modules.expenses.schemas import ExpensePaymentCreate
+from app.modules.expenses.service import ExpenseService
 from app.modules.invoices.schemas import (
     InvoiceCreate,
     InvoiceLineItemCreate,
@@ -53,9 +56,9 @@ from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
 from app.modules.purchase_orders.schemas import (
+    PurchaseOrderBill,
     PurchaseOrderCreate,
     PurchaseOrderLineItemCreate,
-    PurchaseOrderPaymentCreate,
 )
 from app.modules.purchase_orders.service import PurchaseOrderService
 from app.modules.quotes.models import Quote
@@ -271,7 +274,9 @@ def _seed_overpayment(db, invoice_id) -> None:
 
 
 def _seed_purchase_order(db, vendor: Vendor) -> None:
-    svc = PurchaseOrderService(db)
+    # Approving and billing are for managers, so the seed acts as one.
+    manager = User(role=UserRole.ADMIN)
+    svc = PurchaseOrderService(db, current_user=manager)
     po = svc.create(
         PurchaseOrderCreate(
             vendor_id=vendor.id,
@@ -290,17 +295,25 @@ def _seed_purchase_order(db, vendor: Vendor) -> None:
         )
     )
     db.flush()
+    svc.submit(po.id)
+    svc.approve(po.id, po.version)
     svc.mark_as_sent(po.id)
-    svc.record_payment(
-        po.id,
-        PurchaseOrderPaymentCreate(
+    expense = svc.bill(po.id, PurchaseOrderBill(), po.version)
+    ExpenseService(db, current_user=manager).record_payment(
+        expense.id,
+        ExpensePaymentCreate(
             amount=Decimal("100000.00"),
             payment_date=reporting_date(),
+            payment_method=PaymentMethod.BANK_TRANSFER,
             reference="DEMO-PO-PAY-1",
         ),
     )
     db.flush()
-    logger.info("Created purchase order %s (sent, payment recorded)", po.po_reference)
+    logger.info(
+        "Created purchase order %s, billed as %s and part paid",
+        po.po_reference,
+        expense.expense_reference,
+    )
 
 
 def _print_statement(db, customer: Customer) -> None:

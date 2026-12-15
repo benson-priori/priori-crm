@@ -1,238 +1,26 @@
 """
 Pydantic schemas for the Purchase Orders API.
 
-Financial contract (no discount in v1):
-    line_total = quantity x unit_price
-    tax_amount = line_total x tax_rate  (tax_rate from tax_type via get_tax_rate)
-    subtotal   = Σ line_total
-    tax_total  = Σ tax_amount
-    total      = subtotal + tax_total
-
-Mirrors the Expenses module (vendor-facing analog) field-for-field so totals
-are guaranteed identical across the two vendor-facing document types. "Rate"/
-"Amount" are UI/PDF labels only; the wire/DB contract stays
-unit_price/line_total.
-
-Scope:
-- Currency is deliberately absent from PurchaseOrderUpdate — it is locked
-  after first save (the service enforces this by only applying supplied
-  fields).
+Currency and the compliance reference come from the vendor, so neither can be
+written. A purchase order takes no payments: billing it creates an expense.
 """
 
 from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.common.reporting_time import reporting_date
 from app.common.validators import empty_str_to_none as normalize_empty_str
-from app.constants.enums import Currency, PurchaseOrderStatus, TaxType
+from app.constants.enums import (
+    PurchaseCategory,
+    PurchaseOrderStatus,
+    TaxType,
+)
 
 # TERMS & CONDITIONS length cap.
 MAX_TERMS_AND_CONDITIONS_LENGTH = 2000
-
-
-# PAYMENT SCHEMAS
-
-
-class PurchaseOrderPaymentCreate(BaseModel):
-    """Payload for recording a payment against a purchase order.
-
-    Mirrors ExpensePaymentCreate: no payment_method field. amount must be
-    > 0. Overpayment is allowed: this app records and reconciles payments
-    rather than taking them, so an amount exceeding the current balance_due
-    is recorded and drives balance_due negative (a credit owed back).
-
-    ``document_id`` optionally links a proof-of-payment document that was
-    previously uploaded to this purchase order (source: payment_modal).
-    The service validates that the document exists and belongs to the same
-    PO; an invalid or foreign document_id is rejected with a 404/400.
-    """
-
-    amount: Decimal = Field(
-        ...,
-        gt=0,
-        decimal_places=2,
-        description=(
-            "Payment amount — must be > 0. May exceed the current balance_due "
-            "(overpayment is recorded and drives balance_due negative)."
-        ),
-    )
-    payment_date: date = Field(
-        ...,
-        alias="paymentDate",
-        description="Date the payment was made — required",
-    )
-    reference: str = Field(
-        ...,
-        min_length=1,
-        max_length=200,
-        description=(
-            "Transaction ID, cheque number, or remittance reference — required."
-        ),
-    )
-    invoice_number: str | None = Field(
-        None,
-        max_length=200,
-        alias="invoiceNumber",
-        description=(
-            "Free-text reference of the invoice/bill(s) this payment is paid "
-            "against. Optional; one payment may cover several invoices."
-        ),
-    )
-    currency: Currency = Field(
-        ...,
-        description=(
-            "ISO 4217 currency the payment was made in. May differ from the PO "
-            "currency; the applied (PO-currency) amount is amount * exchangeRate."
-        ),
-    )
-    exchange_rate: Decimal = Field(
-        ...,
-        gt=0,
-        alias="exchangeRate",
-        description=(
-            "Rate converting payment currency -> PO currency. Must be 1 when "
-            "the payment currency equals the PO currency. User-overridable."
-        ),
-    )
-    notes: str | None = Field(
-        None,
-        max_length=2000,
-        description="Internal notes for this payment entry",
-    )
-    document_id: UUID | None = Field(
-        None,
-        alias="documentId",
-        description=(
-            "Optional proof-of-payment document previously uploaded to this "
-            "purchase order (source: payment_modal). The document must belong "
-            "to the same PO; a foreign or non-existent document_id is rejected."
-        ),
-    )
-
-    @field_validator("invoice_number", "notes", mode="before")
-    @classmethod
-    def empty_str_to_none(cls, v: str | None) -> str | None:
-        return normalize_empty_str(v)
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "amount": 5000.00,
-                "paymentDate": "2026-06-18",
-                "reference": "TXN-9981234",
-                "invoiceNumber": "INV-4471, INV-4472",
-                "currency": "USD",
-                "exchangeRate": 129.50000000,
-                "notes": "Paid via bank transfer",
-                "documentId": "123e4567-e89b-12d3-a456-426614174000",
-            }
-        },
-    }
-
-
-class PurchaseOrderPaymentUpdate(BaseModel):
-    """Payload for editing an existing payment recorded against a PO.
-
-    PATCH semantics via model_dump(exclude_unset=True) in the service: only
-    supplied fields are applied. Changing ``amount`` re-derives the PO's
-    amount_paid / balance_due and may re-open a PAID PO back to SENT (or
-    settle a SENT PO to PAID) — handled atomically in the service under a
-    row lock. Overpayment is allowed: the new amount may exceed the PO total,
-    leaving balance_due negative to represent the credit owed back.
-    """
-
-    amount: Decimal | None = Field(
-        None,
-        gt=0,
-        decimal_places=2,
-        description=(
-            "New payment amount — must be > 0. May overpay the PO (balance_due "
-            "goes negative to represent the credit owed back)."
-        ),
-    )
-    payment_date: date | None = Field(
-        None,
-        alias="paymentDate",
-        description="Date the payment was made",
-    )
-    reference: str | None = Field(
-        None,
-        min_length=1,
-        max_length=200,
-        description=(
-            "Transaction ID, cheque number, or remittance reference. When "
-            "supplied it must be non-empty (reference is required and cannot "
-            "be cleared)."
-        ),
-    )
-    invoice_number: str | None = Field(
-        None,
-        max_length=200,
-        alias="invoiceNumber",
-        description="Free-text reference of the invoice/bill(s) paid against",
-    )
-    currency: Currency | None = Field(
-        None,
-        description="ISO 4217 currency the payment was made in",
-    )
-    exchange_rate: Decimal | None = Field(
-        None,
-        gt=0,
-        alias="exchangeRate",
-        description="Rate converting payment currency -> PO currency (> 0)",
-    )
-    notes: str | None = Field(
-        None,
-        max_length=2000,
-        description="Internal notes for this payment entry",
-    )
-
-    @field_validator("invoice_number", "notes", mode="before")
-    @classmethod
-    def empty_str_to_none(cls, v: str | None) -> str | None:
-        return normalize_empty_str(v)
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "amount": 4500.00,
-                "paymentDate": "2026-06-19",
-                "reference": "TXN-9981234",
-                "invoiceNumber": "INV-4471",
-                "currency": "USD",
-                "exchangeRate": 129.50000000,
-                "notes": "Corrected amount",
-            }
-        },
-    }
-
-
-class PurchaseOrderPaymentResponse(BaseModel):
-    """Payment record in API responses.
-
-    ``document_id`` references the optional proof-of-payment attachment;
-    the attachment's ``storage_key`` is never surfaced (security gate F).
-    """
-
-    id: UUID
-    po_id: UUID
-    amount: Decimal
-    payment_date: date
-    reference: str | None = None
-    invoice_number: str | None = None
-    currency: str
-    exchange_rate: Decimal
-    notes: str | None = None
-    document_id: UUID | None = None
-    created_at: datetime
-    recorded_by: UUID | None = None
-
-    model_config = {"from_attributes": True}
 
 
 # DOCUMENT SCHEMAS
@@ -249,7 +37,6 @@ class PurchaseOrderDocumentResponse(BaseModel):
 
     id: UUID
     po_id: UUID
-    payment_id: UUID | None = None
     filename: str
     file_size_bytes: int
     file_size_kb: float  # @property on the model — readable via from_attributes
@@ -292,8 +79,7 @@ class PurchaseOrderLineItemCreate(BaseModel):
     """Payload for a single PO line item — used on create and full line-item
     replace, and as the input to the calculation-preview endpoint.
 
-    Mirrors ExpenseLineItemCreate field-for-field so totals are guaranteed
-    identical across the two vendor-facing document types.
+    Same fields as ExpenseLineItemCreate, so billing copies lines as they are.
     """
 
     item_name: str = Field(
@@ -324,9 +110,9 @@ class PurchaseOrderLineItemCreate(BaseModel):
         description="Price per unit — zero allowed for zero-rated items",
     )
     tax_type: TaxType = Field(
-        default=TaxType.VAT_16,
+        default=TaxType.NO_TAX,
         alias="taxType",
-        description="Tax type applied to this line item",
+        description="Tax on this line. Ignored when VAT is on for the order.",
     )
 
     model_config = {
@@ -351,6 +137,8 @@ class PurchaseOrderLineItemResponse(BaseModel):
     item_name: str
     description: str
     quantity: Decimal
+    quantity_received: Decimal
+    quantity_billed: Decimal
     unit_price: Decimal
     line_total: Decimal
     tax_type: str
@@ -411,6 +199,15 @@ class PurchaseOrderCreate(BaseModel):
         alias="termsAndConditions",
         description="Terms & conditions — max 2000 characters",
     )
+    vendor_reference: str | None = Field(
+        None,
+        max_length=200,
+        alias="vendorReference",
+        description="The vendor's quote number",
+    )
+    discount_percentage: Decimal | None = Field(
+        None, ge=0, le=100, decimal_places=2, alias="discountPercentage"
+    )
     vat_enabled: bool = Field(
         default=False,
         alias="vatEnabled",
@@ -437,7 +234,11 @@ class PurchaseOrderCreate(BaseModel):
     )
 
     @field_validator(
-        "notes", "terms_and_conditions", "vat_compliance_ref", mode="before"
+        "notes",
+        "terms_and_conditions",
+        "vat_compliance_ref",
+        "vendor_reference",
+        mode="before",
     )
     @classmethod
     def empty_str_to_none(cls, v: str | None) -> str | None:
@@ -486,18 +287,8 @@ class PurchaseOrderUpdate(BaseModel):
     PATCH semantics via model_dump(exclude_unset=True) in the service —
     identical to ExpenseUpdate / QuoteUpdate.
 
-    Deliberately excluded from the writable surface:
-    - ``currency`` — locked after first save (never editable);
-    - ``compliance_ref`` — derived from the vendor; a vendor change re-derives
-      it in the service, so it is not client-editable;
-    - ``is_recurring`` — the recurring field has been removed from the PO flow.
-
-    The service update() only applies fields present in the payload, so a
-    field absent here can never be changed through this endpoint.
-
-    Editing gate enforced in service:
-        DRAFT          -> editable
-        SENT / PAID    -> BadRequestException (§13 inline banner)
+    Editable while draft or pending. Currency and compliance reference follow
+    the vendor, so a new vendor brings their own.
     """
 
     vendor_id: UUID | None = Field(None, alias="vendorId")
@@ -514,6 +305,15 @@ class PurchaseOrderUpdate(BaseModel):
         max_length=MAX_TERMS_AND_CONDITIONS_LENGTH,
         alias="termsAndConditions",
     )
+    vendor_reference: str | None = Field(
+        None,
+        max_length=200,
+        alias="vendorReference",
+        description="The vendor's quote number",
+    )
+    discount_percentage: Decimal | None = Field(
+        None, ge=0, le=100, decimal_places=2, alias="discountPercentage"
+    )
     vat_enabled: bool | None = Field(None, alias="vatEnabled")
     vat_rate: Decimal | None = Field(None, ge=0, le=1, alias="vatRate")
     vat_compliance_ref: str | None = Field(
@@ -523,7 +323,11 @@ class PurchaseOrderUpdate(BaseModel):
     )
 
     @field_validator(
-        "notes", "terms_and_conditions", "vat_compliance_ref", mode="before"
+        "notes",
+        "terms_and_conditions",
+        "vat_compliance_ref",
+        "vendor_reference",
+        mode="before",
     )
     @classmethod
     def empty_str_to_none(cls, v: str | None) -> str | None:
@@ -550,12 +354,43 @@ class PurchaseOrderUpdate(BaseModel):
 # RESPONSE SCHEMAS
 
 
-class PurchaseOrderResponse(BaseModel):
-    """Full purchase-order detail — returned by create, update, and get.
+class PurchaseOrderReceiptLineResponse(BaseModel):
+    """How much of one line a delivery brought."""
 
-    Mirrors ExpenseResponse adapted to the PO domain. ``storage_key`` is
-    never present on any nested schema, per the security gate.
-    """
+    po_line_id: UUID
+    quantity: Decimal
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseOrderReceiptResponse(BaseModel):
+    """One delivery against the order."""
+
+    id: UUID
+    received_on: date
+    recorded_by: UUID | None = None
+    created_at: datetime
+    lines: list[PurchaseOrderReceiptLineResponse]
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseOrderExpenseResponse(BaseModel):
+    """An expense that bills the order."""
+
+    id: UUID
+    expense_reference: str
+    expense_date: date
+    vendor_reference: str | None = None
+    status: str
+    total_due: Decimal
+    balance_due: Decimal
+
+    model_config = {"from_attributes": True}
+
+
+class PurchaseOrderResponse(BaseModel):
+    """Full purchase-order detail, returned by every endpoint that changes one."""
 
     id: UUID
     po_number: str
@@ -564,15 +399,16 @@ class PurchaseOrderResponse(BaseModel):
 
     order_date: date
     delivery_date: date | None = None
+    vendor_reference: str | None = None
     status: str
     currency: str
     is_recurring: bool
 
     subtotal: Decimal
+    discount_percentage: Decimal | None = None
+    discount_value: Decimal
     tax_total: Decimal
     total: Decimal
-    amount_paid: Decimal
-    balance_due: Decimal
 
     vat_enabled: bool = False
     vat_rate: Decimal | None = None
@@ -582,41 +418,31 @@ class PurchaseOrderResponse(BaseModel):
     notes: str | None = None
     terms_and_conditions: str | None = None
 
-    converted_bill_id: UUID | None = None
-
     created_at: datetime
     updated_at: datetime
-    sent_at: datetime | None = None
-    paid_at: datetime | None = None
     created_by: UUID | None = None
+    submitted_at: datetime | None = None
+    submitted_by: UUID | None = None
+    approved_at: datetime | None = None
+    approved_by: UUID | None = None
+    sent_at: datetime | None = None
+    canceled_at: datetime | None = None
     version: int
 
     # Relationships
     vendor: VendorSummary
     line_items: list[PurchaseOrderLineItemResponse] = Field(default_factory=list)
-    payments: list[PurchaseOrderPaymentResponse] = Field(default_factory=list)
     documents: list[PurchaseOrderDocumentResponse] = Field(default_factory=list)
+    receipts: list[PurchaseOrderReceiptResponse] = Field(default_factory=list)
+    expenses: list[PurchaseOrderExpenseResponse] = Field(default_factory=list)
 
-    @computed_field
-    @property
-    def is_editable(self) -> bool:
-        """Only DRAFT purchase orders are freely editable."""
-        return self.status == PurchaseOrderStatus.DRAFT
-
-    @computed_field
-    @property
-    def is_paid(self) -> bool:
-        """Fully settled by explicit PAID status or a cleared balance on a SENT PO.
-
-        A DRAFT PO with a zero total must NOT be considered paid — it has
-        never been sent and no payment has been recorded against it. Only
-        a PO that has been explicitly transitioned to PAID, or a SENT PO
-        whose balance_due has been reduced to zero by recorded payments,
-        is treated as settled.
-        """
-        return self.status == PurchaseOrderStatus.PAID or (
-            self.status == PurchaseOrderStatus.SENT and self.balance_due <= 0
-        )
+    # Derived on the model
+    quantity_ordered: Decimal
+    quantity_received: Decimal
+    billed_total: Decimal
+    can_bill: bool
+    is_editable: bool
+    days_late: int
 
     model_config = {"from_attributes": True}
 
@@ -625,12 +451,7 @@ class PurchaseOrderResponse(BaseModel):
 
 
 class PurchaseOrderSummary(BaseModel):
-    """Lightweight row for the paginated list view (PRD §6.1).
-
-    Built from a summary-column projection query joined to the vendor name
-    — never a full ORM instance, so the list never loads line items (no
-    N+1). Mirrors ExpenseSummary adapted to the PO domain.
-    """
+    """Row of the paginated list, from a projection rather than full orders."""
 
     id: UUID
     po_number: str
@@ -640,28 +461,30 @@ class PurchaseOrderSummary(BaseModel):
 
     order_date: date
     delivery_date: date | None = None
+    vendor_reference: str | None = None
     status: str
     currency: str
     total: Decimal
-    balance_due: Decimal
+    billed_total: Decimal
+    quantity_ordered: Decimal
+    quantity_received: Decimal
     is_recurring: bool
-    converted_bill_id: UUID | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
 
 
 class PurchaseOrderStatusCounts(BaseModel):
-    """Status counts for the filter-tab bar ("All (160)").
-
-    The PO lifecycle is DRAFT -> SENT -> PAID, so every status is included
-    in ``all``. PAID is reached via record_payment (SENT -> PAID).
-    """
+    """Status counts for the filter-tab bar; every order is in ``all``."""
 
     all: int = 0
     draft: int = 0
+    pending: int = 0
+    approved: int = 0
     sent: int = 0
-    paid: int = 0  # fully settled POs (included in `all`)
+    partial: int = 0
+    received: int = 0
+    canceled: int = 0
 
 
 class PurchaseOrderFilterParams(BaseModel):
@@ -701,7 +524,7 @@ class PurchaseOrderFilterParams(BaseModel):
     search: str | None = Field(
         None,
         max_length=100,
-        description="Search po_number, po_reference, or vendor name",
+        description="Search number, reference, vendor quote number or vendor",
     )
 
     model_config = {"populate_by_name": True}
@@ -711,7 +534,7 @@ class PurchaseOrderFilterParams(BaseModel):
 
 
 class PurchaseOrderSendRequest(BaseModel):
-    """Payload for sending a purchase order to its vendor by email (PRD §6.6).
+    """Payload for sending a purchase order to its vendor by email.
 
     All fields are optional: ``toEmail`` defaults to the vendor's email
     (resolved server-side), and ``subject`` / ``body`` fall back to the
@@ -765,7 +588,7 @@ class PurchaseOrderSendResponse(BaseModel):
 
 
 class PurchaseOrderDuplicateResponse(BaseModel):
-    """Response returned after duplicating a purchase order (PRD §6.10).
+    """Response returned after duplicating a purchase order.
 
     Mirrors the Quote duplicate response: returns the original and the new
     DRAFT identifiers plus the new system reference so the frontend can
@@ -782,20 +605,80 @@ class PurchaseOrderDuplicateResponse(BaseModel):
 
 
 class PurchaseOrderCalculationResponse(BaseModel):
-    """
-    Totals preview — POST /purchase-orders/calculate.
-
-    No discount in v1: total = subtotal + tax_total. The field is named
-    ``total`` (not ``total_due``) because a purchase order is a commitment
-    to pay a vendor, not a receivable with a running balance
-    """
+    """Totals preview: ``total = subtotal - discount_value + tax_total``."""
 
     subtotal: Decimal
+    discount_value: Decimal
     tax_total: Decimal
-    total: Decimal
-    vat_enabled: bool = False
-    vat_rate: Decimal | None = None
+    total: Decimal = Field(validation_alias="total_due")
     line_items: list[dict] = Field(
         default_factory=list,
         description="Line items with calculated totals",
     )
+
+
+# RECEIVING
+
+
+class PurchaseOrderReceiveLine(BaseModel):
+    """How much of one order line arrived."""
+
+    line_id: UUID = Field(..., alias="lineId")
+    quantity: Decimal = Field(..., ge=0, decimal_places=2)
+
+    model_config = {"populate_by_name": True}
+
+
+class PurchaseOrderReceive(BaseModel):
+    """One delivery; lines left out or at zero did not arrive."""
+
+    received_on: date = Field(
+        default_factory=reporting_date,
+        alias="receivedOn",
+        description="Between the order date and today",
+    )
+    lines: list[PurchaseOrderReceiveLine] = Field(..., min_length=1)
+
+    @model_validator(mode="after")
+    def validate_lines(self) -> "PurchaseOrderReceive":
+        if len({line.line_id for line in self.lines}) != len(self.lines):
+            raise ValueError("each item can only be listed once")
+        return self
+
+    model_config = {"populate_by_name": True}
+
+
+# BILLING
+
+
+class PurchaseOrderBill(BaseModel):
+    """Bill everything on the order that can be billed now, as an expense."""
+
+    bill_date: date = Field(default_factory=reporting_date, alias="billDate")
+    due_date: date | None = Field(
+        None,
+        alias="dueDate",
+        description="On or after the bill date; defaults to the vendor's terms",
+    )
+    category: PurchaseCategory | None = Field(
+        None, description="Defaults to the vendor's category"
+    )
+    vendor_reference: str | None = Field(
+        None,
+        max_length=100,
+        alias="vendorReference",
+        description="The vendor's own invoice number",
+    )
+
+    @field_validator("vendor_reference", mode="before")
+    @classmethod
+    def empty_str_to_none(cls, v: str | None) -> str | None:
+        return normalize_empty_str(v)
+
+    @model_validator(mode="after")
+    def validate_due_date(self) -> "PurchaseOrderBill":
+        if self.due_date is not None and self.due_date < self.bill_date:
+            raise ValueError("due_date must be on or after bill_date")
+        return self
+
+    model_config = {"populate_by_name": True}

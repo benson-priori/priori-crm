@@ -10,44 +10,13 @@ this module rather than reimplementing the same loop.
 from calendar import monthrange
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 
 from app.common.exceptions import BadRequestException
 from app.common.financial import quantize_money
 from app.common.reporting_time import reporting_date
-
-# Default statement window when the caller does not supply explicit bounds.
-DEFAULT_STATEMENT_PERIOD_DAYS = 365
-
-#: Statuses excluded from statement balances: drafts are not yet
-#: receivable/payable, and canceled documents — including payments recorded
-#: against them — must not move the balance. Plain strings so the predicate
-#: applies to invoices (draft/canceled) and expenses (canceled) alike.
-#:
-#: The vendor statement applies it to the debit side (documents) and the credit
-#: side (payments recorded against them) alike, or opening balances would drift
-#: after cancellations. The customer statement uses ``Invoice.is_posted``, the
-#: same rule on the invoice itself.
-EXCLUDED_STATEMENT_STATUSES: tuple[str, ...] = ("draft", "canceled")
-
-
-def default_statement_period(
-    period_start: date | None = None,
-    period_end: date | None = None,
-) -> tuple[date, date]:
-    """Resolve a statement period, defaulting to the last 12 months.
-
-    Shared by the customer and vendor statement endpoints so both expose the
-    same defaulting behaviour: ``period_end`` defaults to today and
-    ``period_start`` defaults to ``period_end`` minus 12 months.
-    """
-    if period_end is None:
-        period_end = reporting_date()
-    if period_start is None:
-        period_start = period_end - timedelta(days=DEFAULT_STATEMENT_PERIOD_DAYS)
-    return period_start, period_end
 
 
 class StatementRange(StrEnum):
@@ -209,7 +178,7 @@ def open_position(
 
 @dataclass(frozen=True, slots=True)
 class DebitEntry:
-    """A charge row (invoice / expense / PO) to be added to the ledger."""
+    """A charge row (invoice or expense) to be added to the ledger."""
 
     date: date
     description: str

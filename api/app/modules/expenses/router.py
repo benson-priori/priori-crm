@@ -5,6 +5,7 @@ Expense API endpoints — Purchases module.
 import logging
 import secrets
 from datetime import date
+from decimal import Decimal
 from typing import Annotated
 from uuid import UUID
 
@@ -22,7 +23,6 @@ from fastapi.responses import StreamingResponse
 
 from app.common import tenancy
 from app.common.dependencies import (
-    DbSession,
     ExpenseServiceDep,
     require_privileged,
     verify_internal_secret,
@@ -30,8 +30,8 @@ from app.common.dependencies import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.common.uploads import validate_upload
-from app.constants.enums import ModuleKey
+from app.common.uploads import MAX_EXPENSE_FILE_BYTES, validate_upload
+from app.constants.enums import DiscountType, DocumentSource, PurchaseCategory
 from app.lib.storage import storage_service
 from app.modules.expenses.schemas import (
     ExpenseCalculationResponse,
@@ -65,12 +65,14 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
     summary="Create a new expense",
     description=(
         "Create a new expense record linked to a vendor. "
-        "Calculates subtotal, tax_total, and total_due from line items. "
-        "Initial status is always PENDING. No discount in v1."
+        "Calculates subtotal, discount, tax and total from the line items. "
+        "Send `payment` when it is already paid in full: that also records a "
+        "vendor payment and needs the admin or manager role."
     ),
     responses={
         201: {"description": "Expense created successfully"},
         400: {"description": "Validation error or no line items supplied"},
+        403: {"description": "Insufficient role to record the payment"},
         404: {"description": "Vendor not found"},
         409: {"description": "Reference number collision (auto-retried)"},
     },
@@ -101,7 +103,9 @@ def list_expenses(
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     filter_status: Annotated[
         str | None,
-        Query(alias="status", description="pending | paid | overdue"),
+        Query(
+            alias="status", description="pending | partial | paid | overdue | canceled"
+        ),
     ] = None,
     vendor_id: Annotated[
         UUID | None,
@@ -129,7 +133,20 @@ def list_expenses(
     ] = None,
     search: Annotated[
         str | None,
-        Query(description="Search expense number, reference, or vendor name"),
+        Query(
+            description=(
+                "Search number, reference, description, vendor or vendor invoice number"
+            )
+        ),
+    ] = None,
+    category: Annotated[PurchaseCategory | None, Query()] = None,
+    purchase_order_id: Annotated[
+        UUID | None,
+        Query(alias="purchaseOrderId", description="Expenses billing this order"),
+    ] = None,
+    as_of: Annotated[
+        date | None,
+        Query(alias="asOf", description="Work out status and balance on this date"),
     ] = None,
     with_total: Annotated[
         bool,
@@ -149,6 +166,9 @@ def list_expenses(
         due_date_to=due_date_to,
         is_recurring=is_recurring,
         search=search,
+        category=category,
+        purchase_order_id=purchase_order_id,
+        as_of=as_of,
     )
     return service.list_expenses(params, filters)
 
@@ -159,14 +179,17 @@ def list_expenses(
     summary="Get expense status counts",
     description=(
         "Status counts for the filter-tab bar. "
-        "Overdue count includes PENDING expenses past their due_date."
+        "Every expense counts once, under the status it shows on the date asked."
     ),
     responses={
         200: {"description": "Counts by status"},
     },
 )
-def get_expense_counts(service: ExpenseServiceDep) -> ExpenseStatusCounts:
-    return service.get_status_counts()
+def get_expense_counts(
+    service: ExpenseServiceDep,
+    as_of: Annotated[date | None, Query(alias="asOf")] = None,
+) -> ExpenseStatusCounts:
+    return service.get_status_counts(as_of)
 
 
 @router.get(
@@ -197,7 +220,7 @@ def get_expense_statistics(
     description=(
         "Calculate subtotal, tax_total, and total_due from line items "
         "without persisting. Used for real-time frontend recalculation. "
-        "No discount applied in v1."
+        "Send the discount and VAT settings to include them."
     ),
     responses={
         200: {"description": "Calculated totals"},
@@ -210,8 +233,21 @@ def calculate_expense_totals(
         date,
         Query(alias="expenseDate", description="Expense tax-point date"),
     ],
+    discount_percentage: Annotated[
+        Decimal | None, Query(alias="discountPercentage", ge=0, le=100)
+    ] = None,
+    vat_enabled: Annotated[bool, Query(alias="vatEnabled")] = False,
+    vat_rate: Annotated[Decimal | None, Query(alias="vatRate", ge=0, le=1)] = None,
 ) -> ExpenseCalculationResponse:
-    return ExpenseService.calculate_totals(line_items, tax_point_date=expense_date)
+    totals: ExpenseCalculationResponse = ExpenseService.calculate_totals(
+        line_items,
+        discount_type=DiscountType.PERCENTAGE if discount_percentage else None,
+        discount_percentage=discount_percentage,
+        vat_enabled=vat_enabled,
+        vat_rate=vat_rate,
+        tax_point_date=expense_date,
+    )
+    return totals
 
 
 @router.get(
@@ -234,6 +270,16 @@ async def export_expenses_to_excel(
     date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
     date_to: Annotated[date | None, Query(alias="dateTo")] = None,
     is_recurring: Annotated[bool | None, Query(alias="isRecurring")] = None,
+    search: Annotated[str | None, Query()] = None,
+    category: Annotated[PurchaseCategory | None, Query()] = None,
+    purchase_order_id: Annotated[
+        UUID | None,
+        Query(alias="purchaseOrderId", description="Expenses billing this order"),
+    ] = None,
+    as_of: Annotated[
+        date | None,
+        Query(alias="asOf", description="Work out status and balance on this date"),
+    ] = None,
     include_line_items: Annotated[
         bool,
         Query(
@@ -254,6 +300,10 @@ async def export_expenses_to_excel(
         date_from=date_from,
         date_to=date_to,
         is_recurring=is_recurring,
+        search=search,
+        category=category,
+        purchase_order_id=purchase_order_id,
+        as_of=as_of,
     )
 
     # Batch-load full ORM rows instead of one get_by_id per row.
@@ -269,7 +319,7 @@ async def export_expenses_to_excel(
     # Cap concurrency and build the workbook off the event loop.
     exporter = ExcelExporter()
     xlsx_bytes = await run_export(
-        exporter.export_expenses, expenses, include_line_items
+        exporter.export_expenses, expenses, include_line_items, as_of
     )
 
     filename = f"Expenses_{reporting_date().strftime('%Y%m%d')}.xlsx"
@@ -332,9 +382,9 @@ def get_expense(
     summary="Update expense",
     description=(
         "Update an expense record. "
-        "Only PENDING and OVERDUE expenses are editable. "
-        "PAID expenses are read-only. "
-        "currency is always locked after first save. "
+        "Editable while something is owed; paid and cancelled expenses are not. "
+        "The currency follows the vendor. One that bills a purchase order keeps "
+        "its vendor and items. "
         "Supplying line_items replaces the full set."
     ),
     responses={
@@ -366,17 +416,15 @@ def update_expense(
 @router.delete(
     "/{expense_id}",
     status_code=status.HTTP_204_NO_CONTENT,
-    summary="Delete expense",
+    summary="Cancel expense (older clients)",
     description=(
-        "Delete an expense. Expenses with recorded payments are soft-deleted "
-        "(transitioned to CANCELED, preserving the payment audit trail); "
-        "expenses without payments are permanently removed together with "
-        "their line items and documents. The X-Delete-Type response header "
-        "reports which happened ('soft' | 'hard')."
+        "Same as POST /{expense_id}/cancel: the expense is kept and shown as "
+        "cancelled. Refused once it has a payment."
     ),
     responses={
-        204: {"description": "Expense deleted"},
-        403: {"description": "Insufficient role to delete expenses"},
+        204: {"description": "Expense cancelled"},
+        400: {"description": "It has payments or is already cancelled"},
+        403: {"description": "Insufficient role to cancel expenses"},
         404: {"description": "Expense not found"},
     },
     dependencies=[Depends(require_privileged())],
@@ -386,14 +434,31 @@ def delete_expense(
     service: ExpenseServiceDep,
     response: Response,
 ) -> None:
-    # the service reports whether the expense was soft-deleted
-    # (canceled, payments preserved) or hard-deleted; surface that instead
-    # of silently discarding the distinction.
-    soft_deleted = service.delete(expense_id)
-    response.headers["X-Delete-Type"] = "soft" if soft_deleted else "hard"
+    service.cancel(expense_id)
+    response.headers["X-Delete-Type"] = "soft"
 
 
 # ACTIONS
+
+
+@router.post(
+    "/{expense_id}/cancel",
+    response_model=ExpenseResponse,
+    summary="Cancel expense",
+    description=(
+        "Cancel an expense that has no payments. One made by billing a purchase "
+        "order gives its quantities back, so the order can be billed again."
+    ),
+    responses={
+        200: {"description": "Expense cancelled"},
+        400: {"description": "It has payments or is already cancelled"},
+        403: {"description": "Insufficient role to cancel expenses"},
+        404: {"description": "Expense not found"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def cancel_expense(expense_id: UUID, service: ExpenseServiceDep) -> ExpenseResponse:
+    return ExpenseResponse.model_validate(service.cancel(expense_id))
 
 
 @router.post(
@@ -401,14 +466,12 @@ def delete_expense(
     response_model=ExpenseResponse,
     summary="Mark expense as paid",
     description=(
-        "Quick-action: settle the remaining balance and set status to PAID. "
-        "Creates an auto-settlement payment record for the outstanding "
-        "balance, so the audit trail stays complete. For itemised/partial "
-        "payments use POST /{expense_id}/payments."
+        "Quick action: record one vendor payment for everything still owed. "
+        "Already paid, it changes nothing."
     ),
     responses={
         200: {"description": "Expense marked as paid"},
-        400: {"description": "Expense already in PAID status"},
+        400: {"description": "Expense is cancelled"},
         403: {"description": "Insufficient role to settle expenses"},
         404: {"description": "Expense not found"},
     },
@@ -430,15 +493,16 @@ def mark_expense_as_paid(
     status_code=status.HTTP_201_CREATED,
     summary="Record a payment",
     description=(
-        "Record an auditable payment against an expense. "
-        "Cumulative payments equal to or exceeding total_due transition "
-        "the expense to PAID. Partial payments leave status unchanged."
+        "Record a vendor payment (VP-0001) against an expense. More than the "
+        "balance is accepted and shows as credit on the vendor statement. "
+        "Send expectedVersion so that one form sent twice counts once."
     ),
     responses={
         201: {"description": "Payment recorded"},
-        400: {"description": "Amount exceeds balance or expense already paid"},
+        400: {"description": "Validation failed or expense is cancelled"},
         403: {"description": "Insufficient role to record payments"},
         404: {"description": "Expense not found"},
+        409: {"description": "Already recorded, or the expense has changed"},
     },
     dependencies=[Depends(require_privileged())],
 )
@@ -446,8 +510,14 @@ def record_expense_payment(
     expense_id: UUID,
     body: ExpensePaymentCreate,
     service: ExpenseServiceDep,
+    expected_version: Annotated[int | None, Query(alias="expectedVersion")] = None,
 ) -> ExpensePaymentResponse:
-    payment = service.record_payment(expense_id, body, user_id=service.actor_id)
+    payment = service.record_payment(
+        expense_id,
+        body,
+        user_id=service.actor_id,
+        expected_version=expected_version,
+    )
     return ExpensePaymentResponse.model_validate(payment)
 
 
@@ -501,10 +571,8 @@ def list_expense_documents(
     status_code=status.HTTP_201_CREATED,
     summary="Register an attached document",
     description=(
-        "Register document metadata after the file has been written to object "
-        "storage by the client. The client must complete the storage upload "
-        "before calling this endpoint. storage_key is the object path returned "
-        "by the storage service. source must be: form | view | payment_modal."
+        "Upload a file, 1.5 MB at most. Send paymentId to attach it to one "
+        "vendor payment as its proof. source: form | view | payment_modal."
     ),
     responses={
         201: {"description": "Document registered"},
@@ -515,18 +583,16 @@ def attach_expense_document(
     expense_id: UUID,
     service: ExpenseServiceDep,
     file: UploadFile = File(...),
-    source: str = Form("form"),
+    source: DocumentSource = Form(DocumentSource.FORM),
+    payment_id: UUID | None = Form(None, alias="paymentId"),
 ) -> ExpenseDocumentResponse:
-    from app.constants.enums import DocumentSource
-
     user_id = service.actor_id
-    doc_source = DocumentSource(source)
 
     # A payment_modal document is proof-of-payment; attaching it is a
     # financial action, so require a privileged role (enforced by the service).
     # Ordinary form/view receipts remain attachable
     # by any authenticated member. Checked before any storage write.
-    if doc_source == DocumentSource.PAYMENT_MODAL:
+    if source == DocumentSource.PAYMENT_MODAL or payment_id is not None:
         service.require_privileged_actor("attach payment documents")
 
     # Confirm the expense exists (and is owned by the authenticated tenant)
@@ -540,7 +606,10 @@ def attach_expense_document(
     # Rejects e.g. HTML/executables mislabeled as image/png. Leaves the
     # stream rewound to 0, ready to persist.
     safe_basename, _ext, file_size_bytes = validate_upload(
-        file.file, file.filename or "unnamed_file", mime_type
+        file.file,
+        file.filename or "unnamed_file",
+        mime_type,
+        max_bytes=MAX_EXPENSE_FILE_BYTES,
     )
 
     unique_prefix = secrets.token_hex(8)
@@ -555,8 +624,9 @@ def attach_expense_document(
         file_size_bytes=file_size_bytes,
         mime_type=mime_type,
         storage_key=storage_key,
-        source=doc_source,
+        source=source,
         user_id=user_id,
+        payment_id=payment_id,
     )
     return ExpenseDocumentResponse.model_validate(document)
 
@@ -640,29 +710,17 @@ def delete_expense_document(
 
 @router.post(
     "/internal/transition-overdue",
-    status_code=status.HTTP_200_OK,
     include_in_schema=False,
-    summary="Nightly overdue transition (internal)",
+    summary="Nightly overdue transition (retired)",
     description=(
-        "Bulk-transitions PENDING expenses past their due_date to OVERDUE in "
-        "every active organisation with Expenses on. Called by the nightly "
-        "scheduler. Requires the X-Internal-Secret header; not a public "
-        "client endpoint."
+        "Does nothing: overdue is worked out from the due date on every read. "
+        "Kept so a scheduler that still calls it does not fail."
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
-def trigger_overdue_transition(db: DbSession) -> dict:
-    from app.common.jobs import for_each_organisation, total
-    from app.modules.expenses.service import ExpenseService
-
-    results = for_each_organisation(
-        db,
-        lambda _profile: ExpenseService(db).bulk_transition_overdue(),
-        ModuleKey.EXPENSES,
-    )
-    updated = total(results)
+def trigger_overdue_transition() -> dict:
     return {
-        "transitioned": updated,
-        "organisations": results,
-        "message": f"{updated} expense(s) transitioned to OVERDUE",
+        "transitioned": 0,
+        "organisations": {},
+        "message": "Overdue is derived; nothing to transition",
     }

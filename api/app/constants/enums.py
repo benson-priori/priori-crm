@@ -6,6 +6,15 @@ from enum import StrEnum
 from app.constants.settings_defaults import DEFAULT_DEAL_STAGE_PROBABILITIES
 
 
+class _StoredEnum(StrEnum):
+    """An enum whose values a database CHECK lists."""
+
+    @classmethod
+    def db_check(cls, column: str) -> str:
+        """The CHECK condition that limits ``column`` to these."""
+        return f"{column} IN ({', '.join(f"'{c.value}'" for c in cls)})"
+
+
 class UserRole(StrEnum):
     """Authorization roles for application users.
 
@@ -377,7 +386,7 @@ class InvoiceStatus(StrEnum):
         return InvoiceStatus.SENT
 
 
-class PaymentMethod(StrEnum):
+class PaymentMethod(_StoredEnum):
     """Payment method types."""
 
     CASH = "cash"
@@ -386,6 +395,15 @@ class PaymentMethod(StrEnum):
     CARD = "card"
     MOBILE_MONEY = "mobile_money"
     OTHER = "other"
+
+    @property
+    def label(self) -> str:
+        """How the method reads on statements and exports."""
+        return (
+            "Cheque"
+            if self is PaymentMethod.CHECK
+            else self.value.capitalize().replace("_", " ")
+        )
 
 
 class TaxType(StrEnum):
@@ -503,13 +521,56 @@ class PayableTransactionStatus(StrEnum):
     OVERDUE = "overdue"
 
 
-class ExpenseStatus(StrEnum):
-    """Expense lifecycle states."""
+class PurchaseCategory(_StoredEnum):
+    """What a purchase is for (handoff §3). Drives cost of sales and reports."""
 
-    PENDING = "pending"
-    PAID = "paid"
-    OVERDUE = "overdue"
+    SOFTWARE_LICENCES = "Software & licences"
+    CLOUD_HOSTING = "Cloud & hosting"
+    HARDWARE = "Hardware"
+    INTERNET_TELECOMS = "Internet & telecoms"
+    RENT_UTILITIES = "Rent & utilities"
+    PROFESSIONAL_FEES = "Professional fees"
+    OFFICE_SUPPLIES = "Office supplies"
+    TRAVEL = "Travel"
+    MARKETING = "Marketing"
+    OTHER = "Other"
+
+
+class ExpenseStatus(StrEnum):
+    """Expense status.
+
+    Only PENDING (the design's "Unpaid") and CANCELED are stored
+    (:attr:`stored`). The others are what an open expense *shows as* on a
+    given date, worked out from its payments and due date, as for
+    :class:`InvoiceStatus`.
+    """
+
+    PENDING = "pending"  # Nothing paid, not yet past due
+    PARTIAL = "partial"  # Derived: part paid, not yet past due
+    PAID = "paid"  # Derived: nothing left to pay
+    OVERDUE = "overdue"  # Derived: past the due date with a balance
     CANCELED = "canceled"
+
+    @property
+    def stored(self) -> "ExpenseStatus":
+        """The stored status behind this one."""
+        if self is ExpenseStatus.CANCELED:
+            return self
+        return ExpenseStatus.PENDING
+
+    @property
+    def label(self) -> str:
+        """How the status reads on exports."""
+        return _EXPENSE_STATUS_LABELS[self]
+
+
+_EXPENSE_STATUS_LABELS: dict[ExpenseStatus, str] = {
+    ExpenseStatus.PENDING: "Unpaid",
+    ExpenseStatus.PARTIAL: "Partially paid",
+    ExpenseStatus.PAID: "Paid",
+    ExpenseStatus.OVERDUE: "Overdue",
+    ExpenseStatus.CANCELED: "Cancelled",
+}
 
 
 class DocumentSource(StrEnum):
@@ -521,19 +582,41 @@ class DocumentSource(StrEnum):
 
 
 class PurchaseOrderStatus(StrEnum):
-    """Purchase Order lifecycle states.
+    """Purchase order status.
 
-    Lifecycle: DRAFT -> SENT -> PAID. There are no billed or canceled
-    states for purchase orders.
+    Draft, pending, approved, sent, or cancelled is stored. PARTIAL and
+    RECEIVED are derived from the quantities received against an approved or
+    sent order. A purchase order is a commitment, never a payable: it takes
+    no payments, and is billed by turning it into an expense.
     """
 
-    DRAFT = "draft"  # Created but not yet sent
-    SENT = "sent"  # Sent to the vendor (emailed or marked sent)
-    PAID = "paid"  # Fully settled via recorded payments
+    DRAFT = "draft"
+    PENDING = "pending"  # Submitted, waiting for approval
+    APPROVED = "approved"  # Approved, not yet sent to the vendor
+    SENT = "sent"
+    PARTIAL = "partial"  # Derived: some of it received
+    RECEIVED = "received"  # Derived: all of it received
+    CANCELED = "canceled"
+
+    @property
+    def label(self) -> str:
+        """How the status reads on exports."""
+        return _PURCHASE_ORDER_STATUS_LABELS[self]
+
+
+_PURCHASE_ORDER_STATUS_LABELS: dict[PurchaseOrderStatus, str] = {
+    PurchaseOrderStatus.DRAFT: "Draft",
+    PurchaseOrderStatus.PENDING: "Pending approval",
+    PurchaseOrderStatus.APPROVED: "Approved",
+    PurchaseOrderStatus.SENT: "Sent",
+    PurchaseOrderStatus.PARTIAL: "Partially received",
+    PurchaseOrderStatus.RECEIVED: "Received",
+    PurchaseOrderStatus.CANCELED: "Cancelled",
+}
 
 
 class DocumentType(StrEnum):
-    """Classification for purchase-order payment-modal attachments.
+    """Classification for attachments of purchase orders and expenses.
 
     Single source of truth consumed by the ORM model CHECK constraint,
     the Alembic migration, and the router validation — no raw string

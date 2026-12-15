@@ -1,34 +1,19 @@
 """
 Purchase Order ORM models — Purchases module.
 
-Lifecycle: DRAFT → SENT → PAID
-No discount field in v1.
+A purchase order is a commitment to a vendor, never a payable: it takes no
+payments and never appears in payables or statements. Billing it creates an
+``Expense``, which is what is owed.
 
-Mirrors the Expense models (vendor-facing, document attachments) rather
-than the Quote/Invoice (customer-facing) models. Purchase Orders are
-raised against a Vendor.
-
-Financial formula (PO-27 — PO-level VAT):
-    line_total = quantity x unit_price
-    subtotal   = Σ line_total
-    tax_total  = round(subtotal x vat_rate) when vat_enabled, else 0
-    total      = subtotal + tax_total    ← no discount in v1
-
-VAT is a single PO-level charge on the subtotal, NOT a per-line tax: line
-items always persist tax_type=no_tax / tax_amount=0. The VAT computation
-lives in a single place — common.financial.calculate_subtotal_vat.
-
-NOTE on converted_bill_id: the Bills module/table does not exist yet, so
-this is a nullable plain UUID column WITHOUT a database foreign-key
-constraint. It is forward-tolerant of the Bills module being absent (see
-PO-01 acceptance criteria / coordinate with PO-07). When the Bills module
-lands, a later migration can add the FK constraint and ondelete=SET NULL
-behaviour.
+draft → pending → approved → sent is stored, as is canceled. Partially
+received and received are derived from the quantities on the lines. Totals
+come from ``apply_document_totals``.
 """
 
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -43,35 +28,42 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    case,
+    func,
+    literal,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.database import Base
-from app.common.financial import get_tax_rate
+from app.common.financial import calculate_discount, get_tax_rate
+from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     Currency,
+    DiscountType,
     DocumentSource,
     DocumentType,
     PurchaseOrderStatus,
     TaxType,
 )
 
+#: Stored statuses in which goods can be received and billed.
+_RECEIVABLE = (PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.SENT)
+
 
 class PurchaseOrder(TenantScoped, Base):
-    """
-    Purchase Order raised against a vendor.
-
-    total = subtotal + tax_total  (no discount in v1)
-    """
+    """Purchase order raised against a vendor."""
 
     __tablename__ = "purchase_orders"
 
     __table_args__ = (
         CheckConstraint(
-            "status IN ('draft', 'sent', 'paid')",
+            "status IN ('draft', 'pending', 'approved', 'sent', 'canceled')",
             name="ck_purchase_orders_valid_status",
         ),
         CheckConstraint(
@@ -95,8 +87,9 @@ class PurchaseOrder(TenantScoped, Base):
             name="ck_purchase_orders_valid_currency",
         ),
         CheckConstraint(
-            "amount_paid >= 0",
-            name="ck_purchase_orders_amount_paid_non_negative",
+            "discount_percentage IS NULL OR "
+            "(discount_percentage >= 0 AND discount_percentage <= 100)",
+            name="ck_purchase_orders_discount_range",
         ),
         CheckConstraint(
             "vat_rate IS NULL OR (vat_rate >= 0 AND vat_rate <= 1)",
@@ -106,9 +99,6 @@ class PurchaseOrder(TenantScoped, Base):
             "vat_enabled = false OR vat_rate IS NOT NULL",
             name="ck_purchase_orders_vat_rate_present_when_enabled",
         ),
-        # NOTE: no ``balance_due >= 0`` CHECK on purpose. Overpayment is
-        # recordable and balance_due (= total - amount_paid) may go negative
-        # to represent a credit owed back. See migration a6b7c8d9e0f1.
         Index("ix_purchase_orders_vendor_status", "vendor_id", "status"),
         Index("ix_purchase_orders_status_delivery_date", "status", "delivery_date"),
         Index("ix_purchase_orders_order_date", "order_date"),
@@ -171,13 +161,20 @@ class PurchaseOrder(TenantScoped, Base):
         comment="Jurisdiction-aware compliance reference (no format validation v1)",
     )
 
-    status: Mapped[str] = mapped_column(
+    vendor_reference: Mapped[str | None] = mapped_column(
+        String(200),
+        nullable=True,
+        comment="The vendor's quote number",
+    )
+
+    stored_status: Mapped[str] = mapped_column(
+        "status",
         String(20),
         nullable=False,
         default=PurchaseOrderStatus.DRAFT,
         server_default=text("'draft'"),
         index=True,
-        comment="Current lifecycle status",
+        comment="draft | pending | approved | sent | canceled; receipts are derived",
     )
 
     currency: Mapped[str] = mapped_column(
@@ -235,6 +232,12 @@ class PurchaseOrder(TenantScoped, Base):
         comment="Σ line_total across all line items",
     )
 
+    discount_percentage: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+        comment="Discount percentage 0-100 on the subtotal",
+    )
+
     tax_total: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False,
@@ -248,23 +251,7 @@ class PurchaseOrder(TenantScoped, Base):
         nullable=False,
         default=Decimal("0.00"),
         server_default=text("0.00"),
-        comment="subtotal + tax_total (no discount in v1)",
-    )
-
-    amount_paid: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2),
-        nullable=False,
-        default=Decimal("0.00"),
-        server_default=text("0.00"),
-        comment="Cumulative amount recorded via PurchaseOrderPayment records",
-    )
-
-    balance_due: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2),
-        nullable=False,
-        default=Decimal("0.00"),
-        server_default=text("0.00"),
-        comment="total - amount_paid",
+        comment="subtotal - discount + tax_total",
     )
 
     notes: Mapped[str | None] = mapped_column(
@@ -277,16 +264,6 @@ class PurchaseOrder(TenantScoped, Base):
         Text,
         nullable=True,
         comment="Terms & conditions (max 2000 chars enforced in schema layer)",
-    )
-
-    converted_bill_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        nullable=True,
-        index=True,
-        comment=(
-            "Bill produced by Convert-to-Bill (PO-07). Plain UUID, no FK yet "
-            "— Bills module not present; FK added in a later migration."
-        ),
     )
 
     owner_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(
@@ -302,10 +279,34 @@ class PurchaseOrder(TenantScoped, Base):
         comment="Timestamp when the PO transitioned to SENT",
     )
 
-    paid_at: Mapped[datetime | None] = mapped_column(
+    submitted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
-        comment="Timestamp when the PO was fully settled (transitioned to PAID)",
+        comment="When it was submitted for approval",
+    )
+
+    submitted_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        comment="User who submitted it",
+    )
+
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When it was approved (NULL if sent before approvals)",
+    )
+
+    approved_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        comment="User who approved it",
+    )
+
+    canceled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When it was cancelled",
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -360,32 +361,178 @@ class PurchaseOrder(TenantScoped, Base):
         foreign_keys="PurchaseOrderDocument.po_id",
     )
 
-    payments = relationship(
-        "PurchaseOrderPayment",
+    receipts = relationship(
+        "PurchaseOrderReceipt",
         back_populates="purchase_order",
         cascade="all, delete-orphan",
-        order_by="PurchaseOrderPayment.payment_date",
+        order_by="(PurchaseOrderReceipt.received_on, PurchaseOrderReceipt.created_at)",
         lazy="selectin",
     )
 
-    @property
-    def is_paid(self) -> bool:
-        """Fully settled by explicit PAID status or a cleared balance on a SENT PO.
+    expenses = relationship(
+        "Expense",
+        back_populates="purchase_order",
+        order_by="Expense.created_at",
+        lazy="select",
+        passive_deletes="all",
+    )
 
-        A DRAFT PO with a zero total must NOT be considered paid — it has
-        never been sent and no payment has been recorded against it. Only
-        a PO that has been explicitly transitioned to PAID, or a SENT PO
-        whose balance_due has been reduced to zero by recorded payments,
-        is treated as settled.
+    # Derived status
+
+    @hybrid_property
+    def status(self) -> PurchaseOrderStatus:
+        """Status today; usable in queries, filters and constructors."""
+        stored = PurchaseOrderStatus(self.stored_status or PurchaseOrderStatus.DRAFT)
+        received = self.quantity_received
+        if stored not in _RECEIVABLE or received <= 0:
+            return stored
+        if received >= self.quantity_ordered:
+            return PurchaseOrderStatus.RECEIVED
+        return PurchaseOrderStatus.PARTIAL
+
+    @status.inplace.setter
+    def _set_status(self, value: PurchaseOrderStatus | str) -> None:
+        """Store a lifecycle status; what was received is never set this way."""
+        status = PurchaseOrderStatus(value)
+        if status in (PurchaseOrderStatus.PARTIAL, PurchaseOrderStatus.RECEIVED):
+            raise ValueError(f"{status} is derived from receipts and cannot be set")
+        self.stored_status = status
+
+    @status.inplace.expression
+    @classmethod
+    def _status_expression(cls) -> ColumnElement[str]:
+        received = cls.line_sum(PurchaseOrderLineItem.quantity_received)
+        ordered = cls.line_sum(PurchaseOrderLineItem.quantity)
+        return case(
+            (
+                cls.stored_status.not_in([s.value for s in _RECEIVABLE]),
+                cls.stored_status,
+            ),
+            (received <= 0, cls.stored_status),
+            (received >= ordered, literal(PurchaseOrderStatus.RECEIVED.value)),
+            else_=literal(PurchaseOrderStatus.PARTIAL.value),
+        )
+
+    @classmethod
+    def line_sum(cls, column: Any) -> Any:
+        """SQL total of a line column, per order."""
+        return (
+            select(func.coalesce(func.sum(column), 0))
+            .where(PurchaseOrderLineItem.po_id == cls.id)
+            .correlate(cls)
+            .scalar_subquery()
+        )
+
+    @property
+    def quantity_ordered(self) -> Decimal:
+        """Units ordered across all lines."""
+        return sum((line.quantity for line in self.line_items), Decimal("0"))
+
+    @property
+    def quantity_received(self) -> Decimal:
+        """Units received across all lines."""
+        return sum(
+            (line.quantity_received or Decimal("0") for line in self.line_items),
+            Decimal("0"),
+        )
+
+    @hybrid_property
+    def billed_total(self) -> Decimal:
+        """Total of the expenses that bill it, cancelled ones left out."""
+        return sum(
+            (expense.total_due for expense in self.expenses if expense.is_posted),
+            Decimal("0.00"),
+        )
+
+    @billed_total.inplace.expression
+    @classmethod
+    def _billed_total_expression(cls) -> Any:
+        from app.modules.expenses.models import Expense
+
+        return (
+            select(func.coalesce(func.sum(Expense.total_due), 0))
+            .where(Expense.purchase_order_id == cls.id, Expense.is_posted)
+            .correlate(cls)
+            .scalar_subquery()
+        )
+
+    @classmethod
+    def unbilled_share(cls) -> Any:
+        """SQL fraction of the order's value that no expense bills yet.
+
+        Goes by quantity, so an expense whose amount was corrected still
+        settles what it bills.
         """
-        return self.status == PurchaseOrderStatus.PAID or (
-            self.status == PurchaseOrderStatus.SENT and self.balance_due <= 0
+        line = PurchaseOrderLineItem
+        left = cls.line_sum(
+            line.line_total * (line.quantity - line.quantity_billed) / line.quantity
+        )
+        return func.coalesce(left / func.nullif(cls.subtotal, 0), 0)
+
+    @property
+    def is_fully_billed(self) -> bool:
+        """Every unit ordered is on an expense."""
+        return all(line.quantity_billed >= line.quantity for line in self.line_items)
+
+    @property
+    def billable_lines(self) -> list[tuple["PurchaseOrderLineItem", Decimal]]:
+        """``(line, quantity)`` still to bill (handoff §4).
+
+        Once anything has been received, only what was received can be billed;
+        before that, the whole order can. What is already billed is left out.
+        """
+        if self.stored_status not in _RECEIVABLE:
+            return []
+        by_receipt = self.quantity_received > 0
+        pairs = (
+            (
+                line,
+                (line.quantity_received if by_receipt else line.quantity)
+                - line.quantity_billed,
+            )
+            for line in self.line_items
+        )
+        return [(line, quantity) for line, quantity in pairs if quantity > 0]
+
+    @property
+    def can_bill(self) -> bool:
+        """Whether there is anything left to turn into an expense."""
+        return bool(self.billable_lines)
+
+    @property
+    def is_untouched(self) -> bool:
+        """Nothing received and nothing billed, so it can still be cancelled."""
+        return all(
+            not line.quantity_received and not line.quantity_billed
+            for line in self.line_items
         )
 
     @property
     def is_editable(self) -> bool:
-        """Only DRAFT purchase orders are freely editable."""
-        return self.status == PurchaseOrderStatus.DRAFT
+        """Draft and pending purchase orders are editable (handoff §4)."""
+        return self.stored_status in (
+            PurchaseOrderStatus.DRAFT,
+            PurchaseOrderStatus.PENDING,
+        )
+
+    @property
+    def days_late(self) -> int:
+        """Days past the delivery date while goods are still expected."""
+        waiting = self.status in (
+            PurchaseOrderStatus.APPROVED,
+            PurchaseOrderStatus.SENT,
+            PurchaseOrderStatus.PARTIAL,
+        )
+        if not waiting or self.delivery_date is None:
+            return 0
+        return max((reporting_date() - self.delivery_date).days, 0)
+
+    @property
+    def discount_value(self) -> Decimal:
+        """The discount in money."""
+        return calculate_discount(
+            self.subtotal, DiscountType.PERCENTAGE, None, self.discount_percentage
+        )
 
     def __repr__(self) -> str:
         return (
@@ -395,14 +542,7 @@ class PurchaseOrder(TenantScoped, Base):
 
 
 class PurchaseOrderLineItem(TenantScoped, Base):
-    """
-    Individual line item within a purchase order.
-
-    line_total = quantity x unit_price
-    tax_amount = line_total x tax_rate  (derived from tax_type via get_tax_rate)
-
-    Mirrors ExpenseLineItem exactly, scoped to purchase orders.
-    """
+    """Individual line item within a purchase order."""
 
     __tablename__ = "purchase_order_line_items"
 
@@ -422,6 +562,14 @@ class PurchaseOrderLineItem(TenantScoped, Base):
         CheckConstraint(
             "tax_amount >= 0",
             name="ck_po_line_items_tax_non_negative",
+        ),
+        CheckConstraint(
+            "quantity_received >= 0 AND quantity_received <= quantity",
+            name="ck_po_line_items_received_range",
+        ),
+        CheckConstraint(
+            "quantity_billed >= 0 AND quantity_billed <= quantity",
+            name="ck_po_line_items_billed_range",
         ),
         UniqueConstraint(
             "po_id",
@@ -465,6 +613,22 @@ class PurchaseOrderLineItem(TenantScoped, Base):
     quantity: Mapped[Decimal] = mapped_column(
         Numeric(10, 2),
         nullable=False,
+    )
+
+    quantity_received: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+        comment="Received so far (sum of the receipts)",
+    )
+
+    quantity_billed: Mapped[Decimal] = mapped_column(
+        Numeric(10, 2),
+        nullable=False,
+        default=Decimal("0"),
+        server_default=text("0"),
+        comment="On expenses that are not cancelled",
     )
 
     unit_price: Mapped[Decimal] = mapped_column(
@@ -555,7 +719,6 @@ class PurchaseOrderDocument(TenantScoped, Base):
             name="ck_po_documents_size_positive",
         ),
         Index("ix_purchase_order_documents_po_id", "po_id"),
-        Index("ix_purchase_order_documents_payment_id", "payment_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -569,28 +732,6 @@ class PurchaseOrderDocument(TenantScoped, Base):
         UUID(as_uuid=True),
         ForeignKey("purchase_orders.id", ondelete="CASCADE"),
         nullable=False,
-    )
-
-    payment_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        # purchase_order_payments.document_id already points back here, so this
-        # FK closes a mutual cycle between the two tables. use_alter defers it
-        # to an ALTER TABLE after both tables exist, so create_all (used by the
-        # test schema builder) can order the tables without a
-        # CircularDependencyError.
-        ForeignKey(
-            "purchase_order_payments.id",
-            ondelete="SET NULL",
-            use_alter=True,
-            name="fk_po_documents_payment_id",
-        ),
-        nullable=True,
-        comment=(
-            "Payment this document is proof-of-payment for. Set for documents "
-            "uploaded in the Record Payment / payment-detail modal so a payment "
-            "can carry any number of proof documents; NULL for PO-level (form / "
-            "view) attachments."
-        ),
     )
 
     filename: Mapped[str] = mapped_column(
@@ -668,39 +809,12 @@ class PurchaseOrderDocument(TenantScoped, Base):
         )
 
 
-class PurchaseOrderPayment(TenantScoped, Base):
-    """
-    Auditable payment recorded against a purchase order.
+class PurchaseOrderReceipt(TenantScoped, Base):
+    """One delivery against a purchase order."""
 
-    Mirrors ExpensePayment: no payment_method field, optional document_id
-    FK to a proof-of-payment attachment uploaded in the Record Payment
-    modal. Multiple payments accumulate; PurchaseOrderService.record_payment
-    advances PurchaseOrder.amount_paid / balance_due atomically and settles
-    the PO to PAID once the balance is cleared.
+    __tablename__ = "purchase_order_receipts"
 
-    Defined AFTER PurchaseOrderDocument so the document_id FK resolves
-    without a forward reference at mapper-configuration time (mirrors the
-    Expense models' ordering).
-    """
-
-    __tablename__ = "purchase_order_payments"
-
-    __table_args__ = (
-        CheckConstraint(
-            "amount > 0",
-            name="ck_po_payments_amount_positive",
-        ),
-        CheckConstraint(
-            "exchange_rate > 0",
-            name="ck_po_payments_exchange_rate_positive",
-        ),
-        CheckConstraint(
-            "currency IN (" + ", ".join(f"'{c.value}'" for c in Currency) + ")",
-            name="ck_po_payments_valid_currency",
-        ),
-        Index("ix_purchase_order_payments_po_id", "po_id"),
-        Index("ix_purchase_order_payments_payment_date", "payment_date"),
-    )
+    __table_args__ = (Index("ix_purchase_order_receipts_po_id", "po_id"),)
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -715,68 +829,8 @@ class PurchaseOrderPayment(TenantScoped, Base):
         nullable=False,
     )
 
-    amount: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2),
-        nullable=False,
-        comment="Amount settled in this payment transaction",
-    )
-
-    payment_date: Mapped[date] = mapped_column(
-        Date,
-        nullable=False,
-        comment="Date payment was made — required",
-    )
-
-    reference: Mapped[str | None] = mapped_column(
-        String(200),
-        nullable=True,
-        comment="Transaction ID, cheque number, or remittance reference",
-    )
-
-    invoice_number: Mapped[str | None] = mapped_column(
-        String(200),
-        nullable=True,
-        comment=(
-            "Free-text reference of the invoice/bill(s) this payment is paid "
-            "against. Optional; one payment may cover several invoices (entered "
-            "as a single free-text value)."
-        ),
-    )
-
-    currency: Mapped[str] = mapped_column(
-        String(3),
-        nullable=False,
-        default=Currency.KES,
-        server_default=text("'KES'"),
-        comment=(
-            "ISO 4217 currency the payment was made in. May differ from the "
-            "PO currency; the applied (PO-currency) amount is "
-            "amount * exchange_rate."
-        ),
-    )
-
-    exchange_rate: Mapped[Decimal] = mapped_column(
-        Numeric(18, 8),
-        nullable=False,
-        default=Decimal("1"),
-        server_default=text("1"),
-        comment=(
-            "Rate converting payment currency -> PO currency. 1 when the "
-            "payment currency equals the PO currency. User-overridable."
-        ),
-    )
-
-    notes: Mapped[str | None] = mapped_column(
-        Text,
-        nullable=True,
-        comment="Internal notes for this payment entry",
-    )
-
-    document_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("purchase_order_documents.id", ondelete="SET NULL"),
-        nullable=True,
-        comment="Optional proof-of-payment document",
+    received_on: Mapped[date] = mapped_column(
+        Date, nullable=False, comment="Day the goods or services arrived"
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -787,31 +841,51 @@ class PurchaseOrderPayment(TenantScoped, Base):
     )
 
     recorded_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        nullable=True,
-        comment="User who recorded this payment",
+        UUID(as_uuid=True), nullable=True, comment="User who recorded it"
     )
 
-    purchase_order = relationship("PurchaseOrder", back_populates="payments")
+    purchase_order = relationship("PurchaseOrder", back_populates="receipts")
 
-    proof_document = relationship(
-        "PurchaseOrderDocument",
-        foreign_keys=[document_id],
-    )
-
-    # All proof-of-payment documents grouped under this payment (via
-    # PurchaseOrderDocument.payment_id). A payment may carry several; the
-    # collection is loaded eagerly so the payment view can list them all.
-    documents = relationship(
-        "PurchaseOrderDocument",
-        foreign_keys="PurchaseOrderDocument.payment_id",
-        order_by="PurchaseOrderDocument.uploaded_at",
+    lines = relationship(
+        "PurchaseOrderReceiptLine",
+        back_populates="receipt",
+        cascade="all, delete-orphan",
         lazy="selectin",
-        viewonly=True,
     )
 
-    def __repr__(self) -> str:
-        return (
-            f"<PurchaseOrderPayment(id={self.id}, po={self.po_id}, "
-            f"amount={self.amount}, date={self.payment_date})>"
-        )
+
+class PurchaseOrderReceiptLine(TenantScoped, Base):
+    """How much of one order line a delivery brought."""
+
+    __tablename__ = "purchase_order_receipt_lines"
+
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_po_receipt_lines_quantity_positive"),
+        UniqueConstraint(
+            "receipt_id", "po_line_id", name="uq_po_receipt_lines_receipt_line"
+        ),
+        Index("ix_purchase_order_receipt_lines_po_line_id", "po_line_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+
+    receipt_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_order_receipts.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    po_line_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_order_line_items.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+
+    quantity: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+
+    receipt = relationship("PurchaseOrderReceipt", back_populates="lines")

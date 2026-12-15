@@ -7,7 +7,7 @@ spreadsheet formatting behind it.
 
 import io
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -19,10 +19,10 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
 from app.common.document_format import (
-    currency_label,
     excel_date_format,
     format_document_date,
 )
+from app.constants.enums import PaymentMethod
 
 logger = logging.getLogger(__name__)
 
@@ -211,49 +211,56 @@ class ExcelExporter:
         self,
         expenses: list,
         include_line_items: bool = False,
+        as_of: date | None = None,
     ) -> bytes:
-        """Export expense records to .xlsx bytes."""
-        headers = [
-            "Expense #",
-            "Reference",
-            "Vendor",
-            "Date",
-            "Due Date",
-            "Status",
-            "Currency",
-            "Taxable Value (Subtotal)",
-            "Tax",
-            "Total Due",
-            "Amount Paid",
-            "Balance Due",
-        ]
+        """Export expense records to .xlsx bytes (columns: handoff §6).
+
+        ``as_of`` works out paid, balance and status on that date, as the
+        list does.
+        """
 
         def row_fn(exp):
-            vendor_name = getattr(exp, "vendor_name", None)
-            if not vendor_name and hasattr(exp, "vendor"):
-                vendor_name = getattr(exp.vendor, "vendor_name", str(exp.vendor_id))
+            status, paid, balance = exp.position(as_of)
+            last = exp.payments[-1] if exp.payments else None
             return [
-                exp.expense_number,
                 exp.expense_reference,
-                vendor_name or str(exp.vendor_id),
                 exp.expense_date,
                 exp.due_date,
-                exp.status,
+                exp.vendor.vendor_name,
+                exp.category,
+                exp.description,
+                exp.vendor_reference,
+                exp.po_reference,
                 exp.currency,
-                exp.subtotal,
-                exp.tax_total,
                 exp.total_due,
-                exp.amount_paid,
-                exp.balance_due,
+                paid,
+                balance,
+                status.label,
+                PaymentMethod(last.payment_method).label if last else None,
             ]
 
         wb = self._build_workbook(
             sheet_name="Expenses",
-            headers=headers,
+            headers=[
+                "Expense",
+                "Date",
+                "Due",
+                "Vendor",
+                "Category",
+                "Description",
+                "Vendor ref.",
+                "PO",
+                "Currency",
+                "Amount",
+                "Paid",
+                "Balance",
+                "Status",
+                "Method",
+            ],
             records=expenses,
             row_fn=row_fn,
-            money_cols=[8, 9, 10, 11, 12],
-            date_cols=[4, 5],
+            money_cols=[10, 11, 12],
+            date_cols=[2, 3],
         )
 
         if include_line_items and expenses:
@@ -266,190 +273,46 @@ class ExcelExporter:
         purchase_orders: list,
         include_line_items: bool = False,
     ) -> bytes:
-        """Export purchase-order records to .xlsx bytes.
-
-        Mirrors export_expenses (vendor-facing). No discount in v1, so the
-        money columns are Subtotal / Tax / Total only.
-        """
-        headers = [
-            "PO #",
-            "Reference",
-            "Vendor",
-            "Order Date",
-            "Delivery Date",
-            "Status",
-            "Currency",
-            "Taxable Value (Subtotal)",
-            "Tax",
-            "Total",
-        ]
+        """Export purchase orders to .xlsx bytes (columns: handoff §6)."""
 
         def row_fn(po):
-            vendor_name = getattr(po, "vendor_name", None)
-            if not vendor_name and hasattr(po, "vendor"):
-                vendor_name = getattr(po.vendor, "vendor_name", str(po.vendor_id))
             return [
-                po.po_number,
                 po.po_reference,
-                vendor_name or str(po.vendor_id),
                 po.order_date,
                 po.delivery_date,
-                po.status,
+                po.vendor.vendor_name,
+                po.vendor_reference,
                 po.currency,
-                po.subtotal,
-                po.tax_total,
                 po.total,
+                f"{po.quantity_received.normalize():f}/"
+                f"{po.quantity_ordered.normalize():f}",
+                po.billed_total,
+                po.status.label,
             ]
 
         wb = self._build_workbook(
-            sheet_name="Purchase Orders",
-            headers=headers,
+            sheet_name="Purchase orders",
+            headers=[
+                "PO",
+                "Order date",
+                "Deliver by",
+                "Vendor",
+                "Reference",
+                "Currency",
+                "Total",
+                "Received",
+                "Billed",
+                "Status",
+            ],
             records=purchase_orders,
             row_fn=row_fn,
-            money_cols=[8, 9, 10],
-            date_cols=[4, 5],
+            money_cols=[7, 9],
+            date_cols=[2, 3],
         )
 
         if include_line_items and purchase_orders:
-            # doc_type "po" → the sheet resolves the document number via
-            # getattr(record, "po_number"), which is the PO's actual attr.
+            # doc_type "po": the sheet reads the number from ``po_number``.
             self._add_line_items_sheet(wb, purchase_orders, "po")
-
-        return self._to_bytes(wb)
-
-    def export_purchase_order_payments(
-        self,
-        purchase_order,
-        payments: list,
-    ) -> bytes:
-        from openpyxl import Workbook
-        from openpyxl.styles import Alignment, Border, Font, Side
-
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Payments"
-
-        po_reference = getattr(purchase_order, "po_reference", "")
-        vendor_name = getattr(purchase_order, "vendor_name", None)
-        if not vendor_name and hasattr(purchase_order, "vendor"):
-            vendor_name = getattr(
-                purchase_order.vendor, "vendor_name", str(purchase_order.vendor_id)
-            )
-
-        title_text = f"{vendor_name}_{po_reference}" if vendor_name else po_reference
-
-        # Determine currency formatting (fallback to standard $ if unknown, though frontend formats as needed)
-        # Using a simple formatting string to show symbol + amount.
-        currency = getattr(purchase_order, "currency", "USD")
-        sym = currency_label(currency, {"USD": "$", "KES": "KES"})
-        money_fmt = f'"{sym}" #,##0.00'
-
-        thin_border = Border(
-            left=Side(style="thin"),
-            right=Side(style="thin"),
-            top=Side(style="thin"),
-            bottom=Side(style="thin"),
-        )
-
-        # Row 1: Title
-        ws.merge_cells("A1:F1")
-        title_cell = _write_safe_cell(ws, row=1, column=1, value=title_text)
-        title_cell.font = Font(name="Calibri", bold=True, size=16, color="2C1A54")
-        title_cell.alignment = Alignment(horizontal="center", vertical="center")
-
-        # Row 2: Headers
-        headers = [
-            "Date",
-            "Reference",
-            "Amount",
-            "Payment Reference",
-            "Amount",
-            "Notes",
-        ]
-        header_font = Font(name="Calibri", bold=True, color="912B90")
-        for col_idx, header in enumerate(headers, 1):
-            cell = ws.cell(row=2, column=col_idx, value=header)
-            cell.font = header_font
-            cell.border = thin_border
-
-        row_idx = 3
-
-        # Row 3: PO Row
-        po_date = purchase_order.order_date
-        po_total = purchase_order.total or Decimal("0.00")
-
-        c_po_date = ws.cell(row=row_idx, column=1, value=po_date)
-        c_po_date.number_format = excel_date_format(_DATE_FORMAT)
-        _write_safe_cell(ws, row=row_idx, column=2, value=po_reference)
-        c_po_amt = ws.cell(row=row_idx, column=3, value=po_total)
-        c_po_amt.number_format = money_fmt
-
-        for col_i in range(1, 7):
-            ws.cell(row=row_idx, column=col_i).border = thin_border
-
-        row_idx += 1
-
-        # Payment Rows
-        total_payments = Decimal("0.00")
-        for p in payments:
-            c_p_date = ws.cell(row=row_idx, column=1, value=p.payment_date)
-            c_p_date.number_format = excel_date_format(_DATE_FORMAT)
-            _write_safe_cell(ws, row=row_idx, column=4, value=p.reference or "")
-            c_p_amt = ws.cell(row=row_idx, column=5, value=p.amount)
-            c_p_amt.number_format = money_fmt
-            _write_safe_cell(ws, row=row_idx, column=6, value=p.notes or "")
-
-            for col_i in range(1, 7):
-                ws.cell(row=row_idx, column=col_i).border = thin_border
-
-            total_payments += p.amount
-            row_idx += 1
-
-        # Add 2 empty spacer rows
-        for _ in range(2):
-            for col_i in range(1, 7):
-                ws.cell(row=row_idx, column=col_i).border = thin_border
-            row_idx += 1
-
-        # Totals block
-        # PO Amount row
-        c_po_label = ws.cell(row=row_idx, column=1, value="PO Amount")
-        c_po_label.font = Font(name="Calibri", size=10)
-        c_po_val = ws.cell(row=row_idx, column=3, value=po_total)
-        c_po_val.number_format = money_fmt
-        for col_i in range(1, 7):
-            ws.cell(row=row_idx, column=col_i).border = thin_border
-        row_idx += 1
-
-        # Total Payments row
-        c_tp_label = ws.cell(row=row_idx, column=1, value="Total Payments")
-        c_tp_label.font = Font(name="Calibri", size=10)
-        c_tp_val = ws.cell(row=row_idx, column=5, value=total_payments)
-        c_tp_val.number_format = money_fmt
-        for col_i in range(1, 7):
-            ws.cell(row=row_idx, column=col_i).border = thin_border
-        row_idx += 1
-
-        # Balance row
-        balance = po_total - total_payments
-        color = "EF4444" if balance < 0 else "000000"
-
-        c_bal_lbl = ws.cell(row=row_idx, column=1, value="Bal")
-        c_bal_lbl.font = Font(name="Calibri", size=10, color=color)
-        c_bal_val = ws.cell(row=row_idx, column=5, value=balance)
-        c_bal_val.number_format = money_fmt
-        c_bal_val.font = Font(name="Calibri", size=10, color=color)
-
-        for col_i in range(1, 7):
-            ws.cell(row=row_idx, column=col_i).border = thin_border
-
-        # Set column widths
-        ws.column_dimensions["A"].width = 15
-        ws.column_dimensions["B"].width = 18
-        ws.column_dimensions["C"].width = 15
-        ws.column_dimensions["D"].width = 20
-        ws.column_dimensions["E"].width = 15
-        ws.column_dimensions["F"].width = 25
 
         return self._to_bytes(wb)
 
@@ -461,11 +324,12 @@ class ExcelExporter:
         currency: str,
         items: list,
         totals: dict,
+        split_labels: tuple[str, str] = ("Paid", "Pending"),
     ) -> bytes:
         """Export a vendor detail card (POs / Payments / Bills) to .xlsx bytes.
 
-        One row per transaction (ref, date, amount, paid/pending) with a
-        totals block below. `items` are VendorCardItem-shaped objects and
+        One row per transaction (ref, date, amount, state) with a totals
+        block below, its two parts named by ``split_labels``. `items` are VendorCardItem-shaped objects and
         `totals` carries total/paid_total/pending_total/count. Shared by all
         three card exports so their layout can never drift.
         """
@@ -476,7 +340,7 @@ class ExcelExporter:
                 getattr(it, "ref_no", ""),
                 getattr(it, "transaction_date", None),
                 getattr(it, "amount", Decimal("0.00")),
-                str(getattr(it, "payment_state", "")).capitalize(),
+                str(getattr(it, "payment_state", "")).replace("_", " ").capitalize(),
             ]
 
         wb = self._build_workbook(
@@ -501,8 +365,8 @@ class ExcelExporter:
         start = ws.max_row + 2
         summary_rows = [
             ("Total", totals.get("total")),
-            ("Paid", totals.get("paid_total")),
-            ("Pending", totals.get("pending_total")),
+            (split_labels[0], totals.get("paid_total")),
+            (split_labels[1], totals.get("pending_total")),
             ("Count", totals.get("count")),
         ]
         for offset, (label, value) in enumerate(summary_rows):
@@ -541,33 +405,7 @@ class ExcelExporter:
         end = format_document_date(statement.period_end, "%d %b %Y")
         credit = -statement.customer_credit
 
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Statement"
-        for column, width in zip("ABCDEFGH", (20, 16, 52, *[16] * 5), strict=True):
-            ws.column_dimensions[column].width = width
-
-        row = 0
-
-        def write(*values: Any, bold: bool = False, header: bool = False) -> None:
-            """Write one row below the last; an empty call leaves a gap."""
-            nonlocal row
-            row += 1
-            for column, value in enumerate(values, 1):
-                if value is None:
-                    continue
-                cell = _write_safe_cell(ws, row=row, column=column, value=value)
-                cell.font = _BOLD_FONT if bold else _BODY_FONT
-                if header:
-                    cell.font = _HEADER_FONT
-                    cell.fill = _HEADER_FILL
-                    cell.alignment = _HEADER_ALIGN
-                elif isinstance(value, Decimal):
-                    cell.number_format = _MONEY_FORMAT
-                elif isinstance(value, date):
-                    cell.number_format = excel_date_format(_DATE_FORMAT)
-                    cell.alignment = Alignment(horizontal="left")
-
+        wb, write = self._statement_sheet((20, 16, 52, *[16] * 5))
         write(organisation_name, bold=True)
         write("Statement of account", bold=True)
         write()
@@ -661,123 +499,102 @@ class ExcelExporter:
 
         return self._to_bytes(wb)
 
-    def export_vendor_statement(self, statement) -> bytes:
-        """Export a vendor statement of accounts to .xlsx bytes."""
+    def export_vendor_statement(self, statement: Any, organisation_name: str) -> bytes:
+        """Export a ``VendorStatement`` to .xlsx bytes (handoff §6).
 
-        def get(obj, key, default=None):
-            if isinstance(obj, dict):
-                return obj.get(key, default)
-            return getattr(obj, key, default)
-
-        def tx_date(tx):
-            return get(tx, "date") or get(tx, "transaction_date")
-
-        def tx_details(tx) -> str:
-            description = str(get(tx, "description", "") or "").strip()
-            reference = str(get(tx, "reference", "") or "").strip()
-            detail = str(get(tx, "detail", "") or "").strip()
-
-            title = " ".join(part for part in (description, reference) if part)
-            if detail:
-                return f"{title} ({detail})" if title else detail
-            return title
-
-        vendor = get(statement, "vendor")
-        summary = get(statement, "summary")
-        transactions = get(statement, "transactions", [])
-
-        vendor_name = get(vendor, "vendor_name") or get(vendor, "email") or "Vendor"
-        currency = get(vendor, "currency", "")
-
-        wb = Workbook()
-        ws = wb.active
-        ws.title = "Statement"
-
-        ws.merge_cells("A1:E1")
-        title = _write_safe_cell(
-            ws, row=1, column=1, value=f"{vendor_name} — Statement of Accounts"
+        One sheet: who and which period, the summary, the activity and the
+        unpaid bills.
+        """
+        vendor = statement.vendor
+        summary = statement.summary
+        opening, *entries = statement.transactions
+        start, end = (
+            format_document_date(day, "%d %b %Y")
+            for day in (statement.period_start, statement.period_end)
         )
-        title.font = Font(name="Calibri", bold=True, size=14, color="2C1A54")
-        title.alignment = Alignment(horizontal="left", vertical="center")
+        wb, write = self._statement_sheet((16, 16, 52, *[16] * 4))
 
-        ws.cell(row=2, column=1, value="Period Start")
-        ws.cell(row=2, column=2, value=get(statement, "period_start"))
-        ws.cell(row=3, column=1, value="Period End")
-        ws.cell(row=3, column=2, value=get(statement, "period_end"))
+        write(organisation_name, bold=True)
+        write("Vendor statement", bold=True)
+        write()
+        write("Vendor", vendor.vendor_name)
+        write("Account", vendor.vendor_code)
+        write("Statement no.", statement.statement_number)
+        write("Period", f"{start} to {end}")
+        write("Currency", vendor.currency)
+        write()
+        write("Opening balance", summary.opening_balance)
+        write("Billed", summary.invoiced_amount)
+        write("Paid", summary.amount_paid)
+        write("Balance owed", summary.balance_due, bold=True)
+        write()
 
-        for row in (2, 3):
-            ws.cell(row=row, column=1).font = Font(name="Calibri", bold=True)
-            ws.cell(row=row, column=2).number_format = excel_date_format(_DATE_FORMAT)
-
-        summary_start = 5
-        summary_rows = [
-            ("Opening Balance", get(summary, "opening_balance")),
-            ("Invoiced Amount", get(summary, "invoiced_amount")),
-            ("Amount Paid", get(summary, "amount_paid")),
-            ("Balance Due", get(summary, "balance_due")),
-        ]
-
-        for offset, (label, value) in enumerate(summary_rows):
-            row = summary_start + offset
-            ws.cell(row=row, column=1, value=label).font = Font(
-                name="Calibri", bold=True
+        write(
+            "Date",
+            "Reference",
+            "Description",
+            "Billed",
+            "Paid",
+            "Balance",
+            header=True,
+        )
+        write(
+            opening.transaction_date,
+            None,
+            "Opening balance",
+            None,
+            None,
+            opening.balance,
+        )
+        for entry in entries:
+            paid = entry.source_type == "expense_payment"
+            description = (
+                "Payment" if paid else "Bill",
+                entry.detail,
+                f"for {entry.expense_reference}" if paid else None,
             )
-            value_cell = ws.cell(row=row, column=2, value=float(value or 0))
-            value_cell.number_format = _MONEY_FORMAT
-            value_cell.alignment = Alignment(horizontal="right")
-
-        header_row = summary_start + len(summary_rows) + 2
-        headers = ["Date", "Details", "Amount", "Payment", "Balance"]
-
-        for col_idx, header in enumerate(headers, 1):
-            cell = ws.cell(row=header_row, column=col_idx, value=header)
-            cell.font = _HEADER_FONT
-            cell.fill = _HEADER_FILL
-            cell.alignment = _HEADER_ALIGN
-
-        row_idx = header_row + 1
-        for tx in transactions:
-            ws.cell(row=row_idx, column=1, value=tx_date(tx))
-            _write_safe_cell(ws, row=row_idx, column=2, value=tx_details(tx))
-            ws.cell(row=row_idx, column=3, value=float(get(tx, "amount", 0) or 0))
-            ws.cell(row=row_idx, column=4, value=float(get(tx, "payment", 0) or 0))
-            ws.cell(row=row_idx, column=5, value=float(get(tx, "balance", 0) or 0))
-
-            ws.cell(row=row_idx, column=1).number_format = excel_date_format(
-                _DATE_FORMAT
+            write(
+                entry.transaction_date,
+                entry.reference,
+                " · ".join(filter(None, description)),
+                None if paid else entry.amount,
+                entry.payment if paid else None,
+                entry.balance,
             )
-            for col_idx in (3, 4, 5):
-                ws.cell(row=row_idx, column=col_idx).number_format = _MONEY_FORMAT
-                ws.cell(row=row_idx, column=col_idx).alignment = Alignment(
-                    horizontal="right"
-                )
-
-            for col_idx in range(1, 6):
-                ws.cell(row=row_idx, column=col_idx).font = _BODY_FONT
-                ws.cell(row=row_idx, column=col_idx).border = _THIN_BORDER
-
-            row_idx += 1
-
-        row_idx += 1
-        ws.cell(row=row_idx, column=4, value="Balance Due").font = Font(
-            name="Calibri", bold=True
+        write(
+            statement.period_end,
+            None,
+            "Closing balance",
+            summary.invoiced_amount,
+            summary.amount_paid,
+            summary.balance_due,
+            bold=True,
         )
-        balance_cell = ws.cell(
-            row=row_idx,
-            column=5,
-            value=float(get(summary, "balance_due", 0) or 0),
+        write()
+
+        write(f"Unpaid bills at {end}", bold=True)
+        write(
+            "Expense",
+            "Vendor ref.",
+            "Date",
+            "Due",
+            "Amount",
+            "Paid",
+            "Balance",
+            header=True,
         )
-        balance_cell.font = Font(name="Calibri", bold=True)
-        balance_cell.number_format = _MONEY_FORMAT
-        balance_cell.alignment = Alignment(horizontal="right")
-
-        note = ws.cell(row=row_idx + 2, column=1, value=f"Currency: {currency}")
-        note.font = Font(name="Calibri", italic=True, size=9, color="817D7D")
-
-        for col, width in {"A": 16, "B": 45, "C": 16, "D": 16, "E": 16}.items():
-            ws.column_dimensions[col].width = width
-
-        ws.freeze_panes = f"A{header_row + 1}"
+        for expense in statement.outstanding_expenses:
+            write(
+                expense.expense_reference,
+                expense.vendor_reference,
+                expense.expense_date,
+                expense.due_date,
+                expense.total,
+                expense.paid,
+                expense.balance,
+            )
+        if statement.vendor_credit:
+            write("Less vendor credit", *[None] * 5, -statement.vendor_credit)
 
         return self._to_bytes(wb)
 
@@ -1287,6 +1104,38 @@ class ExcelExporter:
                 row_idx += 1
 
         ws.freeze_panes = "A2"
+
+    @staticmethod
+    def _statement_sheet(widths: Iterable[int]) -> tuple[Workbook, Callable[..., None]]:
+        """A one-sheet workbook and the function that writes its next row."""
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Statement"
+        for column, width in enumerate(widths, 1):
+            ws.column_dimensions[get_column_letter(column)].width = width
+
+        row = 0
+
+        def write(*values: Any, bold: bool = False, header: bool = False) -> None:
+            """Write one row below the last; an empty call leaves a gap."""
+            nonlocal row
+            row += 1
+            for column, value in enumerate(values, 1):
+                if value is None:
+                    continue
+                cell = _write_safe_cell(ws, row=row, column=column, value=value)
+                cell.font = _BOLD_FONT if bold else _BODY_FONT
+                if header:
+                    cell.font = _HEADER_FONT
+                    cell.fill = _HEADER_FILL
+                    cell.alignment = _HEADER_ALIGN
+                elif isinstance(value, Decimal):
+                    cell.number_format = _MONEY_FORMAT
+                elif isinstance(value, date):
+                    cell.number_format = excel_date_format(_DATE_FORMAT)
+                    cell.alignment = Alignment(horizontal="left")
+
+        return wb, write
 
     @staticmethod
     def _finish_workbook(wb: Workbook, destination: str | None) -> bytes | None:

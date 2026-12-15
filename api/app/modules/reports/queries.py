@@ -6,15 +6,19 @@ Shares the recognition predicates from statements.queries — the single
 source of truth for what counts as recognized revenue and expense. Both
 modules must agree; importing rather than redefining prevents drift.
 
-  Invoice.is_posted            — issued and not cancelled
-  RECOGNIZED_EXPENSE_STATUSES  — (PENDING, PAID, OVERDUE)
-  RECOGNIZED_PO_STATUSES       — (SENT, PAID) — DRAFT is pre-financial
+  Invoice.is_posted  — issued and not cancelled
+  Expense.is_posted  — recorded and not cancelled
+
+Purchase orders are commitments, never spend. They are listed beside the
+expenses for what no expense bills yet, so nothing is counted twice: billing an
+order moves its value from commitments to spend.
 
 Revenue: net of discount, pre-tax — SUM(Invoice.total_due - Invoice.tax_total).
 Formula: Invoice.total_due = subtotal - discount + tax_total, therefore
 total_due - tax_total = subtotal - discount = net revenue after discount.
 Invoice.discount_value is a @property, NOT a stored column; never reference
 it in SQL. The discount is derived as: subtotal - (total_due - tax_total).
+Spend is the same expression on Expense.
 
 Tax: sales VAT is sourced from issued invoices. Potential input VAT is sourced
 only from expense records; purchase orders remain commitments and never enter
@@ -47,7 +51,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any
 
 from sqlalchemy import (
     Date,
@@ -68,7 +72,6 @@ from app.common.exceptions import DatabaseException
 from app.common.search import build_search_clause
 from app.constants.enums import (
     Currency,
-    ExpenseStatus,
     InvoiceStatus,
     PurchaseOrderStatus,
     TaxType,
@@ -80,23 +83,11 @@ from app.modules.purchase_orders.models import PurchaseOrder
 
 # Single source of truth — import, never redefine
 from app.modules.statements.queries import (
-    RECOGNIZED_EXPENSE_STATUSES,
     customer_display_name,
 )
 from app.modules.vendors.models import Vendor
 
 logger = logging.getLogger(__name__)
-
-# POs recognized once issued (SENT) or settled (PAID). DRAFT is pre-financial.
-RECOGNIZED_PO_STATUSES: Final[tuple[PurchaseOrderStatus, ...]] = (
-    PurchaseOrderStatus.SENT,
-    PurchaseOrderStatus.PAID,
-)
-
-OUTSTANDING_EXPENSE_STATUSES: Final[tuple[ExpenseStatus, ...]] = (
-    ExpenseStatus.PENDING,
-    ExpenseStatus.OVERDUE,
-)
 
 
 def _invoice_outstanding_conds() -> list[Any]:
@@ -108,7 +99,7 @@ def _invoice_outstanding_conds() -> list[Any]:
 
 def _expense_outstanding_conds() -> list[Any]:
     return [
-        Expense.status.in_(OUTSTANDING_EXPENSE_STATUSES),
+        Expense.is_posted,
         Expense.balance_due > 0,
     ]
 
@@ -174,7 +165,7 @@ def _invoice_conds(date_from: date, date_to: date, currency: str) -> list:
 def _expense_conds(date_from: date, date_to: date, currency: str) -> list:
     """Expense recognition predicates — mirrors StatementsRepository._expense_conds."""
     return [
-        Expense.status.in_(RECOGNIZED_EXPENSE_STATUSES),
+        Expense.is_posted,
         Expense.expense_date >= date_from,
         Expense.expense_date <= date_to,
         Expense.currency == currency,
@@ -182,9 +173,12 @@ def _expense_conds(date_from: date, date_to: date, currency: str) -> list:
 
 
 def _po_conds(date_from: date, date_to: date, currency: str) -> list:
-    """PO recognition predicates. Only SENT and PAID; DRAFT is pre-financial."""
+    """Approved or sent orders with something no expense bills yet."""
     return [
-        PurchaseOrder.status.in_(RECOGNIZED_PO_STATUSES),
+        PurchaseOrder.stored_status.in_(
+            [PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.SENT]
+        ),
+        PurchaseOrder.unbilled_share() > 0,
         PurchaseOrder.order_date >= date_from,
         PurchaseOrder.order_date <= date_to,
         PurchaseOrder.currency == currency,
@@ -533,22 +527,14 @@ class ReportsRepository:
         exp_conds = _expense_conds(date_from, date_to, currency)
         po_conds = _po_conds(date_from, date_to, currency)
         try:
-            # Expense line totals (pre-tax)
-            exp_spend_stmt = (
-                select(
-                    func.coalesce(func.sum(ExpenseLineItem.line_total), Decimal("0"))
-                )
-                .select_from(ExpenseLineItem)
-                .join(Expense, ExpenseLineItem.expense_id == Expense.id)
-                .where(*exp_conds)
-            )
-            expense_spend = self._db.execute(exp_spend_stmt).scalar() or Decimal("0")
-
             # Expense doc-level: tax, count, outstanding. The open-balance
             # predicate is shared with aged payables so credits never reduce AP.
 
             exp_meta_stmt = (
                 select(
+                    func.coalesce(
+                        func.sum(Expense.total_due - Expense.tax_total), Decimal("0")
+                    ).label("spend"),
                     func.coalesce(func.sum(Expense.tax_total), Decimal("0")).label(
                         "tax"
                     ),
@@ -565,38 +551,30 @@ class ReportsRepository:
             )
             exp_meta = self._db.execute(exp_meta_stmt).one()
 
-            # PO subtotals (pre-tax; PO.subtotal = stored Σ line_total).
-            # Surface their value and embedded tax separately, but never add either to actual spend, AP, or input VAT.
-            po_spend_stmt = (
-                select(func.coalesce(func.sum(PurchaseOrder.subtotal), Decimal("0")))
-                .select_from(PurchaseOrder)
-                .where(*po_conds)
-            )
-            po_spend = self._db.execute(po_spend_stmt).scalar() or Decimal("0")
-
-            # PO doc-level: tax, count, outstanding; balance_due is deliberately ignored.
-            po_meta_stmt = (
+            # Commitments: surfaced on their own, never added to actual spend,
+            # AP or input VAT.
+            share = PurchaseOrder.unbilled_share()
+            po_net = PurchaseOrder.total - PurchaseOrder.tax_total
+            po_meta = self._db.execute(
                 select(
                     func.coalesce(
-                        func.sum(PurchaseOrder.tax_total), Decimal("0")
+                        func.sum(func.round(po_net * share, 2)), Decimal("0")
+                    ).label("net"),
+                    func.coalesce(
+                        func.sum(func.round(PurchaseOrder.tax_total * share, 2)),
+                        Decimal("0"),
                     ).label("tax"),
                     func.count(PurchaseOrder.id).label("cnt"),
                 )
                 .select_from(PurchaseOrder)
                 .where(*po_conds)
-            )
-            po_meta = self._db.execute(po_meta_stmt).one()
-
-            expense_spend_d = Decimal(str(expense_spend))
-            po_spend_d = Decimal(str(po_spend))
-            exp_tax_d = Decimal(str(exp_meta.tax))
-            po_tax_d = Decimal(str(po_meta.tax))
+            ).one()
 
             return PurchasesSummary(
-                actual_spend=expense_spend_d,
-                po_commitments=po_spend_d,
-                input_vat_estimate=exp_tax_d,
-                po_commitment_tax=po_tax_d,
+                actual_spend=Decimal(str(exp_meta.spend)),
+                po_commitments=Decimal(str(po_meta.net)),
+                input_vat_estimate=Decimal(str(exp_meta.tax)),
+                po_commitment_tax=Decimal(str(po_meta.tax)),
                 expense_count=int(exp_meta.cnt),
                 po_commitment_count=int(po_meta.cnt),
                 outstanding_payables=Decimal(str(exp_meta.outstanding)),
@@ -610,11 +588,11 @@ class ReportsRepository:
     def spend_by_vendor(
         self, date_from: date, date_to: date, currency: str, *, limit: int = 10
     ) -> list:
-        """Top N vendors by expense spend (pre-tax)."""
+        """Top N vendors by expense spend (pre-tax, net of discount)."""
         exp_conds = _expense_conds(date_from, date_to, currency)
         try:
             amount = func.coalesce(
-                func.sum(ExpenseLineItem.line_total), Decimal("0")
+                func.sum(Expense.total_due - Expense.tax_total), Decimal("0")
             ).label("amount")
             stmt = (
                 select(
@@ -622,8 +600,7 @@ class ReportsRepository:
                     Vendor.vendor_name.label("vendor_name"),
                     amount,
                 )
-                .select_from(ExpenseLineItem)
-                .join(Expense, ExpenseLineItem.expense_id == Expense.id)
+                .select_from(Expense)
                 .join(Vendor, Expense.vendor_id == Vendor.id)
                 .where(*exp_conds)
                 .group_by(Vendor.id, Vendor.vendor_name)
@@ -650,8 +627,7 @@ class ReportsRepository:
         """
         Build the union_all subquery for the purchases ledger.
 
-        PurchaseOrder uses `.total` (not `.total_due`) for tax-inclusive amount.
-        PurchaseOrderLineItem FK is `po_id` (not `purchase_order_id`).
+        An order is listed for what no expense bills yet, and owes nothing.
         """
         branches: list[Select] = []
 
@@ -697,6 +673,7 @@ class ReportsRepository:
                 )
                 if clause is not None:
                     po_conds.append(clause)
+            share = PurchaseOrder.unbilled_share()
             branches.append(
                 select(
                     PurchaseOrder.id.label("source_id"),
@@ -708,11 +685,9 @@ class ReportsRepository:
                     PurchaseOrder.order_date.label("entry_date"),
                     PurchaseOrder.status.label("status"),
                     PurchaseOrder.currency.label("currency"),
-                    PurchaseOrder.total.label(
-                        "amount"
-                    ),  # PO uses .total NOT .total_due ✓
-                    PurchaseOrder.tax_total.label("tax"),
-                    PurchaseOrder.balance_due.label("balance_due"),
+                    func.round(PurchaseOrder.total * share, 2).label("amount"),
+                    func.round(PurchaseOrder.tax_total * share, 2).label("tax"),
+                    literal(Decimal("0.00")).label("balance_due"),
                 )
                 .select_from(PurchaseOrder)
                 .join(Vendor, PurchaseOrder.vendor_id == Vendor.id)
@@ -899,10 +874,14 @@ class ReportsRepository:
             Expense.total_due.label("original_amount"),
             Expense.tax_total.label("original_vat_amount"),
         ).where(
-            Expense.status.in_(RECOGNIZED_EXPENSE_STATUSES),
+            Expense.is_posted,
             Expense.expense_date.between(date_from, date_to),
             Expense.currency != Currency.KES,
-            or_(Expense.tax_total != 0, expense_line_vat),
+            or_(
+                Expense.vat_enabled.is_(True),
+                Expense.tax_total != 0,
+                expense_line_vat,
+            ),
         )
         return union_all(invoice_stmt, expense_stmt).subquery(
             "foreign_currency_vat_documents"
@@ -1022,80 +1001,101 @@ class ReportsRepository:
             raise DatabaseException("Failed to calculate tax summary") from exc
 
     def tax_by_type_sales(self, date_from: date, date_to: date, currency: str) -> list:
-        """Sales VAT breakdown by tax_type.
+        """Sales VAT breakdown by tax_type and rate."""
+        return self._tax_by_type(
+            Invoice,
+            InvoiceLineItem,
+            InvoiceLineItem.invoice_id,
+            _invoice_conds(date_from, date_to, currency),
+        )
+
+    def tax_by_type_purchases(
+        self, date_from: date, date_to: date, currency: str
+    ) -> list:
+        """Purchase VAT breakdown by tax_type and rate."""
+        return self._tax_by_type(
+            Expense,
+            ExpenseLineItem,
+            ExpenseLineItem.expense_id,
+            _expense_conds(date_from, date_to, currency),
+        )
+
+    def _tax_by_type(
+        self, document: Any, line: Any, line_document_id: Any, conds: list[Any]
+    ) -> list:
+        """VAT of some documents by tax_type, from their lines or as a whole.
 
         Document-level VAT participates even when its amount is zero, so a
-        zero-rated invoice remains visible. Rates outside the known enum are
+        zero-rated document remains visible. Rates outside the known enum are
         classified as ``vat_custom`` rather than being mislabeled ``no_tax``.
         """
-        inv_conds = _invoice_conds(date_from, date_to, currency)
         try:
-            line_tax_rate = _line_tax_rate(InvoiceLineItem.tax_type)
+            line_tax_rate = _line_tax_rate(line.tax_type)
             line_branch = (
                 select(
-                    InvoiceLineItem.tax_type.label("tax_type"),
+                    line.tax_type.label("tax_type"),
                     line_tax_rate.label("tax_rate"),
-                    func.count(func.distinct(Invoice.id)).label("document_count"),
-                    func.coalesce(
-                        func.sum(InvoiceLineItem.tax_amount), Decimal("0")
-                    ).label("tax_amount"),
-                    func.coalesce(
-                        func.sum(InvoiceLineItem.taxable_value), Decimal("0")
-                    ).label("taxable_value"),
+                    func.count(func.distinct(document.id)).label("document_count"),
+                    func.coalesce(func.sum(line.tax_amount), Decimal("0")).label(
+                        "tax_amount"
+                    ),
+                    func.coalesce(func.sum(line.taxable_value), Decimal("0")).label(
+                        "taxable_value"
+                    ),
                 )
-                .select_from(InvoiceLineItem)
-                .join(Invoice, InvoiceLineItem.invoice_id == Invoice.id)
+                .select_from(line)
+                .join(document, line_document_id == document.id)
                 .where(
-                    *inv_conds,
-                    Invoice.vat_enabled.is_(False),
-                    InvoiceLineItem.taxable_value.is_not(None),
+                    *conds,
+                    document.vat_enabled.is_(False),
+                    line.taxable_value.is_not(None),
                 )
-                .group_by(InvoiceLineItem.tax_type, line_tax_rate)
+                .group_by(line.tax_type, line_tax_rate)
             )
 
             legacy_branch = (
                 select(
                     literal("unreconciled_historical").label("tax_type"),
                     literal(None).label("tax_rate"),
-                    func.count(func.distinct(Invoice.id)).label("document_count"),
-                    func.coalesce(
-                        func.sum(InvoiceLineItem.tax_amount), Decimal("0")
-                    ).label("tax_amount"),
+                    func.count(func.distinct(document.id)).label("document_count"),
+                    func.coalesce(func.sum(line.tax_amount), Decimal("0")).label(
+                        "tax_amount"
+                    ),
                     literal(Decimal("0")).label("taxable_value"),
                 )
-                .select_from(InvoiceLineItem)
-                .join(Invoice, InvoiceLineItem.invoice_id == Invoice.id)
+                .select_from(line)
+                .join(document, line_document_id == document.id)
                 .where(
-                    *inv_conds,
-                    Invoice.vat_enabled.is_(False),
-                    InvoiceLineItem.taxable_value.is_(None),
+                    *conds,
+                    document.vat_enabled.is_(False),
+                    line.taxable_value.is_(None),
                 )
-                .having(func.count(func.distinct(Invoice.id)) > 0)
+                .having(func.count(func.distinct(document.id)) > 0)
             )
 
-            inv_tax_type = _document_tax_type(Invoice.vat_rate)
+            document_tax_type = _document_tax_type(document.vat_rate)
             doc_branch = (
                 select(
-                    inv_tax_type.label("tax_type"),
-                    Invoice.vat_rate.label("tax_rate"),
-                    func.count(Invoice.id).label("document_count"),
-                    func.coalesce(func.sum(Invoice.tax_total), Decimal("0")).label(
+                    document_tax_type.label("tax_type"),
+                    document.vat_rate.label("tax_rate"),
+                    func.count(document.id).label("document_count"),
+                    func.coalesce(func.sum(document.tax_total), Decimal("0")).label(
                         "tax_amount"
                     ),
                     func.coalesce(
-                        func.sum(Invoice.total_due - Invoice.tax_total), Decimal("0")
+                        func.sum(document.total_due - document.tax_total), Decimal("0")
                     ).label("taxable_value"),
                 )
-                .select_from(Invoice)
+                .select_from(document)
                 .where(
-                    *inv_conds,
-                    Invoice.vat_enabled.is_(True),
+                    *conds,
+                    document.vat_enabled.is_(True),
                 )
-                .group_by(inv_tax_type, Invoice.vat_rate)
+                .group_by(document_tax_type, document.vat_rate)
             )
 
             combined = union_all(line_branch, legacy_branch, doc_branch).subquery(
-                "sales_tax_by_type"
+                "tax_by_type"
             )
             stmt = (
                 select(
@@ -1114,43 +1114,8 @@ class ReportsRepository:
             )
             return list(self._db.execute(stmt).all())
         except SQLAlchemyError as exc:
-            logger.exception("Database error in tax_by_type_sales")
-            raise DatabaseException("Failed to aggregate sales tax by type") from exc
-
-    def tax_by_type_purchases(
-        self, date_from: date, date_to: date, currency: str
-    ) -> list:
-        """Purchase VAT breakdown by tax_type and rate."""
-        exp_conds = _expense_conds(date_from, date_to, currency)
-        try:
-            expense_tax_rate = _line_tax_rate(ExpenseLineItem.tax_type)
-            stmt = (
-                select(
-                    ExpenseLineItem.tax_type.label("tax_type"),
-                    expense_tax_rate.label("tax_rate"),
-                    func.count(func.distinct(Expense.id)).label("document_count"),
-                    func.coalesce(
-                        func.sum(ExpenseLineItem.tax_amount), Decimal("0")
-                    ).label("tax_amount"),
-                    func.coalesce(
-                        func.sum(ExpenseLineItem.line_total), Decimal("0")
-                    ).label("taxable_value"),
-                )
-                .select_from(ExpenseLineItem)
-                .join(Expense, ExpenseLineItem.expense_id == Expense.id)
-                .where(*exp_conds)
-                .group_by(ExpenseLineItem.tax_type, expense_tax_rate)
-                .order_by(
-                    func.sum(ExpenseLineItem.tax_amount).desc(),
-                    ExpenseLineItem.tax_type.asc(),
-                    expense_tax_rate.asc().nulls_last(),
-                )
-            )
-
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in tax_by_type_purchases")
-            raise DatabaseException("Failed to aggregate purchase tax by type") from exc
+            logger.exception("Database error in tax_by_type")
+            raise DatabaseException("Failed to aggregate tax by type") from exc
 
     # Aged Receivables
 
@@ -1289,7 +1254,6 @@ class ReportsRepository:
         """Flat rows: (vendor_name, bucket, amount) for aged AP pivot.
 
         Expenses: buckets by due_date.
-        POs: always "current" — PurchaseOrder has no due_date field.
         Returns rows with columns: vendor_id, vendor_name, bucket, amount.
         """
 

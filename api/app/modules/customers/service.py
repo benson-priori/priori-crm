@@ -20,6 +20,7 @@ from app.common.exceptions import (
     ValidationException,
 )
 from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.priced_document import items_summary
 from app.common.reference import ReferenceGenerator
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
@@ -77,29 +78,10 @@ from app.modules.quotes.models import Quote, QuoteStatus
 
 logger = logging.getLogger(__name__)
 
-_PAYMENT_METHOD_LABELS: dict[str, str] = {
-    PaymentMethod.CASH: "Cash",
-    PaymentMethod.BANK_TRANSFER: "Bank transfer",
-    PaymentMethod.CHECK: "Cheque",
-    PaymentMethod.CARD: "Card",
-    PaymentMethod.MOBILE_MONEY: "Mobile money",
-    PaymentMethod.OTHER: "Other",
-}
-
-
-def _items_summary(invoice: Invoice) -> str | None:
-    """What an invoice is for: ``IT support retainer and 2 more items``."""
-    if not invoice.line_items:
-        return None
-    first, more = invoice.line_items[0].item_name, len(invoice.line_items) - 1
-    if not more:
-        return str(first)
-    return f"{first} and {more} more item{'' if more == 1 else 's'}"
-
 
 def _payment_summary(payment: Payment) -> str:
     """How a payment was made: ``Bank transfer TRX-1``."""
-    method = _PAYMENT_METHOD_LABELS.get(payment.payment_method, "Other")
+    method = PaymentMethod(payment.payment_method).label
     return " ".join(filter(None, (method, payment.reference)))
 
 
@@ -1351,7 +1333,7 @@ class CustomerService(ServiceBase):
                     source_type="invoice",
                     source_id=source_id,
                     reference=invoice.invoice_number,
-                    detail=_items_summary(invoice),
+                    detail=items_summary(invoice) or None,
                 )
                 for source_id, invoice in invoices.items()
             ],

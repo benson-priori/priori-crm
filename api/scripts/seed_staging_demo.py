@@ -122,9 +122,9 @@ from app.modules.invoices.service import InvoiceService
 from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
 from app.modules.purchase_orders.schemas import (
+    PurchaseOrderBill,
     PurchaseOrderCreate,
     PurchaseOrderLineItemCreate,
-    PurchaseOrderPaymentCreate,
 )
 from app.modules.purchase_orders.service import PurchaseOrderService
 from app.modules.quotes.schemas import QuoteCreate, QuoteLineItemCreate
@@ -605,7 +605,7 @@ def _seed_invoices(db, customers: list[Customer]) -> list[Invoice]:
 
 
 # --------------------------------------------------------------------------
-# Purchase orders — draft, sent, paid
+# Purchase orders — draft, sent, billed and paid
 # --------------------------------------------------------------------------
 
 
@@ -622,7 +622,10 @@ def _po_line_items() -> list[PurchaseOrderLineItemCreate]:
 
 
 def _seed_purchase_orders(db, vendors: list[Vendor]) -> list[PurchaseOrder]:
-    svc = PurchaseOrderService(db)
+    # Approving and billing are for managers, so the seed acts as one.
+    manager = User(role=UserRole.ADMIN)
+    svc = PurchaseOrderService(db, current_user=manager)
+    expense_svc = ExpenseService(db, current_user=manager)
     pos: list[PurchaseOrder] = []
 
     def _new(vendor, offset_range):
@@ -637,6 +640,11 @@ def _seed_purchase_orders(db, vendors: list[Vendor]) -> list[PurchaseOrder]:
             )
         ), order
 
+    def _send(po: PurchaseOrder) -> None:
+        svc.submit(po.id)
+        svc.approve(po.id, po.version)
+        svc.mark_as_sent(po.id)
+
     active_vendors = [v for v in vendors if v.status == VendorStatus.ACTIVE]
 
     for _ in range(4):
@@ -645,20 +653,20 @@ def _seed_purchase_orders(db, vendors: list[Vendor]) -> list[PurchaseOrder]:
 
     for _ in range(6):
         po, _ = _new(_RNG.choice(active_vendors), (10, 60))
-        svc.mark_as_sent(po.id)
+        _send(po)
         pos.append(po)
 
     for _ in range(10):
         po, order = _new(_RNG.choice(active_vendors), (20, 90))
-        svc.mark_as_sent(po.id)
-        svc.record_payment(
-            po.id,
-            PurchaseOrderPaymentCreate(
-                amount=po.total,
+        _send(po)
+        expense = svc.bill(po.id, PurchaseOrderBill(bill_date=order), po.version)
+        expense_svc.record_payment(
+            expense.id,
+            ExpensePaymentCreate(
+                amount=expense.total_due,
                 payment_date=order + timedelta(days=_RNG.randint(1, 15)),
+                payment_method=PaymentMethod.BANK_TRANSFER,
                 reference=f"DEMO-PO-PAY-{uuid.uuid4().hex[:6]}",
-                currency=po.currency,
-                exchange_rate=Decimal("1"),
             ),
         )
         pos.append(po)
@@ -721,7 +729,7 @@ def _seed_expenses(db, vendors: list[Vendor]) -> list[Expense]:
 
     for _ in range(6):
         exp, _ = _new(_RNG.choice(active_vendors), (60, 90), due_days=14)
-        expenses.append(exp)  # left unpaid, due_date in the past -> overdue sweep
+        expenses.append(exp)  # left unpaid, due_date in the past -> shows as overdue
 
     for _ in range(3):
         exp, _ = _new(_RNG.choice(active_vendors), (5, 25))
@@ -822,18 +830,6 @@ def _seed_deals(db, customers: list[Customer], reps: list[User]) -> list[Deal]:
     db.flush()
     logger.info("Deals ready: %d", len(deals))
     return deals
-
-
-# --------------------------------------------------------------------------
-# Overdue sweep — the same nightly-scheduler method production uses. Invoices
-# and quotes need none: their overdue and expired statuses are derived.
-# --------------------------------------------------------------------------
-
-
-def _run_overdue_sweeps(db) -> None:
-    n_expenses = ExpenseService(db).bulk_transition_overdue()
-    db.flush()
-    logger.info("Overdue sweep: %d expenses overdue", n_expenses)
 
 
 # --------------------------------------------------------------------------
@@ -964,8 +960,6 @@ def seed_staging_demo() -> None:
         expenses = _seed_expenses(db, vendors)
 
         deals = _seed_deals(db, customers, reps)
-
-        _run_overdue_sweeps(db)
 
         _backdate_timestamps(
             db, customers, vendors, quotes, invoices, purchase_orders, expenses, deals

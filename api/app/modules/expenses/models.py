@@ -1,24 +1,15 @@
 """
 Expense ORM models — Purchases module.
 
-Lifecycle: PENDING → PAID | OVERDUE; PENDING | OVERDUE | PAID → CANCELED
-No discount field in v1
-CANCELED is a terminal state (voided). An expense with recorded payments is
-soft-deleted by transitioning to CANCELED (preserving its audit trail);
-an expense with no payments is hard-deleted instead.
-
-Financial formula:
-    line_total  = quantity x unit_price
-    tax_amount  = line_total x tax_rate
-    subtotal    = Σ line_total
-    tax_total   = Σ tax_amount
-    total_due   = subtotal + tax_total   ← no discount in v1
-    balance_due = total_due - amount_paid
+An expense is a vendor's bill. Only PENDING or CANCELED is stored; partial,
+paid and overdue are derived from its payments and due date on every read
+(see ``Expense.status``). Totals come from ``apply_document_totals``.
 """
 
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -33,16 +24,30 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.database import Base
-from app.common.financial import get_tax_rate
-from app.common.reporting_time import calculate_days_overdue, check_is_overdue
+from app.common.financial import calculate_discount, get_tax_rate
+from app.common.payment_status import payment_status, payment_status_case
+from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
-from app.constants.enums import Currency, DocumentSource, ExpenseStatus, TaxType
+from app.constants.enums import (
+    Currency,
+    DiscountType,
+    DocumentSource,
+    DocumentType,
+    ExpenseStatus,
+    PaymentMethod,
+    PurchaseCategory,
+    TaxType,
+)
 
 
 class Expense(TenantScoped, Base):
@@ -55,7 +60,7 @@ class Expense(TenantScoped, Base):
     __table_args__ = (
         # Status integrity
         CheckConstraint(
-            "status IN ('pending', 'paid', 'overdue', 'canceled')",
+            "status IN ('pending', 'canceled')",
             name="ck_expenses_valid_status",
         ),
         # Date ordering
@@ -87,7 +92,25 @@ class Expense(TenantScoped, Base):
             "currency IN ('KES', 'USD')",
             name="ck_expenses_valid_currency",
         ),
+        CheckConstraint(
+            PurchaseCategory.db_check("category"),
+            name="ck_expenses_valid_category",
+        ),
+        CheckConstraint(
+            "discount_percentage IS NULL OR "
+            "(discount_percentage >= 0 AND discount_percentage <= 100)",
+            name="ck_expenses_discount_range",
+        ),
+        CheckConstraint(
+            "vat_rate IS NULL OR (vat_rate >= 0 AND vat_rate <= 1)",
+            name="ck_expenses_vat_rate_range",
+        ),
+        CheckConstraint(
+            "vat_enabled = false OR vat_rate IS NOT NULL",
+            name="ck_expenses_vat_rate_present_when_enabled",
+        ),
         # Query-path indexes
+        Index("ix_expenses_purchase_order_id", "purchase_order_id"),
         Index("ix_expenses_vendor_status", "vendor_id", "status"),
         Index("ix_expenses_status_due_date", "status", "due_date"),
         Index("ix_expenses_expense_date", "expense_date"),
@@ -135,6 +158,35 @@ class Expense(TenantScoped, Base):
         comment="Vendor this expense is payable to",
     )
 
+    purchase_order_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_orders.id", ondelete="RESTRICT"),
+        nullable=True,
+        comment="Purchase order this expense bills, if any",
+    )
+
+    vendor_reference: Mapped[str | None] = mapped_column(
+        String(200),
+        nullable=True,
+        comment="The vendor's own invoice number",
+    )
+
+    category: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        default=PurchaseCategory.OTHER,
+        server_default=text("'Other'"),
+        comment="What the purchase is for",
+    )
+
+    description: Mapped[str] = mapped_column(
+        String(600),
+        nullable=False,
+        default="",
+        server_default=text("''"),
+        comment="Short description, e.g. Internet, December",
+    )
+
     # Dates
     expense_date: Mapped[date] = mapped_column(
         Date,
@@ -150,13 +202,14 @@ class Expense(TenantScoped, Base):
     )
 
     # Status & currency
-    status: Mapped[str] = mapped_column(
+    stored_status: Mapped[str] = mapped_column(
+        "status",
         String(20),
         nullable=False,
         default=ExpenseStatus.PENDING,
         server_default=text("'pending'"),
         index=True,
-        comment="Current lifecycle status",
+        comment="pending | canceled; partial, paid and overdue are derived",
     )
 
     currency: Mapped[str] = mapped_column(
@@ -185,6 +238,26 @@ class Expense(TenantScoped, Base):
         comment="Σ line_total across all line items",
     )
 
+    discount_percentage: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 2),
+        nullable=True,
+        comment="Discount percentage 0-100 on the subtotal",
+    )
+
+    vat_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        comment="VAT charged once on the discounted subtotal, not per line",
+    )
+
+    vat_rate: Mapped[Decimal | None] = mapped_column(
+        Numeric(5, 4),
+        nullable=True,
+        comment="Document-level VAT rate as a fraction (e.g. 0.1600)",
+    )
+
     tax_total: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False,
@@ -198,7 +271,7 @@ class Expense(TenantScoped, Base):
         nullable=False,
         default=Decimal("0.00"),
         server_default=text("0.00"),
-        comment="subtotal + tax_total (no discount in v1)",
+        comment="subtotal - discount + tax_total",
     )
 
     amount_paid: Mapped[Decimal] = mapped_column(
@@ -243,7 +316,13 @@ class Expense(TenantScoped, Base):
     paid_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
-        comment="Timestamp when expense transitioned to PAID",
+        comment="When the balance first reached zero",
+    )
+
+    canceled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When it was cancelled (NULL if before this was recorded)",
     )
 
     # Audit
@@ -294,28 +373,132 @@ class Expense(TenantScoped, Base):
         foreign_keys="ExpenseDocument.expense_id",
     )
 
-    # Computed properties ─
+    purchase_order = relationship(
+        "PurchaseOrder", back_populates="expenses", lazy="select"
+    )
+
+    # Derived status
+
+    @hybrid_property
+    def status(self) -> ExpenseStatus:
+        """Status today; usable in queries, filters and constructors."""
+        stored = ExpenseStatus(self.stored_status or ExpenseStatus.PENDING)
+        if stored == ExpenseStatus.CANCELED:
+            return stored
+        return payment_status(
+            ExpenseStatus.PENDING,
+            paid=self.amount_paid or Decimal("0"),
+            balance=self.balance_due,
+            due_date=self.due_date,
+            as_of=reporting_date(),
+        )
+
+    @status.inplace.setter
+    def _set_status(self, value: ExpenseStatus | str) -> None:
+        """Store the lifecycle status behind ``value`` (see ExpenseStatus)."""
+        self.stored_status = ExpenseStatus(value).stored
+
+    @status.inplace.expression
+    @classmethod
+    def _status_expression(cls) -> ColumnElement[str]:
+        return cls._status_case(cls.amount_paid, cls.balance_due, reporting_date())
+
+    @hybrid_property
+    def is_posted(self) -> bool:
+        """Not cancelled: counts in payables, statements and reports."""
+        return self.stored_status == ExpenseStatus.PENDING
+
+    @classmethod
+    def _status_case(cls, paid: Any, balance: Any, as_of: date) -> ColumnElement[str]:
+        return payment_status_case(
+            cls.stored_status,
+            ExpenseStatus.PENDING,
+            paid=paid,
+            balance=balance,
+            due_date=cls.due_date,
+            as_of=as_of,
+        )
+
+    @classmethod
+    def as_of_columns(cls, as_of: date | None) -> tuple[Any, Any]:
+        """``(status, balance)`` SQL expressions on a past date.
+
+        Counts only payments dated on or before ``as_of``; ``None`` is today,
+        from the running totals. Same contract as ``Invoice.as_of_columns``.
+        """
+        if as_of is None:
+            return cls.status, cls.balance_due
+        paid = (
+            select(func.coalesce(func.sum(ExpensePayment.amount), 0))
+            .where(
+                ExpensePayment.expense_id == cls.id,
+                ExpensePayment.payment_date <= as_of,
+            )
+            .correlate(cls)
+            .scalar_subquery()
+        )
+        balance = cls.total_due - paid
+        return cls._status_case(paid, balance, as_of), balance
+
+    def position(self, as_of: date | None) -> tuple[ExpenseStatus, Decimal, Decimal]:
+        """``(status, paid, balance)`` of a loaded expense on ``as_of``."""
+        if as_of is None:
+            return self.status, self.amount_paid, self.balance_due
+        paid = sum(
+            (p.amount for p in self.payments if p.payment_date <= as_of),
+            Decimal("0.00"),
+        )
+        balance = self.total_due - paid
+        if not self.is_posted:
+            return ExpenseStatus.CANCELED, paid, balance
+        status = payment_status(
+            ExpenseStatus.PENDING,
+            paid=paid,
+            balance=balance,
+            due_date=self.due_date,
+            as_of=as_of,
+        )
+        return status, paid, balance
+
+    # Computed properties
 
     @property
     def is_editable(self) -> bool:
+        """Editable while something is still owed on it.
+
+        A part-paid expense stays editable on purpose: bills get corrected
+        after a first payment. Once settled or cancelled it is read-only.
         """
-        PENDING and OVERDUE expenses are editable.
-        PAID is terminal — read-only.
-        Consistent with InvoiceService.is_editable pattern.
-        """
-        return self.status in (ExpenseStatus.PENDING, ExpenseStatus.OVERDUE)
+        return self.status not in (ExpenseStatus.PAID, ExpenseStatus.CANCELED)
+
+    @property
+    def has_payments(self) -> bool:
+        """Whether any payment is recorded (a payment is always positive)."""
+        return (self.amount_paid or Decimal("0")) > 0
 
     @property
     def is_paid(self) -> bool:
-        return self.status == ExpenseStatus.PAID or self.balance_due <= 0
+        return self.status == ExpenseStatus.PAID
 
     @property
     def is_overdue(self) -> bool:
-        return check_is_overdue(self.status, self.due_date)
+        return self.status == ExpenseStatus.OVERDUE
 
     @property
     def days_overdue(self) -> int:
-        return calculate_days_overdue(self.status, self.due_date)
+        return (reporting_date() - self.due_date).days if self.is_overdue else 0
+
+    @property
+    def discount_value(self) -> Decimal:
+        """The discount in money."""
+        return calculate_discount(
+            self.subtotal, DiscountType.PERCENTAGE, None, self.discount_percentage
+        )
+
+    @property
+    def po_reference(self) -> str | None:
+        """Reference of the purchase order it bills."""
+        return self.purchase_order.po_reference if self.purchase_order else None
 
     def __repr__(self) -> str:
         return (
@@ -325,14 +508,7 @@ class Expense(TenantScoped, Base):
 
 
 class ExpenseLineItem(TenantScoped, Base):
-    """
-    Individual line item within an expense.
-
-    line_total = quantity x unit_price
-    tax_amount = line_total x tax_rate  (derived from tax_type via get_tax_rate)
-
-    Mirrors InvoiceLineItem exactly, scoped to expenses.
-    """
+    """Individual line item within an expense."""
 
     __tablename__ = "expense_line_items"
 
@@ -353,6 +529,11 @@ class ExpenseLineItem(TenantScoped, Base):
             "tax_amount >= 0",
             name="ck_expense_line_items_tax_non_negative",
         ),
+        CheckConstraint(
+            "taxable_value IS NULL OR taxable_value >= 0",
+            name="ck_expense_line_items_taxable_value_non_negative",
+        ),
+        Index("ix_expense_line_items_po_line_id", "po_line_id"),
         UniqueConstraint(
             "expense_id",
             "line_number",
@@ -372,6 +553,13 @@ class ExpenseLineItem(TenantScoped, Base):
         ForeignKey("expenses.id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+
+    po_line_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("purchase_order_line_items.id", ondelete="RESTRICT"),
+        nullable=True,
+        comment="Purchase order line this line bills",
     )
 
     line_number: Mapped[int] = mapped_column(
@@ -415,12 +603,18 @@ class ExpenseLineItem(TenantScoped, Base):
         comment="Tax type applied to this line (e.g. vat_16)",
     )
 
+    taxable_value: Mapped[Decimal | None] = mapped_column(
+        Numeric(15, 2),
+        nullable=True,
+        comment="Post-discount taxable base of this line",
+    )
+
     tax_amount: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False,
         default=Decimal("0.00"),
         server_default=text("0.00"),
-        comment="line_total x tax_rate",
+        comment="taxable_value x tax_rate",
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -482,10 +676,15 @@ class ExpenseDocument(TenantScoped, Base):
             name="ck_expense_documents_valid_source",
         ),
         CheckConstraint(
+            f"document_type IN {DocumentType.db_check_values()}",
+            name="ck_expense_documents_valid_document_type",
+        ),
+        CheckConstraint(
             "file_size_bytes > 0",
             name="ck_expense_documents_size_positive",
         ),
         Index("ix_expense_documents_expense_id", "expense_id"),
+        Index("ix_expense_documents_payment_id", "payment_id"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -499,6 +698,28 @@ class ExpenseDocument(TenantScoped, Base):
         UUID(as_uuid=True),
         ForeignKey("expenses.id", ondelete="CASCADE"),
         nullable=False,
+    )
+
+    payment_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        # expense_payments.document_id points back here; use_alter breaks the
+        # cycle so create_all can order the two tables.
+        ForeignKey(
+            "expense_payments.id",
+            ondelete="SET NULL",
+            use_alter=True,
+            name="fk_expense_documents_payment_id",
+        ),
+        nullable=True,
+        comment="Vendor payment this document is proof of, if any",
+    )
+
+    document_type: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=DocumentType.OTHER,
+        server_default=text("'other'"),
+        comment="invoice (the bill), pop (proof of payment) or other",
     )
 
     filename: Mapped[str] = mapped_column(
@@ -568,14 +789,11 @@ class ExpenseDocument(TenantScoped, Base):
 
 class ExpensePayment(TenantScoped, Base):
     """
-    Auditable payment record against an expense.
+    A vendor payment (VP-0001) against an expense.
 
-    Distinct from InvoicePayment:
-    - No payment_method field
-    - Has optional document_id FK for proof-of-payment uploaded in modal
-
-    Multiple payments accumulate. ExpenseService.record_payment() updates
-    Expense.amount_paid and Expense.balance_due atomically.
+    ``amount`` is in the expense's currency and is what counts. Payments
+    carried over from purchase orders may have been made in another currency;
+    ``original_*`` and ``exchange_rate`` keep them exactly as recorded.
     """
 
     __tablename__ = "expense_payments"
@@ -584,6 +802,19 @@ class ExpensePayment(TenantScoped, Base):
         CheckConstraint(
             "amount > 0",
             name="ck_expense_payments_amount_positive",
+        ),
+        CheckConstraint(
+            PaymentMethod.db_check("payment_method"),
+            name="ck_expense_payments_valid_method",
+        ),
+        CheckConstraint(
+            "num_nonnulls(original_amount, original_currency, exchange_rate) IN (0, 3)",
+            name="ck_expense_payments_original_complete",
+        ),
+        UniqueConstraint(
+            "owner_profile_id",
+            "payment_number",
+            name="uq_expense_payments_payment_number",
         ),
         Index("ix_expense_payments_expense_id", "expense_id"),
         Index("ix_expense_payments_payment_date", "payment_date"),
@@ -602,6 +833,20 @@ class ExpensePayment(TenantScoped, Base):
         nullable=False,
     )
 
+    payment_number: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        comment="System-generated vendor payment number (e.g. VP-0001)",
+    )
+
+    payment_method: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default=PaymentMethod.OTHER,
+        server_default=text("'other'"),
+        comment="How it was paid; 'other' for payments older than this column",
+    )
+
     amount: Mapped[Decimal] = mapped_column(
         Numeric(15, 2),
         nullable=False,
@@ -618,6 +863,30 @@ class ExpensePayment(TenantScoped, Base):
         String(200),
         nullable=True,
         comment="Transaction ID, cheque number, or remittance reference",
+    )
+
+    invoice_number: Mapped[str | None] = mapped_column(
+        String(200),
+        nullable=True,
+        comment="Vendor invoice number(s) noted on a former purchase order payment",
+    )
+
+    original_amount: Mapped[Decimal | None] = mapped_column(
+        Numeric(15, 2),
+        nullable=True,
+        comment="Amount as paid, when that was in another currency",
+    )
+
+    original_currency: Mapped[str | None] = mapped_column(
+        String(3),
+        nullable=True,
+        comment="Currency it was paid in, when not the expense's",
+    )
+
+    exchange_rate: Mapped[Decimal | None] = mapped_column(
+        Numeric(18, 8),
+        nullable=True,
+        comment="Rate from the original currency to the expense's",
     )
 
     notes: Mapped[str | None] = mapped_column(

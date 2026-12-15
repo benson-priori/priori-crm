@@ -21,9 +21,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
-    Frame,
     Image,
-    PageTemplate,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -236,7 +234,6 @@ _VAL_STYLE = ParagraphStyle("Val", parent=_SUB_STYLE, alignment=TA_RIGHT)
 _VAL_BOLD_STYLE = ParagraphStyle(
     "ValBold", parent=_SUB_STYLE, fontName=_FONT_BOLD, alignment=TA_RIGHT
 )
-_SUMMARY_VAL_STYLE = ParagraphStyle("SummaryVal", parent=_SUB_STYLE, alignment=TA_RIGHT)
 _STMT_NUM_STYLE = ParagraphStyle("StmtNum", parent=_ITEM_STYLE, alignment=TA_RIGHT)
 
 # --- party blocks (sender top-right, recipient below-left) --------------------
@@ -273,10 +270,6 @@ _RECIPIENT_LINE_STYLE = ParagraphStyle(
     parent=_RECIPIENT_NAME_STYLE,
     fontName=_FONT_REGULAR,
     textColor=_INK,
-)
-_CLOSING_LBL_STYLE = ParagraphStyle("ClosingLbl", parent=_SUB_STYLE, alignment=TA_RIGHT)
-_CLOSING_VAL_STYLE = ParagraphStyle(
-    "ClosingVal", parent=_SUB_STYLE, fontName=_FONT_BOLD, alignment=TA_RIGHT
 )
 
 
@@ -382,7 +375,9 @@ def _sender_block(owner) -> list:
     return flow
 
 
-def _recipient_block(label: str, name: str, party) -> list:
+def _recipient_block(
+    label: str, name: str, party, *, address: str | None = None
+) -> list:
     """Recipient block for the left, below the separating rule.
 
     Name and postal address only, deliberately not their phone or email. This
@@ -390,6 +385,9 @@ def _recipient_block(label: str, name: str, party) -> list:
     and where do they sit", and the contact channels the sender might use are
     already on file in the app. Keeping it to two facts is what stops it
     competing with the sender block opposite.
+
+    ``address`` replaces the party's own, for a place that is not where its
+    letters go.
     """
     flow: list = [
         _plain(label, _RECIPIENT_LABEL_STYLE),
@@ -398,7 +396,7 @@ def _recipient_block(label: str, name: str, party) -> list:
     if party is None:
         return flow
 
-    for line in _address_lines(getattr(party, "address", None)):
+    for line in _address_lines(address or getattr(party, "address", None)):
         flow.append(_plain(line, _RECIPIENT_LINE_STYLE))
 
     city_country = _city_country_line(party)
@@ -741,331 +739,17 @@ class DocumentPDFGenerator:
         )
 
     def generate_purchase_order_pdf(
-        self, purchase_order, owner=None, logo_bytes=None, include_balance=False
+        self, purchase_order, owner=None, logo_bytes=None
     ) -> bytes:
-        """Return PDF bytes for a purchase-order ORM object.
+        """Return PDF bytes for a purchase order, as sent to the vendor.
 
-        Vendor-facing document. Distinct from the customer-facing
-        invoice/quote layout: it renders a "Vendor Address:" block, the
-        "PURCHASE ORDER" label, an Item | Description | Qty | Rate | Amount
-        table and a Sub Total / VAT / TOTAL summary (no discount in v1).
-        "Rate" and "Amount" are display labels for unit_price / line_total.
-        Excludes any edit controls, action buttons or attachments list.
-
-        ``include_balance`` selects the variant: False renders the ORIGINAL
-        document (TOTAL only, no payments); True renders the CURRENT /
-        statement document, appending Amount Paid + Balance Due rows. The
-        two share the same builder so the layouts can never drift.
-
-        ``owner`` is an optional OwnerInfo DTO (the PO's immutable snapshot
-        when sent, else the live profile for a Draft preview); ``logo_bytes``
-        is the optional header logo binary.
+        An order is a commitment, so it shows no payments or balance.
+        ``owner`` is an optional OwnerInfo DTO (the order's snapshot once sent,
+        else the live profile) and ``logo_bytes`` the optional header logo.
         """
         return self._build_purchase_order_pdf(
-            owner=owner,
-            logo_bytes=logo_bytes,
-            purchase_order=purchase_order,
-            include_balance=include_balance,
+            owner=owner, logo_bytes=logo_bytes, purchase_order=purchase_order
         )
-
-    def generate_vendor_statement_pdf(
-        self,
-        statement,
-        owner=None,
-        logo_bytes: bytes | None = None,
-    ) -> bytes:
-        """Return PDF bytes for a vendor statement of accounts."""
-
-        def get(obj, key, default=None):
-            if isinstance(obj, dict):
-                return obj.get(key, default)
-            return getattr(obj, key, default)
-
-        def money(value) -> Decimal:
-            if isinstance(value, Decimal):
-                return value
-            return Decimal(str(value or "0.00"))
-
-        def tx_date(tx):
-            return get(tx, "date") or get(tx, "transaction_date")
-
-        def tx_details(tx) -> str:
-            description = str(get(tx, "description", "") or "").strip()
-            reference = str(get(tx, "reference", "") or "").strip()
-            detail = str(get(tx, "detail", "") or "").strip()
-
-            title = " ".join(part for part in (description, reference) if part)
-            if detail:
-                return f"{title} ({detail})" if title else detail
-            return title
-
-        vendor = get(statement, "vendor")
-        summary = get(statement, "summary")
-        transactions = get(statement, "transactions", [])
-
-        currency = get(vendor, "currency", "") or ""
-        vendor_name = get(vendor, "vendor_name") or get(vendor, "email") or "Vendor"
-
-        buf = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buf,
-            pagesize=A4,
-            leftMargin=_PAGE_MARGIN_LEFT,
-            rightMargin=_PAGE_MARGIN_RIGHT,
-            topMargin=_PAGE_MARGIN_TOP,
-            bottomMargin=_PAGE_MARGIN_BOTTOM,
-        )
-        doc.addPageTemplates(
-            [
-                PageTemplate(
-                    id="normal",
-                    frames=[
-                        Frame(
-                            doc.leftMargin,
-                            doc.bottomMargin,
-                            doc.width,
-                            doc.height,
-                            leftPadding=0,
-                            rightPadding=0,
-                            topPadding=0,
-                            bottomPadding=0,
-                            id="normal",
-                        )
-                    ],
-                )
-            ]
-        )
-
-        content_width = doc.width
-        elements: list = []
-
-        owner_name = getattr(owner, "full_name", None) or settings.APP_NAME
-        period_start = get(statement, "period_start")
-        period_end = get(statement, "period_end")
-        period_text = ""
-        if period_start and period_end:
-            period_text = (
-                f"{format_document_date(period_start, '%b %d, %Y')} - "
-                f"{format_document_date(period_end, '%b %d, %Y')}"
-            )
-
-        elements.extend(
-            self._document_header(
-                owner=owner,
-                logo_bytes=logo_bytes,
-                title="STATEMENT OF ACCOUNTS",
-                subtitle=period_text or None,
-                content_width=content_width,
-            )
-        )
-
-        vendor_cell: list = [
-            _plain("To", _SECTION_LABEL_STYLE),
-            Spacer(1, 2),
-            _plain(str(vendor_name), _LABEL_STYLE),
-        ]
-
-        for field in (
-            get(vendor, "phone_primary"),
-            get(vendor, "phone_secondary"),
-            get(vendor, "email"),
-        ):
-            for line in _split_lines(field):
-                vendor_cell.append(_plain(line, _BODY_STYLE))
-
-        summary_rows = [
-            [
-                _plain("Opening Balance", _BODY_STYLE),
-                _plain(
-                    f"{currency} {money(get(summary, 'opening_balance')):,.2f}",
-                    _SUMMARY_VAL_STYLE,
-                ),
-            ],
-            [
-                _plain("Invoiced Amount", _BODY_STYLE),
-                _plain(
-                    f"{currency} {money(get(summary, 'invoiced_amount')):,.2f}",
-                    _SUMMARY_VAL_STYLE,
-                ),
-            ],
-            [
-                _plain("Amount Paid", _BODY_STYLE),
-                _plain(
-                    f"{currency} {money(get(summary, 'amount_paid')):,.2f}",
-                    _SUMMARY_VAL_STYLE,
-                ),
-            ],
-            [
-                _plain("Balance Due", _LABEL_STYLE),
-                _plain(
-                    f"{currency} {money(get(summary, 'balance_due')):,.2f}",
-                    _VAL_BOLD_STYLE,
-                ),
-            ],
-        ]
-
-        right_cell: list = []
-        summary_header = Table(
-            [
-                [
-                    _plain(
-                        "ACCOUNT SUMMARY",
-                        ParagraphStyle(
-                            "SummaryHeader",
-                            parent=_STYLES["Normal"],
-                            fontName=_FONT_BOLD,
-                            fontSize=_BODY_PT,
-                            textColor=colors.white,
-                            alignment=TA_CENTER,
-                        ),
-                    )
-                ]
-            ],
-            colWidths=[90 * mm],
-        )
-        summary_header.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, -1), _brand_accent()),
-                    ("TOPPADDING", (0, 0), (-1, -1), 6),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                ]
-            )
-        )
-        right_cell.append(summary_header)
-
-        summary_table = Table(summary_rows, colWidths=[48 * mm, 42 * mm])
-        summary_table.setStyle(
-            TableStyle(
-                [
-                    ("TOPPADDING", (0, 0), (-1, -1), 6),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 6),
-                    ("BACKGROUND", (0, 0), (-1, 2), _brand_fill()),
-                    ("LINEBELOW", (0, 0), (-1, 2), 0.5, colors.white),
-                    ("LINEABOVE", (0, -1), (-1, -1), 1, _brand_dark()),
-                    ("TOPPADDING", (0, -1), (-1, -1), 8),
-                ]
-            )
-        )
-
-        right_cell.append(summary_table)
-
-        intro_table = Table(
-            [[vendor_cell, right_cell]],
-            colWidths=[content_width - 90 * mm, 90 * mm],
-            hAlign="LEFT",
-        )
-        intro_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
-            )
-        )
-
-        elements.append(intro_table)
-        elements.append(Spacer(1, 12))
-
-        rows = [
-            [
-                _plain("Date", _ITEM_HEADER_STYLE),
-                _plain("Details", _ITEM_HEADER_STYLE),
-                _plain("Amount", _ITEM_HEADER_RIGHT_STYLE),
-                _plain("Payment", _ITEM_HEADER_RIGHT_STYLE),
-                _plain("Balance", _ITEM_HEADER_RIGHT_STYLE),
-            ]
-        ]
-
-        for tx in transactions:
-            row_date = tx_date(tx)
-            date_str = format_document_date(row_date, "%b %d, %Y")
-
-            rows.append(
-                [
-                    _plain(date_str, _ITEM_STYLE),
-                    _plain(tx_details(tx), _ITEM_STYLE),
-                    _plain(f"{money(get(tx, 'amount')):,.2f}", _STMT_NUM_STYLE),
-                    _plain(f"{money(get(tx, 'payment')):,.2f}", _STMT_NUM_STYLE),
-                    _plain(f"{money(get(tx, 'balance')):,.2f}", _STMT_NUM_STYLE),
-                ]
-            )
-
-        stmt_table = Table(
-            rows,
-            colWidths=[28 * mm, content_width - 118 * mm, 30 * mm, 30 * mm, 30 * mm],
-            repeatRows=1,
-        )
-        row_style = [
-            ("BACKGROUND", (0, 0), (-1, 0), _brand_accent()),
-            ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("TOPPADDING", (0, 0), (-1, -1), 8),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-            ("LEFTPADDING", (0, 0), (-1, -1), 8),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-        ]
-
-        for i in range(1, len(rows)):
-            if i % 2 == 0:
-                row_style.append(("BACKGROUND", (0, i), (-1, i), _brand_fill()))
-        stmt_table.setStyle(TableStyle(row_style))
-
-        elements.append(stmt_table)
-        elements.append(Spacer(1, 12))
-
-        balance_rows = [
-            [
-                _plain("Balance Due", _CLOSING_LBL_STYLE),
-                _plain(
-                    f"{currency} {money(get(summary, 'balance_due')):,.2f}",
-                    _CLOSING_VAL_STYLE,
-                ),
-            ]
-        ]
-
-        balance_table = Table(
-            [[Spacer(1, 1), Table(balance_rows, colWidths=[35 * mm, 35 * mm])]],
-            colWidths=[content_width - 70 * mm, 70 * mm],
-        )
-        balance_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
-            )
-        )
-
-        elements.append(balance_table)
-        elements.append(Spacer(1, 10 * mm))
-
-        if currency:
-            elements.append(
-                Paragraph(f"<i>Currency: {_text(currency)}</i>", _SUB_STYLE)
-            )
-        elements.append(Spacer(1, 2 * mm))
-        elements.append(
-            Paragraph(
-                f"<i>Generated by {_text(owner_name)}. Contact "
-                f"{_text(getattr(owner, 'email', None) or '')} with any queries.</i>",
-                _SUB_STYLE,
-            )
-        )
-
-        doc.build(elements)
-        pdf_bytes = buf.getvalue()
-        buf.close()
-
-        logger.info(
-            "Generated vendor statement PDF: %s (%d bytes)", vendor_name, len(pdf_bytes)
-        )
-
-        return pdf_bytes
 
     def generate_list_pdf(
         self,
@@ -1077,6 +761,7 @@ class DocumentPDFGenerator:
         items: list,
         totals: dict,
         currency: str,
+        split_labels: tuple[str, str] = ("Paid", "Pending"),
         owner=None,
         logo_bytes: bytes | None = None,
     ) -> bytes:
@@ -1084,7 +769,7 @@ class DocumentPDFGenerator:
 
         Generic list document: branded owner header, a "For: {vendor}" block,
         the applied period, a Reference | Date | Amount | Status table, and a
-        totals footer (Total / Paid / Pending / Count). Shared by all three
+        totals footer: the total, its two parts (``split_labels``) and the count. Shared by all three
         vendor-card PDF exports so their layout cannot drift.
         """
         buf = io.BytesIO()
@@ -1132,7 +817,8 @@ class DocumentPDFGenerator:
             row_date = getattr(it, "transaction_date", None)
             date_str = format_document_date(row_date, "%b %d, %Y")
             amount = getattr(it, "amount", Decimal("0.00"))
-            state = str(getattr(it, "payment_state", "")).capitalize()
+            state = str(getattr(it, "payment_state", ""))
+            state = state.replace("_", " ").capitalize()
             rows.append(
                 [
                     _plain(str(getattr(it, "ref_no", "")), _ITEM_STYLE),
@@ -1177,11 +863,11 @@ class DocumentPDFGenerator:
                 _plain(_money("total"), _VAL_BOLD_STYLE),
             ],
             [
-                _plain("Paid", _TOTAL_LBL_STYLE),
+                _plain(split_labels[0], _TOTAL_LBL_STYLE),
                 _plain(_money("paid_total"), _VAL_BOLD_STYLE),
             ],
             [
-                _plain("Pending", _TOTAL_LBL_STYLE),
+                _plain(split_labels[1], _TOTAL_LBL_STYLE),
                 _plain(_money("pending_total"), _VAL_BOLD_STYLE),
             ],
             [
@@ -1222,15 +908,7 @@ class DocumentPDFGenerator:
         owner,
         logo_bytes: bytes | None,
         purchase_order,
-        include_balance: bool = False,
     ) -> bytes:
-        # The balance-aware variant is a distinct STATEMENT document (reducing
-        # balances), not the PURCHASE ORDER layout, so it is built separately.
-        if include_balance:
-            return self._build_purchase_order_statement_pdf(
-                owner=owner, logo_bytes=logo_bytes, purchase_order=purchase_order
-            )
-
         po = purchase_order
         buf = io.BytesIO()
         doc = SimpleDocTemplate(
@@ -1256,6 +934,16 @@ class DocumentPDFGenerator:
         vendor = po.vendor
         vendor_name = getattr(vendor, "vendor_name", str(po.vendor_id))
         vendor_cell = _recipient_block("Vendor Address:", vendor_name, vendor)
+        deliver_to = (
+            _recipient_block(
+                "Deliver To:",
+                getattr(owner, "full_name", None) or settings.APP_NAME,
+                owner,
+                address=getattr(owner, "location_watermark", None),
+            )
+            if owner is not None
+            else []
+        )
 
         delivery = format_document_date(po.delivery_date, "%b %d, %Y")
         order_date = format_document_date(po.order_date, "%b %d, %Y")
@@ -1264,6 +952,8 @@ class DocumentPDFGenerator:
             ["Order Date", order_date],
             ["Delivery Date", delivery],
         ]
+        if po.vendor_reference:
+            meta_rows.append(["Vendor Quote", po.vendor_reference])
         meta_inner = Table(
             [
                 [_plain(label, _LABEL_STYLE), _plain(value, _META_VAL_STYLE)]
@@ -1283,8 +973,12 @@ class DocumentPDFGenerator:
         )
 
         vm_table = Table(
-            [[vendor_cell, meta_inner]],
-            colWidths=[content_width - 62.5 * mm, 62.5 * mm],
+            [[vendor_cell, deliver_to, meta_inner]],
+            colWidths=[
+                (content_width - 62.5 * mm) / 2,
+                (content_width - 62.5 * mm) / 2,
+                62.5 * mm,
+            ],
         )
         vm_table.setStyle(
             TableStyle(
@@ -1292,6 +986,7 @@ class DocumentPDFGenerator:
                     ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ("LEFTPADDING", (0, 0), (-1, -1), 0),
                     ("RIGHTPADDING", (0, 0), (-1, -1), 0),
+                    ("RIGHTPADDING", (0, 0), (1, 0), 4 * mm),
                 ]
             )
         )
@@ -1327,11 +1022,28 @@ class DocumentPDFGenerator:
             (vat_label, _money_with_symbol(po.tax_total, currency)),
             ("TOTAL", _money_with_symbol(po.total, currency)),
         ]
+        if po.discount_value:
+            percentage = f"{po.discount_percentage.normalize():f}"
+            totals_rows.insert(
+                1,
+                (
+                    f"Discount ({percentage}%)",
+                    f"-{_money_with_symbol(po.discount_value, currency)}",
+                ),
+            )
         elements.append(
             _totals_table(
                 totals_rows,
                 content_width=content_width,
                 amount_col=_AMOUNT_COL_MM * mm,
+            )
+        )
+
+        elements.append(Spacer(1, 8 * mm))
+        elements.append(
+            _plain(
+                f"Please quote {po.po_reference} on your invoice and delivery note.",
+                _BODY_STYLE,
             )
         )
 
@@ -1414,270 +1126,6 @@ class DocumentPDFGenerator:
             _header_rule(content_width),
             Spacer(1, 5 * mm),
         ]
-
-    def _po_header_and_meta(
-        self, *, owner, logo_bytes, po, content_width, doc_type_label: str
-    ) -> list:
-        """Build the shared header + vendor/metadata flowables for a PO document.
-
-        Returns the elements list (logo + owner identity on the left, the
-        document title on the right, then the vendor address block beside the
-        PO metadata). Shared by the PURCHASE ORDER and STATEMENT layouts so the
-        owner and vendor blocks render identically across both.
-        """
-        elements: list = []
-
-        elements.extend(
-            self._document_header(
-                owner=owner,
-                logo_bytes=logo_bytes,
-                title=doc_type_label,
-                content_width=content_width,
-            )
-        )
-
-        vendor = po.vendor
-        vendor_name = getattr(vendor, "vendor_name", str(po.vendor_id))
-        vendor_cell: list = [
-            _plain("Vendor Address:", _LABEL_STYLE),
-            Spacer(1, 3 * mm),
-            _plain(str(vendor_name), _SUB_STYLE),
-            Spacer(1, 1.5 * mm),
-        ]
-        for field in (
-            getattr(vendor, "address", None),
-            getattr(vendor, "email", None),
-            getattr(vendor, "phone_primary", None),
-        ):
-            lines = _split_lines(field)
-            for i, line in enumerate(lines):
-                vendor_cell.append(_plain(line, _SUB_STYLE))
-                if i < len(lines) - 1:
-                    vendor_cell.append(Spacer(1, 1.2 * mm))
-
-        delivery = format_document_date(po.delivery_date, "%b %d, %Y")
-        order_date = format_document_date(po.order_date, "%b %d, %Y")
-        meta_rows = [
-            ["PO#", str(po.po_reference)],
-            ["Order Date", order_date],
-            ["Delivery Date", delivery],
-        ]
-        meta_inner = Table(
-            [
-                [_plain(label, _LABEL_STYLE), _plain(value, _META_VAL_STYLE)]
-                for label, value in meta_rows
-            ],
-            colWidths=[32.5 * mm, 30 * mm],
-        )
-        meta_inner.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
-                ]
-            )
-        )
-
-        vm_table = Table(
-            [[vendor_cell, meta_inner]],
-            colWidths=[content_width - 62.5 * mm, 62.5 * mm],
-        )
-        vm_table.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ]
-            )
-        )
-        elements.append(vm_table)
-        elements.append(Spacer(1, 8 * mm))
-        return elements
-
-    def _build_purchase_order_statement_pdf(
-        self,
-        *,
-        owner,
-        logo_bytes: bytes | None,
-        purchase_order,
-    ) -> bytes:
-        """Render the STATEMENT variant of a purchase order (reducing balances).
-
-        Layout:
-          - title "STATEMENT"; same owner + vendor + PO metadata blocks as the
-            PURCHASE ORDER document;
-          - a SUMMARY section: bold labels / regular values for PO Amount,
-            Paid and Balance;
-          - a Date | Details | Amount | Balance table whose first row is the
-            billed invoice for the full PO amount (Balance = PO amount) and
-            whose subsequent rows are the recorded payments, each reducing the
-            running balance; a final "Balance:" row shows the closing balance.
-        """
-        po = purchase_order
-        buf = io.BytesIO()
-        doc = SimpleDocTemplate(
-            buf,
-            pagesize=A4,
-            leftMargin=_PAGE_MARGIN_LEFT,
-            rightMargin=_PAGE_MARGIN_RIGHT,
-            topMargin=_PAGE_MARGIN_TOP,
-            bottomMargin=_PAGE_MARGIN_BOTTOM,
-        )
-        content_width = doc.width
-
-        elements = self._po_header_and_meta(
-            owner=owner,
-            logo_bytes=logo_bytes,
-            po=po,
-            content_width=content_width,
-            doc_type_label="PURCHASE ORDER STATEMENT",
-        )
-
-        currency = po.currency
-        total = po.total
-        amount_paid = getattr(po, "amount_paid", Decimal("0.00"))
-        balance = getattr(po, "balance_due", total - amount_paid)
-
-        # SUMMARY
-        summary_rows = [
-            [_plain("SUMMARY", _SECTION_LABEL_STYLE), ""],
-            [
-                _plain("PO Amount", _LABEL_STYLE),
-                _plain(f"{currency} {total:,.2f}", _SUMMARY_VAL_STYLE),
-            ],
-            [
-                _plain("Paid", _LABEL_STYLE),
-                _plain(f"{currency} {amount_paid:,.2f}", _SUMMARY_VAL_STYLE),
-            ],
-            [
-                _plain("Balance", _LABEL_STYLE),
-                _plain(f"{currency} {balance:,.2f}", _SUMMARY_VAL_STYLE),
-            ],
-        ]
-        summary_table = Table(
-            summary_rows, colWidths=[32.5 * mm, 30 * mm], hAlign="RIGHT"
-        )
-        summary_table.setStyle(
-            TableStyle(
-                [
-                    ("SPAN", (0, 0), (1, 0)),  # title spans both columns
-                    ("BOTTOMPADDING", (0, 0), (1, 0), 2 * mm),  # space under title
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                    ("BOTTOMPADDING", (0, 1), (-1, -1), 3),
-                ]
-            )
-        )
-
-        elements.append(summary_table)
-        elements.append(Spacer(1, 8 * mm))
-
-        header_row = [
-            _plain("Date", _ITEM_HEADER_STYLE),
-            _plain("Details", _ITEM_HEADER_STYLE),
-            _plain("Amount", _ITEM_HEADER_RIGHT_STYLE),
-            _plain("Balance", _ITEM_HEADER_RIGHT_STYLE),
-        ]
-        rows = [header_row]
-
-        # Billed-invoice opening row: Details references the line items as
-        # "Item name (description)"; the amount and opening balance are the
-        # full PO total.
-        line_details = (
-            "; ".join(
-                (
-                    f"{item.item_name} ({item.description})"
-                    if getattr(item, "description", None)
-                    else str(item.item_name)
-                )
-                for item in po.line_items
-            )
-            or "Purchase order billed"
-        )
-        billed_date = format_document_date(po.order_date, "%b %d, %Y")
-        running_balance = total
-        rows.append(
-            [
-                _plain(billed_date, _ITEM_STYLE),
-                _plain(line_details, _ITEM_STYLE),
-                _plain(f"{total:,.2f}", _STMT_NUM_STYLE),
-                _plain(f"{running_balance:,.2f}", _STMT_NUM_STYLE),
-            ]
-        )
-
-        for payment in po.payments:
-            running_balance -= payment.amount
-            pay_date = format_document_date(payment.payment_date, "%b %d, %Y")
-            detail = (
-                f"Payment ({payment.reference})"
-                if getattr(payment, "reference", None)
-                else "Payment"
-            )
-            rows.append(
-                [
-                    _plain(pay_date, _ITEM_STYLE),
-                    _plain(detail, _ITEM_STYLE),
-                    _plain(f"-{payment.amount:,.2f}", _STMT_NUM_STYLE),
-                    _plain(f"{running_balance:,.2f}", _STMT_NUM_STYLE),
-                ]
-            )
-
-        stmt_table = Table(
-            rows,
-            colWidths=[32.5 * mm, content_width - 92.5 * mm, 30 * mm, 30 * mm],
-            repeatRows=1,
-        )
-
-        stmt_table.setStyle(
-            TableStyle(
-                [
-                    ("BACKGROUND", (0, 0), (-1, 0), _brand_dark()),
-                    ("LINEBELOW", (0, 0), (-1, -1), 0.5, _TABLE_LINE),
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("TOPPADDING", (0, 0), (-1, -1), 8),
-                    ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 8),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ]
-            )
-        )
-        elements.append(stmt_table)
-        elements.append(Spacer(1, 6 * mm))
-
-        closing = Table(
-            [
-                [
-                    _plain("Balance:", _CLOSING_LBL_STYLE),
-                    _plain(f"{currency} {balance:,.2f}", _CLOSING_VAL_STYLE),
-                ]
-            ],
-            colWidths=[content_width - 30 * mm, 30 * mm],
-        )
-        closing.setStyle(
-            TableStyle(
-                [
-                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                    ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                    ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                ]
-            )
-        )
-        elements.append(closing)
-
-        doc.build(elements)
-        pdf_bytes = buf.getvalue()
-        buf.close()
-
-        logger.info(
-            "Generated purchase_order STATEMENT PDF: %s (%d bytes)",
-            po.po_reference,
-            len(pdf_bytes),
-        )
-        return pdf_bytes
 
     def _build_pdf(
         self,
