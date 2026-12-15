@@ -19,10 +19,10 @@ from sqlalchemy.dialects.postgresql import (
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.tenancy import TenantScoped
 from app.constants.enums import (
-    BillingCurrency,
     BillingPaymentTerms,
     Currency,
     CustomerStatus,
@@ -33,7 +33,6 @@ from app.constants.enums import (
 
 #: SQL IN-list literals shared by the ORM CHECK constraints and the Alembic
 #: migration, derived from the enums so the two layers cannot drift.
-_BILLING_CURRENCY_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in BillingCurrency)
 _INDUSTRY_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in Industry)
 _TAX_TREATMENT_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in TaxTreatment)
 _PAYMENT_TERMS_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in BillingPaymentTerms)
@@ -55,7 +54,7 @@ class Customer(TenantScoped, Base):
             name="ck_customers_valid_status",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_customers_valid_currency",
         ),
         CheckConstraint(
@@ -77,8 +76,7 @@ class Customer(TenantScoped, Base):
             name="ck_customers_valid_industry",
         ),
         CheckConstraint(
-            "primary_currency IS NULL OR "
-            f"primary_currency IN ({_BILLING_CURRENCY_CHECK_VALUES})",
+            f"primary_currency IS NULL OR ({currency_check('primary_currency')})",
             name="ck_customers_valid_primary_currency",
         ),
         # Composite indexes for common query patterns
@@ -243,7 +241,7 @@ class Customer(TenantScoped, Base):
     primary_currency: Mapped[str | None] = mapped_column(
         String(3),
         nullable=True,
-        comment="Which billing profile (USD|KES) is the customer's default",
+        comment="Currency of the customer's default billing profile",
     )
 
     address: Mapped[str] = mapped_column(
@@ -402,10 +400,10 @@ class Customer(TenantScoped, Base):
 
 
 class CustomerBillingProfile(TenantScoped, Base):
-    """Per-currency (USD/KES) billing profile for a customer.
+    """A customer's billing profile in one currency.
 
-    Every customer carries exactly one profile per billing currency, created
-    atomically with the customer (and backfilled for pre-existing rows).
+    A customer starts with one in KES and one in USD, while those are on, and
+    gets one in any other currency when it is first used for them.
     ``synced``/``synced_at`` form the internal posting/readiness flag toward
     accounting inside Business Central (see ADR 0010): any edit flips the
     profile back to unsynced until it is pushed again.
@@ -425,7 +423,7 @@ class CustomerBillingProfile(TenantScoped, Base):
             name="uq_customer_billing_profiles_code",
         ),
         CheckConstraint(
-            f"currency IN ({_BILLING_CURRENCY_CHECK_VALUES})",
+            currency_check(),
             name="ck_customer_billing_profiles_valid_currency",
         ),
         CheckConstraint(
@@ -469,7 +467,7 @@ class CustomerBillingProfile(TenantScoped, Base):
     currency: Mapped[str] = mapped_column(
         String(3),
         nullable=False,
-        comment="Billing currency of this profile (USD or KES)",
+        comment="Billing currency of this profile",
     )
 
     code: Mapped[str] = mapped_column(

@@ -12,6 +12,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from app.common.audit import record_audit_event, status_value
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
 from app.common.document_service import document_settings
 from app.common.exceptions import (
@@ -255,6 +256,7 @@ class ExpenseService(PurchaseDocumentService):
         currency = self._document_currency(
             vendor, data.currency if "currency" in sent else None
         )
+        require_enabled(self._db, currency)
         lines, totals = self._price_lines(data.line_items, data.expense_date, pricing)
         expense = self._save(
             lines,
@@ -299,6 +301,7 @@ class ExpenseService(PurchaseDocumentService):
         vendor = vendor_billing.lock_billable_vendor(
             self._db, order.vendor_id, self._document_noun
         )
+        require_enabled(self._db, order.currency)
         billable = order.billable_lines
         pricing = {name: getattr(order, name) for name in self._pricing_fields}
         lines, totals = self._price_lines(

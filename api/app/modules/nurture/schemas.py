@@ -14,7 +14,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, model_validator
 
-from app.constants.enums import BillingCurrency
+from app.common.currencies import CurrencyCode
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.deals.schemas import DealOwnerResponse
 
@@ -107,12 +107,11 @@ class NurtureEngageRequest(BaseModel):
         decimal_places=2,
         description="Annual deal value (ARR); defaults to the prospect's est. ARR",
     )
-    currency: BillingCurrency | None = Field(
+    currency: CurrencyCode | None = Field(
         None,
         description=(
-            "Deal currency (USD|KES); must be one of the customer's "
-            "billing-profile currencies. Defaults to the customer's primary "
-            "billing currency."
+            "Deal currency; must be turned on for the organisation. Defaults "
+            "to the customer's primary billing currency."
         ),
     )
     note: str | None = Field(

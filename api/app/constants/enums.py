@@ -130,7 +130,13 @@ class CustomerType(StrEnum):
 
 
 class Currency(StrEnum):
-    """Supported currencies (ISO 4217): Kenyan shillings and US dollars only."""
+    """The two currencies every organisation starts with.
+
+    The code names them because VAT is declared in one and list prices are
+    kept in the other. An organisation can set up more (Settings >
+    Currencies), so a field that holds any currency is a ``CurrencyCode``
+    (``app.common.currencies``), not this.
+    """
 
     KES = "KES"  # Kenyan Shilling
     USD = "USD"  # US Dollar
@@ -138,17 +144,6 @@ class Currency(StrEnum):
 
 #: VAT is declared to KRA in shillings, whatever currency a document is in.
 TAX_CURRENCY = Currency.KES
-
-
-class BillingCurrency(StrEnum):
-    """Currencies for which a customer billing profile exists in accounting.
-
-    The same two as :class:`Currency`: every customer is registered once
-    with exactly one USD and one KES billing profile (deal-desk parity).
-    """
-
-    USD = "USD"
-    KES = "KES"
 
 
 class Industry(StrEnum):

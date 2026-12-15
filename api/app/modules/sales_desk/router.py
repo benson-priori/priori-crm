@@ -28,11 +28,12 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from app.common.dependencies import SalesDeskServiceDep
+from app.common.currencies import CurrencyCode, require_configured
+from app.common.dependencies import CurrentUser, SalesDeskServiceDep
 from app.common.export_limiter import run_export
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import Currency, DealHygieneBucket, DealTab
+from app.constants.enums import DealHygieneBucket, DealTab
 from app.lib.config import settings
 from app.modules.deals.schemas import DealFilterParams
 from app.modules.sales_desk.audit import audit_sales_desk_export
@@ -44,6 +45,7 @@ from app.modules.sales_desk.schemas import (
     SalesDeskNotificationsResponse,
 )
 from app.modules.sales_desk.service import (
+    DESK_CURRENCY,
     PIPELINE_EXPORT_COLUMNS,
     write_csv_rows,
 )
@@ -59,15 +61,24 @@ OwnerParam = Annotated[
     Query(alias="owner", description="Filter to one sales rep (deal/company owner)"),
 ]
 
-CurrencyParam = Annotated[
-    Currency,
-    Query(
-        description=(
-            "Reporting currency: every monetary value in the response is "
-            "converted into it server-side (#57)"
-        )
-    ),
-]
+
+def desk_currency(
+    _user: CurrentUser,
+    currency: Annotated[
+        CurrencyCode,
+        Query(
+            description=(
+                "Reporting currency: every monetary value in the response is "
+                "converted into it server-side (#57)"
+            )
+        ),
+    ] = DESK_CURRENCY,
+) -> str:
+    """The currency to show the desk in: any the organisation has set up."""
+    return require_configured(currency)
+
+
+DeskCurrency = Annotated[str, Depends(desk_currency)]
 
 
 def _temporary_csv_path() -> str:
@@ -116,8 +127,8 @@ def _file_response(path: str, filename: str) -> FileResponse:
 )
 def get_dashboard(
     service: SalesDeskServiceDep,
+    currency: DeskCurrency,
     owner: OwnerParam = None,
-    currency: CurrencyParam = Currency.USD,
 ) -> SalesDeskDashboardResponse:
     return service.get_dashboard(owner, currency)
 
@@ -215,8 +226,8 @@ def get_company(
 )
 def get_pipeline_overview(
     service: SalesDeskServiceDep,
+    currency: DeskCurrency,
     owner: OwnerParam = None,
-    currency: CurrencyParam = Currency.USD,
 ) -> PipelineOverviewResponse:
     return service.get_pipeline_overview(owner, currency)
 

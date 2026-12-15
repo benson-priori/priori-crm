@@ -26,10 +26,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.tenancy import TenantScoped
 from app.constants.enums import (
-    BillingCurrency,
     DealLostReason,
     DealStage,
     DealStatus,
@@ -38,7 +38,6 @@ from app.constants.enums import (
 
 #: SQL IN-list literals shared by the ORM CHECK constraints and the Alembic
 #: migration, derived from the enums so the two layers cannot drift.
-_DEAL_CURRENCY_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in BillingCurrency)
 _DEAL_STAGE_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in DealStage)
 _DEAL_STATUS_CHECK_VALUES = ", ".join(f"'{m.value}'" for m in DealStatus)
 _DEAL_CLOSE_REASON_CHECK_VALUES = ", ".join(
@@ -60,7 +59,7 @@ class Deal(TenantScoped, Base):
 
     __table_args__ = (
         CheckConstraint(
-            f"currency IN ({_DEAL_CURRENCY_CHECK_VALUES})",
+            currency_check(),
             name="ck_deals_valid_currency",
         ),
         CheckConstraint(
@@ -157,8 +156,7 @@ class Deal(TenantScoped, Base):
         String(3),
         nullable=False,
         comment=(
-            "Deal currency (USD|KES) — must match one of the customer's "
-            "billing-profile currencies"
+            "Deal currency; must match one of the customer's billing-profile currencies"
         ),
     )
 

@@ -27,6 +27,7 @@ from typing import Any, ClassVar
 from sqlalchemy import case, func, select
 
 from app.common.audit import record_audit_event, status_value
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
 from app.common.document_service import ServiceBase, StateMachineMixin
 from app.common.exceptions import (
@@ -48,7 +49,7 @@ from app.constants.enums import (
     DealWonReason,
 )
 from app.modules.auth.models import User
-from app.modules.customers.models import Customer, CustomerBillingProfile
+from app.modules.customers.models import Customer
 from app.modules.deals.models import Deal, DealActivity
 from app.modules.deals.schemas import (
     NOTE_REQUIRED_MESSAGE,
@@ -106,7 +107,7 @@ class DealService(StateMachineMixin, ServiceBase):
                 field="customer_id",
             )
         owner = self._validate_owner(data.owner_id)
-        self._validate_currency(customer, data.currency.value)
+        self._take_on_currency(customer, data.currency)
 
         deal = Deal(
             customer_id=data.customer_id,
@@ -114,7 +115,7 @@ class DealService(StateMachineMixin, ServiceBase):
             product=data.product,
             seats=data.seats,
             value=data.value,
-            currency=data.currency.value,
+            currency=data.currency,
             stage=DealStage.ACTIVATION,
             status=DealStatus.OPEN,
             created_by=user_id,
@@ -321,9 +322,9 @@ class DealService(StateMachineMixin, ServiceBase):
         ):
             new_owner = self._validate_owner(updates["owner_id"])
         if "currency" in updates and updates["currency"] is not None:
-            new_currency = updates["currency"].value
+            new_currency = updates["currency"]
             if new_currency != deal.currency:
-                self._validate_currency(deal.customer, new_currency)
+                self._take_on_currency(deal.customer, new_currency)
             updates["currency"] = new_currency
 
         for field, value in updates.items():
@@ -709,29 +710,18 @@ class DealService(StateMachineMixin, ServiceBase):
             )
         return owner
 
-    def _validate_currency(self, customer: Customer, currency: str) -> None:
-        """The deal currency must be one of the customer's billing-profile
+    def _take_on_currency(self, customer: Customer, currency: str) -> None:
+        """Check a deal's currency is on, and that it has a profile to bill.
 
-        currencies (issue #43 contract) — the deal always has a billing
-        line to post to.
+        The customer gets a billing profile in the currency if this is the
+        first time it is used for them.
         """
-        exists = (
-            self._db.query(CustomerBillingProfile.id)
-            .filter(
-                CustomerBillingProfile.customer_id == customer.id,
-                CustomerBillingProfile.currency == currency,
-            )
-            .first()
-        )
-        if not exists:
-            available = sorted(p.currency for p in customer.billing_profiles)
-            raise BadRequestException(
-                detail=(
-                    f"Deal currency '{currency}' does not match any of the "
-                    f"customer's billing-profile currencies {available}."
-                ),
-                field="currency",
-            )
+        from app.modules.customers.service import CustomerService
+
+        require_enabled(self._db, currency)
+        CustomerService(
+            self._db, current_user=self._current_user
+        ).ensure_billing_profile(customer, currency)
 
     @staticmethod
     def _snapshot(deal: Deal) -> dict[str, Any]:

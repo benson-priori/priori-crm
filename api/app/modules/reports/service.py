@@ -25,7 +25,7 @@ from app.common.pagination import (
 )
 from app.common.report_periods import Granularity, build_buckets, report_granularity
 from app.common.reporting_time import reporting_date
-from app.constants.enums import TAX_CURRENCY, Currency, TaxType
+from app.constants.enums import TAX_CURRENCY, TaxType
 from app.modules.expenses.models import Expense
 from app.modules.reports.books import (
     PURCHASES,
@@ -130,7 +130,7 @@ class ReportsService:
         self.repo = ReportsRepository(db)
 
     def _book(
-        self, book: Book, currency: Currency, party_id: UUID | None = None
+        self, book: Book, currency: str, party_id: UUID | None = None
     ) -> BookReader:
         return BookReader(self.db, book, currency, party_id)
 
@@ -160,7 +160,7 @@ class ReportsService:
     def get_sales_summary(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         *,
         customer_id: UUID | None = None,
     ) -> SalesReportSummaryResponse:
@@ -227,7 +227,7 @@ class ReportsService:
     def sales_ledger(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         *,
         customer_id: UUID | None = None,
         search: str | None = None,
@@ -242,7 +242,7 @@ class ReportsService:
     def list_sales_ledger(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         params: PaginationParams,
         **filters: Any,
     ) -> PaginatedResponse[SalesLedgerEntry]:
@@ -270,7 +270,7 @@ class ReportsService:
         return page_of(self.repo, statement, params, entry)
 
     def get_sales_status_counts(
-        self, period: ReportPeriod, currency: Currency, **filters: Any
+        self, period: ReportPeriod, currency: str, **filters: Any
     ) -> SalesStatusCounts:
         counts = self.repo.status_counts(self.sales_ledger(period, currency, **filters))
         return SalesStatusCounts(all=sum(counts.values()), **counts)
@@ -280,7 +280,7 @@ class ReportsService:
     def get_purchases_summary(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         *,
         vendor_id: UUID | None = None,
     ) -> PurchasesReportSummaryResponse:
@@ -364,7 +364,7 @@ class ReportsService:
     def purchases_ledger(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         *,
         vendor_id: UUID | None = None,
         search: str | None = None,
@@ -379,7 +379,7 @@ class ReportsService:
     def list_purchases_ledger(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         params: PaginationParams,
         **filters: Any,
     ) -> PaginatedResponse[PurchasesLedgerEntry]:
@@ -408,7 +408,7 @@ class ReportsService:
         return page_of(self.repo, statement, params, entry)
 
     def get_purchases_status_counts(
-        self, period: ReportPeriod, currency: Currency, **filters: Any
+        self, period: ReportPeriod, currency: str, **filters: Any
     ) -> PurchasesStatusCounts:
         ledger = self.purchases_ledger(period, currency, **filters)
         counts = self.repo.status_counts(ledger)
@@ -417,7 +417,7 @@ class ReportsService:
     def list_purchase_orders(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         params: PaginationParams,
         *,
         vendor_id: UUID | None = None,
@@ -447,9 +447,7 @@ class ReportsService:
 
     # Tax Report
 
-    def get_tax_report(
-        self, period: ReportPeriod, currency: Currency
-    ) -> TaxReportResponse:
+    def get_tax_report(self, period: ReportPeriod, currency: str) -> TaxReportResponse:
         """VAT on sales less VAT on expenses, in one currency.
 
         In shillings it covers every document, converting the foreign ones;
@@ -481,7 +479,7 @@ class ReportsService:
         )
 
     def _tax_position(
-        self, start: date, end: date, currency: Currency
+        self, start: date, end: date, currency: str
     ) -> tuple[TaxSummaryMetrics, list[TaxByTypeRow], list[TaxByTypeRow]]:
         sales, purchases = (
             [
@@ -516,7 +514,7 @@ class ReportsService:
     def list_tax_transactions(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         params: PaginationParams,
         *,
         source: Literal["invoice", "expense"] | None = None,

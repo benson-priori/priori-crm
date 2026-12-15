@@ -32,9 +32,11 @@ from pydantic import (
     Field,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from pydantic.alias_generators import to_camel
 
+from app.common.currencies import CurrencyCode
 from app.common.validators import (
     PASSWORD_MIN_LENGTH,
     validate_country_code,
@@ -312,7 +314,7 @@ class BankDetails(SectionModel):
 
     account_name: str = Field(max_length=100, description="Name on the account")
     account_number: str = Field(description="Account number or IBAN")
-    currency: Literal["KES", "USD"] = Field(description="Currency of the account")
+    currency: CurrencyCode = Field(description="Currency of the account")
     bank_name: str = Field(max_length=100, description="Bank")
     branch: str | None = Field(None, max_length=100, description="Branch")
     swift_code: str | None = Field(
@@ -488,28 +490,101 @@ class MoneySettings(SectionModel):
         default_factory=lambda: _seed_billing("KES"),
         description="A new customer's KES billing profile",
     )
-    reporting_currency: Literal["KES", "USD"] = Field(
+    reporting_currency: CurrencyCode = Field(
         "KES",
-        description="Currency reports, statements and the dashboard open in",
+        description=(
+            "Currency reports, statements and the dashboard open in; must be "
+            "turned on in Currencies"
+        ),
     )
 
-    def units_per_usd(self, currency: str) -> Decimal:
-        """Units of ``currency`` per 1 USD; ``ValueError`` for an unknown one."""
-        rates = {"USD": Decimal("1"), "KES": self.kes_per_usd}
-        try:
-            return rates[str(currency)]
-        except KeyError as exc:
-            raise ValueError(f"No FX convention for currency: {currency!r}") from exc
 
-    def fx_units_per_usd(self) -> dict[str, str]:
-        """Every rate as a decimal string, keyed by currency code."""
-        return {
-            code: str(self.units_per_usd(code)) for code in DEFAULT_FX_UNITS_PER_USD
-        }
+class CurrencyEntry(SectionModel):
+    """One currency the organisation has set up."""
 
-    def billing_defaults(self, currency: str) -> BillingDefaults:
-        """A new customer's billing profile values for ``currency`` (USD or KES)."""
-        return {"USD": self.usd_billing, "KES": self.kes_billing}[str(currency)]
+    code: CurrencyCode = Field(description="ISO 4217 code, e.g. EUR")
+    enabled: bool = Field(
+        True,
+        description=(
+            "Off: nothing new can use it; what already does can still be "
+            "edited, issued, paid and reported"
+        ),
+    )
+    kes_rate: Decimal | None = Field(
+        None,
+        gt=0,
+        max_digits=14,
+        decimal_places=6,
+        description=(
+            "Kenyan shillings for one unit. Empty for KES, and for USD, whose "
+            "rate is kesPerUsd in Money and tax"
+        ),
+    )
+    billing: BillingDefaults | None = Field(
+        None,
+        description=(
+            "What a customer's billing profile in this currency starts with. "
+            "Empty: the USD terms and tax treatment, with the USD credit limit "
+            "converted. KES and USD have theirs in Money and tax"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _rate_in_one_place(self) -> "CurrencyEntry":
+        if self.code in tuple(Currency):
+            if self.kes_rate is not None or self.billing is not None:
+                raise ValueError(
+                    f"The {self.code} rate and billing defaults are set in "
+                    "Money and tax"
+                )
+        elif self.kes_rate is None:
+            raise ValueError(
+                f"Enter how many Kenyan shillings one {self.code} is worth"
+            )
+        return self
+
+
+class CurrencySettings(SectionModel):
+    """The currencies an organisation uses, and what each is worth in shillings.
+
+    KES is always on, because VAT is declared in it. USD is always listed,
+    because list prices and Sales Desk totals are kept in it, but can be off.
+    """
+
+    currencies: list[CurrencyEntry] = Field(
+        default_factory=lambda: [CurrencyEntry(code=code) for code in Currency],
+        description="Every currency set up here, in the order screens list them",
+    )
+    rates_as_of: date | None = Field(
+        None, description="When these rates were last checked"
+    )
+
+    @field_validator("currencies")
+    @classmethod
+    def _check_list(cls, value: list[CurrencyEntry]) -> list[CurrencyEntry]:
+        by_code = {entry.code: entry for entry in value}
+        if len(by_code) != len(value):
+            raise ValueError("Each currency can be listed only once")
+        if Currency.USD not in by_code:
+            raise ValueError("USD cannot be removed. Turn it off instead")
+        if Currency.KES not in by_code or not by_code[Currency.KES].enabled:
+            raise ValueError("KES is always on: VAT is declared in it")
+        return value
+
+    @property
+    def codes(self) -> list[str]:
+        return [entry.code for entry in self.currencies]
+
+    @property
+    def enabled_codes(self) -> list[str]:
+        return [entry.code for entry in self.currencies if entry.enabled]
+
+    def entry(self, code: str) -> CurrencyEntry:
+        """The currency set up as ``code``; ``ValueError`` for an unknown one."""
+        for entry in self.currencies:
+            if entry.code == code:
+                return entry
+        raise ValueError(f"No exchange rate for currency: {code!r}")
 
 
 _PREFIX = re.compile(r"^[A-Z][A-Z0-9]{0,7}$")
@@ -698,8 +773,8 @@ class SalesDeskSettings(SectionModel):
         )
 
 
-def _no_starting_cash() -> dict[Currency, Decimal]:
-    return {currency: Decimal("0.00") for currency in Currency}
+def _no_starting_cash() -> dict[str, Decimal]:
+    return {currency.value: Decimal("0.00") for currency in Currency}
 
 
 class ReportSettings(SectionModel):
@@ -716,7 +791,7 @@ class ReportSettings(SectionModel):
         ),
     )
     starting_cash: dict[
-        Currency, Annotated[Decimal, Field(max_digits=15, decimal_places=2)]
+        CurrencyCode, Annotated[Decimal, Field(max_digits=15, decimal_places=2)]
     ] = Field(
         default_factory=_no_starting_cash,
         description=(
@@ -733,8 +808,11 @@ class ReportSettings(SectionModel):
 
     @field_validator("starting_cash")
     @classmethod
-    def _every_currency(cls, value: dict[Currency, Decimal]) -> dict[Currency, Decimal]:
+    def _every_currency(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
         return {**_no_starting_cash(), **value}
+
+    def starting_cash_in(self, currency: str) -> Decimal:
+        return self.starting_cash.get(currency, Decimal("0.00"))
 
 
 class SecuritySettings(SectionModel):
@@ -835,6 +913,12 @@ SECTIONS: dict[str, SectionSpec] = {
             title="Money and tax",
             model=MoneySettings,
             write_roles=frozenset({UserRole.ADMIN, UserRole.MANAGER}),
+        ),
+        SectionSpec(
+            key="currencies",
+            title="Currencies",
+            model=CurrencySettings,
+            write_roles=frozenset({UserRole.ADMIN}),
         ),
         SectionSpec(
             key="documents",

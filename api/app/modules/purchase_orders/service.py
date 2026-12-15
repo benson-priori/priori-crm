@@ -27,6 +27,7 @@ from app.common.analytics import (
     sanitize_error_reason,
 )
 from app.common.audit import record_audit_event, status_value
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
 from app.common.exceptions import (
     AppException,
@@ -301,6 +302,7 @@ class PurchaseOrderService(PurchaseDocumentService):
         vendor = vendor_billing.lock_billable_vendor(
             self._db, data.vendor_id, "purchase order"
         )
+        require_enabled(self._db, vendor.currency)
         sent = data.model_fields_set
         # Sent neither VAT field, an order follows the organisation's VAT.
         vat_enabled, vat_rate = self._resolve_vat(

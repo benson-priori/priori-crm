@@ -12,7 +12,6 @@ from decimal import ROUND_HALF_UP, Decimal
 from sqlalchemy.orm import Session
 
 from app.common.report_periods import Granularity, build_buckets
-from app.constants.enums import Currency
 from app.modules.dashboard.queries import DashboardRepository
 from app.modules.dashboard.schemas import (
     MAX_TOP_SALES_LIMIT,
@@ -66,7 +65,7 @@ class DashboardService:
     # Summary cards
 
     def get_summary(
-        self, period: ResolvedPeriod, currency: Currency
+        self, period: ResolvedPeriod, currency: str
     ) -> DashboardSummaryResponse:
         """Metric cards with deltas vs the preceding equal-length window."""
         totals = self.repo.period_totals(period.date_from, period.date_to, currency)
@@ -104,7 +103,7 @@ class DashboardService:
     def get_cashflow_series(
         self,
         period: ResolvedPeriod,
-        currency: Currency,
+        currency: str,
         granularity: Granularity | None = None,
     ) -> CashflowSeriesResponse:
         """Zero-filled income/expense buckets for the cashflow chart."""
@@ -158,7 +157,7 @@ class DashboardService:
     # Top sales
 
     def get_top_sales(
-        self, period: ResolvedPeriod, currency: Currency, limit: int = 5
+        self, period: ResolvedPeriod, currency: str, limit: int = 5
     ) -> TopSalesResponse:
         """Top invoice line items by pre-tax amount, descending."""
         rows = self.repo.top_sales(
@@ -181,7 +180,7 @@ class DashboardService:
     # Recent transactions
 
     def get_recent_transactions(
-        self, period: ResolvedPeriod, currency: Currency, limit: int = 10
+        self, period: ResolvedPeriod, currency: str, limit: int = 10
     ) -> DashboardTransactionsResponse:
         """Most recent recognized documents in the signed ledger convention."""
         rows = self.repo.recent_transactions(

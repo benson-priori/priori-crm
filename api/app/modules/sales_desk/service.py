@@ -149,7 +149,7 @@ def _csv_safe_text(value: str | None) -> str:
     return text
 
 
-def _in_currency(usd_total: Decimal, currency: Currency) -> Decimal:
+def _in_currency(usd_total: Decimal, currency: str) -> Decimal:
     """Express a USD-aggregated total in the reporting currency (2 dp).
 
     Aggregation always happens in USD (the FX table's pivot); the requested
@@ -195,7 +195,7 @@ class SalesDeskService:
     def get_dashboard(
         self,
         owner_id: uuid.UUID | None = None,
-        currency: Currency = DESK_CURRENCY,
+        currency: str = DESK_CURRENCY,
     ) -> SalesDeskDashboardResponse:
         """Everything Dashboard.svg renders, from one snapshot."""
         today = reporting_date()
@@ -319,7 +319,7 @@ class SalesDeskService:
         ]
 
         return SalesDeskDashboardResponse(
-            currency=currency.value,
+            currency=currency,
             kpis=DashboardKpis(
                 pipeline_weighted=PipelineWeightedKpi(
                     value=_in_currency(weighted_total, currency),
@@ -377,7 +377,7 @@ class SalesDeskService:
     def get_pipeline_overview(
         self,
         owner_id: uuid.UUID | None = None,
-        currency: Currency = DESK_CURRENCY,
+        currency: str = DESK_CURRENCY,
     ) -> PipelineOverviewResponse:
         """Rep scoreboard, stage strip, hygiene counts, open total."""
         today = reporting_date()
@@ -472,7 +472,7 @@ class SalesDeskService:
         lost_count = sum(lost for _, lost in closed_scoped.values())
 
         return PipelineOverviewResponse(
-            currency=currency.value,
+            currency=currency,
             reps=reps,
             team=team,
             stages=stages,

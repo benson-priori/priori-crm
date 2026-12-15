@@ -5,6 +5,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from app.common.currencies import CurrencyCode
 from app.common.validators import (
     capitalize_location as _capitalize_location,
 )
@@ -16,7 +17,6 @@ from app.common.validators import (
     validate_country_code,
 )
 from app.constants.enums import (
-    BillingCurrency,
     BillingPaymentTerms,
     Currency,
     CustomerType,
@@ -57,7 +57,7 @@ class CustomerCreate(BaseModel):
     vat_number: str | None = Field(
         None, max_length=50, description="VAT/Tax number", alias="vatNumber"
     )
-    currency: Currency = Field(default=Currency.KES, description="Default currency")
+    currency: CurrencyCode = Field(default=Currency.KES, description="Default currency")
     industry: Industry | None = Field(None, description="Industry classification")
     tenant_domain: str | None = Field(
         None,
@@ -68,9 +68,9 @@ class CustomerCreate(BaseModel):
     owner_id: UUID | None = Field(
         None, description="Account owner (sales rep) user ID", alias="ownerId"
     )
-    primary_currency: BillingCurrency | None = Field(
+    primary_currency: CurrencyCode | None = Field(
         None,
-        description="Which billing profile (USD|KES) is the default",
+        description="Currency of the default billing profile",
         alias="primaryCurrency",
     )
     address: str | None = Field(None, min_length=5, description="Primary address")
@@ -230,11 +230,11 @@ class CustomerUpdate(BaseModel):
     phone: str | None = None
     website: str | None = Field(None, max_length=500)
     vat_number: str | None = Field(None, max_length=50, alias="vatNumber")
-    currency: Currency | None = None
+    currency: CurrencyCode | None = None
     industry: Industry | None = None
     tenant_domain: str | None = Field(None, max_length=255, alias="tenantDomain")
     owner_id: UUID | None = Field(None, alias="ownerId")
-    primary_currency: BillingCurrency | None = Field(None, alias="primaryCurrency")
+    primary_currency: CurrencyCode | None = Field(None, alias="primaryCurrency")
     address: str | None = None
     address2: str | None = None
     country: str | None = Field(None, min_length=2, max_length=2)

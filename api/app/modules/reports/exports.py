@@ -16,7 +16,6 @@ from app.common.export_limiter import run_export
 from app.common.pdf_renderer import DocumentPdfRenderer
 from app.common.report_document import ReportDocument, ReportFormat
 from app.common.report_pdf import build_report_pdf
-from app.constants.enums import Currency
 from app.lib.config import settings
 from app.modules.reports.documents import ReportRequest
 from app.modules.statements.schemas import ReportPeriod
@@ -46,7 +45,7 @@ async def send_report(
     db: Session,
     file_format: ReportFormat,
     period: ReportPeriod,
-    currency: Currency,
+    currency: str,
     build: Callable[[ReportRequest], ReportDocument],
     *,
     max_rows: int | None = None,

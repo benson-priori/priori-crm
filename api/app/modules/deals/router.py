@@ -37,7 +37,8 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
     summary="Create a new deal",
     description=(
         "Create a pipeline deal for an existing customer. The deal currency "
-        "must be one of the customer's billing-profile currencies (USD/KES)."
+        "must be turned on for the organisation; the customer gets a billing "
+        "profile in it if they have none."
     ),
     responses={
         201: {"description": "Deal created successfully"},
@@ -174,7 +175,7 @@ def get_deal(deal_id: UUID, service: DealServiceDep) -> DealResponse:
     description=(
         "Create a quote in the EXISTING quotes module, prefilled from the "
         "deal: customer from the deal, currency from the matching customer "
-        "billing profile (USD or KES, defaulting to the deal currency), "
+        "billing profile (defaulting to the deal currency), "
         "line prices derived server-side from the organisation's products catalogue "
         "(annual billing -15%, extra discount %), line tax treatment from "
         "the billing profile, reference from the existing reference "

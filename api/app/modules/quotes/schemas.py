@@ -12,6 +12,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.currencies import CurrencyCode
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
     Currency,
@@ -140,7 +141,7 @@ class QuoteCreate(BaseModel):
 
     due_date: date = Field(..., description="Quote expiry date", alias="dueDate")
 
-    currency: Currency = Field(
+    currency: CurrencyCode = Field(
         default=Currency.KES, description="Quote currency", alias="currency"
     )
 
@@ -318,7 +319,7 @@ class QuoteUpdate(BaseModel):
 
     transaction_date: date | None = Field(None, alias="transactionDate")
     due_date: date | None = Field(None, alias="dueDate")
-    currency: Currency | None = None
+    currency: CurrencyCode | None = None
 
     line_items: list[QuoteLineItemCreate] | None = Field(
         None, min_length=1, alias="lineItems"

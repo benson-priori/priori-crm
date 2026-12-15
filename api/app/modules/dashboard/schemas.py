@@ -19,8 +19,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.common.currencies import CurrencyCode
 from app.common.report_periods import Granularity
-from app.constants.enums import Currency
 from app.modules.statements.schemas import OverviewMetric, ResolvedPeriod
 
 #: Server-side caps for dashboard widget list sizes.
@@ -73,7 +73,7 @@ class DashboardSummaryResponse(BaseModel):
     """
 
     period: ResolvedPeriod
-    currency: Currency
+    currency: CurrencyCode
     balance: OverviewMetric = Field(
         description=(
             "Outstanding receivables: SUM(balance_due) over recognized "
@@ -116,7 +116,7 @@ class CashflowSeriesResponse(BaseModel):
     """
 
     period: ResolvedPeriod
-    currency: Currency
+    currency: CurrencyCode
     granularity: Granularity
     total_income: Decimal
     total_expense: Decimal
@@ -145,7 +145,7 @@ class TopSaleLine(BaseModel):
 
 class TopSalesResponse(BaseModel):
     period: ResolvedPeriod
-    currency: Currency
+    currency: CurrencyCode
     items: list[TopSaleLine]
 
 
@@ -177,5 +177,5 @@ class DashboardTransaction(BaseModel):
 
 class DashboardTransactionsResponse(BaseModel):
     period: ResolvedPeriod
-    currency: Currency
+    currency: CurrencyCode
     items: list[DashboardTransaction]

@@ -12,10 +12,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.common.currencies import CurrencyCode
 from app.constants.enums import (
-    BillingCurrency,
     BillingPeriod,
-    Currency,
     DealHygieneBucket,
     DealLostReason,
     DealStage,
@@ -67,11 +66,11 @@ class DealCreate(BaseModel):
         decimal_places=2,
         description="Annual deal value (ARR) in the deal currency; 0 when not yet priced",
     )
-    currency: BillingCurrency = Field(
+    currency: CurrencyCode = Field(
         ...,
         description=(
-            "Deal currency (USD|KES); must be one of the customer's "
-            "billing-profile currencies"
+            "Deal currency; must be turned on for the organisation. The "
+            "customer gets a billing profile in it if they have none"
         ),
     )
     note: str | None = Field(
@@ -90,11 +89,11 @@ class DealUpdate(BaseModel):
     product: str | None = Field(None, min_length=1, max_length=255)
     seats: int | None = Field(None, gt=0)
     value: Decimal | None = Field(None, ge=0, decimal_places=2)
-    currency: BillingCurrency | None = Field(
+    currency: CurrencyCode | None = Field(
         None,
         description=(
-            "New deal currency; must be one of the customer's "
-            "billing-profile currencies"
+            "New deal currency; must be turned on for the organisation. The "
+            "customer gets a billing profile in it if they have none"
         ),
     )
 
@@ -351,16 +350,16 @@ class DealQuoteCreateRequest(BaseModel):
     """Request body for POST /deals/{id}/quotes (prefill flow).
 
     Customer, reference and totals are server-derived; the currency
-    defaults to the deal currency and picks the customer's USD or KES
+    defaults to the deal currency and picks the customer's matching
     billing profile.
     """
 
     lines: list[DealQuoteLineInput] = Field(
         ..., min_length=1, description="Quote-builder lines (at least one)"
     )
-    currency: Currency | None = Field(
+    currency: CurrencyCode | None = Field(
         None,
-        description=("Billing currency (USD or KES); defaults to the deal currency."),
+        description=("Billing currency; defaults to the deal currency."),
     )
     due_date: date | None = Field(
         None,

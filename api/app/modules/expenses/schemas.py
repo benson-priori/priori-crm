@@ -15,6 +15,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.currencies import CurrencyCode
 from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
@@ -258,7 +259,7 @@ class ExpenseCreate(BaseModel):
         alias="dueDate",
         description="On or after expense_date; defaults to the vendor's terms",
     )
-    currency: Currency = Field(
+    currency: CurrencyCode = Field(
         default=Currency.KES,
         description="ISO 4217 currency code — locked after first save",
     )

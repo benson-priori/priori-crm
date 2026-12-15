@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.financial import calculate_discount, get_tax_rate
 from app.common.reporting_time import reporting_date
@@ -77,7 +78,7 @@ class Quote(TenantScoped, Base):
             name="ck_quotes_total_non_negative",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_quotes_valid_currency",
         ),
         CheckConstraint(

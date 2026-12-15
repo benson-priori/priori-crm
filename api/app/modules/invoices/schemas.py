@@ -13,6 +13,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.currencies import CurrencyCode
 from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
@@ -220,7 +221,7 @@ class InvoiceCreate(BaseModel):
 
     due_date: date = Field(..., description="Payment due date", alias="dueDate")
 
-    currency: Currency = Field(
+    currency: CurrencyCode = Field(
         default=Currency.KES, description="Invoice currency", alias="currency"
     )
 
@@ -406,7 +407,7 @@ class InvoiceUpdate(BaseModel):
 
     transaction_date: date | None = Field(None, alias="transactionDate")
     due_date: date | None = Field(None, alias="dueDate")
-    currency: Currency | None = None
+    currency: CurrencyCode | None = None
 
     line_items: list[InvoiceLineItemCreate] | None = Field(
         None, min_length=1, alias="lineItems"

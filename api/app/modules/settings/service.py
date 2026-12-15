@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
+from app.common.currencies import currencies_in_use
 from app.common.exceptions import (
     ForbiddenException,
     NotFoundException,
@@ -40,6 +41,8 @@ from app.modules.settings.schemas import (
 )
 from app.modules.settings.sections import (
     SECTIONS,
+    CurrencySettings,
+    MoneySettings,
     model_overrides,
     overrides_for,
     resolve_model,
@@ -166,6 +169,9 @@ class SettingsService:
                 }
             )
 
+        if isinstance(updated, MoneySettings | CurrencySettings):
+            self._check_currencies(updated, profile.id)
+
         before = current.model_dump(mode="json", by_alias=True)
         after = updated.model_dump(mode="json", by_alias=True)
         if before == after:
@@ -198,6 +204,41 @@ class SettingsService:
         )
         logger.info("Organisation settings saved", extra={"section": key})
         return self._section_state(key, overrides or None)
+
+    def _check_currencies(
+        self, updated: MoneySettings | CurrencySettings, owner_profile_id: Any
+    ) -> None:
+        """What neither section can check alone.
+
+        The reporting currency stays turned on, and a currency something uses
+        stays listed: reports still need its rate.
+        """
+        resolved = cache.load(self._db, owner_profile_id)
+        money, currencies = resolved.money, resolved.currencies
+        if isinstance(updated, MoneySettings):
+            money, field = updated, "value.reportingCurrency"
+        else:
+            removed = set(currencies.codes) - set(updated.codes)
+            currencies, field = updated, "value.currencies"
+            if used := currencies_in_use(self._db, removed):
+                message = (
+                    f"{', '.join(used)} cannot be removed while records use it. "
+                    "Turn it off instead."
+                )
+                raise ValidationException(
+                    detail=message,
+                    errors=[{"field": field, "reason": "in_use", "message": message}],
+                )
+        if money.reporting_currency not in currencies.enabled_codes:
+            message = (
+                f"Reports open in {money.reporting_currency}, so it has to be "
+                "turned on. Choose another reporting currency in Money and tax, "
+                "or turn it on in Currencies."
+            )
+            raise ValidationException(
+                detail=message,
+                errors=[{"field": field, "reason": "not_enabled", "message": message}],
+            )
 
     def record_changes(
         self,
@@ -496,6 +537,7 @@ class SettingsService:
             locale=resolved.locale.model_dump(mode="json", by_alias=True),
             documents=resolved.documents.model_dump(mode="json", by_alias=True),
             money=resolved.money.model_dump(mode="json", by_alias=True),
+            currencies=resolved.currencies.model_dump(mode="json", by_alias=True),
             preferences=prefs.model_dump(mode="json", by_alias=True),
             screen=screen_formats(resolved.locale, prefs),
             enabled_modules=owner_service.enabled_modules_map(),

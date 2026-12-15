@@ -7,7 +7,7 @@ import secrets
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
-from decimal import Decimal, InvalidOperation
+from decimal import Context, Decimal, InvalidOperation
 from typing import BinaryIO
 
 from sqlalchemy.exc import IntegrityError
@@ -559,7 +559,11 @@ class OwnerService:
             annual_billing_discount_pct=str(
                 resolved.sales_desk.annual_billing_discount_pct
             ),
-            fx_units_per_usd=resolved.money.fx_units_per_usd(),
+            fx_units_per_usd={
+                # Enough digits for any rate, without a long division's tail.
+                code: str(Context(prec=12).plus(resolved.units_per_usd(code)))
+                for code in resolved.currencies.codes
+            },
             rates_as_of=resolved.money.rates_as_of,
         )
 

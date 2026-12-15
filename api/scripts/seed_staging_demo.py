@@ -68,7 +68,6 @@ from app.common.database import get_db_context
 from app.common.reporting_time import reporting_date
 from app.common.security import hash_password
 from app.constants.enums import (
-    BillingCurrency,
     Currency,
     CustomerStatus,
     CustomerType,
@@ -766,7 +765,7 @@ def _seed_deals(db, customers: list[Customer], reps: list[User]) -> list[Deal]:
                 product=_RNG.choice(PRODUCTS),
                 seats=_RNG.randint(5, 200),
                 value=Decimal(_RNG.randint(20, 500) * 1000),
-                currency=_RNG.choice([BillingCurrency.KES, BillingCurrency.USD]),
+                currency=_RNG.choice([Currency.KES, Currency.USD]),
             ),
             user_id=rep.id,
         )

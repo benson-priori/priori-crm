@@ -18,6 +18,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.tenancy import TenantScoped
 from app.constants.enums import Currency, PurchaseCategory, VendorStatus
@@ -46,7 +47,7 @@ class Vendor(TenantScoped, Base):
             name="ck_vendors_name_non_empty",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_vendors_valid_currency",
         ),
         CheckConstraint(

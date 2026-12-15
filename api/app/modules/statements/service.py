@@ -18,7 +18,6 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.search import build_search_clause
-from app.constants.enums import Currency
 from app.modules.expenses.models import Expense, ExpensePayment
 from app.modules.invoices.models import Invoice, Payment
 from app.modules.reports.books import (
@@ -113,13 +112,13 @@ class StatementsService:
         self.current_user = current_user
         self.reader = ReportReader(db)
 
-    def _book(self, book: Book, currency: Currency) -> BookReader:
+    def _book(self, book: Book, currency: str) -> BookReader:
         return BookReader(self.db, book, currency)
 
     # Income statement
 
     def get_income_statement(
-        self, period: ReportPeriod, currency: Currency
+        self, period: ReportPeriod, currency: str
     ) -> IncomeStatementResponse:
         """Revenue less cost of sales less operating expenses."""
         now = self._income_groups(*period.window, currency)
@@ -151,7 +150,7 @@ class StatementsService:
         )
 
     def _income_groups(
-        self, start: date, end: date, currency: Currency
+        self, start: date, end: date, currency: str
     ) -> dict[IncomeSection, Groups]:
         cost_categories = cache.current().reports.cost_of_sales_categories
         groups: dict[IncomeSection, Groups] = {section: {} for section in IncomeSection}
@@ -168,7 +167,7 @@ class StatementsService:
         return groups
 
     def get_overview(
-        self, period: ReportPeriod, currency: Currency
+        self, period: ReportPeriod, currency: str
     ) -> StatementOverviewResponse:
         """The income statement in four figures."""
         statement = self.get_income_statement(period, currency)
@@ -186,7 +185,7 @@ class StatementsService:
     def income_transactions(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         *,
         section: IncomeSection | None = None,
         line: str | None = None,
@@ -250,7 +249,7 @@ class StatementsService:
     def list_income_transactions(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         params: PaginationParams,
         **filters: Any,
     ) -> PaginatedResponse[IncomeStatementTransaction]:
@@ -263,13 +262,11 @@ class StatementsService:
 
     # Cashflow
 
-    def get_cashflow(
-        self, period: ReportPeriod, currency: Currency
-    ) -> CashflowResponse:
+    def get_cashflow(self, period: ReportPeriod, currency: str) -> CashflowResponse:
         """Opening cash, what came in and went out, and closing cash."""
         start, end = period.window
         sales, purchases = self._book(SALES, currency), self._book(PURCHASES, currency)
-        starting_cash = cache.current().reports.starting_cash[currency]
+        starting_cash = cache.current().reports.starting_cash_in(currency)
 
         def moved(first: date, last: date) -> tuple[Decimal, Groups, Groups]:
             return (
@@ -316,7 +313,7 @@ class StatementsService:
     def cash_transactions(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         *,
         direction: Literal["in", "out"] | None = None,
         group: str | None = None,
@@ -374,7 +371,7 @@ class StatementsService:
     def list_cash_transactions(
         self,
         period: ReportPeriod,
-        currency: Currency,
+        currency: str,
         params: PaginationParams,
         **filters: Any,
     ) -> PaginatedResponse[CashflowEntry]:
@@ -397,7 +394,7 @@ class StatementsService:
         return page_of(self.reader, statement, params, entry)
 
     def get_cashflow_counts(
-        self, period: ReportPeriod, currency: Currency, **filters: Any
+        self, period: ReportPeriod, currency: str, **filters: Any
     ) -> CashflowCounts:
         """Payments each way, under the same search."""
         payments = (

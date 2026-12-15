@@ -41,11 +41,10 @@ from sqlalchemy import Text as _TEXT
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.common.exceptions import DatabaseException
-from app.common.fx import tax_currency_rate
+from app.common.fx import foreign_tax_rates
 from app.common.search import build_search_clause
 from app.constants.enums import (
     TAX_CURRENCY,
-    Currency,
     PurchaseOrderStatus,
     TaxType,
 )
@@ -216,9 +215,8 @@ class ReportsRepository(ReportReader):
                 document.exchange_rate,
                 case(
                     *(
-                        (document.currency == other, tax_currency_rate(other))
-                        for other in Currency
-                        if other != TAX_CURRENCY
+                        (document.currency == code, shillings)
+                        for code, shillings in foreign_tax_rates().items()
                     ),
                     else_=Decimal(1),
                 ),

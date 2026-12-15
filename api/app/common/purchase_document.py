@@ -4,6 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
+from app.common.currencies import require_enabled
 from app.common.exceptions import BadRequestException
 from app.common.financial import DocumentTotals, apply_document_totals
 from app.common.priced_document import PricedDocumentService
@@ -54,6 +55,7 @@ class PurchaseDocumentService(PricedDocumentService):
             self._db, changes["vendor_id"], self._noun
         )
         if vendor.currency != document.currency:
+            require_enabled(self._db, vendor.currency)
             changes["currency"] = vendor.currency
 
     # Totals

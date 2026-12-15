@@ -31,6 +31,7 @@ import uuid
 from datetime import timedelta
 from decimal import Decimal
 
+from app.common.currencies import require_enabled
 from app.common.document_service import ServiceBase
 from app.common.exceptions import (
     BadRequestException,
@@ -79,8 +80,8 @@ class DealQuoteService(ServiceBase):
         """Prefill-create a quote from a deal via the existing quotes service.
 
         Customer comes from the deal; currency from the matching customer
-        billing profile (only USD and KES have one; any other currency is a
-        typed 400); line tax treatment from the profile; reference/totals/VAT
+        billing profile (a currency without one is a 404); line tax treatment
+        from the profile; reference/totals/VAT
         entirely from ``QuoteService.create``.
         """
         from app.modules.quotes.service import QuoteService
@@ -222,10 +223,10 @@ class DealQuoteService(ServiceBase):
     ) -> CustomerBillingProfile:
         """Resolve the billing profile the quote bills against.
 
-        Defaults to the deal currency; the customer has a profile in each
-        of USD and KES.
+        Defaults to the deal currency, which always has one.
         """
-        requested = str(currency) if currency is not None else deal.currency
+        requested = currency if currency is not None else deal.currency
+        require_enabled(self._db, requested)
 
         profile = (
             self._db.query(CustomerBillingProfile)

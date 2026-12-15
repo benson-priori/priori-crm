@@ -33,6 +33,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.exchange_rate import HasExchangeRate, exchange_rate_check
 from app.common.financial import calculate_discount, get_tax_rate
@@ -90,7 +91,7 @@ class Expense(HasExchangeRate, TenantScoped, Base):
         # recordable and balance_due (= total_due - amount_paid) may go
         # negative to represent a credit owed back. See migration a6b7c8d9e0f1.
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_expenses_valid_currency",
         ),
         CheckConstraint(

@@ -15,6 +15,7 @@ from sqlalchemy import case, func, literal_column
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.common.audit import record_audit_event
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
 from app.common.document_service import ServiceBase, StateMachineMixin
 from app.common.exceptions import (
@@ -224,6 +225,9 @@ class VendorService(StateMachineMixin, ServiceBase):
         if data.contact_id:
             self._verify_contact_exists(data.contact_id)
 
+        currency = data.currency or Currency.KES
+        require_enabled(self._db, currency)
+
         try:
             vendor = Vendor(
                 vendor_code=ReferenceGenerator(self._db).next_number(
@@ -238,7 +242,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                 phone_primary=data.phone_primary,
                 phone_secondary=data.phone_secondary,
                 website=data.website,
-                currency=data.currency.upper() if data.currency else Currency.KES,
+                currency=currency,
                 vat_number=data.vat_number,
                 tax_id_pin=tax_id_pin,
                 notes=data.notes,
@@ -881,14 +885,16 @@ class VendorService(StateMachineMixin, ServiceBase):
         # The row is locked, and every document that pins the currency locks
         # it too (vendors/billing.py), so none can appear meanwhile.
         currency = changes.get("currency", vendor.currency)
-        if currency != vendor.currency and self._has_documents(vendor.id):
-            raise BadRequestException(
-                detail=(
-                    "The currency is locked after the first purchase order or "
-                    f"expense. This vendor is billed in {vendor.currency}."
-                ),
-                field="currency",
-            )
+        if currency != vendor.currency:
+            if self._has_documents(vendor.id):
+                raise BadRequestException(
+                    detail=(
+                        "The currency is locked after the first purchase order or "
+                        f"expense. This vendor is billed in {vendor.currency}."
+                    ),
+                    field="currency",
+                )
+            require_enabled(self._db, currency)
 
         # A PIN saved before the format was checked does not block other
         # edits; a new one, or a move to Kenya, is checked.

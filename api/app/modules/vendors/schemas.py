@@ -16,6 +16,7 @@ from pydantic import (
     field_validator,
 )
 
+from app.common.currencies import CurrencyCode
 from app.common.reporting_time import reporting_date
 from app.common.validators import (
     empty_str_to_none as _empty_str_to_none,
@@ -67,7 +68,7 @@ class VendorBase(BaseModel):
     website: str | None = Field(None, max_length=500)
     vat_number: str | None = Field(None, max_length=100, alias="vatNumber")
     tax_id_pin: str | None = Field(None, max_length=100, alias="taxIdPin")
-    currency: Currency | None = Field(default=Currency.KES)
+    currency: CurrencyCode | None = Field(default=Currency.KES)
     notes: str | None = Field(None, max_length=5000, alias="notes")
     category: PurchaseCategory | None = Field(
         None, description="Default category of purchases from this vendor"
@@ -112,17 +113,6 @@ class VendorBase(BaseModel):
     def normalise_website(cls, v: str | None) -> str | None:
         """Normalise URL: strip, add https:// if no scheme present."""
         return _normalise_website(v)
-
-    @field_validator("currency", mode="after")
-    @classmethod
-    def validate_currency_code(cls, v: str | None) -> str | None:
-        """Ensure currency is a 3-character uppercase code."""
-        if v is None:
-            return None
-        upper = v.upper()
-        if len(upper) != 3:
-            raise ValueError("currency must be a 3-character ISO 4217 code")
-        return upper
 
     @field_validator("vendor_name", mode="after")
     @classmethod

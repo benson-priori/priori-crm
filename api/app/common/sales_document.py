@@ -4,6 +4,7 @@ import uuid
 from datetime import date, timedelta
 from typing import Any
 
+from app.common.currencies import require_enabled
 from app.common.document_service import document_settings
 from app.common.exceptions import BadRequestException
 from app.common.financial import DocumentTotals
@@ -116,6 +117,7 @@ class SalesDocumentService(PricedDocumentService):
         currency = self._document_currency(
             customer, data.currency if "currency" in sent else None, deal_id=deal_id
         )
+        require_enabled(self._db, currency)
         vat_enabled, vat_rate = self._resolve_vat(
             data.vat_enabled,
             data.vat_rate,
@@ -212,9 +214,10 @@ class SalesDocumentService(PricedDocumentService):
             return
         else:
             (customer,) = billing.lock_customers(self._db, customer_id)
-        changes["currency"] = self._document_currency(
-            customer, requested, deal_id=deal_id
-        )
+        currency = self._document_currency(customer, requested, deal_id=deal_id)
+        if currency != document.currency:
+            require_enabled(self._db, currency)
+        changes["currency"] = currency
 
     # Issuing
 

@@ -95,7 +95,7 @@ DEFAULT_REP_QUARTERLY_TARGET_USD: str = "90000.00"
 
 # Display/conversion FX convention (Sales Desk): Kenyan shillings per 1 USD,
 # calibrated against the design exports (``App__3_.svg`` totals row:
-# KSh 192,882.48 = $1,489.44). USD and KES are the only currencies.
+# KSh 192,882.48 = $1,489.44). An organisation sets the rate of any other itself.
 DEFAULT_FX_UNITS_PER_USD: dict[str, str] = {
     "USD": "1",
     "KES": "129.50",

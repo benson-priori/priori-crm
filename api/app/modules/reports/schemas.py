@@ -16,9 +16,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.common.currencies import CurrencyCode
 from app.common.pagination import PaginationMetadata
 from app.common.report_periods import Granularity
-from app.constants.enums import Currency
 from app.modules.statements.schemas import ReportPeriod, change_percent
 
 # Shared
@@ -43,7 +43,7 @@ class PeriodReport[Metrics: ReportMetrics](BaseModel):
     """A report's totals beside those of the comparison period."""
 
     period: ReportPeriod
-    currency: Currency
+    currency: CurrencyCode
     metrics: Metrics
     comparison: Metrics | None = Field(
         None, description="The same totals over the comparison period"

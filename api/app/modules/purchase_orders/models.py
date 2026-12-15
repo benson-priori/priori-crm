@@ -39,6 +39,7 @@ from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.financial import calculate_discount, get_tax_rate
 from app.common.reporting_time import reporting_date
@@ -83,7 +84,7 @@ class PurchaseOrder(TenantScoped, Base):
             name="ck_purchase_orders_total_non_negative",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_purchase_orders_valid_currency",
         ),
         CheckConstraint(

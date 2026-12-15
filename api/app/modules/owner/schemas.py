@@ -298,7 +298,7 @@ class SalesPricingSettings(BaseModel):
     )
     fx_units_per_usd: dict[str, str] = Field(
         description=(
-            "Display-only FX convention: units of each currency (USD, KES) per 1 USD."
+            "Display-only FX convention: units of each currency set up here per 1 USD."
         )
     )
     rates_as_of: date | None = Field(

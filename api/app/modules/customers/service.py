@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import contains_eager, lazyload, selectinload
 
 from app.common.audit import record_audit_event, status_value
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
 from app.common.document_service import ServiceBase
 from app.common.exceptions import (
@@ -37,12 +38,13 @@ from app.common.statement import (
 from app.common.statistics import status_counts
 from app.common.validators import validate_tax_pin
 from app.constants.enums import (
-    BillingCurrency,
     BillingPaymentTerms,
+    Currency,
     CustomerStatus,
     CustomerType,
     PaymentMethod,
 )
+from app.modules.customers.billing import lock_customers
 from app.modules.customers.models import Customer, CustomerBillingProfile
 from app.modules.customers.profile_backfill import (
     PROFILE_CODE_SCOPE_KEY,
@@ -162,6 +164,9 @@ class CustomerService(ServiceBase):
                 data.vat_number, data.country, field="vat_number"
             )
 
+            for currency in filter(None, (data.currency, data.primary_currency)):
+                require_enabled(self._db, currency)
+
             customer = Customer(
                 customer_type=data.customer_type,
                 company_name=data.company_name,
@@ -234,54 +239,85 @@ class CustomerService(ServiceBase):
 
     def _create_billing_profiles(
         self, customer: Customer, credit_terms: dict[str, Any]
-    ) -> list[CustomerBillingProfile]:
-        """Create the USD and KES profiles for a freshly created customer.
+    ) -> None:
+        """Give a freshly created customer their billing profiles.
 
-        ``credit_terms`` replace the organisation's defaults on the profile
-        in the customer's own currency.
-
-        Flush-only (atomic with the customer insert). One monotonic
-        reference-sequence suffix is issued per customer so both profile
-        codes share it, differing only in the currency segment; the suffix
-        (not the 3-letter slug) is what guarantees global code uniqueness.
+        One in KES and one in USD, while the organisation uses those, and one
+        in each currency the customer names. ``credit_terms`` replace the
+        organisation's defaults on the profile in the customer's own currency.
+        Flush-only (atomic with the customer insert).
         """
         from app.modules.settings import cache
 
-        suffix = ReferenceGenerator(self._db).next_suffix(PROFILE_CODE_SCOPE_KEY)
-        slug = profile_code_slug(customer.display_name)
-        # Starting values come from Settings > Money and tax, whose defaults
-        # are the seed values the backfill migration used.
-        money = cache.load(self._db).money
-
-        profiles: list[CustomerBillingProfile] = []
-        for currency in BillingCurrency:
-            values = money.billing_defaults(currency.value)
-            profile = CustomerBillingProfile(
-                customer_id=customer.id,
-                currency=currency.value,
-                code=build_profile_code(slug, suffix, currency.value),
-                payment_terms=values.payment_terms.value,
-                tax_treatment=values.tax_treatment.value,
-                credit_limit=values.credit_limit,
-                synced=False,
+        enabled = cache.load(self._db).currencies.enabled_codes
+        starting = [code.value for code in Currency if code in enabled]
+        own = str(customer.currency)
+        for currency in dict.fromkeys(
+            [*starting, own, customer.primary_currency or own]
+        ):
+            self.ensure_billing_profile(
+                customer, currency, credit_terms if currency == own else {}
             )
-            if currency.value == customer.currency:
-                for name, value in credit_terms.items():
-                    setattr(profile, name, value)
-            self._db.add(profile)
-            profiles.append(profile)
-        self._db.flush()
 
+    def ensure_billing_profile(
+        self,
+        customer: Customer,
+        currency: str,
+        credit_terms: dict[str, Any] | None = None,
+    ) -> CustomerBillingProfile:
+        """The customer's billing profile in ``currency``, created if missing.
+
+        A customer's profile codes differ only in the currency segment: the
+        first takes the next number of the organisation's monotonic sequence
+        (which is what makes a code unique, not the 3-letter slug) and later
+        ones reuse it. Locks the customer, so two people who use a currency
+        first at the same moment make one profile.
+        """
+        from app.modules.settings import cache
+
+        lock_customers(self._db, customer.id)
+        profiles = (
+            self._db.query(CustomerBillingProfile)
+            .filter(CustomerBillingProfile.customer_id == customer.id)
+            .all()
+        )
         for profile in profiles:
-            record_audit_event(
-                self._db,
-                actor_id=self._actor_id,
-                entity_type="customer_billing_profile",
-                entity_id=profile.id,
-                action="created",
-                after=self._profile_snapshot(profile),
+            if profile.currency == currency:
+                return profile
+
+        if profiles:
+            stem = profiles[0].code.rsplit("-", 1)[0]
+            code = f"{stem}-{currency}"
+        else:
+            code = build_profile_code(
+                profile_code_slug(customer.display_name),
+                ReferenceGenerator(self._db).next_suffix(PROFILE_CODE_SCOPE_KEY),
+                currency,
             )
-        return profiles
+        values = cache.load(self._db).billing_defaults(currency)
+        profile = CustomerBillingProfile(
+            customer_id=customer.id,
+            currency=currency,
+            code=code,
+            payment_terms=values.payment_terms.value,
+            tax_treatment=values.tax_treatment.value,
+            credit_limit=values.credit_limit,
+            synced=False,
+        )
+        for name, value in (credit_terms or {}).items():
+            setattr(profile, name, value)
+        self._db.add(profile)
+        self._db.flush()
+        self._db.expire(customer, ["billing_profiles"])
+        record_audit_event(
+            self._db,
+            actor_id=self._actor_id,
+            entity_type="customer_billing_profile",
+            entity_id=profile.id,
+            action="created",
+            after=self._profile_snapshot(profile),
+        )
+        return profile
 
     def _get_profile(
         self, customer_id: uuid.UUID, currency: str, for_update: bool = False
@@ -761,6 +797,15 @@ class CustomerService(ServiceBase):
                         field="currency",
                     )
 
+            taken_on = {
+                update_data[name]
+                for name in ("currency", "primary_currency")
+                if update_data.get(name)
+                and update_data[name] != getattr(customer, name)
+            }
+            for currency in taken_on:
+                require_enabled(self._db, currency)
+
             # A PIN saved before the format was checked does not block other
             # edits; a new one, or a move to Kenya, is checked.
             pin = update_data.get("vat_number", customer.vat_number)
@@ -779,6 +824,8 @@ class CustomerService(ServiceBase):
             customer.version += 1
             self._db.flush()
 
+            for currency in sorted(taken_on):
+                self.ensure_billing_profile(customer, currency)
             if credit_terms:
                 profile = self._get_profile(
                     customer_id, customer.currency, for_update=True

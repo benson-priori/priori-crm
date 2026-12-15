@@ -15,14 +15,19 @@ import logging
 import threading
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
 from app.common import tenancy
+from app.common.financial import quantize_money
+from app.constants.enums import Currency
 from app.lib.config import settings
 from app.modules.settings.sections import (
+    BillingDefaults,
     BrandingSettings,
     ColourSettings,
+    CurrencySettings,
     DocumentSettings,
     LocaleSettings,
     MoneySettings,
@@ -48,6 +53,7 @@ class ResolvedSettings:
     payments: PaymentSettings
     locale: LocaleSettings
     money: MoneySettings
+    currencies: CurrencySettings
     documents: DocumentSettings
     reports: ReportSettings
     sales_desk: SalesDeskSettings
@@ -57,6 +63,38 @@ class ResolvedSettings:
     def display_name(self) -> str:
         return self.branding.display_name or self.organisation_name
 
+    def kes_rate(self, currency: str) -> Decimal:
+        """Shillings for one unit; ``ValueError`` for a currency not set up."""
+        if currency == Currency.KES:
+            return Decimal("1")
+        if currency == Currency.USD:
+            return self.money.kes_per_usd
+        rate = self.currencies.entry(currency).kes_rate
+        if rate is None:
+            raise ValueError(f"No exchange rate for currency: {currency!r}")
+        return rate
+
+    def units_per_usd(self, currency: str) -> Decimal:
+        """Units of ``currency`` for one US dollar, through the shilling."""
+        if currency == Currency.USD:
+            return Decimal("1")
+        return self.money.kes_per_usd / self.kes_rate(currency)
+
+    def billing_defaults(self, currency: str) -> BillingDefaults:
+        """What a customer's billing profile in ``currency`` starts with."""
+        if currency == Currency.KES:
+            return self.money.kes_billing
+        usd = self.money.usd_billing
+        if currency == Currency.USD:
+            return usd
+        return self.currencies.entry(currency).billing or usd.model_copy(
+            update={
+                "credit_limit": quantize_money(
+                    usd.credit_limit * self.units_per_usd(currency)
+                )
+            }
+        )
+
 
 # ResolvedSettings fields that hold a registered section of the same key.
 _SECTION_FIELDS = (
@@ -65,6 +103,7 @@ _SECTION_FIELDS = (
     "payments",
     "locale",
     "money",
+    "currencies",
     "documents",
     "reports",
     "sales_desk",

@@ -11,6 +11,7 @@ from fastapi import APIRouter, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.common.analytics import emit_event
+from app.common.currencies import CurrencyCode
 from app.common.dependencies import CurrentUser, CustomerServiceDep
 from app.common.exceptions import (
     DatabaseException,
@@ -27,7 +28,7 @@ from app.common.statement_api import (
     safe_filename_token,
     statement_file,
 )
-from app.constants.enums import BillingCurrency, UserRole
+from app.constants.enums import UserRole
 from app.modules.customers.schemas import (
     BillingProfileResponse,
     BillingProfileUpdate,
@@ -236,7 +237,7 @@ def update_customer(
 )
 def update_billing_profile(
     customer_id: UUID,
-    currency: BillingCurrency,
+    currency: CurrencyCode,
     body: BillingProfileUpdate,
     service: CustomerServiceDep,
     expected_version: Annotated[
@@ -251,9 +252,7 @@ def update_billing_profile(
     ],
 ) -> BillingProfileResponse:
     """Edit a billing profile with optimistic locking; resets its sync flag."""
-    profile = service.update_profile(
-        customer_id, currency.value, body, expected_version
-    )
+    profile = service.update_profile(customer_id, currency, body, expected_version)
     return BillingProfileResponse.model_validate(profile)
 
 
@@ -273,11 +272,11 @@ def update_billing_profile(
 )
 def sync_billing_profile(
     customer_id: UUID,
-    currency: BillingCurrency,
+    currency: CurrencyCode,
     service: CustomerServiceDep,
 ) -> BillingProfileResponse:
     """Mark one billing profile as pushed to accounting."""
-    profile = service.sync_profile(customer_id, currency.value)
+    profile = service.sync_profile(customer_id, currency)
     return BillingProfileResponse.model_validate(profile)
 
 

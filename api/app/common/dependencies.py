@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.common import tenancy
+from app.common.currencies import CurrencyCode, require_configured
 from app.common.database import get_db
 from app.common.exceptions import (
     ForbiddenException,
@@ -23,7 +24,6 @@ from app.common.security import bearer_scheme, decode_access_token
 from app.constants.enums import (
     ESSENTIAL_MODULES,
     PRIVILEGED_ROLES,
-    Currency,
     ModuleKey,
     OwnerStatus,
     UserRole,
@@ -292,7 +292,7 @@ def module_enabled(
 def report_currency(
     _user: CurrentUser,
     currency: Annotated[
-        Currency | None,
+        CurrencyCode | None,
         Query(
             description=(
                 "ISO-4217 currency to report in (single-currency); defaults to "
@@ -300,20 +300,22 @@ def report_currency(
             )
         ),
     ] = None,
-) -> Currency:
+) -> str:
     """The currency asked for, else the organisation's reporting currency.
+
+    One that is turned off can still be reported in; one never set up cannot.
 
     Depends on the signed-in user so the organisation is in scope first.
     """
     if currency is not None:
-        return currency
+        return require_configured(currency)
     from app.modules.settings import cache
 
-    return Currency(cache.current().money.reporting_currency)
+    return cache.current().money.reporting_currency
 
 
 #: A report's currency: the ``currency`` query, else the organisation's.
-ReportCurrency = Annotated[Currency, Depends(report_currency)]
+ReportCurrency = Annotated[str, Depends(report_currency)]
 
 
 def verify_internal_secret(

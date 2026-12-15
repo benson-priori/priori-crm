@@ -25,7 +25,7 @@ from decimal import Decimal
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection
 
-from app.constants.enums import BillingCurrency
+from app.constants.enums import Currency
 from app.constants.settings_defaults import DEFAULT_BILLING_PROFILE_DEFAULTS
 
 #: reference_sequences scope (also the advisory-lock key) for profile codes.
@@ -149,7 +149,7 @@ def backfill_billing_profiles(bind: Connection, organisation_id=None) -> int:
         suffix += 1
         display_name = row.company_name or f"{row.first_name} {row.last_name}".strip()
         slug = profile_code_slug(display_name)
-        for currency in BillingCurrency:
+        for currency in Currency:
             values = default_profile_values(currency.value)
             row_values = {
                 "id": uuid.uuid4(),

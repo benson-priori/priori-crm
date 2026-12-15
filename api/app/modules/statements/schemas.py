@@ -17,6 +17,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.common.currencies import CurrencyCode
 from app.common.exceptions import BadRequestException
 from app.common.report_periods import (
     Comparison,
@@ -30,7 +31,6 @@ from app.common.reporting_time import (
     fiscal_year_start,
     reporting_date,
 )
-from app.constants.enums import Currency
 
 #: Upper bound for a custom reporting window. Bounds the cost of the
 #: aggregate queries and rejects obviously absurd inputs (e.g. year 0001).
@@ -292,7 +292,7 @@ class StatementOverviewResponse(BaseModel):
     """
 
     period: ReportPeriod
-    currency: Currency
+    currency: CurrencyCode
     total_revenue: Figure
     total_expenses: Figure = Field(description="Cost of sales plus operating expenses")
     net_profit: Figure
@@ -335,7 +335,7 @@ class IncomeStatementResponse(BaseModel):
     """Accrual, excluding VAT, after document discounts."""
 
     period: ReportPeriod
-    currency: Currency
+    currency: CurrencyCode
     revenue: StatementSection = Field(description="By item")
     cost_of_sales: StatementSection = Field(description="By expense category")
     gross_profit: Figure
@@ -377,7 +377,7 @@ class CashflowResponse(BaseModel):
     """Cash basis: payments received and paid, whatever document they settle."""
 
     period: ReportPeriod
-    currency: Currency
+    currency: CurrencyCode
     starting_cash: Decimal = Field(
         description="Cash held before the first recorded payment (Settings > Reports)"
     )

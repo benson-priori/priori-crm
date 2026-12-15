@@ -22,7 +22,6 @@ from app.common.report_document import (
     Strong,
 )
 from app.constants.enums import (
-    Currency,
     ExpenseStatus,
     InvoiceStatus,
     PaymentMethod,
@@ -47,7 +46,7 @@ class ReportRequest:
 
     organisation: str
     period: ReportPeriod
-    currency: Currency
+    currency: str
 
     def document(
         self,
@@ -67,11 +66,11 @@ class ReportRequest:
             period_end=period.date_to,
             period_label=period.label,
             compare_label=period.compare_label,
-            currency=self.currency.value,
+            currency=self.currency,
             details=[
                 ("Period", _days(*period.window)),
                 *([("Compared with", _days(*compared))] if compared else []),
-                ("Currency", self.currency.value),
+                ("Currency", self.currency),
                 *details,
             ],
             **parts,
@@ -260,7 +259,7 @@ def cashflow(service: StatementsService, request: ReportRequest) -> ReportDocume
         ],
         note=(
             "Payments received and paid. Starting cash: "
-            f"{currency.value} {report.starting_cash:,.2f}."
+            f"{currency} {report.starting_cash:,.2f}."
         ),
         known_rows=sum(line.transaction_count for line in [*came.lines, *went.lines]),
     )
@@ -637,7 +636,7 @@ def vat_report(service: ReportsService, request: ReportRequest) -> ReportDocumen
     if conversion.converted_document_count:
         note = (
             f"{conversion.converted_document_count} document(s) in "
-            f"{', '.join(conversion.currencies)} are converted to {currency.value}, "
+            f"{', '.join(conversion.currencies)} are converted to {currency}, "
             f"{conversion.estimated_document_count} of them at the rate in Settings "
             f"because they have no exchange rate of their own. {note}"
         )
