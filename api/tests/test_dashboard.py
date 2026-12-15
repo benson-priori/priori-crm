@@ -1,286 +1,453 @@
-"""Dashboard read-model tests.
+"""The dashboard against the approved spec (handoff §5.6).
 
-Covers: granularity auto-selection and bucket math (pure), summary-card
-figures, receivables and new-customer
-windows with zero-safe deltas, cashflow-series zero-fill / exclusions /
-currency isolation / explicit granularity, top-sales grouping, ordering
-and limit, and recent-transaction ordering, signs and enrichment.
-
-Reuses the statements test fixtures so both read models are exercised
-against the same dataset.
+Uses the hand-worked books of ``test_reports.py``: the dashboard must show what
+the reports show.
 """
 
-from datetime import UTC, date, datetime, timedelta
-from decimal import Decimal
-from itertools import pairwise
+from decimal import Decimal as D
 
 import pytest
+from sqlalchemy import event
 
-from app.common.report_periods import Granularity, build_buckets
-from app.constants.enums import Currency
-from app.modules.dashboard.schemas import resolve_granularity
+from app.common import tenancy
+from app.common.audit import AuditEvent
+from app.common.report_periods import Comparison
+from app.constants.enums import UserRole
+from app.modules.dashboard.schemas import KeyFigure, Performance
 from app.modules.dashboard.service import DashboardService
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
-from tests.test_statements import (
-    PERIOD,
-    _customer,
-    _expense,
-    _invoice,
-    _seed_october,
-)
+from app.modules.members.models import OrganisationMembership
+from app.modules.owner.models import FIRST_ORGANISATION_ID
+from app.modules.settings import cache
+from tests.conftest import auth_headers, create_organisation
+from tests.purchase_helpers import make_expense, make_order, make_vendor, pay_vendor
+from tests.sales_helpers import day, line, make_customer, make_invoice, pay
+from tests.test_reports import KES, REPORTS, USD, books, period, query, user
 
-# Granularity and buckets (pure, no DB)
+__all__ = ["books"]  # the fixture
+
+URL = "/api/v1/dashboard"
+CURRENCIES = "/api/v1/settings/currencies"
+#: Where each needs-attention item links to.
+LISTS = {
+    "overdue_invoices": "/api/v1/invoices",
+    "invoices_due_soon": "/api/v1/invoices",
+    "overdue_bills": "/api/v1/expenses",
+    "bills_due_soon": "/api/v1/expenses",
+    "orders_awaiting_action": "/api/v1/purchase-orders",
+}
+
+
+def figures(figure) -> tuple:
+    return figure.amount, figure.previous_amount, figure.change_percent
+
+
+def seen(client, person, organisation_id=FIRST_ORGANISATION_ID, **params) -> dict:
+    response = client.get(
+        URL, params=params, headers=auth_headers(person, organisation_id)
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+# Change
 
 
 @pytest.mark.no_db
-class TestGranularityAndBuckets:
-    def test_auto_selection_thresholds(self):
-        month = ResolvedPeriod.resolve(
-            RangePreset.CUSTOM, date(2025, 10, 1), date(2025, 10, 31)
+@pytest.mark.parametrize(
+    ("now", "before", "percent", "is_new"),
+    [
+        ("150", "100", 50, False),
+        ("50", "150", -67, False),
+        ("100.50", "100", 1, False),
+        ("100", "100", 0, False),
+        # Against the size of the previous value, so a smaller loss is a gain.
+        ("-50", "-100", 50, False),
+        ("50", "-100", 150, False),
+        ("5", "0", None, True),
+        ("-5", "0", None, True),
+        ("0", "0", None, False),
+        ("5", None, None, False),
+    ],
+)
+def test_change_is_a_whole_percent_or_new(now, before, percent, is_new):
+    figure = KeyFigure.of(D(now), None if before is None else D(before))
+    assert (figure.change_percent, figure.is_new) == (percent, is_new)
+
+
+@pytest.mark.no_db
+def test_performance_needs_something_to_measure_against():
+    assert Performance.of(D("2"), D("3")).percent == 67
+    assert Performance.of(D("2"), D("0")).percent is None
+    assert Performance.of(D("2"), None).percent is None
+
+
+# Figures
+
+
+def test_the_figures_worked_out_by_hand(db, books):
+    shown = DashboardService(db).get_dashboard(period(), KES, financials=True)
+    money = shown.financials
+    assert figures(money.revenue) == (D("1350.00"), D("300.00"), 350)
+    assert figures(money.expenses) == (D("500.00"), D("200.00"), 150)
+    assert figures(money.net_profit) == (D("850.00"), D("100.00"), 750)
+    assert money.net_margin.percent == 63.0
+    assert figures(money.cash_balance) == (D("-48.00"), D("-200.00"), 76)
+    assert (money.revenue_achieved.percent, money.expense_utilisation.percent) == (
+        450,
+        37,
+    )
+
+    assert figures(shown.receivables) == (D("1250.00"), D("300.00"), 317)
+    assert (shown.receivables.overdue, shown.receivables.open_count) == (D("250.00"), 2)
+    assert figures(shown.payables) == (D("100.00"), 0, None)
+    assert shown.payables.is_new
+    assert (shown.payables.overdue, shown.payables.open_count) == (D("100.00"), 1)
+
+    collected, paid = shown.collection_performance, shown.bills_paid
+    assert (collected.amount, collected.target) == (D("566.00"), D("1566.00"))
+    assert (paid.amount, paid.target) == (D("464.00"), D("564.00"))
+    assert (collected.percent, paid.percent) == (36, 82)
+
+
+@pytest.mark.parametrize("currency", [KES, USD])
+@pytest.mark.parametrize(
+    "asked",
+    [
+        query(),
+        query(-21, -11),
+        query(-8, -2, compare="last_year"),
+        query(compare="none"),
+        {},
+        {"range": "last_month"},
+    ],
+)
+def test_money_equals_the_reports(client, db, books, currency, asked):
+    admin = user(db, UserRole.ADMIN)
+    headers = auth_headers(admin)
+    starting = {"value": {"startingCash": {"KES": "1000.00", "USD": "7.00"}}}
+    saved = client.put("/api/v1/settings/reports", json=starting, headers=headers)
+    assert saved.status_code == 200, saved.text
+
+    params = {**asked, "currency": currency}
+    money = seen(client, admin, **params)["financials"]
+    income, cash = (
+        client.get(REPORTS[name], params=params, headers=headers).json()
+        for name in ("income", "cashflow")
+    )
+
+    def same(figure, *reported, field):
+        values = [row[field] for row in reported]
+        expected = None if None in values else sum(map(D, values))
+        found = figure[field]
+        assert (None if found is None else D(found)) == expected
+
+    for field in ("amount", "previous_amount"):
+        same(money["revenue"], income["revenue"]["total"], field=field)
+        same(
+            money["expenses"],
+            income["cost_of_sales"]["total"],
+            income["operating_expenses"]["total"],
+            field=field,
         )
-        assert resolve_granularity(month) is Granularity.DAY
+        same(money["net_profit"], income["net_profit"], field=field)
+        same(money["cash_balance"], cash["closing_cash"], field=field)
+    assert money["net_margin"] == income["net_margin"]
 
-        quarter = ResolvedPeriod.resolve(
-            RangePreset.CUSTOM, date(2025, 7, 1), date(2025, 9, 30)
+
+def test_balances_equal_the_reports_and_ignore_the_period(client, db, books):
+    admin = user(db, UserRole.ADMIN)
+    headers = auth_headers(admin)
+    sales, purchases = (
+        client.get(REPORTS[name], params=query(), headers=headers).json()["metrics"]
+        for name in ("sales", "purchases")
+    )
+    for asked in (query(), query(-400, -390), {"range": "last_year"}):
+        shown = seen(client, admin, **asked)
+        assert shown["receivables"]["amount"] == sales["outstanding_balance"]
+        assert shown["receivables"]["overdue"] == sales["overdue_balance"]
+        assert shown["payables"]["amount"] == purchases["outstanding_payables"]
+        assert shown["payables"]["overdue"] == purchases["overdue_payables"]
+        assert shown["attention"]["overdue_invoices"]["count"] == 1
+
+
+def test_an_overpayment_never_hides_what_is_owed(db):
+    customer, vendor = make_customer(db), make_vendor(db)
+    pay(db, make_invoice(db, customer, sent=True, dated=-2), "150.00")
+    make_invoice(db, customer, sent=True, dated=-2)
+    pay_vendor(db, make_expense(db, vendor, dated=-2), "150.00")
+    make_expense(db, vendor, dated=-2)
+    shown = DashboardService(db).get_dashboard(period(), KES)
+    assert shown.receivables.amount == shown.payables.amount == D("100.00")
+    assert shown.collection_performance.percent == shown.bills_paid.percent == 50
+
+
+def test_without_a_comparison_there_is_no_change(db, books):
+    shown = DashboardService(db).get_dashboard(
+        period(comparison=Comparison.NONE), KES, financials=True
+    )
+    for figure in (shown.receivables, shown.payables, shown.financials.revenue):
+        assert figures(figure)[1:] == (None, None)
+        assert not figure.is_new
+    assert shown.financials.revenue_achieved.percent is None
+
+
+def test_an_empty_organisation_is_all_clear(client, db):
+    shown = seen(client, user(db, UserRole.ADMIN))
+    assert shown["period"]["range"] == "this_year"
+    assert all(item["count"] == 0 for item in shown["attention"].values())
+    for name in ("revenue", "expenses", "net_profit", "cash_balance"):
+        figure = shown["financials"][name]
+        assert D(figure["amount"]) == 0
+        assert (figure["change_percent"], figure["is_new"]) == (None, False)
+    for name in ("collection_performance", "bills_paid"):
+        assert shown[name]["percent"] is None
+
+
+# Needs attention
+
+
+@pytest.fixture
+def documents(db):
+    """Invoices, bills and orders in every state, and some in dollars."""
+    customer, american = make_customer(db), make_customer(db, currency=USD)
+    vendor, dollars = make_vendor(db), make_vendor(db, currency=USD)
+    for due in (-1, 0, 14, 15):
+        make_invoice(db, customer, sent=True, dated=-20, due=due)
+        make_expense(db, vendor, dated=-20, due=due)
+    for due in (-3, 5):
+        pay(db, make_invoice(db, customer, sent=True, dated=-20, due=due), "40.00")
+        pay_vendor(db, make_expense(db, vendor, dated=-20, due=due), "40.00")
+        pay(db, make_invoice(db, customer, sent=True, dated=-20, due=due), "100.00")
+        pay_vendor(db, make_expense(db, vendor, dated=-20, due=due), "100.00")
+    make_invoice(db, customer, dated=-20, due=-1)
+    make_invoice(db, american, sent=True, dated=-20, due=-1, currency=USD)
+    make_expense(db, dollars, dated=-20, due=3, currency=USD)
+    for status in (
+        "draft",
+        "pending",
+        "approved",
+        "sent",
+        "partial",
+        "received",
+        "canceled",
+    ):
+        make_order(db, vendor, status)
+    make_order(db, dollars, "sent", currency=USD)
+
+
+def test_every_count_matches_the_list_it_opens(client, db, documents):
+    member = user(db, UserRole.MEMBER)
+    headers = auth_headers(member)
+    expected = {
+        KES: {
+            "overdue_invoices": (2, D("160.00")),
+            "overdue_bills": (2, D("160.00")),
+            "invoices_due_soon": (3, D("260.00")),
+            "bills_due_soon": (3, D("260.00")),
+            "orders_awaiting_action": (4, D("400.00")),
+        },
+        USD: {
+            "overdue_invoices": (1, D("100.00")),
+            "overdue_bills": (0, 0),
+            "invoices_due_soon": (0, 0),
+            "bills_due_soon": (1, D("100.00")),
+            "orders_awaiting_action": (1, D("100.00")),
+        },
+    }
+    for currency, items in expected.items():
+        attention = seen(client, member, currency=currency)["attention"]
+        assert {
+            name: (item["count"], D(item["amount"])) for name, item in attention.items()
+        } == items
+        for name, item in attention.items():
+            params = {"statuses": item["statuses"], "currency": currency}
+            listed = client.get(
+                LISTS[name],
+                params={
+                    **params,
+                    **({"dueDateTo": due} if (due := item["due_date_to"]) else {}),
+                    "withTotal": True,
+                    "per_page": 100,
+                },
+                headers=headers,
+            ).json()
+            assert listed["metadata"]["total"] == item["count"], name
+            owed = "total" if "order" in name else "balance_due"
+            assert sum(D(row[owed]) for row in listed["items"]) == D(item["amount"])
+            if len(item["statuses"]) == 1:
+                tabs = client.get(
+                    f"{LISTS[name]}/counts",
+                    params={"currency": currency},
+                    headers=headers,
+                ).json()
+                assert tabs[item["statuses"][0]] == item["count"]
+
+
+def test_lists_filter_by_currency_and_several_statuses(client, db, documents):
+    headers = auth_headers(user(db, UserRole.MEMBER))
+    for url, both in (
+        ("/api/v1/invoices", ["paid", "draft"]),
+        ("/api/v1/expenses", ["paid", "partial"]),
+        ("/api/v1/purchase-orders", ["draft", "canceled"]),
+    ):
+        found = client.get(
+            url, params={"statuses": both, "per_page": 100}, headers=headers
+        ).json()["items"]
+        assert {row["status"] for row in found} == set(both), url
+        # ``statuses`` wins over ``status``; one status still works alone.
+        first = client.get(
+            url, params={"statuses": both[:1], "status": both[1]}, headers=headers
+        ).json()["items"]
+        assert {row["status"] for row in first} == set(both[:1]), url
+        alone = client.get(url, params={"status": both[1]}, headers=headers).json()
+        assert {row["status"] for row in alone["items"]} == set(both[1:]), url
+
+        dollars = client.get(url, params={"currency": "USD"}, headers=headers).json()
+        assert [row["currency"] for row in dollars["items"]] == ["USD"], url
+        tabs = client.get(
+            f"{url}/counts", params={"currency": "USD"}, headers=headers
+        ).json()
+        assert tabs["all"] == 1, url
+        for wrong in ({"statuses": "never"}, {"currency": "shillings"}):
+            assert client.get(url, params=wrong, headers=headers).status_code == 422
+
+
+# Who sees what
+
+
+def test_members_see_no_report_figures(client, db, books):
+    assert client.get(URL).status_code == 401
+    people = [user(db, role) for role in (UserRole.MANAGER, UserRole.ADMIN)]
+    member = seen(client, user(db, UserRole.MEMBER), **query())
+    assert member["financials"] is None
+    for person in people:
+        shown = seen(client, person, **query())
+        assert D(shown["financials"]["net_profit"]["amount"]) == D("850.00")
+        # Everything else is the same for all.
+        assert {**shown, "financials": None} == member
+
+
+def test_only_views_with_report_figures_are_audited(client, db, books):
+    def recorded():
+        return (
+            db.query(AuditEvent)
+            .filter(AuditEvent.entity_type == "financial_report")
+            .all()
         )
-        assert resolve_granularity(quarter) is Granularity.WEEK
 
-        year = ResolvedPeriod.resolve(
-            RangePreset.CUSTOM, date(2025, 1, 1), date(2025, 12, 31)
+    manager = user(db, UserRole.MANAGER)
+    seen(client, user(db, UserRole.MEMBER), **query())
+    assert recorded() == []
+    seen(client, manager, **query(currency="USD"))
+    (event_,) = recorded()
+    assert (event_.actor_id, event_.action) == (manager.id, "report_view")
+    assert event_.after["report_type"] == "dashboard"
+    assert event_.after["success"] is True
+    assert event_.after["currency"] == "USD"
+    assert event_.after["period"]["date_from"] == day(-10).isoformat()
+
+
+def test_nothing_is_served_when_the_audit_cannot_be_written(
+    client, db, books, monkeypatch
+):
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("no audit")
+
+    monkeypatch.setattr("app.modules.reports.audit.record_audit_event", broken)
+    manager = auth_headers(user(db, UserRole.MANAGER))
+    with pytest.raises(RuntimeError, match="no audit"):
+        client.get(URL, headers=manager)
+
+
+def test_periods_are_checked_like_the_reports(client, db):
+    headers = auth_headers(user(db, UserRole.MEMBER))
+    for wrong in ({"range": "custom"}, {"dateFrom": "2026-01-01"}, query(0, -5)):
+        assert client.get(URL, params=wrong, headers=headers).status_code == 400
+
+
+# Currencies and organisations
+
+
+def test_any_currency_the_organisation_set_up(client, db):
+    admin = user(db, UserRole.ADMIN)
+
+    def set_up(enabled: bool):
+        euro = {"code": "EUR", "kesRate": "140", "enabled": enabled}
+        saved = client.put(
+            CURRENCIES,
+            json={"value": {"currencies": [{"code": "KES"}, {"code": "USD"}, euro]}},
+            headers=auth_headers(admin),
         )
-        assert resolve_granularity(year) is Granularity.MONTH
+        assert saved.status_code == 200, saved.text
+        cache.load(db)
 
-    def test_buckets_cover_window_contiguously(self):
-        for granularity in Granularity:
-            buckets = build_buckets(date(2025, 1, 15), date(2025, 4, 2), granularity)
-            assert buckets[0][0] == date(2025, 1, 15)
-            assert buckets[-1][1] == date(2025, 4, 2)
-            for start, end in buckets:
-                assert start <= end
-            for (_, prev_end), (next_start, _) in pairwise(buckets):
-                assert next_start == prev_end + timedelta(days=1)
-
-    def test_month_buckets_follow_calendar_months(self):
-        buckets = build_buckets(date(2025, 1, 15), date(2025, 3, 10), Granularity.MONTH)
-        assert buckets == [
-            (date(2025, 1, 15), date(2025, 1, 31)),
-            (date(2025, 2, 1), date(2025, 2, 28)),
-            (date(2025, 3, 1), date(2025, 3, 10)),
-        ]
-
-    def test_december_month_bucket_handles_year_end(self):
-        buckets = build_buckets(date(2025, 12, 1), date(2026, 1, 15), Granularity.MONTH)
-        assert buckets == [
-            (date(2025, 12, 1), date(2025, 12, 31)),
-            (date(2026, 1, 1), date(2026, 1, 15)),
-        ]
-
-
-# Summary cards
-
-
-class TestSummary:
-    def test_income_and_expenses_compare_with_the_window_before(self, db):
-        _seed_october(db)
-        summary = DashboardService(db).get_summary(PERIOD, Currency.KES)
-        income, expenses = summary.income, summary.expenses
-        assert (income.amount, income.previous_amount) == (1750, 800)
-        assert income.change_percent == pytest.approx(118.75)
-        assert (expenses.amount, expenses.previous_amount) == (300, 100)
-
-    def test_balance_is_outstanding_receivables(self, db):
-        customer = _customer(db)
-        _invoice(
+    with tenancy.organisation_scope(FIRST_ORGANISATION_ID, db):
+        set_up(True)
+        make_invoice(
             db,
-            customer,
-            date(2025, 10, 5),
-            [("Consulting", Decimal("1000.00"))],
-            status="sent",
+            make_customer(db, currency="EUR"),
+            sent=True,
+            dated=-3,
+            due=2,
+            currency="EUR",
+            lines=[line("80.00")],
         )
-        _invoice(
-            db,
-            customer,
-            date(2025, 10, 6),
-            [("Consulting", Decimal("400.00"))],
-            status="paid",
+        # Turned off, what exists can still be looked at.
+        set_up(False)
+    euros = seen(client, admin, **query(currency="EUR"))
+    assert euros["currency"] == "EUR"
+    assert D(euros["financials"]["revenue"]["amount"]) == D("80.00")
+    assert euros["financials"]["revenue"]["is_new"] is True
+    assert D(euros["receivables"]["amount"]) == D("80.00")
+    assert euros["attention"]["invoices_due_soon"]["count"] == 1
+    assert D(seen(client, admin, **query())["receivables"]["amount"]) == 0
+    unknown = client.get(URL, params={"currency": "GBP"}, headers=auth_headers(admin))
+    assert unknown.status_code == 422
+
+
+def test_another_organisation_sees_none_of_it(client, db, books, documents):
+    other = create_organisation(db, "Other Ltd", "other")
+    admin = user(db, UserRole.ADMIN)
+    db.add(
+        OrganisationMembership(
+            owner_profile_id=other.id,
+            user_id=admin.id,
+            role=UserRole.ADMIN.value,
+            status="active",
         )
-        # Previous window (2025-08-31 .. 2025-09-30)
-        _invoice(
-            db,
-            customer,
-            date(2025, 9, 20),
-            [("Consulting", Decimal("250.00"))],
-            status="sent",
-        )
-        db.commit()
-
-        summary = DashboardService(db).get_summary(PERIOD, Currency.KES)
-        assert summary.balance.amount == Decimal("1000.00")
-        assert summary.balance.previous_amount == Decimal("250.00")
-        assert summary.balance.change_percent == pytest.approx(300.0)
-
-    def test_new_customers_window_exclusions_and_delta(self, db):
-        inside = _customer(db, name="Inside Ltd")
-        inside.created_at = datetime(2025, 10, 10, 12, tzinfo=UTC)
-        previous = _customer(db, name="Previous Ltd")
-        previous.created_at = datetime(2025, 9, 15, 12, tzinfo=UTC)
-        deleted = _customer(db, name="Gone Ltd")
-        deleted.created_at = datetime(2025, 10, 11, 12, tzinfo=UTC)
-        deleted.status = "deleted"
-        db.commit()
-
-        summary = DashboardService(db).get_summary(PERIOD, Currency.KES)
-        assert summary.new_customers.count == 1
-        assert summary.new_customers.previous_count == 1
-        assert summary.new_customers.change_percent == pytest.approx(0.0)
-
-    def test_zero_baselines_yield_null_deltas(self, db):
-        customer = _customer(db)
-        customer.created_at = datetime(2025, 10, 10, 12, tzinfo=UTC)
-        _invoice(
-            db,
-            customer,
-            date(2025, 10, 5),
-            [("Consulting", Decimal("100.00"))],
-            status="sent",
-        )
-        db.commit()
-
-        summary = DashboardService(db).get_summary(PERIOD, Currency.KES)
-        assert summary.balance.change_percent is None
-        assert summary.income.change_percent is None
-        assert summary.new_customers.change_percent is None
+    )
+    db.commit()
+    shown = seen(client, admin, other.id, **query())
+    assert D(shown["receivables"]["amount"]) == D(shown["payables"]["amount"]) == 0
+    assert all(item["count"] == 0 for item in shown["attention"].values())
+    for name in ("revenue", "expenses", "net_profit", "cash_balance"):
+        assert D(shown["financials"][name]["amount"]) == 0
+    ours = seen(client, admin, **query())
+    assert D(ours["receivables"]["amount"]) > 0
 
 
-# Cashflow chart series
+# Cost
 
 
-class TestCashflowSeries:
-    def test_buckets_zero_filled_with_correct_totals(self, db):
-        _seed_october(db)
-        result = DashboardService(db).get_cashflow_series(PERIOD, Currency.KES)
+def test_the_number_of_queries_does_not_grow(db, books):
+    def queries(**options) -> int:
+        statements = []
+        db.commit()  # each request starts its own transaction
 
-        assert result.granularity is Granularity.DAY
-        assert len(result.buckets) == 31  # complete, zero-filled series
+        def record(_conn, _cursor, statement, *_rest):
+            statements.append(statement)
 
-        by_start = {bucket.bucket_start: bucket for bucket in result.buckets}
-        assert by_start[date(2025, 10, 10)].income == Decimal("1000.00")
-        assert by_start[date(2025, 10, 12)].income == Decimal("750.00")
-        assert by_start[date(2025, 10, 15)].expense == Decimal("300.00")
-        assert by_start[date(2025, 10, 15)].net == Decimal("-300.00")
-        assert by_start[date(2025, 10, 1)].income == Decimal("0.00")
-        assert by_start[date(2025, 10, 1)].expense == Decimal("0.00")
+        event.listen(db.bind, "before_cursor_execute", record)
+        try:
+            DashboardService(db).get_dashboard(period(), KES, **options)
+        finally:
+            event.remove(db.bind, "before_cursor_execute", record)
+        return len(statements)
 
-        assert result.total_income == Decimal("1750.00")
-        assert result.total_expense == Decimal("300.00")
-        assert result.net_total == Decimal("1450.00")
-
-    def test_series_totals_match_the_summary_cards(self, db):
-        _seed_october(db)
-        service = DashboardService(db)
-        series = service.get_cashflow_series(PERIOD, Currency.KES)
-        summary = service.get_summary(PERIOD, Currency.KES)
-        assert series.total_income == summary.income.amount
-        assert series.total_expense == summary.expenses.amount
-
-    def test_draft_canceled_and_foreign_currency_excluded(self, db):
-        customer, vendor, *_ = _seed_october(db)
-        _invoice(
-            db,
-            customer,
-            date(2025, 10, 20),
-            [("Consulting", Decimal("9.00"))],
-            status="draft",
-        )
-        _expense(
-            db,
-            vendor,
-            date(2025, 10, 21),
-            [("Cloud", Decimal("9.00"))],
-            status="canceled",
-        )
-        _invoice(
-            db,
-            customer,
-            date(2025, 10, 22),
-            [("USD Consulting", Decimal("9.00"))],
-            currency="USD",
-        )
-        db.commit()
-
-        series = DashboardService(db).get_cashflow_series(PERIOD, Currency.KES)
-        assert series.total_income == Decimal("1750.00")
-        assert series.total_expense == Decimal("300.00")
-
-    def test_explicit_granularity_override(self, db):
-        _seed_october(db)
-        series = DashboardService(db).get_cashflow_series(
-            PERIOD, Currency.KES, granularity=Granularity.MONTH
-        )
-        assert series.granularity is Granularity.MONTH
-        assert len(series.buckets) == 1
-        bucket = series.buckets[0]
-        assert (bucket.bucket_start, bucket.bucket_end) == (
-            date(2025, 10, 1),
-            date(2025, 10, 31),
-        )
-        assert bucket.net == Decimal("1450.00")
-
-
-# Top sales
-
-
-class TestTopSales:
-    def test_grouping_ordering_and_units(self, db):
-        _seed_october(db)
-        result = DashboardService(db).get_top_sales(PERIOD, Currency.KES, limit=5)
-        assert [item.item_name for item in result.items] == [
-            "Consulting",
-            "Licensing",
-        ]
-        consulting = result.items[0]
-        assert consulting.amount == Decimal("1500.00")
-        assert consulting.document_count == 2
-        assert consulting.units_sold == Decimal("2.00")
-
-    def test_limit_caps_rows(self, db):
-        _seed_october(db)
-        result = DashboardService(db).get_top_sales(PERIOD, Currency.KES, limit=1)
-        assert [item.item_name for item in result.items] == ["Consulting"]
-
-
-# Recent transactions
-
-
-class TestRecentTransactions:
-    def test_ordering_signs_and_enrichment(self, db):
-        _, _, inv1, inv2, exp1 = _seed_october(db)
-        result = DashboardService(db).get_recent_transactions(
-            PERIOD, Currency.KES, limit=10
-        )
-        items = result.items
-        # Newest first: expense (15th), inv2 (12th), inv1 (10th)
-        assert [item.source_id for item in items] == [exp1.id, inv2.id, inv1.id]
-
-        assert items[0].amount == Decimal("-300.00")
-        assert items[0].category == "expense"
-        assert items[0].source_type == "expense"
-        assert items[0].item_name == "Cloud"
-
-        assert items[1].amount == Decimal("750.00")
-        assert items[1].category == "income"
-        assert items[1].source_type == "quote_invoice"
-        assert items[1].entity_name == "Acme Ltd"
-        # First line item by line number, not the largest one.
-        assert items[1].item_name == "Consulting"
-        assert items[1].website is None
-
-        # Stable unique ledger ids across the union.
-        assert len({item.id for item in items}) == 3
-
-    def test_limit_caps_rows(self, db):
-        _seed_october(db)
-        result = DashboardService(db).get_recent_transactions(
-            PERIOD, Currency.KES, limit=2
-        )
-        assert len(result.items) == 2
+    before = queries(), queries(financials=True)
+    for _ in range(3):
+        make_invoice(db, make_customer(db), sent=True, dated=-1)
+        make_expense(db, make_vendor(db), dated=-1)
+    assert (queries(), queries(financials=True)) == before
+    assert before[0] <= 12
+    assert before[1] <= 20
