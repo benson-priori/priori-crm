@@ -1,26 +1,19 @@
 import { PurchaseOrderViewer } from "@/components/documents/PurchaseOrderViewer";
 import { useHeaderOverride } from "@/components/layout/header-context";
-import { PurchaseOrderPaymentModal } from "@/components/modals/PurchaseOrderPaymentModal";
-import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Button } from "@/components/ui/Button";
 import { Dropdown, type DropdownItem } from "@/components/ui/Dropdown";
 import { LoadingState } from "@/components/ui/LoadingState";
-import { Table } from "@/components/ui/Table";
 import { useConfirm } from "@/hooks/useConfirm";
 import { DEFAULT_CURRENCY } from "@/lib/constants";
-import { formatCurrency, formatDisplayDate, money, saveBlob } from "@/lib/utils";
+import { formatCurrency, formatDisplayDate, saveBlob } from "@/lib/utils";
 import type {
     PurchaseOrderLineItem,
-    PurchaseOrderPayment,
     PurchaseOrderResponse,
 } from "@/services/purchaseOrderApi";
 import {
     deletePurchaseOrder,
-    deletePurchaseOrderPayment,
     downloadPurchaseOrderPdf,
-    downloadPurchaseOrderStatementPdf,
     duplicatePurchaseOrder,
-    exportPurchaseOrderPaymentsExcel,
     getPurchaseOrder,
     markAsSentPurchaseOrder,
     readPoVat,
@@ -30,10 +23,7 @@ import {
     ArrowLeft,
     CheckCircle,
     Copy,
-    CreditCard,
-    Eye,
     FileClock,
-    Paperclip,
     Pencil,
     Send,
     Trash
@@ -41,16 +31,11 @@ import {
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
-import ExcelSvg from "@/assets/icons/excel-document-svgrepo-com.svg?react";
 import { ICON } from "@/components/layout/sidebar-styles";
 import { MetricCard } from "@/components/ui/MetricCard";
-import { Pagination } from "@/components/ui/Pagination";
 
 
 type DetailTab = "overview" | "detail";
-
-/** Recorded payments shown per page in the Detail-tab payments table. */
-const PAYMENTS_PER_PAGE = 5;
 
 export default function PurchaseOrderDetailPage() {
     const { id } = useParams<{ id: string }>();
@@ -62,15 +47,6 @@ export default function PurchaseOrderDetailPage() {
     const [activeTab, setActiveTab] = useState<DetailTab>("overview");
 
     const { showConfirm, ConfirmDialog } = useConfirm();
-
-    const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
-    // Selected payment row — opens the view/attach-document modal.
-    const [selectedPayment, setSelectedPayment] = useState<PurchaseOrderPayment | null>(null);
-    // Payment being edited — opens RecordPaymentModal in edit mode.
-    const [editingPayment, setEditingPayment] = useState<PurchaseOrderPayment | null>(null);
-    // Current page (1-based) of the payments table.
-    const [paymentsPage, setPaymentsPage] = useState(1);
-    const [paymentsPerPage, setPaymentsPerPage] = useState(PAYMENTS_PER_PAGE);
 
     useHeaderOverride(po?.po_reference, "");
 
@@ -150,28 +126,6 @@ export default function PurchaseOrderDetailPage() {
         });
     };
 
-    /** Delete a recorded payment (re-derives PO balance/status server-side). */
-    const handleDeletePayment = (payment: PurchaseOrderPayment) => {
-        if (!po) return;
-        showConfirm({
-            title: "Delete payment?",
-            description:
-                "Delete this payment? The purchase order balance will be " +
-                "recalculated and a settled order may revert to Sent.",
-            confirmLabel: "Delete",
-            variant: "danger",
-            onConfirm: async () => {
-                try {
-                    await deletePurchaseOrderPayment(po.id, payment.id);
-                    fetchPurchaseOrder();
-                } catch (err) {
-                    setError(err instanceof Error ? err.message : "Failed to delete payment");
-                }
-            },
-        });
-    };
-
-    /** Original PDF */
     const handleDownloadPO = async () => {
         if (!po) return;
         try {
@@ -179,28 +133,6 @@ export default function PurchaseOrderDetailPage() {
             saveBlob(blob, `PurchaseOrder_${po.po_reference}.pdf`);
         } catch (err) {
             setError(err instanceof Error ? err.message : "Failed to download PO");
-        }
-    };
-
-    /** Current PDF: payments applied + running balance (statement variant). */
-    const handleDownloadStatement = async () => {
-        if (!po) return;
-        try {
-            const blob = await downloadPurchaseOrderStatementPdf(po.id);
-            saveBlob(blob, `PurchaseOrder_${po.po_reference}_Statement.pdf`);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to download statement");
-        }
-    };
-
-    /** Export this PO's recorded payments to an Excel workbook. */
-    const handlePaymentsExport = async () => {
-        if (!po) return;
-        try {
-            const blob = await exportPurchaseOrderPaymentsExcel(po.id);
-            saveBlob(blob, `${po.po_reference}_Payments_${new Date().toISOString().split("T")[0]}.xlsx`);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : "Failed to export payments");
         }
     };
 
@@ -225,26 +157,11 @@ export default function PurchaseOrderDetailPage() {
     const status = po.status.toLowerCase();
     const currency = po.currency ?? DEFAULT_CURRENCY;
     const total = Number(po.total);
-    const amountPaid = Number(po.amount_paid ?? 0);
-    // Use the server's signed balance_due as the source of truth (it may be
-    // negative for an overpayment). Fall back to the local computation only if
-    // the field is absent. Never clamp: a negative balance is the credit owed
-    // back to us by the vendor.
-    const balanceDue = Number(po.balance_due ?? total - amountPaid);
-    // A PAID PO with a negative balance has been settled beyond its total.
-    const isOverpaid = balanceDue < 0;
-    const payments: PurchaseOrderPayment[] = po.payments ?? [];
-    const documents = po.documents ?? [];
+    const billed = Number(po.billed_total);
 
-
-    // Actions are scoped to the active tab so each tab surfaces only its
-    // logical actions:
-    //  - Overview (the document view): document-lifecycle actions.
-    //  - Detail (the financial view): payment + statement/export actions.
     const actions: DropdownItem[] = [];
 
     if (activeTab === "overview") {
-        // Draft-only: editable.
         if (po.is_editable) {
             actions.push({
                 key: "edit",
@@ -253,8 +170,8 @@ export default function PurchaseOrderDetailPage() {
                 onClick: () => navigate(`/purchase-orders/${po.id}/edit`),
             });
         }
-        // Sendable (email) and mark-as-sent (offline) while not yet sent.
-        if (status !== "sent") {
+        // Sendable (email) and mark-as-sent (offline) once approved.
+        if (status === "approved") {
             actions.push({
                 key: "send",
                 label: "Send",
@@ -281,7 +198,7 @@ export default function PurchaseOrderDetailPage() {
             icon: <FileClock className={ICON} />,
             onClick: handleDownloadPO,
         });
-        // Delete: DRAFT only (SENT/PAID are protected records).
+        // Delete: DRAFT only (the rest are kept).
         if (status === "draft") {
             actions.push({
                 key: "delete",
@@ -291,162 +208,7 @@ export default function PurchaseOrderDetailPage() {
                 onClick: handleDelete,
             });
         }
-    } else {
-        // Detail tab: financial actions only.
-        // Record payment: SENT only, while there is still a balance to clear.
-
-        if (status === "sent" && balanceDue > 0) {
-            actions.push({
-                key: "record-payment",
-                label: "Record payment",
-                icon: <CreditCard className={ICON} />,
-                onClick: () => setIsPaymentModalOpen(true),
-            });
-        }
-        // Balance-aware statement PDF (payments applied + running balance).
-        actions.push({
-            key: "download-statement",
-            label: "Download statement",
-            icon: <FileClock className={ICON} />,
-            onClick: handleDownloadStatement,
-        });
-        // Export this PO's payments to Excel.
-        actions.push({
-            key: "export-po-payments-excel",
-            label: "Export Excel",
-            icon: <ExcelSvg className="w-4 h-4" />,
-            onClick: handlePaymentsExport,
-        });
     }
-
-    const hasDocument = (payment: PurchaseOrderPayment) =>
-        documents.some(
-            (d) => d.payment_id === payment.id || d.id === payment.document_id
-        );
-
-    // Client-side pagination for the payments table (PAYMENTS_PER_PAGE rows).
-    const totalPaymentPages = Math.max(1, Math.ceil(payments.length / paymentsPerPage));
-    const currentPaymentsPage = Math.min(paymentsPage, totalPaymentPages);
-    const pagedPayments = payments.slice(
-        (currentPaymentsPage - 1) * paymentsPerPage,
-        currentPaymentsPage * paymentsPerPage,
-    );
-
-    const invoiceNumberOf = (payment: PurchaseOrderPayment): string | null =>
-        (payment as { invoice_number?: string | null }).invoice_number ?? null;
-
-    const pagedPaymentsTotal = pagedPayments.reduce(
-        (sum, payment) => sum + Number(payment.amount ?? 0),
-        0,
-    );
-
-    const paymentColumns = [
-        {
-            key: "number",
-            header: "#.",
-            render: (_payment: PurchaseOrderPayment, index: number) => (
-                <span className="text-content-primary">
-                    {(currentPaymentsPage - 1) * paymentsPerPage + index + 1}.
-                </span>
-            ),
-            className: "w-[50px]",
-        },
-        {
-            key: "date",
-            header: "Date",
-            render: (payment: PurchaseOrderPayment) => (
-                <span className="text-content-primary">
-                    {payment.payment_date ? formatDisplayDate(payment.payment_date) : "-"}
-                </span>
-            ),
-        },
-        {
-            key: "invoice",
-            header: "Invoice #",
-            render: (payment: PurchaseOrderPayment) => {
-                const invoiceNumber = invoiceNumberOf(payment);
-                return (
-                    <span className="text-gray-500 truncate" title={invoiceNumber ?? undefined}>
-                        {invoiceNumber ?? "—"}
-                    </span>
-                );
-            },
-        },
-        {
-            key: "reference",
-            header: "Payment Ref #",
-            render: (payment: PurchaseOrderPayment) => (
-                <span className="text-gray-500 truncate" title={payment.reference ?? undefined}>
-                    {payment.reference ?? "-"}
-                </span>
-            ),
-        },
-        {
-            key: "amount",
-            header: "Amount",
-            render: (payment: PurchaseOrderPayment) => (
-                <span className="text-gray-500">{formatCurrency(Number(payment.amount), currency)}</span>
-            ),
-        },
-        {
-            key: "document",
-            header: "Document",
-            render: (payment: PurchaseOrderPayment) =>
-                hasDocument(payment) ? (
-                    <span className="inline-flex items-center gap-1 text-priori-purple">
-                        <Paperclip className={ICON} /> Attached
-                    </span>
-                ) : (
-                    <span className="text-gray-400">—</span>
-                ),
-        },
-        {
-            key: "actions",
-            header: "Actions",
-            render: (payment: PurchaseOrderPayment) =>
-                <div className="inline-flex items-center gap-8">
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            // Row also has an onRowClick handler; stop the event
-                            // bubbling so the modal isn't opened twice.
-                            e.stopPropagation();
-                            setSelectedPayment(payment);
-                        }}
-                        aria-label="View"
-                        className="text-gray-700 hover:text-priori-purple transition-colors cursor-pointer"
-                    >
-                        <Eye size={18} />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            // Row also has an onRowClick handler; stop the event
-                            // bubbling so the view modal isn't opened too.
-                            e.stopPropagation();
-                            setEditingPayment(payment);
-                        }}
-                        aria-label="Edit"
-                        className="text-gray-700 hover:text-priori-purple transition-colors cursor-pointer"
-                    >
-                        <Pencil size={18} />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={(e) => {
-                            // Row also has an onRowClick handler; stop the event
-                            // bubbling so the view modal isn't opened too.
-                            e.stopPropagation();
-                            handleDeletePayment(payment);
-                        }}
-                        aria-label="Delete"
-                        className="text-gray-700 hover:text-red-500 transition-colors cursor-pointer"
-                    >
-                        <Trash size={18} />
-                    </button>
-                </div>
-        }
-    ];
 
     return (
         <div className="flex flex-col gap-6 font-sans pb-10">
@@ -547,20 +309,20 @@ export default function PurchaseOrderDetailPage() {
                             change={null}
                         />
                         <MetricCard
-                            label='Paid'
-                            value={formatCurrency(Number(amountPaid), currency ?? "")}
+                            label="Billed"
+                            value={formatCurrency(billed, currency)}
                             change={null}
                         />
                         <MetricCard
-                            label={isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                            value={formatCurrency(Number(balanceDue), currency ?? "")}
+                            label="Received"
+                            value={`${Number(po.quantity_received)} / ${Number(po.quantity_ordered)}`}
                             change={null}
                         />
                     </div>
                 </>
             )}
 
-            {/* Detail tab: vendor summary + running totals + paginated payments. */}
+            {/* Detail tab: vendor summary + totals. */}
             {activeTab === "detail" && (
                 <div className="grid grid-cols-1 lg:grid-cols-10 gap-4">
                     {/* LEFT: vendor + key dates. */}
@@ -587,117 +349,30 @@ export default function PurchaseOrderDetailPage() {
                         </div>
                     </div>
 
-                    {/* RIGHT: totals + recorded payments table (paginated). Click a
-                        row to view the payment and its related document. */}
+                    {/* RIGHT: totals. */}
                     <div className="lg:col-span-7 space-y-6">
                         <div className="grid grid-cols-3 gap-6">
                             <MetricCard
                                 label="Total"
-                                value={money(total)}
+                                value={formatCurrency(total, currency)}
                                 change={null}
                             />
                             <MetricCard
-                                label='Paid'
-                                value={formatCurrency(Number(amountPaid), currency ?? "")}
+                                label="Billed"
+                                value={formatCurrency(billed, currency)}
                                 change={null}
                             />
                             <MetricCard
-                                label={isOverpaid ? "Balance (Overpaid)" : "Balance"}
-                                value={formatCurrency(Number(balanceDue), currency ?? "")}
+                                label="Received"
+                                value={`${Number(po.quantity_received)} / ${Number(po.quantity_ordered)}`}
                                 change={null}
                             />
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
-                            <h3 className="text-lg font-bold text-gray-800">Payments</h3>
-
-                            <div className="overflow-x-auto rounded-b-lg">
-                                <Table
-                                    columns={paymentColumns}
-                                    data={pagedPayments}
-                                    rowKey={(payment) => payment.id}
-                                    onRowClick={(payment) => setSelectedPayment(payment)}
-                                    emptyMessage="No payments recorded yet."
-                                />
-
-                                {pagedPayments.length > 0 && (
-                                    <div className="flex items-center justify-between border-t border-gray-200 px-3 py-3">
-                                        <span className="text-sm font-semibold text-gray-700">
-                                            Total
-                                        </span>
-                                        <span className="text-sm font-bold text-gray-800">
-                                            {formatCurrency(pagedPaymentsTotal, currency)}
-                                        </span>
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                        {/* Pagination controls — shown only when there is more
-                                than a single page of payments. */}
-                        {payments.length > 0 && (
-                            <div className="py-3 px-4 border border-gray-200 bg-white rounded-2xl">
-                                <Pagination
-                                    currentPage={currentPaymentsPage}
-                                    totalPages={totalPaymentPages}
-                                    perPage={paymentsPerPage}
-                                    onPageChange={setPaymentsPage}
-                                    onPerPageChange={(nextPerPage) => {
-                                        setPaymentsPerPage(nextPerPage);
-                                        setPaymentsPage(1);
-                                    }}
-                                />
-                            </div>
-                        )}
                     </div>
                 </div>
             )
             }
-
-            {/* Payment detail modal: view a recorded payment and attach its
-                related proof-of-payment document. */}
-            <PurchaseOrderPaymentModal
-                isOpen={selectedPayment !== null}
-                onClose={() => setSelectedPayment(null)}
-                poId={po.id}
-                payment={selectedPayment}
-                documents={documents}
-                currency={currency}
-                onUpdated={() => {
-                    fetchPurchaseOrder();
-                }}
-            />
-
-            {/* Record payment modal */}
-            <RecordPaymentModal
-                isOpen={isPaymentModalOpen}
-                onClose={() => setIsPaymentModalOpen(false)}
-                entityId={po.id}
-                entityType="purchaseOrder"
-                balanceDue={balanceDue}
-                currency={currency}
-                reference={po.po_reference}
-                onSuccess={() => {
-                    setIsPaymentModalOpen(false);
-                    fetchPurchaseOrder();
-                }}
-            />
-
-            {/* Edit payment modal (reuses RecordPaymentModal in edit mode) */}
-            <RecordPaymentModal
-                isOpen={editingPayment !== null}
-                onClose={() => setEditingPayment(null)}
-                entityId={po.id}
-                entityType="purchaseOrder"
-                balanceDue={balanceDue}
-                currency={currency}
-                reference={po.po_reference}
-                editPayment={editingPayment}
-                existingDocuments={documents}
-                onSuccess={() => {
-                    setEditingPayment(null);
-                    fetchPurchaseOrder();
-                }}
-            />
 
             {/* Confirm Dialog */}
             {ConfirmDialog}

@@ -607,10 +607,21 @@
             "title": "File",
             "type": "string"
           },
+          "paymentId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paymentid"
+          },
           "source": {
-            "default": "form",
-            "title": "Source",
-            "type": "string"
+            "$ref": "#/components/schemas/DocumentSource",
+            "default": "form"
           }
         },
         "required": [
@@ -664,26 +675,13 @@
       "Body_upload_purchase_order_document_api_v1_purchase_orders__po_id__documents_post": {
         "properties": {
           "documentType": {
-            "default": "other",
-            "title": "Documenttype",
-            "type": "string"
+            "$ref": "#/components/schemas/DocumentType",
+            "default": "other"
           },
           "file": {
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
-          },
-          "paymentId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Paymentid"
           },
           "source": {
             "default": "form",
@@ -4086,6 +4084,26 @@
         "title": "DiscountType",
         "type": "string"
       },
+      "DocumentSource": {
+        "description": "Upload context for ExpenseDocument.source.",
+        "enum": [
+          "form",
+          "view",
+          "payment_modal"
+        ],
+        "title": "DocumentSource",
+        "type": "string"
+      },
+      "DocumentType": {
+        "description": "Classification for attachments of purchase orders and expenses.\n\nSingle source of truth consumed by the ORM model CHECK constraint,\nthe Alembic migration, and the router validation \u2014 no raw string\nliterals anywhere else.\n\nINVOICE : the bill/invoice being paid against.\nPOP     : proof of payment (remittance advice, bank slip, etc.).\nOTHER   : PO-level attachments not linked to a specific payment.",
+        "enum": [
+          "invoice",
+          "pop",
+          "other"
+        ],
+        "title": "DocumentType",
+        "type": "string"
+      },
       "ExcludedTaxTransaction": {
         "description": "One foreign-currency VAT document awaiting tax-point KES evidence.",
         "properties": {
@@ -4148,9 +4166,51 @@
         "title": "ExcludedTaxTransaction",
         "type": "object"
       },
-      "ExpenseCalculationResponse": {
-        "description": "Totals preview \u2014 POST /expenses/calculate.\n\nNo discount in v1: total_due = subtotal + tax_total.\nMirrors QuoteCalculationResponse / InvoiceCalculationResponse.",
+      "ExpenseAlreadyPaid": {
+        "description": "How an expense entered as already paid was paid, in full, on its date.",
         "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "paymentMethod": {
+            "$ref": "#/components/schemas/PaymentMethod"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "paymentMethod"
+        ],
+        "title": "ExpenseAlreadyPaid",
+        "type": "object"
+      },
+      "ExpenseCalculationResponse": {
+        "description": "Totals preview \u2014 POST /expenses/calculate.\n\ntotal_due = subtotal - discount + tax_total.\nMirrors QuoteCalculationResponse / InvoiceCalculationResponse.",
+        "properties": {
+          "discount_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Value",
+            "type": "string"
+          },
           "line_items": {
             "description": "Line items with calculated totals",
             "items": {
@@ -4178,6 +4238,7 @@
         },
         "required": [
           "subtotal",
+          "discount_value",
           "tax_total",
           "total_due"
         ],
@@ -4204,16 +4265,63 @@
           "vendorId": "123e4567-e89b-12d3-a456-426614174000"
         },
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to the vendor's category"
+          },
           "currency": {
             "$ref": "#/components/schemas/Currency",
             "default": "KES",
             "description": "ISO 4217 currency code \u2014 locked after first save"
           },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 600,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "discountPercentage": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discountpercentage"
+          },
           "dueDate": {
-            "description": "Payment due date \u2014 must be on or after expense_date",
-            "format": "date",
-            "title": "Duedate",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On or after expense_date; defaults to the vendor's terms",
+            "title": "Duedate"
           },
           "expenseDate": {
             "description": "Date the expense was incurred",
@@ -4249,16 +4357,61 @@
             "description": "Vendor-facing or internal notes",
             "title": "Notes"
           },
+          "payment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExpenseAlreadyPaid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Send when the whole expense is already paid"
+          },
+          "vatEnabled": {
+            "default": false,
+            "title": "Vatenabled",
+            "type": "boolean"
+          },
+          "vatRate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vatrate"
+          },
           "vendorId": {
             "description": "Vendor this expense is payable to \u2014 required ",
             "format": "uuid",
             "title": "Vendorid",
             "type": "string"
+          },
+          "vendorReference": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vendor's own invoice number",
+            "title": "Vendorreference"
           }
         },
         "required": [
           "vendorId",
-          "dueDate",
           "lineItems"
         ],
         "title": "ExpenseCreate",
@@ -4267,6 +4420,10 @@
       "ExpenseDocumentResponse": {
         "description": "Document attachment in API responses.\n\nstorage_key is intentionally excluded \u2014 it is an internal detail\nthat must never be sent to clients.",
         "properties": {
+          "document_type": {
+            "title": "Document Type",
+            "type": "string"
+          },
           "expense_id": {
             "format": "uuid",
             "title": "Expense Id",
@@ -4292,6 +4449,18 @@
           "mime_type": {
             "title": "Mime Type",
             "type": "string"
+          },
+          "payment_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Id"
           },
           "source": {
             "title": "Source",
@@ -4323,6 +4492,7 @@
           "file_size_kb",
           "mime_type",
           "source",
+          "document_type",
           "uploaded_at"
         ],
         "title": "ExpenseDocumentResponse",
@@ -4424,6 +4594,18 @@
             "title": "Line Total",
             "type": "string"
           },
+          "po_line_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Po Line Id"
+          },
           "quantity": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Quantity",
@@ -4507,6 +4689,11 @@
             "title": "Paymentdate",
             "type": "string"
           },
+          "paymentMethod": {
+            "$ref": "#/components/schemas/PaymentMethod",
+            "default": "other",
+            "description": "How it was paid. A reference is required unless cash."
+          },
           "reference": {
             "anyOf": [
               {
@@ -4553,6 +4740,18 @@
             ],
             "title": "Document Id"
           },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate"
+          },
           "expense_id": {
             "format": "uuid",
             "title": "Expense Id",
@@ -4562,6 +4761,17 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Number"
           },
           "notes": {
             "anyOf": [
@@ -4574,9 +4784,40 @@
             ],
             "title": "Notes"
           },
+          "original_amount": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Amount"
+          },
+          "original_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Currency"
+          },
           "payment_date": {
             "format": "date",
             "title": "Payment Date",
+            "type": "string"
+          },
+          "payment_method": {
+            "title": "Payment Method",
+            "type": "string"
+          },
+          "payment_number": {
+            "title": "Payment Number",
             "type": "string"
           },
           "recorded_by": {
@@ -4606,8 +4847,10 @@
         "required": [
           "id",
           "expense_id",
+          "payment_number",
           "amount",
           "payment_date",
+          "payment_method",
           "created_at"
         ],
         "title": "ExpensePaymentResponse",
@@ -4624,6 +4867,22 @@
           "balance_due": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Balance Due",
+            "type": "string"
+          },
+          "canceled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canceled At"
+          },
+          "category": {
+            "title": "Category",
             "type": "string"
           },
           "created_at": {
@@ -4648,9 +4907,29 @@
             "type": "string"
           },
           "days_overdue": {
-            "readOnly": true,
             "title": "Days Overdue",
             "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "discount_percentage": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Percentage"
+          },
+          "discount_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Value",
+            "type": "string"
           },
           "documents": {
             "items": {
@@ -4683,13 +4962,10 @@
             "type": "string"
           },
           "is_editable": {
-            "description": "PENDING and OVERDUE are editable; PAID is terminal.",
-            "readOnly": true,
             "title": "Is Editable",
             "type": "boolean"
           },
           "is_overdue": {
-            "readOnly": true,
             "title": "Is Overdue",
             "type": "boolean"
           },
@@ -4734,6 +5010,29 @@
             "title": "Payments",
             "type": "array"
           },
+          "po_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Po Reference"
+          },
+          "purchase_order_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Order Id"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -4758,6 +5057,22 @@
             "title": "Updated At",
             "type": "string"
           },
+          "vat_enabled": {
+            "title": "Vat Enabled",
+            "type": "boolean"
+          },
+          "vat_rate": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vat Rate"
+          },
           "vendor": {
             "$ref": "#/components/schemas/app__modules__expenses__schemas__VendorSummary"
           },
@@ -4765,6 +5080,17 @@
             "format": "uuid",
             "title": "Vendor Id",
             "type": "string"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Reference"
           },
           "version": {
             "title": "Version",
@@ -4778,10 +5104,14 @@
           "vendor_id",
           "expense_date",
           "due_date",
+          "category",
+          "description",
           "status",
           "currency",
           "is_recurring",
           "subtotal",
+          "discount_value",
+          "vat_enabled",
           "tax_total",
           "total_due",
           "amount_paid",
@@ -4898,6 +5228,11 @@
             "title": "Paid",
             "type": "integer"
           },
+          "partial": {
+            "default": 0,
+            "title": "Partial",
+            "type": "integer"
+          },
           "pending": {
             "default": 0,
             "title": "Pending",
@@ -4915,6 +5250,10 @@
             "title": "Balance Due",
             "type": "string"
           },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -4928,6 +5267,10 @@
             "readOnly": true,
             "title": "Days Overdue",
             "type": "integer"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
           },
           "due_date": {
             "format": "date",
@@ -4961,6 +5304,29 @@
             "title": "Is Recurring",
             "type": "boolean"
           },
+          "po_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Po Reference"
+          },
+          "purchase_order_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purchase Order Id"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -4978,6 +5344,17 @@
           "vendor_name": {
             "title": "Vendor Name",
             "type": "string"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Reference"
           }
         },
         "required": [
@@ -4988,6 +5365,8 @@
           "vendor_name",
           "expense_date",
           "due_date",
+          "category",
+          "description",
           "status",
           "currency",
           "total_due",
@@ -5001,8 +5380,47 @@
         "type": "object"
       },
       "ExpenseUpdate": {
-        "description": "Payload for updating an existing expense.\n\nPATCH semantics via model_dump(exclude_unset=True) in the service \u2014\nidentical to QuoteUpdate / InvoiceUpdate pattern.\n\ncurrency is deliberately excluded \u2014 it is locked after first save.\nThe service update() enforces this by only applying fields present in update_data;\nsince currency never appears in ExpenseUpdate it can never be changed.\n\nEditing gate enforced in service:\n    PENDING / OVERDUE \u2192 editable\n    PAID              \u2192 BadRequestException",
+        "description": "Payload for updating an existing expense.\n\nPATCH semantics via model_dump(exclude_unset=True) in the service \u2014\nidentical to QuoteUpdate / InvoiceUpdate pattern.\n\nCurrency is left out on purpose: it follows the vendor. An expense is\neditable until it is paid in full or cancelled.",
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 600,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "discountPercentage": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discountpercentage"
+          },
           "dueDate": {
             "anyOf": [
               {
@@ -5065,6 +5483,34 @@
             ],
             "title": "Notes"
           },
+          "vatEnabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vatenabled"
+          },
+          "vatRate": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vatrate"
+          },
           "vendorId": {
             "anyOf": [
               {
@@ -5076,6 +5522,19 @@
               }
             ],
             "title": "Vendorid"
+          },
+          "vendorReference": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vendor's own invoice number",
+            "title": "Vendorreference"
           }
         },
         "title": "ExpenseUpdate",
@@ -6569,7 +7028,7 @@
         "type": "object"
       },
       "MarkAsPaidRequest": {
-        "description": "Optional body for the Mark-as-Paid action.\n\npaid_at defaults to now() in the service when not provided.\nThis action does NOT create an ExpensePayment record.",
+        "description": "Optional body for the Mark-as-Paid action.\n\npaid_at defaults to now() in the service when not provided.\nRecords one vendor payment for everything still owed.",
         "properties": {
           "paidAt": {
             "anyOf": [
@@ -7570,6 +8029,75 @@
           }
         },
         "title": "OrganisationUpdate",
+        "type": "object"
+      },
+      "OutstandingExpense": {
+        "description": "An expense still owing on the statement's last day.",
+        "properties": {
+          "balance": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance",
+            "type": "string"
+          },
+          "days_overdue": {
+            "description": "0 when not yet due",
+            "title": "Days Overdue",
+            "type": "integer"
+          },
+          "due_date": {
+            "format": "date",
+            "title": "Due Date",
+            "type": "string"
+          },
+          "expense_date": {
+            "format": "date",
+            "title": "Expense Date",
+            "type": "string"
+          },
+          "expense_id": {
+            "format": "uuid",
+            "title": "Expense Id",
+            "type": "string"
+          },
+          "expense_reference": {
+            "title": "Expense Reference",
+            "type": "string"
+          },
+          "paid": {
+            "description": "Paid by the statement's last day",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Paid",
+            "type": "string"
+          },
+          "total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vendor's own invoice number",
+            "title": "Vendor Reference"
+          }
+        },
+        "required": [
+          "expense_id",
+          "expense_reference",
+          "expense_date",
+          "due_date",
+          "total",
+          "paid",
+          "balance",
+          "days_overdue"
+        ],
+        "title": "OutstandingExpense",
         "type": "object"
       },
       "OutstandingInvoice": {
@@ -9192,9 +9720,80 @@
         "title": "ProfitMarginMetric",
         "type": "object"
       },
-      "PurchaseOrderCalculationResponse": {
-        "description": "Totals preview \u2014 POST /purchase-orders/calculate.\n\nNo discount in v1: total = subtotal + tax_total. The field is named\n``total`` (not ``total_due``) because a purchase order is a commitment\nto pay a vendor, not a receivable with a running balance",
+      "PurchaseCategory": {
+        "description": "What a purchase is for (handoff \u00a73). Drives cost of sales and reports.",
+        "enum": [
+          "Software & licences",
+          "Cloud & hosting",
+          "Hardware",
+          "Internet & telecoms",
+          "Rent & utilities",
+          "Professional fees",
+          "Office supplies",
+          "Travel",
+          "Marketing",
+          "Other"
+        ],
+        "title": "PurchaseCategory",
+        "type": "string"
+      },
+      "PurchaseOrderBill": {
+        "description": "Bill everything on the order that can be billed now, as an expense.",
         "properties": {
+          "billDate": {
+            "format": "date",
+            "title": "Billdate",
+            "type": "string"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to the vendor's category"
+          },
+          "dueDate": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On or after the bill date; defaults to the vendor's terms",
+            "title": "Duedate"
+          },
+          "vendorReference": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vendor's own invoice number",
+            "title": "Vendorreference"
+          }
+        },
+        "title": "PurchaseOrderBill",
+        "type": "object"
+      },
+      "PurchaseOrderCalculationResponse": {
+        "description": "Totals preview: ``total = subtotal - discount_value + tax_total``.",
+        "properties": {
+          "discount_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Value",
+            "type": "string"
+          },
           "line_items": {
             "description": "Line items with calculated totals",
             "items": {
@@ -9218,27 +9817,11 @@
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total",
             "type": "string"
-          },
-          "vat_enabled": {
-            "default": false,
-            "title": "Vat Enabled",
-            "type": "boolean"
-          },
-          "vat_rate": {
-            "anyOf": [
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Vat Rate"
           }
         },
         "required": [
           "subtotal",
+          "discount_value",
           "tax_total",
           "total"
         ],
@@ -9276,6 +9859,23 @@
             ],
             "description": "Expected delivery date \u2014 if set must be on or after order_date",
             "title": "Deliverydate"
+          },
+          "discountPercentage": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discountpercentage"
           },
           "lineItems": {
             "description": "At least one line item required",
@@ -9360,6 +9960,19 @@
             "format": "uuid",
             "title": "Vendorid",
             "type": "string"
+          },
+          "vendorReference": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vendor's quote number",
+            "title": "Vendorreference"
           }
         },
         "required": [
@@ -9396,18 +10009,6 @@
           "mime_type": {
             "title": "Mime Type",
             "type": "string"
-          },
-          "payment_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Payment Id"
           },
           "po_id": {
             "format": "uuid",
@@ -9451,7 +10052,7 @@
         "type": "object"
       },
       "PurchaseOrderDuplicateResponse": {
-        "description": "Response returned after duplicating a purchase order (PRD \u00a76.10).\n\nMirrors the Quote duplicate response: returns the original and the new\nDRAFT identifiers plus the new system reference so the frontend can\nredirect straight to the editable copy.",
+        "description": "Response returned after duplicating a purchase order.\n\nMirrors the Quote duplicate response: returns the original and the new\nDRAFT identifiers plus the new system reference so the frontend can\nredirect straight to the editable copy.",
         "properties": {
           "message": {
             "default": "Purchase order duplicated successfully",
@@ -9481,8 +10082,62 @@
         "title": "PurchaseOrderDuplicateResponse",
         "type": "object"
       },
+      "PurchaseOrderExpenseResponse": {
+        "description": "An expense that bills the order.",
+        "properties": {
+          "balance_due": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance Due",
+            "type": "string"
+          },
+          "expense_date": {
+            "format": "date",
+            "title": "Expense Date",
+            "type": "string"
+          },
+          "expense_reference": {
+            "title": "Expense Reference",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "total_due": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total Due",
+            "type": "string"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Reference"
+          }
+        },
+        "required": [
+          "id",
+          "expense_reference",
+          "expense_date",
+          "status",
+          "total_due",
+          "balance_due"
+        ],
+        "title": "PurchaseOrderExpenseResponse",
+        "type": "object"
+      },
       "PurchaseOrderLineItemCreate": {
-        "description": "Payload for a single PO line item \u2014 used on create and full line-item\nreplace, and as the input to the calculation-preview endpoint.\n\nMirrors ExpenseLineItemCreate field-for-field so totals are guaranteed\nidentical across the two vendor-facing document types.",
+        "description": "Payload for a single PO line item \u2014 used on create and full line-item\nreplace, and as the input to the calculation-preview endpoint.\n\nSame fields as ExpenseLineItemCreate, so billing copies lines as they are.",
         "example": {
           "description": "Box of 500 grade-8.8 bolts",
           "itemName": "Steel bolts M8",
@@ -9521,8 +10176,8 @@
           },
           "taxType": {
             "$ref": "#/components/schemas/TaxType",
-            "default": "vat_16",
-            "description": "Tax type applied to this line item"
+            "default": "no_tax",
+            "description": "Tax on this line. Ignored when VAT is on for the order."
           },
           "unitPrice": {
             "anyOf": [
@@ -9582,6 +10237,16 @@
             "title": "Quantity",
             "type": "string"
           },
+          "quantity_billed": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity Billed",
+            "type": "string"
+          },
+          "quantity_received": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity Received",
+            "type": "string"
+          },
           "tax_amount": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Tax Amount",
@@ -9608,6 +10273,8 @@
           "item_name",
           "description",
           "quantity",
+          "quantity_received",
+          "quantity_billed",
           "unit_price",
           "line_total",
           "tax_type",
@@ -9618,146 +10285,33 @@
         "title": "PurchaseOrderLineItemResponse",
         "type": "object"
       },
-      "PurchaseOrderPaymentCreate": {
-        "description": "Payload for recording a payment against a purchase order.\n\nMirrors ExpensePaymentCreate: no payment_method field. amount must be\n> 0. Overpayment is allowed: this app records and reconciles payments\nrather than taking them, so an amount exceeding the current balance_due\nis recorded and drives balance_due negative (a credit owed back).\n\n``document_id`` optionally links a proof-of-payment document that was\npreviously uploaded to this purchase order (source: payment_modal).\nThe service validates that the document exists and belongs to the same\nPO; an invalid or foreign document_id is rejected with a 404/400.",
-        "example": {
-          "amount": 5000.0,
-          "currency": "USD",
-          "documentId": "123e4567-e89b-12d3-a456-426614174000",
-          "exchangeRate": 129.5,
-          "invoiceNumber": "INV-4471, INV-4472",
-          "notes": "Paid via bank transfer",
-          "paymentDate": "2026-06-18",
-          "reference": "TXN-9981234"
-        },
+      "PurchaseOrderReceiptLineResponse": {
+        "description": "How much of one line a delivery brought.",
         "properties": {
-          "amount": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
-                "type": "string"
-              }
-            ],
-            "description": "Payment amount \u2014 must be > 0. May exceed the current balance_due (overpayment is recorded and drives balance_due negative).",
-            "title": "Amount"
-          },
-          "currency": {
-            "$ref": "#/components/schemas/Currency",
-            "description": "ISO 4217 currency the payment was made in. May differ from the PO currency; the applied (PO-currency) amount is amount * exchangeRate."
-          },
-          "documentId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Optional proof-of-payment document previously uploaded to this purchase order (source: payment_modal). The document must belong to the same PO; a foreign or non-existent document_id is rejected.",
-            "title": "Documentid"
-          },
-          "exchangeRate": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-                "type": "string"
-              }
-            ],
-            "description": "Rate converting payment currency -> PO currency. Must be 1 when the payment currency equals the PO currency. User-overridable.",
-            "title": "Exchangerate"
-          },
-          "invoiceNumber": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Free-text reference of the invoice/bill(s) this payment is paid against. Optional; one payment may cover several invoices.",
-            "title": "Invoicenumber"
-          },
-          "notes": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Internal notes for this payment entry",
-            "title": "Notes"
-          },
-          "paymentDate": {
-            "description": "Date the payment was made \u2014 required",
-            "format": "date",
-            "title": "Paymentdate",
+          "po_line_id": {
+            "format": "uuid",
+            "title": "Po Line Id",
             "type": "string"
           },
-          "reference": {
-            "description": "Transaction ID, cheque number, or remittance reference \u2014 required.",
-            "maxLength": 200,
-            "minLength": 1,
-            "title": "Reference",
+          "quantity": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity",
             "type": "string"
           }
         },
         "required": [
-          "amount",
-          "paymentDate",
-          "reference",
-          "currency",
-          "exchangeRate"
+          "po_line_id",
+          "quantity"
         ],
-        "title": "PurchaseOrderPaymentCreate",
+        "title": "PurchaseOrderReceiptLineResponse",
         "type": "object"
       },
-      "PurchaseOrderPaymentResponse": {
-        "description": "Payment record in API responses.\n\n``document_id`` references the optional proof-of-payment attachment;\nthe attachment's ``storage_key`` is never surfaced (security gate F).",
+      "PurchaseOrderReceiptResponse": {
+        "description": "One delivery against the order.",
         "properties": {
-          "amount": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Amount",
-            "type": "string"
-          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
-            "type": "string"
-          },
-          "currency": {
-            "title": "Currency",
-            "type": "string"
-          },
-          "document_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Document Id"
-          },
-          "exchange_rate": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Exchange Rate",
             "type": "string"
           },
           "id": {
@@ -9765,36 +10319,16 @@
             "title": "Id",
             "type": "string"
           },
-          "invoice_number": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Invoice Number"
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrderReceiptLineResponse"
+            },
+            "title": "Lines",
+            "type": "array"
           },
-          "notes": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Notes"
-          },
-          "payment_date": {
+          "received_on": {
             "format": "date",
-            "title": "Payment Date",
-            "type": "string"
-          },
-          "po_id": {
-            "format": "uuid",
-            "title": "Po Id",
+            "title": "Received On",
             "type": "string"
           },
           "recorded_by": {
@@ -9808,157 +10342,117 @@
               }
             ],
             "title": "Recorded By"
-          },
-          "reference": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reference"
           }
         },
         "required": [
           "id",
-          "po_id",
-          "amount",
-          "payment_date",
-          "currency",
-          "exchange_rate",
-          "created_at"
+          "received_on",
+          "created_at",
+          "lines"
         ],
-        "title": "PurchaseOrderPaymentResponse",
+        "title": "PurchaseOrderReceiptResponse",
         "type": "object"
       },
-      "PurchaseOrderPaymentUpdate": {
-        "description": "Payload for editing an existing payment recorded against a PO.\n\nPATCH semantics via model_dump(exclude_unset=True) in the service: only\nsupplied fields are applied. Changing ``amount`` re-derives the PO's\namount_paid / balance_due and may re-open a PAID PO back to SENT (or\nsettle a SENT PO to PAID) \u2014 handled atomically in the service under a\nrow lock. Overpayment is allowed: the new amount may exceed the PO total,\nleaving balance_due negative to represent the credit owed back.",
-        "example": {
-          "amount": 4500.0,
-          "currency": "USD",
-          "exchangeRate": 129.5,
-          "invoiceNumber": "INV-4471",
-          "notes": "Corrected amount",
-          "paymentDate": "2026-06-19",
-          "reference": "TXN-9981234"
-        },
+      "PurchaseOrderReceive": {
+        "description": "One delivery; lines left out or at zero did not arrive.",
         "properties": {
-          "amount": {
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrderReceiveLine"
+            },
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "receivedOn": {
+            "description": "Between the order date and today",
+            "format": "date",
+            "title": "Receivedon",
+            "type": "string"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "title": "PurchaseOrderReceive",
+        "type": "object"
+      },
+      "PurchaseOrderReceiveLine": {
+        "description": "How much of one order line arrived.",
+        "properties": {
+          "lineId": {
+            "format": "uuid",
+            "title": "Lineid",
+            "type": "string"
+          },
+          "quantity": {
             "anyOf": [
               {
-                "exclusiveMinimum": 0.0,
+                "minimum": 0.0,
                 "type": "number"
               },
               {
                 "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
                 "type": "string"
-              },
-              {
-                "type": "null"
               }
             ],
-            "description": "New payment amount \u2014 must be > 0. May overpay the PO (balance_due goes negative to represent the credit owed back).",
-            "title": "Amount"
-          },
-          "currency": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/Currency"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "ISO 4217 currency the payment was made in"
-          },
-          "exchangeRate": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Rate converting payment currency -> PO currency (> 0)",
-            "title": "Exchangerate"
-          },
-          "invoiceNumber": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Free-text reference of the invoice/bill(s) paid against",
-            "title": "Invoicenumber"
-          },
-          "notes": {
-            "anyOf": [
-              {
-                "maxLength": 2000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Internal notes for this payment entry",
-            "title": "Notes"
-          },
-          "paymentDate": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Date the payment was made",
-            "title": "Paymentdate"
-          },
-          "reference": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Transaction ID, cheque number, or remittance reference. When supplied it must be non-empty (reference is required and cannot be cleared).",
-            "title": "Reference"
+            "title": "Quantity"
           }
         },
-        "title": "PurchaseOrderPaymentUpdate",
+        "required": [
+          "lineId",
+          "quantity"
+        ],
+        "title": "PurchaseOrderReceiveLine",
         "type": "object"
       },
       "PurchaseOrderResponse": {
-        "description": "Full purchase-order detail \u2014 returned by create, update, and get.\n\nMirrors ExpenseResponse adapted to the PO domain. ``storage_key`` is\nnever present on any nested schema, per the security gate.",
+        "description": "Full purchase-order detail, returned by every endpoint that changes one.",
         "properties": {
-          "amount_paid": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "billed_total": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Amount Paid",
+            "title": "Billed Total",
             "type": "string"
           },
-          "balance_due": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Balance Due",
-            "type": "string"
+          "can_bill": {
+            "title": "Can Bill",
+            "type": "boolean"
+          },
+          "canceled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canceled At"
           },
           "compliance_ref": {
             "anyOf": [
@@ -9970,18 +10464,6 @@
               }
             ],
             "title": "Compliance Ref"
-          },
-          "converted_bill_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Converted Bill Id"
           },
           "created_at": {
             "format": "date-time",
@@ -10004,6 +10486,10 @@
             "title": "Currency",
             "type": "string"
           },
+          "days_late": {
+            "title": "Days Late",
+            "type": "integer"
+          },
           "delivery_date": {
             "anyOf": [
               {
@@ -10016,11 +10502,35 @@
             ],
             "title": "Delivery Date"
           },
+          "discount_percentage": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discount Percentage"
+          },
+          "discount_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Value",
+            "type": "string"
+          },
           "documents": {
             "items": {
               "$ref": "#/components/schemas/PurchaseOrderDocumentResponse"
             },
             "title": "Documents",
+            "type": "array"
+          },
+          "expenses": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrderExpenseResponse"
+            },
+            "title": "Expenses",
             "type": "array"
           },
           "id": {
@@ -10029,15 +10539,7 @@
             "type": "string"
           },
           "is_editable": {
-            "description": "Only DRAFT purchase orders are freely editable.",
-            "readOnly": true,
             "title": "Is Editable",
-            "type": "boolean"
-          },
-          "is_paid": {
-            "description": "Fully settled by explicit PAID status or a cleared balance on a SENT PO.\n\nA DRAFT PO with a zero total must NOT be considered paid \u2014 it has\nnever been sent and no payment has been recorded against it. Only\na PO that has been explicitly transitioned to PAID, or a SENT PO\nwhose balance_due has been reduced to zero by recorded payments,\nis treated as settled.",
-            "readOnly": true,
-            "title": "Is Paid",
             "type": "boolean"
           },
           "is_recurring": {
@@ -10067,25 +10569,6 @@
             "title": "Order Date",
             "type": "string"
           },
-          "paid_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Paid At"
-          },
-          "payments": {
-            "items": {
-              "$ref": "#/components/schemas/PurchaseOrderPaymentResponse"
-            },
-            "title": "Payments",
-            "type": "array"
-          },
           "po_number": {
             "title": "Po Number",
             "type": "string"
@@ -10093,6 +10576,23 @@
           "po_reference": {
             "title": "Po Reference",
             "type": "string"
+          },
+          "quantity_ordered": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity Ordered",
+            "type": "string"
+          },
+          "quantity_received": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity Received",
+            "type": "string"
+          },
+          "receipts": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseOrderReceiptResponse"
+            },
+            "title": "Receipts",
+            "type": "array"
           },
           "sent_at": {
             "anyOf": [
@@ -10109,6 +10609,30 @@
           "status": {
             "title": "Status",
             "type": "string"
+          },
+          "submitted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted At"
+          },
+          "submitted_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Submitted By"
           },
           "subtotal": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -10177,6 +10701,17 @@
             "title": "Vendor Id",
             "type": "string"
           },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Reference"
+          },
           "version": {
             "title": "Version",
             "type": "integer"
@@ -10192,22 +10727,25 @@
           "currency",
           "is_recurring",
           "subtotal",
+          "discount_value",
           "tax_total",
           "total",
-          "amount_paid",
-          "balance_due",
           "created_at",
           "updated_at",
           "version",
           "vendor",
+          "quantity_ordered",
+          "quantity_received",
+          "billed_total",
+          "can_bill",
           "is_editable",
-          "is_paid"
+          "days_late"
         ],
         "title": "PurchaseOrderResponse",
         "type": "object"
       },
       "PurchaseOrderSendRequest": {
-        "description": "Payload for sending a purchase order to its vendor by email (PRD \u00a76.6).\n\nAll fields are optional: ``toEmail`` defaults to the vendor's email\n(resolved server-side), and ``subject`` / ``body`` fall back to the\nservice-generated vendor-facing template when omitted.",
+        "description": "Payload for sending a purchase order to its vendor by email.\n\nAll fields are optional: ``toEmail`` defaults to the vendor's email\n(resolved server-side), and ``subject`` / ``body`` fall back to the\nservice-generated vendor-facing template when omitted.",
         "example": {
           "attachPdf": true,
           "body": "Please find attached our purchase order.",
@@ -10295,11 +10833,21 @@
         "type": "object"
       },
       "PurchaseOrderStatusCounts": {
-        "description": "Status counts for the filter-tab bar (\"All (160)\").\n\nThe PO lifecycle is DRAFT -> SENT -> PAID, so every status is included\nin ``all``. PAID is reached via record_payment (SENT -> PAID).",
+        "description": "Status counts for the filter-tab bar; every order is in ``all``.",
         "properties": {
           "all": {
             "default": 0,
             "title": "All",
+            "type": "integer"
+          },
+          "approved": {
+            "default": 0,
+            "title": "Approved",
+            "type": "integer"
+          },
+          "canceled": {
+            "default": 0,
+            "title": "Canceled",
             "type": "integer"
           },
           "draft": {
@@ -10307,9 +10855,19 @@
             "title": "Draft",
             "type": "integer"
           },
-          "paid": {
+          "partial": {
             "default": 0,
-            "title": "Paid",
+            "title": "Partial",
+            "type": "integer"
+          },
+          "pending": {
+            "default": 0,
+            "title": "Pending",
+            "type": "integer"
+          },
+          "received": {
+            "default": 0,
+            "title": "Received",
             "type": "integer"
           },
           "sent": {
@@ -10322,24 +10880,12 @@
         "type": "object"
       },
       "PurchaseOrderSummary": {
-        "description": "Lightweight row for the paginated list view (PRD \u00a76.1).\n\nBuilt from a summary-column projection query joined to the vendor name\n\u2014 never a full ORM instance, so the list never loads line items (no\nN+1). Mirrors ExpenseSummary adapted to the PO domain.",
+        "description": "Row of the paginated list, from a projection rather than full orders.",
         "properties": {
-          "balance_due": {
+          "billed_total": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Balance Due",
+            "title": "Billed Total",
             "type": "string"
-          },
-          "converted_bill_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Converted Bill Id"
           },
           "created_at": {
             "format": "date-time",
@@ -10384,6 +10930,16 @@
             "title": "Po Reference",
             "type": "string"
           },
+          "quantity_ordered": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity Ordered",
+            "type": "string"
+          },
+          "quantity_received": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Quantity Received",
+            "type": "string"
+          },
           "status": {
             "title": "Status",
             "type": "string"
@@ -10401,6 +10957,17 @@
           "vendor_name": {
             "title": "Vendor Name",
             "type": "string"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Reference"
           }
         },
         "required": [
@@ -10413,7 +10980,9 @@
           "status",
           "currency",
           "total",
-          "balance_due",
+          "billed_total",
+          "quantity_ordered",
+          "quantity_received",
           "is_recurring",
           "created_at"
         ],
@@ -10421,7 +10990,7 @@
         "type": "object"
       },
       "PurchaseOrderUpdate": {
-        "description": "Payload for updating an existing purchase order.\n\nPATCH semantics via model_dump(exclude_unset=True) in the service \u2014\nidentical to ExpenseUpdate / QuoteUpdate.\n\nDeliberately excluded from the writable surface:\n- ``currency`` \u2014 locked after first save (never editable);\n- ``compliance_ref`` \u2014 derived from the vendor; a vendor change re-derives\n  it in the service, so it is not client-editable;\n- ``is_recurring`` \u2014 the recurring field has been removed from the PO flow.\n\nThe service update() only applies fields present in the payload, so a\nfield absent here can never be changed through this endpoint.\n\nEditing gate enforced in service:\n    DRAFT          -> editable\n    SENT / PAID    -> BadRequestException (\u00a713 inline banner)",
+        "description": "Payload for updating an existing purchase order.\n\nPATCH semantics via model_dump(exclude_unset=True) in the service \u2014\nidentical to ExpenseUpdate / QuoteUpdate.\n\nEditable while draft or pending. Currency and compliance reference follow\nthe vendor, so a new vendor brings their own.",
         "properties": {
           "deliveryDate": {
             "anyOf": [
@@ -10434,6 +11003,23 @@
               }
             ],
             "title": "Deliverydate"
+          },
+          "discountPercentage": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discountpercentage"
           },
           "lineItems": {
             "anyOf": [
@@ -10537,6 +11123,19 @@
               }
             ],
             "title": "Vendorid"
+          },
+          "vendorReference": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The vendor's quote number",
+            "title": "Vendorreference"
           }
         },
         "title": "PurchaseOrderUpdate",
@@ -10546,7 +11145,7 @@
         "description": "One row in the combined expenses + POs ledger.",
         "properties": {
           "amount": {
-            "description": "Tax-inclusive total (Expense.total_due or PurchaseOrder.total)",
+            "description": "Tax-inclusive: an expense's total, or what is not yet billed of a PO",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Amount",
             "type": "string"
@@ -10682,7 +11281,7 @@
         "description": "Actual expense metrics plus separately identified PO commitments.",
         "properties": {
           "actual_spend": {
-            "description": "Pre-tax actual spend from expense records only",
+            "description": "Pre-tax actual spend, net of discount, from expenses only",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Actual Spend",
             "type": "string"
@@ -10714,7 +11313,7 @@
             "type": "string"
           },
           "po_commitments": {
-            "description": "Pre-tax issued/paid PO commitments; not actual spend or AP",
+            "description": "Pre-tax value of approved and sent POs not yet billed; not spend or AP",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Po Commitments",
             "type": "string"
@@ -13988,7 +14587,7 @@
                 "type": "null"
               }
             ],
-            "description": "Invoice/bill number a payment settles (PO payments only)",
+            "description": "The vendor's invoice number the payment is for",
             "title": "Invoice Number"
           },
           "parent_id": {
@@ -14001,7 +14600,7 @@
                 "type": "null"
               }
             ],
-            "description": "Source document id (PO/Expense) for a payment row",
+            "description": "The expense a payment row is for",
             "title": "Parent Id"
           },
           "payment_ref": {
@@ -14017,10 +14616,12 @@
             "title": "Payment Ref"
           },
           "payment_state": {
-            "description": "'paid' | 'pending' \u2014 POs/bills derive it; payments are 'paid'",
+            "description": "Bills: paid | pending. Payments: paid. POs: billed | not_billed",
             "enum": [
               "paid",
-              "pending"
+              "pending",
+              "billed",
+              "not_billed"
             ],
             "title": "Payment State",
             "type": "string"
@@ -14035,7 +14636,6 @@
             "enum": [
               "purchase_order",
               "bill",
-              "po_payment",
               "expense_payment"
             ],
             "title": "Source",
@@ -14082,14 +14682,14 @@
           },
           "paid_total": {
             "default": "0.00",
-            "description": "Sum of the paid portion in range",
+            "description": "Paid so far; on the PO card, billed so far",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Paid Total",
             "type": "string"
           },
           "pending_total": {
             "default": "0.00",
-            "description": "Sum of the outstanding portion in range",
+            "description": "Still owed; on the PO card, not yet billed",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Pending Total",
             "type": "string"
@@ -14168,6 +14768,17 @@
             ],
             "title": "Address"
           },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default category of purchases from this vendor"
+          },
           "city": {
             "anyOf": [
               {
@@ -14239,6 +14850,20 @@
               }
             ],
             "title": "Notes"
+          },
+          "paymentTermsDays": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days a bill is due in; blank follows the organisation's setting",
+            "title": "Paymenttermsdays"
           },
           "phonePrimary": {
             "anyOf": [
@@ -14386,7 +15011,7 @@
           },
           "total_unpaid": {
             "default": "0.00",
-            "description": "Sum of all pending + overdue balances",
+            "description": "Still owed on the vendor's expenses",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total Unpaid",
             "type": "string"
@@ -14408,6 +15033,10 @@
               }
             ],
             "title": "Address"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
           },
           "city": {
             "anyOf": [
@@ -14498,17 +15127,28 @@
           },
           "overdue_total": {
             "default": "0.00",
-            "description": "SUM(balance) for overdue transactions only.",
+            "description": "The part of it that is past due.",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Overdue Total",
             "type": "string"
           },
           "payables": {
             "default": "0.00",
-            "description": "Total outstanding balance: SUM(balance) for pending + overdue transactions. ",
+            "description": "Still owed on the vendor's expenses. Purchase orders never count.",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Payables",
             "type": "string"
+          },
+          "payment_terms_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Terms Days"
           },
           "phone_primary": {
             "anyOf": [
@@ -14570,6 +15210,17 @@
             ],
             "title": "Vat Number"
           },
+          "vendor_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Code"
+          },
           "vendor_name": {
             "title": "Vendor Name",
             "type": "string"
@@ -14598,6 +15249,7 @@
         "required": [
           "id",
           "vendor_name",
+          "category",
           "currency",
           "status",
           "created_at",
@@ -14610,8 +15262,35 @@
         "type": "object"
       },
       "VendorStatement": {
-        "description": "Complete vendor statement of account for a given period.",
+        "description": "Complete vendor statement of account, in the vendor's currency only.",
         "properties": {
+          "ageing": {
+            "$ref": "#/components/schemas/StatementAgeing"
+          },
+          "generated_at": {
+            "format": "date-time",
+            "title": "Generated At",
+            "type": "string"
+          },
+          "outstanding_expenses": {
+            "description": "Expenses with a balance on the last day, oldest due first",
+            "items": {
+              "$ref": "#/components/schemas/OutstandingExpense"
+            },
+            "title": "Outstanding Expenses",
+            "type": "array"
+          },
+          "outstanding_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Outstanding Total",
+            "type": "string"
+          },
+          "overdue_amount": {
+            "description": "Overdue part of the balance owed, after vendor credit",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue Amount",
+            "type": "string"
+          },
           "period_end": {
             "format": "date",
             "title": "Period End",
@@ -14620,6 +15299,21 @@
           "period_start": {
             "format": "date",
             "title": "Period Start",
+            "type": "string"
+          },
+          "reconciled": {
+            "description": "outstanding_total less vendor_credit equals balance_due. Show a warning when false.",
+            "title": "Reconciled",
+            "type": "boolean"
+          },
+          "reconciliation_difference": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Reconciliation Difference",
+            "type": "string"
+          },
+          "statement_number": {
+            "description": "Computed, e.g. VST-0001-20261202",
+            "title": "Statement Number",
             "type": "string"
           },
           "summary": {
@@ -14634,14 +15328,29 @@
           },
           "vendor": {
             "$ref": "#/components/schemas/VendorResponse"
+          },
+          "vendor_credit": {
+            "description": "Paid beyond the total of overpaid expenses",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Vendor Credit",
+            "type": "string"
           }
         },
         "required": [
+          "statement_number",
           "vendor",
           "period_start",
           "period_end",
           "summary",
-          "transactions"
+          "transactions",
+          "outstanding_expenses",
+          "outstanding_total",
+          "vendor_credit",
+          "ageing",
+          "overdue_amount",
+          "reconciled",
+          "reconciliation_difference",
+          "generated_at"
         ],
         "title": "VendorStatement",
         "type": "object"
@@ -14719,6 +15428,30 @@
             "description": "Detailed description of the transaction",
             "title": "Detail"
           },
+          "expense_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The expense, or the one a payment is for",
+            "title": "Expense Id"
+          },
+          "expense_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expense Reference"
+          },
           "payment": {
             "description": "Amount paid. 0.00 for expense/bill lines.",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -14734,7 +15467,7 @@
                 "type": "null"
               }
             ],
-            "description": "Reference number of the source document",
+            "description": "EXP- or VP- number",
             "title": "Reference"
           },
           "source_id": {
@@ -14755,9 +15488,7 @@
             "enum": [
               "opening_balance",
               "expense",
-              "purchase_order",
-              "expense_payment",
-              "po_payment"
+              "expense_payment"
             ],
             "title": "Source Type",
             "type": "string"
@@ -14852,10 +15583,12 @@
             "enum": [
               "paid",
               "pending",
+              "partial",
               "overdue",
               "draft",
+              "approved",
               "sent",
-              "billed",
+              "received",
               "canceled"
             ],
             "title": "Status",
@@ -14917,6 +15650,17 @@
               }
             ],
             "title": "Address"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PurchaseCategory"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Default category of purchases from this vendor"
           },
           "city": {
             "anyOf": [
@@ -14989,6 +15733,20 @@
               }
             ],
             "title": "Notes"
+          },
+          "paymentTermsDays": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days a bill is due in; blank follows the organisation's setting",
+            "title": "Paymenttermsdays"
           },
           "phonePrimary": {
             "anyOf": [
@@ -15223,6 +15981,10 @@
       "app__modules__vendors__schemas__VendorSummary": {
         "description": "Lightweight vendor row for the list view data table.\n\nExcludes verbose contact fields to keep list payloads small.\nThe `payables` aggregate is included because it is a visible column.",
         "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -15275,6 +16037,17 @@
             "title": "Status",
             "type": "string"
           },
+          "vendor_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Code"
+          },
           "vendor_name": {
             "title": "Vendor Name",
             "type": "string"
@@ -15283,6 +16056,7 @@
         "required": [
           "id",
           "vendor_name",
+          "category",
           "status",
           "currency",
           "created_at",
@@ -18411,7 +19185,7 @@
             }
           },
           {
-            "description": "pending | paid | overdue",
+            "description": "pending | partial | paid | overdue | canceled",
             "in": "query",
             "name": "status",
             "required": false,
@@ -18424,7 +19198,7 @@
                   "type": "null"
                 }
               ],
-              "description": "pending | paid | overdue",
+              "description": "pending | partial | paid | overdue | canceled",
               "title": "Status"
             }
           },
@@ -18542,7 +19316,7 @@
             }
           },
           {
-            "description": "Search expense number, reference, or vendor name",
+            "description": "Search number, reference, description, vendor or vendor invoice number",
             "in": "query",
             "name": "search",
             "required": false,
@@ -18555,8 +19329,62 @@
                   "type": "null"
                 }
               ],
-              "description": "Search expense number, reference, or vendor name",
+              "description": "Search number, reference, description, vendor or vendor invoice number",
               "title": "Search"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Expenses billing this order",
+            "in": "query",
+            "name": "purchaseOrderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expenses billing this order",
+              "title": "Purchaseorderid"
+            }
+          },
+          {
+            "description": "Work out status and balance on this date",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date",
+              "title": "Asof"
             }
           },
           {
@@ -18605,7 +19433,7 @@
         ]
       },
       "post": {
-        "description": "Create a new expense record linked to a vendor. Calculates subtotal, tax_total, and total_due from line items. Initial status is always PENDING. No discount in v1.",
+        "description": "Create a new expense record linked to a vendor. Calculates subtotal, discount, tax and total from the line items. Send `payment` when it is already paid in full: that also records a vendor payment and needs the admin or manager role.",
         "operationId": "create_expense_api_v1_expenses_post",
         "requestBody": {
           "content": {
@@ -18630,6 +19458,9 @@
           },
           "400": {
             "description": "Validation error or no line items supplied"
+          },
+          "403": {
+            "description": "Insufficient role to record the payment"
           },
           "404": {
             "description": "Vendor not found"
@@ -18661,7 +19492,7 @@
     },
     "/api/v1/expenses/calculate": {
       "post": {
-        "description": "Calculate subtotal, tax_total, and total_due from line items without persisting. Used for real-time frontend recalculation. No discount applied in v1.",
+        "description": "Calculate subtotal, tax_total, and total_due from line items without persisting. Used for real-time frontend recalculation. Send the discount and VAT settings to include them.",
         "operationId": "calculate_expense_totals_api_v1_expenses_calculate_post",
         "parameters": [
           {
@@ -18674,6 +19505,60 @@
               "format": "date",
               "title": "Expensedate",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "discountPercentage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Discountpercentage"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vatEnabled",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Vatenabled",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vatRate",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vatrate"
             }
           }
         ],
@@ -18729,8 +19614,27 @@
     },
     "/api/v1/expenses/counts": {
       "get": {
-        "description": "Status counts for the filter-tab bar. Overdue count includes PENDING expenses past their due_date.",
+        "description": "Status counts for the filter-tab bar. Every expense counts once, under the status it shows on the date asked.",
         "operationId": "get_expense_counts_api_v1_expenses_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Asof"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -18741,6 +19645,16 @@
               }
             },
             "description": "Counts by status"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -18840,6 +19754,76 @@
                 }
               ],
               "title": "Isrecurring"
+            }
+          },
+          {
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Search"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Expenses billing this order",
+            "in": "query",
+            "name": "purchaseOrderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expenses billing this order",
+              "title": "Purchaseorderid"
+            }
+          },
+          {
+            "description": "Work out status and balance on this date",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date",
+              "title": "Asof"
             }
           },
           {
@@ -19013,7 +19997,7 @@
     },
     "/api/v1/expenses/{expense_id}": {
       "delete": {
-        "description": "Delete an expense. Expenses with recorded payments are soft-deleted (transitioned to CANCELED, preserving the payment audit trail); expenses without payments are permanently removed together with their line items and documents. The X-Delete-Type response header reports which happened ('soft' | 'hard').",
+        "description": "Same as POST /{expense_id}/cancel: the expense is kept and shown as cancelled. Refused once it has a payment.",
         "operationId": "delete_expense_api_v1_expenses__expense_id__delete",
         "parameters": [
           {
@@ -19029,10 +20013,13 @@
         ],
         "responses": {
           "204": {
-            "description": "Expense deleted"
+            "description": "Expense cancelled"
+          },
+          "400": {
+            "description": "It has payments or is already cancelled"
           },
           "403": {
-            "description": "Insufficient role to delete expenses"
+            "description": "Insufficient role to cancel expenses"
           },
           "404": {
             "description": "Expense not found"
@@ -19053,7 +20040,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Delete expense",
+        "summary": "Cancel expense (older clients)",
         "tags": [
           "Expenses"
         ]
@@ -19109,7 +20096,7 @@
         ]
       },
       "put": {
-        "description": "Update an expense record. Only PENDING and OVERDUE expenses are editable. PAID expenses are read-only. currency is always locked after first save. Supplying line_items replaces the full set.",
+        "description": "Update an expense record. Editable while something is owed; paid and cancelled expenses are not. The currency follows the vendor. One that bills a purchase order keeps its vendor and items. Supplying line_items replaces the full set.",
         "operationId": "update_expense_api_v1_expenses__expense_id__put",
         "parameters": [
           {
@@ -19186,6 +20173,64 @@
         ]
       }
     },
+    "/api/v1/expenses/{expense_id}/cancel": {
+      "post": {
+        "description": "Cancel an expense that has no payments. One made by billing a purchase order gives its quantities back, so the order can be billed again.",
+        "operationId": "cancel_expense_api_v1_expenses__expense_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "expense_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Expense Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponse"
+                }
+              }
+            },
+            "description": "Expense cancelled"
+          },
+          "400": {
+            "description": "It has payments or is already cancelled"
+          },
+          "403": {
+            "description": "Insufficient role to cancel expenses"
+          },
+          "404": {
+            "description": "Expense not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel expense",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
     "/api/v1/expenses/{expense_id}/documents": {
       "get": {
         "description": "Retrieve all documents attached to an expense.",
@@ -19242,7 +20287,7 @@
         ]
       },
       "post": {
-        "description": "Register document metadata after the file has been written to object storage by the client. The client must complete the storage upload before calling this endpoint. storage_key is the object path returned by the storage service. source must be: form | view | payment_modal.",
+        "description": "Upload a file, 1.5 MB at most. Send paymentId to attach it to one vendor payment as its proof. source: form | view | payment_modal.",
         "operationId": "attach_expense_document_api_v1_expenses__expense_id__documents_post",
         "parameters": [
           {
@@ -19480,7 +20525,7 @@
     },
     "/api/v1/expenses/{expense_id}/mark-paid": {
       "post": {
-        "description": "Quick-action: settle the remaining balance and set status to PAID. Creates an auto-settlement payment record for the outstanding balance, so the audit trail stays complete. For itemised/partial payments use POST /{expense_id}/payments.",
+        "description": "Quick action: record one vendor payment for everything still owed. Already paid, it changes nothing.",
         "operationId": "mark_expense_as_paid_api_v1_expenses__expense_id__mark_paid_post",
         "parameters": [
           {
@@ -19523,7 +20568,7 @@
             "description": "Expense marked as paid"
           },
           "400": {
-            "description": "Expense already in PAID status"
+            "description": "Expense is cancelled"
           },
           "403": {
             "description": "Insufficient role to settle expenses"
@@ -19555,7 +20600,7 @@
     },
     "/api/v1/expenses/{expense_id}/payments": {
       "post": {
-        "description": "Record an auditable payment against an expense. Cumulative payments equal to or exceeding total_due transition the expense to PAID. Partial payments leave status unchanged.",
+        "description": "Record a vendor payment (VP-0001) against an expense. More than the balance is accepted and shows as credit on the vendor statement. Send expectedVersion so that one form sent twice counts once.",
         "operationId": "record_expense_payment_api_v1_expenses__expense_id__payments_post",
         "parameters": [
           {
@@ -19566,6 +20611,22 @@
               "format": "uuid",
               "title": "Expense Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectedversion"
             }
           }
         ],
@@ -19591,13 +20652,16 @@
             "description": "Payment recorded"
           },
           "400": {
-            "description": "Amount exceeds balance or expense already paid"
+            "description": "Validation failed or expense is cancelled"
           },
           "403": {
             "description": "Insufficient role to record payments"
           },
           "404": {
             "description": "Expense not found"
+          },
+          "409": {
+            "description": "Already recorded, or the expense has changed"
           },
           "422": {
             "content": {
@@ -23405,7 +24469,7 @@
             }
           },
           {
-            "description": "draft | sent | billed",
+            "description": "draft | pending | approved | sent | partial | received | canceled",
             "in": "query",
             "name": "status",
             "required": false,
@@ -23418,7 +24482,7 @@
                   "type": "null"
                 }
               ],
-              "description": "draft | sent | billed",
+              "description": "draft | pending | approved | sent | partial | received | canceled",
               "title": "Status"
             }
           },
@@ -23518,7 +24582,7 @@
             }
           },
           {
-            "description": "Search PO number, reference, or vendor name",
+            "description": "Search number, reference, vendor quote number or vendor",
             "in": "query",
             "name": "search",
             "required": false,
@@ -23531,7 +24595,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Search PO number, reference, or vendor name",
+              "description": "Search number, reference, vendor quote number or vendor",
               "title": "Search"
             }
           },
@@ -23581,7 +24645,7 @@
         ]
       },
       "post": {
-        "description": "Create a new purchase order raised against a vendor. Calculates subtotal, tax_total and total from the line items. Initial status is always DRAFT. No discount in v1.",
+        "description": "Create a new purchase order raised against a vendor. Calculates discount, tax and total from the line items. It starts as a draft.",
         "operationId": "create_purchase_order_api_v1_purchase_orders_post",
         "requestBody": {
           "content": {
@@ -23637,7 +24701,7 @@
     },
     "/api/v1/purchase-orders/calculate": {
       "post": {
-        "description": "Calculate subtotal, tax_total and total from line items without persisting. Used for real-time frontend recalculation. No discount in v1.",
+        "description": "Calculate subtotal, tax_total and total from line items without persisting. Used for real-time frontend recalculation.",
         "operationId": "calculate_purchase_order_totals_api_v1_purchase_orders_calculate_post",
         "parameters": [
           {
@@ -23686,6 +24750,28 @@
               ],
               "description": "VAT rate as a fraction (e.g. 0.16). Required when vatEnabled.",
               "title": "Vatrate"
+            }
+          },
+          {
+            "in": "query",
+            "name": "discountPercentage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Discountpercentage"
             }
           }
         ],
@@ -23986,7 +25072,7 @@
     },
     "/api/v1/purchase-orders/{po_id}": {
       "delete": {
-        "description": "Delete a purchase order. Permitted only for DRAFT purchase orders; a SENT or PAID purchase order is a permanent record and cannot be deleted. Line items are removed with it. A before-image audit row is written atomically with the delete. The X-Delete-Type response header reports 'hard'.",
+        "description": "Delete a draft for good. Anything later is a record: cancel it instead.",
         "operationId": "delete_purchase_order_api_v1_purchase_orders__po_id__delete",
         "parameters": [
           {
@@ -24085,7 +25171,7 @@
         ]
       },
       "put": {
-        "description": "Update a purchase order. Only DRAFT purchase orders are editable; SENT / BILLED are read-only. currency is locked after the first save. Supplying lineItems replaces the full set. Pass expectedVersion (from your last GET) for optimistic-lock protection.",
+        "description": "Edit a draft or pending purchase order. The currency follows the vendor. Supplying lineItems replaces the full set. Pass expectedVersion (from your last GET) for optimistic-lock protection.",
         "operationId": "update_purchase_order_api_v1_purchase_orders__po_id__put",
         "parameters": [
           {
@@ -24132,7 +25218,7 @@
             "description": "Purchase order updated"
           },
           "400": {
-            "description": "Not editable (non-DRAFT) or validation failed"
+            "description": "Not editable or validation failed"
           },
           "404": {
             "description": "Purchase order or vendor not found"
@@ -24157,6 +25243,240 @@
           }
         ],
         "summary": "Update purchase order",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
+    "/api/v1/purchase-orders/{po_id}/approve": {
+      "post": {
+        "description": "Pending to approved, by an admin or manager. Approving one's own order is allowed; who submitted and who approved are both kept.",
+        "operationId": "approve_purchase_order_api_v1_purchase_orders__po_id__approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "po_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Po Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "title": "Expectedversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not allowed in the order's current status"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Purchase order not found"
+          },
+          "409": {
+            "description": "The order has changed since it was read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Approve",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
+    "/api/v1/purchase-orders/{po_id}/bill": {
+      "post": {
+        "description": "Create an expense for everything that can be billed now: what was received, or the whole order when nothing has been, less what is already billed. Cancelling that expense makes it billable again.",
+        "operationId": "bill_purchase_order_api_v1_purchase_orders__po_id__bill_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "po_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Po Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "title": "Expectedversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/PurchaseOrderBill"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not allowed in the order's current status"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Purchase order not found"
+          },
+          "409": {
+            "description": "The order has changed since it was read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Convert to expense",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
+    "/api/v1/purchase-orders/{po_id}/cancel": {
+      "post": {
+        "description": "Cancel a pending, approved or sent order on which nothing has been received or billed. A draft is deleted instead.",
+        "operationId": "cancel_purchase_order_api_v1_purchase_orders__po_id__cancel_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "po_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Po Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectedversion"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not allowed in the order's current status"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Purchase order not found"
+          },
+          "409": {
+            "description": "The order has changed since it was read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Cancel",
         "tags": [
           "Purchase Orders"
         ]
@@ -24218,7 +25538,7 @@
         ]
       },
       "post": {
-        "description": "Attach a supporting document to a purchase order. The file is validated (type allow-list, max size, magic-byte content sniff) and written to object storage, then its metadata is persisted. Attachments can be added from the View screen at any status (including SENT / BILLED) and do not re-open edit mode. source must be 'form', 'view' or 'payment_modal' (proof-of-payment uploaded in the Record Payment modal). storage_key is never returned.",
+        "description": "Attach a supporting document to a purchase order. The file is validated (type allow-list, max size, magic-byte content sniff) and written to object storage, then its metadata is persisted. Files can be added at any status. source: 'form' or 'view'. Payment proofs belong on the expense that bills the order.",
         "operationId": "upload_purchase_order_document_api_v1_purchase_orders__po_id__documents_post",
         "parameters": [
           {
@@ -24404,7 +25724,7 @@
     },
     "/api/v1/purchase-orders/{po_id}/duplicate": {
       "post": {
-        "description": "Create a copy of a purchase order as a new DRAFT. Copies line items, currency, notes, Terms & Conditions and the delivery date; order_date is reset to today. The Compliance Ref is cleared and attached documents are not copied. Available at any status.",
+        "description": "Copy a purchase order, whatever its status, into a new draft dated today and expected in a week. The vendor must be active. Documents and the vendor's quote number are not copied.",
         "operationId": "duplicate_purchase_order_api_v1_purchase_orders__po_id__duplicate_post",
         "parameters": [
           {
@@ -24456,7 +25776,7 @@
     },
     "/api/v1/purchase-orders/{po_id}/mark-as-sent": {
       "post": {
-        "description": "Transition a DRAFT purchase order to SENT WITHOUT dispatching an email \u2014 for when it has been sent to the vendor offline. Stamps sent_at and freezes the owner-header snapshot exactly like Send, but queues no email. Only DRAFT purchase orders can be marked sent.",
+        "description": "Approved to sent without an email, for an order handed to the vendor directly. Already sent, it changes nothing.",
         "operationId": "mark_purchase_order_as_sent_api_v1_purchase_orders__po_id__mark_as_sent_post",
         "parameters": [
           {
@@ -24482,7 +25802,7 @@
             "description": "Purchase order marked as sent"
           },
           "400": {
-            "description": "Not DRAFT"
+            "description": "Not approved"
           },
           "403": {
             "description": "Insufficient role to mark purchase orders sent"
@@ -24507,259 +25827,6 @@
           }
         ],
         "summary": "Mark a purchase order as sent (no email)",
-        "tags": [
-          "Purchase Orders"
-        ]
-      }
-    },
-    "/api/v1/purchase-orders/{po_id}/payments": {
-      "post": {
-        "description": "Record an auditable payment against a SENT purchase order, reducing its balance_due. When the balance reaches zero the purchase order is settled to PAID. Overpayment is rejected. A DRAFT purchase order must be sent first, and an already-PAID purchase order cannot take further payment. Optionally supply documentId to link a proof-of-payment document previously uploaded to this purchase order; the document must belong to the same PO or a 404 is returned.",
-        "operationId": "record_purchase_order_payment_api_v1_purchase_orders__po_id__payments_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "po_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Po Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderPaymentCreate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PurchaseOrderPaymentResponse"
-                }
-              }
-            },
-            "description": "Payment recorded"
-          },
-          "400": {
-            "description": "Not SENT, already paid, or overpayment"
-          },
-          "403": {
-            "description": "Insufficient role to record payments"
-          },
-          "404": {
-            "description": "Purchase order or proof-of-payment document not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Record a payment against a purchase order",
-        "tags": [
-          "Purchase Orders"
-        ]
-      }
-    },
-    "/api/v1/purchase-orders/{po_id}/payments/export/excel": {
-      "get": {
-        "description": "Export all payments recorded against a single purchase order as an .xlsx workbook (one row per payment, ordered by payment date). The workbook is rendered off the event loop. Returns 404 if the purchase order does not exist.",
-        "operationId": "export_purchase_order_payments_to_excel_api_v1_purchase_orders__po_id__payments_export_excel_get",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "po_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Po Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {}
-              },
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
-            },
-            "description": "Excel file"
-          },
-          "404": {
-            "description": "Purchase order not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Export a purchase order's payments to Excel",
-        "tags": [
-          "Purchase Orders"
-        ]
-      }
-    },
-    "/api/v1/purchase-orders/{po_id}/payments/{payment_id}": {
-      "delete": {
-        "description": "Delete a payment recorded against a purchase order. amount_paid / balance_due are re-derived and, if this payment had settled the purchase order, it reverts from PAID to SENT. Any proof-of-payment documents grouped under the payment are retained on the purchase order (their payment link is cleared). Returns 404 if the payment does not belong to the purchase order.",
-        "operationId": "delete_purchase_order_payment_api_v1_purchase_orders__po_id__payments__payment_id__delete",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "po_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Po Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "payment_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Payment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Payment deleted"
-          },
-          "403": {
-            "description": "Insufficient role to delete payments"
-          },
-          "404": {
-            "description": "Purchase order or payment not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Delete a recorded payment",
-        "tags": [
-          "Purchase Orders"
-        ]
-      },
-      "put": {
-        "description": "Edit a payment recorded against a purchase order. Changing the amount re-derives amount_paid / balance_due and may re-open a PAID purchase order to SENT or settle a SENT one to PAID. The new amount cannot overpay the purchase order. Returns 404 if the payment does not belong to the purchase order.",
-        "operationId": "update_purchase_order_payment_api_v1_purchase_orders__po_id__payments__payment_id__put",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "po_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Po Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "payment_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Payment Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PurchaseOrderPaymentUpdate"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PurchaseOrderPaymentResponse"
-                }
-              }
-            },
-            "description": "Payment updated"
-          },
-          "400": {
-            "description": "Overpayment or validation error"
-          },
-          "403": {
-            "description": "Insufficient role to edit payments"
-          },
-          "404": {
-            "description": "Purchase order or payment not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Edit a recorded payment",
         "tags": [
           "Purchase Orders"
         ]
@@ -24819,10 +25886,10 @@
         ]
       }
     },
-    "/api/v1/purchase-orders/{po_id}/pdf/statement": {
-      "get": {
-        "description": "Generate and stream the CURRENT purchase-order PDF: the same document as /pdf but with Amount Paid and Balance Due rows appended to the summary, reflecting payments recorded so far. Read-only and available at any status; owner branding comes from the PO's immutable snapshot once sent, else the live profile.",
-        "operationId": "download_purchase_order_statement_pdf_api_v1_purchase_orders__po_id__pdf_statement_get",
+    "/api/v1/purchase-orders/{po_id}/receive": {
+      "post": {
+        "description": "Record what arrived on one day, per line and never more than is still due. The order then shows as partially received or received.",
+        "operationId": "receive_purchase_order_api_v1_purchase_orders__po_id__receive_post",
         "parameters": [
           {
             "in": "path",
@@ -24833,20 +25900,49 @@
               "title": "Po Id",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "title": "Expectedversion",
+              "type": "integer"
+            }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PurchaseOrderReceive"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
-              },
-              "application/pdf": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOrderResponse"
+                }
+              }
             },
-            "description": "PDF file"
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not allowed in the order's current status"
+          },
+          "403": {
+            "description": "Insufficient role"
           },
           "404": {
             "description": "Purchase order not found"
+          },
+          "409": {
+            "description": "The order has changed since it was read"
           },
           "422": {
             "content": {
@@ -24857,9 +25953,6 @@
               }
             },
             "description": "Validation Error"
-          },
-          "500": {
-            "description": "PDF could not be generated"
           }
         },
         "security": [
@@ -24867,7 +25960,84 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Download the current (balance-aware) purchase-order PDF",
+        "summary": "Receive items",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
+    "/api/v1/purchase-orders/{po_id}/reject": {
+      "post": {
+        "description": "Pending back to draft, by an admin or manager.",
+        "operationId": "reject_purchase_order_api_v1_purchase_orders__po_id__reject_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "po_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Po Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectedversion"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not allowed in the order's current status"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Purchase order not found"
+          },
+          "409": {
+            "description": "The order has changed since it was read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reject",
         "tags": [
           "Purchase Orders"
         ]
@@ -24875,7 +26045,7 @@
     },
     "/api/v1/purchase-orders/{po_id}/send": {
       "post": {
-        "description": "Send a DRAFT purchase order to its vendor by email and transition it to SENT. The status change and the queued email are committed atomically (transactional outbox); SES dispatch then runs outside the row lock, and a failed first attempt is retried automatically by the outbox drainer. The recipient defaults to the vendor email and can be overridden in the request.",
+        "description": "Email an approved purchase order to its vendor and mark it sent. One already sent can be sent again. The status change and the queued email are committed atomically (transactional outbox); SES dispatch then runs outside the row lock, and a failed first attempt is retried automatically by the outbox drainer. The recipient defaults to the vendor email and can be overridden in the request.",
         "operationId": "send_purchase_order_api_v1_purchase_orders__po_id__send_post",
         "parameters": [
           {
@@ -24918,7 +26088,7 @@
             "description": "Purchase order sent (or durably queued)"
           },
           "400": {
-            "description": "Not DRAFT, or the vendor has no email address on record"
+            "description": "Not approved, or the vendor has no email address"
           },
           "403": {
             "description": "Insufficient role to send purchase orders"
@@ -24943,6 +26113,83 @@
           }
         ],
         "summary": "Send purchase order to the vendor by email",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
+    "/api/v1/purchase-orders/{po_id}/submit": {
+      "post": {
+        "description": "Draft to pending approval.",
+        "operationId": "submit_purchase_order_api_v1_purchase_orders__po_id__submit_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "po_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Po Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Expectedversion"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PurchaseOrderResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not allowed in the order's current status"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Purchase order not found"
+          },
+          "409": {
+            "description": "The order has changed since it was read"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Submit for approval",
         "tags": [
           "Purchase Orders"
         ]
@@ -29245,6 +30492,22 @@
             }
           },
           {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
             "description": "Include total/total_pages (runs a COUNT(*); off by default)",
             "in": "query",
             "name": "withTotal",
@@ -29320,7 +30583,7 @@
             "description": "Linked contact not found (when contactId is supplied)"
           },
           "409": {
-            "description": "A vendor with this email already exists"
+            "description": "A vendor with this name or email already exists"
           },
           "422": {
             "content": {
@@ -29511,7 +30774,7 @@
     },
     "/api/v1/vendors/{vendor_id}": {
       "delete": {
-        "description": "Permanently delete a vendor. Blocked if the vendor has any open (pending or overdue) transactions \u2014 The caller should show the Delete Confirmation modal before calling this endpoint.",
+        "description": "Permanently delete a vendor. Blocked once it has any purchase order or expense: deactivate it then. The caller should show the Delete Confirmation modal before calling this endpoint.",
         "operationId": "delete_vendor_api_v1_vendors__vendor_id__delete",
         "parameters": [
           {
@@ -29537,7 +30800,7 @@
             "description": "Vendor deleted successfully"
           },
           "400": {
-            "description": "Vendor has open transactions \u2014 deletion blocked"
+            "description": "Vendor has purchase orders or expenses"
           },
           "403": {
             "description": "Insufficient role to delete vendors"
@@ -29617,7 +30880,7 @@
         ]
       },
       "put": {
-        "description": "Partial update \u2014 only supplied fields are written. Pass X-Expected-Version header for optimistic locking.",
+        "description": "Partial update \u2014 only supplied fields are written. The currency is locked after the first purchase order or expense.",
         "operationId": "update_vendor_api_v1_vendors__vendor_id__put",
         "parameters": [
           {
@@ -29670,7 +30933,7 @@
             "description": "Vendor not found"
           },
           "409": {
-            "description": "Version conflict or duplicate email"
+            "description": "Version conflict, or name or email in use"
           },
           "422": {
             "content": {
@@ -29860,7 +31123,7 @@
     },
     "/api/v1/vendors/{vendor_id}/cards/payments": {
       "get": {
-        "description": "Aggregate + paginated list of all payments made to the vendor in the period \u2014 PO payments and expense payments combined. Every row is paid.",
+        "description": "Aggregate + paginated list of all payments made to the vendor in the period, on its expenses. Every row is paid.",
         "operationId": "get_vendor_payments_card_api_v1_vendors__vendor_id__cards_payments_get",
         "parameters": [
           {
@@ -29969,7 +31232,7 @@
     },
     "/api/v1/vendors/{vendor_id}/cards/purchase-orders": {
       "get": {
-        "description": "Aggregate + paginated list of the vendor's purchase orders in the period (DRAFT excluded), each row tagged paid/pending.",
+        "description": "Aggregate + paginated list of the vendor's purchase orders in the period, from approval on. They take no payments: paid_total is what has been billed and pending_total what has not.",
         "operationId": "get_vendor_po_card_api_v1_vendors__vendor_id__cards_purchase_orders_get",
         "parameters": [
           {
@@ -30373,7 +31636,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement": {
       "get": {
-        "description": "Generates a statement of account for a period. If period_start / period_end are omitted, defaults to the last 12 months, mirroring the customer statement endpoint.",
+        "description": "Statement of account for a period (the last 12 months by default): every expense and payment with a running balance, the expenses still unpaid on the last day, their ageing, and whether the two agree. Purchase orders are commitments and never appear.",
         "operationId": "get_vendor_statement_api_v1_vendors__vendor_id__statement_get",
         "parameters": [
           {
@@ -30387,7 +31650,7 @@
             }
           },
           {
-            "description": "Start date for the statement period",
+            "description": "First day (default: 12 months before the last day)",
             "in": "query",
             "name": "period_start",
             "required": false,
@@ -30401,12 +31664,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Start date for the statement period",
+              "description": "First day (default: 12 months before the last day)",
               "title": "Period Start"
             }
           },
           {
-            "description": "End date for the statement period",
+            "description": "Last day (default: today)",
             "in": "query",
             "name": "period_end",
             "required": false,
@@ -30420,8 +31683,26 @@
                   "type": "null"
                 }
               ],
-              "description": "End date for the statement period",
+              "description": "Last day (default: today)",
               "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
             }
           }
         ],
@@ -30434,7 +31715,7 @@
                 }
               }
             },
-            "description": "Vendor statement"
+            "description": "Successful Response"
           },
           "404": {
             "description": "Vendor not found"
@@ -30463,7 +31744,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement/excel": {
       "get": {
-        "description": "Export the vendor statement-of-accounts for a date range (defaults to the last 12 months) as an .xlsx workbook: period and account summary block plus one row per ledger transaction.",
+        "description": "The statement as an .xlsx workbook: summary, account activity and unpaid bills. Same period parameters as the statement.",
         "operationId": "export_vendor_statement_excel_api_v1_vendors__vendor_id__statement_excel_get",
         "parameters": [
           {
@@ -30477,7 +31758,7 @@
             }
           },
           {
-            "description": "Start date for the statement period",
+            "description": "First day (default: 12 months before the last day)",
             "in": "query",
             "name": "period_start",
             "required": false,
@@ -30491,12 +31772,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Start date for the statement period",
+              "description": "First day (default: 12 months before the last day)",
               "title": "Period Start"
             }
           },
           {
-            "description": "End date for the statement period",
+            "description": "Last day (default: today)",
             "in": "query",
             "name": "period_end",
             "required": false,
@@ -30510,8 +31791,26 @@
                   "type": "null"
                 }
               ],
-              "description": "End date for the statement period",
+              "description": "Last day (default: today)",
               "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
             }
           }
         ],
@@ -30552,7 +31851,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement/pdf": {
       "get": {
-        "description": "Generate and stream the vendor statement-of-accounts PDF for a date range (defaults to the last 12 months). Renders the same ledger data as the Statement tab: owner branding header, account summary and chronological transactions with a running balance.",
+        "description": "The statement as an A4 document with the organisation's current branding. Same period parameters as the statement; the file is named after the statement number.",
         "operationId": "download_vendor_statement_pdf_api_v1_vendors__vendor_id__statement_pdf_get",
         "parameters": [
           {
@@ -30566,7 +31865,7 @@
             }
           },
           {
-            "description": "Start date for the statement period",
+            "description": "First day (default: 12 months before the last day)",
             "in": "query",
             "name": "period_start",
             "required": false,
@@ -30580,12 +31879,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Start date for the statement period",
+              "description": "First day (default: 12 months before the last day)",
               "title": "Period Start"
             }
           },
           {
-            "description": "End date for the statement period",
+            "description": "Last day (default: today)",
             "in": "query",
             "name": "period_end",
             "required": false,
@@ -30599,8 +31898,26 @@
                   "type": "null"
                 }
               ],
-              "description": "End date for the statement period",
+              "description": "Last day (default: today)",
               "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
             }
           }
         ],
@@ -30644,7 +31961,7 @@
     },
     "/api/v1/vendors/{vendor_id}/transactions": {
       "get": {
-        "description": "Paginated list of the vendor's transactions \u2014 expenses and purchase orders (and bills once that module lands) \u2014 in one source-tagged list. Each row carries transaction_type ('expense' | 'purchase_order') plus computed days_overdue and status_display fields. Purchase orders are non-payable commitments and report a 0.00 balance.",
+        "description": "Paginated list of the vendor's transactions \u2014 expenses and purchase orders \u2014 in one source-tagged list. Each row carries transaction_type ('expense' | 'purchase_order') plus computed days_overdue and status_display fields. Purchase orders are non-payable commitments and report a 0.00 balance.",
         "operationId": "get_vendor_transactions_api_v1_vendors__vendor_id__transactions_get",
         "parameters": [
           {
@@ -30681,7 +31998,7 @@
             }
           },
           {
-            "description": "Filter by transaction status. Payable: 'paid' | 'pending' | 'overdue'. Purchase order: 'draft' | 'sent' | 'billed' | 'canceled'. Omit for all.",
+            "description": "Filter by transaction status. Payable: 'paid' | 'pending' | 'partial' | 'overdue'. Purchase order: 'draft' | 'pending' | 'approved' | 'sent' | 'partial' | 'received'. Either: 'canceled'. Omit for all.",
             "in": "query",
             "name": "status",
             "required": false,
@@ -30694,7 +32011,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by transaction status. Payable: 'paid' | 'pending' | 'overdue'. Purchase order: 'draft' | 'sent' | 'billed' | 'canceled'. Omit for all.",
+              "description": "Filter by transaction status. Payable: 'paid' | 'pending' | 'partial' | 'overdue'. Purchase order: 'draft' | 'pending' | 'approved' | 'sent' | 'partial' | 'received'. Either: 'canceled'. Omit for all.",
               "title": "Status"
             }
           },

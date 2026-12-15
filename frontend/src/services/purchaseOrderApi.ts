@@ -36,7 +36,6 @@ export type PurchaseOrderCalculationResponse =
 export type PurchaseOrderDuplicateResponse =
   Schema<"PurchaseOrderDuplicateResponse">;
 export type PurchaseOrderSendResponse = Schema<"PurchaseOrderSendResponse">;
-export type PurchaseOrderPayment = Schema<"PurchaseOrderPaymentResponse">;
 
 // Payloads (hand-written camelCase transport shape).
 
@@ -88,32 +87,6 @@ export interface PurchaseOrderSendPayload {
   subject?: string | null;
   body?: string | null;
   attachPdf?: boolean;
-}
-
-export interface PurchaseOrderPaymentPayload {
-  amount: number;
-  paymentDate: string;
-  /** Required on create (must be non-empty). */
-  reference: string;
-  /** Free-text reference of the invoice/bill(s) paid against (optional). */
-  invoiceNumber?: string | null;
-  /** ISO 4217 currency the payment was made in (may differ from the PO). */
-  currency: string;
-  /** Rate converting payment currency -> PO currency (> 0; 1 when same). */
-  exchangeRate: number;
-  notes?: string | null;
-  /** Optional proof-of-payment document UUID (must belong to the same PO). */
-  documentId?: string | null;
-}
-
-export interface PurchaseOrderPaymentUpdatePayload {
-  amount?: number;
-  paymentDate?: string;
-  reference?: string | null;
-  invoiceNumber?: string | null;
-  currency?: string;
-  exchangeRate?: number;
-  notes?: string | null;
 }
 
 export interface PurchaseOrderListParams {
@@ -205,7 +178,7 @@ export function getPurchaseOrderCounts() {
 }
 
 /**
- * Send a purchase order to its vendor by email (Draft -> Sent). The recipient
+ * Send a purchase order to its vendor by email (Approved -> Sent). The recipient
  * defaults to the vendor email server-side when `toEmail` is omitted.
  */
 export function sendPurchaseOrder(id: string, data?: PurchaseOrderSendPayload) {
@@ -224,7 +197,7 @@ export function duplicatePurchaseOrder(id: string) {
 }
 
 /**
- * Mark a DRAFT purchase order as SENT WITHOUT sending an email (PO-20).
+ * Mark an APPROVED purchase order as SENT WITHOUT sending an email (PO-20).
  * For when the PO was sent to the vendor offline.
  */
 export function markAsSentPurchaseOrder(id: string) {
@@ -235,71 +208,20 @@ export function markAsSentPurchaseOrder(id: string) {
 }
 
 /**
- * Record a payment against a SENT purchase order (PO-19). When the balance
- * clears, the PO is settled to PAID server-side.
- */
-export function recordPurchaseOrderPayment(
-  id: string,
-  data: PurchaseOrderPaymentPayload
-) {
-  return apiPost<PurchaseOrderPayment>(`purchase-orders/${id}/payments`, data);
-}
-
-/**
- * Edit a recorded payment. Changing the amount re-derives the PO balance and
- * may re-open a PAID PO to SENT (or settle a SENT one to PAID) server-side.
- */
-export function updatePurchaseOrderPayment(
-  id: string,
-  paymentId: string,
-  data: PurchaseOrderPaymentUpdatePayload
-) {
-  return apiPut<PurchaseOrderPayment>(
-    `purchase-orders/${id}/payments/${paymentId}`,
-    data
-  );
-}
-
-/**
- * Delete a recorded payment. The PO balance is re-derived and a PO settled by
- * this payment reverts from PAID to SENT server-side.
- */
-export function deletePurchaseOrderPayment(id: string, paymentId: string) {
-  return apiDelete<void>(`purchase-orders/${id}/payments/${paymentId}`);
-}
-
-/**
- * Download the ORIGINAL purchase-order PDF (full amount, no payments) as a
- * Blob (caller saves with `saveBlob`).
+ * Download the purchase-order PDF as a Blob (caller saves with `saveBlob`).
  */
 export function downloadPurchaseOrderPdf(id: string): Promise<Blob> {
   return apiDownload(`purchase-orders/${id}/pdf`);
 }
 
-/**
- * Download the CURRENT (balance-aware) purchase-order PDF: the same document
- * with Amount Paid + Balance Due rows reflecting payments recorded so far.
- */
-export function downloadPurchaseOrderStatementPdf(id: string): Promise<Blob> {
-  return apiDownload(`purchase-orders/${id}/pdf/statement`);
-}
-
 export async function uploadPurchaseOrderDocument(
   id: string,
   file: File,
-  source: "form" | "view" | "payment_modal" = "view",
-  paymentId?: string,
-  documentType: "invoice" | "pop" | "other" = "other"
+  source: "form" | "view" = "view"
 ): Promise<PurchaseOrderDocument> {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("source", source);
-  // Group proof-of-payment documents under their payment so a payment can
-  // carry several; omitted for PO-level (form / view) attachments.
-  if (paymentId) formData.append("paymentId", paymentId);
-  // Classify payment-modal uploads as the invoice being paid or the proof of
-  // payment (POP). PO-level attachments stay 'other'.
-  formData.append("documentType", documentType);
   return apiUpload<PurchaseOrderDocument>(
     `purchase-orders/${id}/documents`,
     formData
@@ -362,12 +284,4 @@ export function exportPurchaseOrdersExcel(params?: {
     ? `purchase-orders/export/excel?${query}`
     : "purchase-orders/export/excel";
   return apiDownload(path);
-}
-
-/**
- * Download a single purchase order's recorded payments as an .xlsx workbook
- * (one row per payment). Returns a Blob the caller saves with `saveBlob`.
- */
-export function exportPurchaseOrderPaymentsExcel(id: string): Promise<Blob> {
-  return apiDownload(`purchase-orders/${id}/payments/export/excel`);
 }

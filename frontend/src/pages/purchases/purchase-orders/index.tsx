@@ -1,5 +1,4 @@
 import { ICON } from "@/components/layout/sidebar-styles";
-import { RecordPaymentModal } from "@/components/modals/RecordPaymentModal";
 import { Badge, type BadgeVariant } from "@/components/ui/Badge";
 import { BulkActionsBar, type BulkAction } from "@/components/ui/BulkActionsBar";
 import { Button } from "@/components/ui/Button";
@@ -28,7 +27,7 @@ import {
     type PurchaseOrderStatusCounts,
     type PurchaseOrderSummary,
 } from "@/services/purchaseOrderApi";
-import { CheckCircle, Copy, CreditCard, Download, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
+import { CheckCircle, Copy, Download, Eye, Pencil, Plus, Send, Trash } from "lucide-react";
 import { startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { defaultRowsPerPage } from "@/lib/formats";
@@ -45,16 +44,15 @@ export default function PurchaseOrdersPage() {
     const [counts, setCounts] = useState<PurchaseOrderStatusCounts>({
         all: 0,
         draft: 0,
+        pending: 0,
+        approved: 0,
         sent: 0,
-        paid: 0,
+        partial: 0,
+        received: 0,
+        canceled: 0,
     });
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    // The PO selected for the Record Payment modal. The modal is row-scoped:
-    // amount/balance/currency all come from this row, so it is null when the
-    // modal is closed.
-    const [paymentTarget, setPaymentTarget] = useState<PurchaseOrderSummary | null>(null);
-
     const { showConfirm, ConfirmDialog } = useConfirm();
     const selection = useTableSelection<PurchaseOrderSummary>({
         rows: purchaseOrders,
@@ -246,8 +244,8 @@ export default function PurchaseOrdersPage() {
             },
         ];
 
-        // Draft-only actions: a PO is editable / sendable only while DRAFT.
-        if (po.status === "draft") {
+        // Drafts and orders awaiting approval can be changed.
+        if (po.status === "draft" || po.status === "pending") {
             actions.push({
                 key: "edit",
                 label: "Edit",
@@ -255,7 +253,8 @@ export default function PurchaseOrdersPage() {
                 onClick: () => handleEdit(po),
             });
         }
-        if (po.status != "sent") {
+        // An order is sent once it is approved.
+        if (po.status === "approved") {
             actions.push({
                 key: "send",
                 label: "Send",
@@ -278,17 +277,7 @@ export default function PurchaseOrdersPage() {
             onClick: () => handleDuplicate(po),
         });
 
-        // Record payment: SENT only, while there is still a balance to clear.
-        if (po.status === "sent" && Number(po.balance_due) > 0) {
-            actions.push({
-                key: "record-payment",
-                label: "Record payment",
-                icon: <CreditCard className={ICON} />,
-                onClick: () => setPaymentTarget(po),
-            });
-        }
-
-        // Delete is permitted only for DRAFT (SENT/PAID protected).
+        // Delete is permitted only for DRAFT (the rest are kept).
         if (po.status === "draft") {
             actions.push({
                 key: "delete",
@@ -305,8 +294,10 @@ export default function PurchaseOrdersPage() {
     const TABS = [
         { key: "all", label: "All", count: counts.all },
         { key: "draft", label: "Draft", count: counts.draft },
+        { key: "pending", label: "Pending", count: counts.pending },
+        { key: "approved", label: "Approved", count: counts.approved },
         { key: "sent", label: "Sent", count: counts.sent },
-        { key: "paid", label: "Paid", count: counts.paid },
+        { key: "received", label: "Received", count: counts.received },
     ];
 
     const columns = [
@@ -346,28 +337,20 @@ export default function PurchaseOrdersPage() {
             ),
         },
         {
-            key: "balance",
-            header: "Balance",
+            key: "billed",
+            header: "Billed",
             render: (item: PurchaseOrderSummary) => (
-                <span className="text-gray-500">{formatCurrency(Number(item.balance_due), item.currency)}</span>
+                <span className="text-gray-500">{formatCurrency(Number(item.billed_total), item.currency)}</span>
             ),
         },
         {
             key: "status",
             header: "Status",
-            render: (item: PurchaseOrderSummary) => {
-                // A PAID PO whose balance has gone negative has been settled
-                // beyond its total: present it as "Overpaid" (the ledger status
-                // stays "paid"; this is a display-only derivation).
-                const isOverpaid =
-                    item.status.toLowerCase() === "paid" &&
-                    Number(item.balance_due) < 0;
-                const variant = (isOverpaid ? "overpaid" : item.status.toLowerCase()) as BadgeVariant;
-                const label = isOverpaid
-                    ? "Overpaid"
-                    : item.status.charAt(0).toUpperCase() + item.status.slice(1);
-                return <Badge variant={variant}>{label}</Badge>;
-            },
+            render: (item: PurchaseOrderSummary) => (
+                <Badge variant={item.status as BadgeVariant}>
+                    {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
+                </Badge>
+            ),
         },
         {
             key: "actions",
@@ -377,7 +360,7 @@ export default function PurchaseOrdersPage() {
         },
     ];
 
-    const sentSelected = selection.selectedRows.some((po) => po.status === "sent");
+    const unapprovedSelected = selection.selectedRows.some((po) => po.status !== "approved");
     const nonDraftSelected = selection.selectedRows.some((po) => po.status !== "draft");
 
     const bulkActions: BulkAction[] = [
@@ -386,8 +369,8 @@ export default function PurchaseOrdersPage() {
             label: "Mark as sent",
             icon: <CheckCircle className={ICON} />,
             onClick: handleBulkMarkAsSent,
-            disabled: sentSelected,
-            title: sentSelected ? "Purchase orders already sent cannot be marked as sent again" : undefined,
+            disabled: unapprovedSelected,
+            title: unapprovedSelected ? "Only approved purchase orders can be marked as sent" : undefined,
         },
         {
             key: "duplicate",
@@ -488,20 +471,6 @@ export default function PurchaseOrdersPage() {
                     onPerPageChange={setPerPage}
                 />
             </div>
-
-            <RecordPaymentModal
-                isOpen={paymentTarget !== null}
-                onClose={() => setPaymentTarget(null)}
-                entityId={paymentTarget?.id ?? ""}
-                entityType="purchaseOrder"
-                balanceDue={Number(paymentTarget?.balance_due ?? 0)}
-                currency={paymentTarget?.currency ?? ""}
-                reference={paymentTarget?.po_reference}
-                onSuccess={() => {
-                    setPaymentTarget(null);
-                    refreshAll();
-                }}
-            />
 
             {/* Confirmation Dialog */}
             {ConfirmDialog}

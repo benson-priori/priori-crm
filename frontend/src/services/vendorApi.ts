@@ -140,11 +140,11 @@ export type VendorCardKey = "purchase-orders" | "payments" | "bills";
 
 export interface VendorCardItem {
   id: string;
-  source: "purchase_order" | "bill" | "po_payment" | "expense_payment";
+  source: "purchase_order" | "bill" | "expense_payment";
   ref_no: string;
   date: string;
   amount: string;
-  payment_state: "paid" | "pending";
+  payment_state: "paid" | "pending" | "billed" | "not_billed";
   /** Payment-only columns (null on PO/bill rows). */
   invoice_number?: string | null;
   payment_ref?: string | null;

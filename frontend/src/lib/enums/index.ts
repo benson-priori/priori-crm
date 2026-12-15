@@ -15,7 +15,7 @@ export type VendorStatus = "active" | "inactive" | "deleted";
 export type PayableTransactionStatus = "paid" | "pending" | "overdue";
 export type ExpenseStatus = "pending" | "paid" | "overdue" | "canceled";
 export type DocumentSource = "form" | "view" | "payment_modal" | "upload" | "generated" | "system";
-export type PurchaseOrderStatus = "draft" | "sent" | "paid" | "partially_billed" | "billed" | "closed" | "canceled";
+export type PurchaseOrderStatus = "draft" | "pending" | "approved" | "sent" | "partial" | "received" | "canceled";
 
 export const userRoleOptions = [
      { value: "admin", label: "Admin" },
@@ -112,6 +112,10 @@ export const documentSourceOptions = [
 
 export const purchaseOrderStatusOptions = [
      { value: "draft", label: "Draft" },
+     { value: "pending", label: "Pending" },
+     { value: "approved", label: "Approved" },
      { value: "sent", label: "Sent" },
-     { value: "paid", label: "Paid" },
+     { value: "partial", label: "Partial" },
+     { value: "received", label: "Received" },
+     { value: "canceled", label: "Canceled" },
 ] satisfies Array<{ value: PurchaseOrderStatus; label: string }>;
