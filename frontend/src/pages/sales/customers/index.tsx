@@ -41,7 +41,14 @@ export default function CustomersPage() {
     const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [customers, setCustomers] = useState<CustomerSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
-    const [counts, setCounts] = useState<StatusCounts>({ all: 0, active: 0, inactive: 0, deleted: 0 });
+    const [counts, setCounts] = useState<StatusCounts>({
+        all: 0,
+        active: 0,
+        inactive: 0,
+        deleted: 0,
+        owing: 0,
+        overdue: 0,
+    });
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
