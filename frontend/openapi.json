@@ -442,6 +442,47 @@
         "title": "AgingBuckets",
         "type": "object"
       },
+      "AttentionItem": {
+        "description": "Some documents to look at.\n\nTheir list shows the same ones, given ``statuses``, ``dueDateTo`` and the\ndashboard's ``currency``.",
+        "properties": {
+          "amount": {
+            "description": "What is left to pay on them; for orders, their total",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "due_date_to": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due Date To"
+          },
+          "statuses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Statuses",
+            "type": "array"
+          }
+        },
+        "required": [
+          "count",
+          "amount",
+          "statuses"
+        ],
+        "title": "AttentionItem",
+        "type": "object"
+      },
       "BilledBucket": {
         "description": "Documents and payments of one week or month of the chart.",
         "properties": {
@@ -783,48 +824,6 @@
         "title": "CashBucket",
         "type": "object"
       },
-      "CashflowBucket": {
-        "description": "One zero-filled chart bucket (closed date sub-window).",
-        "properties": {
-          "bucket_end": {
-            "format": "date",
-            "title": "Bucket End",
-            "type": "string"
-          },
-          "bucket_start": {
-            "format": "date",
-            "title": "Bucket Start",
-            "type": "string"
-          },
-          "expense": {
-            "description": "Tax-inclusive money out as a positive magnitude (>= 0)",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Expense",
-            "type": "string"
-          },
-          "income": {
-            "description": "Tax-inclusive money in (>= 0)",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Income",
-            "type": "string"
-          },
-          "net": {
-            "description": "income - expense (signed)",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Net",
-            "type": "string"
-          }
-        },
-        "required": [
-          "bucket_start",
-          "bucket_end",
-          "income",
-          "expense",
-          "net"
-        ],
-        "title": "CashflowBucket",
-        "type": "object"
-      },
       "CashflowCounts": {
         "description": "Payment counts for the filter tabs.",
         "properties": {
@@ -987,55 +986,6 @@
           "buckets"
         ],
         "title": "CashflowResponse",
-        "type": "object"
-      },
-      "CashflowSeriesResponse": {
-        "description": "Complete, zero-filled bucket series for the cashflow chart.\n\nMeasured at tax-inclusive ``total_due``, by document date.",
-        "properties": {
-          "buckets": {
-            "items": {
-              "$ref": "#/components/schemas/CashflowBucket"
-            },
-            "title": "Buckets",
-            "type": "array"
-          },
-          "currency": {
-            "pattern": "^[A-Z]{3}$",
-            "title": "Currency",
-            "type": "string"
-          },
-          "granularity": {
-            "$ref": "#/components/schemas/Granularity"
-          },
-          "net_total": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Net Total",
-            "type": "string"
-          },
-          "period": {
-            "$ref": "#/components/schemas/ResolvedPeriod"
-          },
-          "total_expense": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Total Expense",
-            "type": "string"
-          },
-          "total_income": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Total Income",
-            "type": "string"
-          }
-        },
-        "required": [
-          "period",
-          "currency",
-          "granularity",
-          "total_income",
-          "total_expense",
-          "net_total",
-          "buckets"
-        ],
-        "title": "CashflowSeriesResponse",
         "type": "object"
       },
       "CloseReasonLine": {
@@ -1393,37 +1343,6 @@
           "role"
         ],
         "title": "ContextUser",
-        "type": "object"
-      },
-      "CountMetric": {
-        "description": "A count metric with its previous-period baseline and delta.",
-        "properties": {
-          "change_percent": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Percent change vs the previous period. Null when the previous period count is zero (a 0 -> x jump has no meaningful percentage).",
-            "title": "Change Percent"
-          },
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "previous_count": {
-            "title": "Previous Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "count",
-          "previous_count"
-        ],
-        "title": "CountMetric",
         "type": "object"
       },
       "CustomerCreate": {
@@ -2737,6 +2656,48 @@
         "title": "CustomerUpdate",
         "type": "object"
       },
+      "DashboardFinancials": {
+        "description": "What comes from the income statement and the cashflow.",
+        "properties": {
+          "cash_balance": {
+            "$ref": "#/components/schemas/KeyFigure",
+            "description": "Closing cash of the cashflow"
+          },
+          "expense_utilisation": {
+            "$ref": "#/components/schemas/Performance",
+            "description": "Expenses against revenue"
+          },
+          "expenses": {
+            "$ref": "#/components/schemas/KeyFigure",
+            "description": "Cost of sales plus operating expenses"
+          },
+          "net_margin": {
+            "$ref": "#/components/schemas/Margin"
+          },
+          "net_profit": {
+            "$ref": "#/components/schemas/KeyFigure"
+          },
+          "revenue": {
+            "$ref": "#/components/schemas/KeyFigure",
+            "description": "Excluding VAT, after discounts"
+          },
+          "revenue_achieved": {
+            "$ref": "#/components/schemas/Performance",
+            "description": "Revenue against the comparison period's"
+          }
+        },
+        "required": [
+          "revenue",
+          "expenses",
+          "net_profit",
+          "net_margin",
+          "cash_balance",
+          "revenue_achieved",
+          "expense_utilisation"
+        ],
+        "title": "DashboardFinancials",
+        "type": "object"
+      },
       "DashboardKpis": {
         "description": "The four KPI cards across the top of the dashboard.",
         "properties": {
@@ -2762,162 +2723,63 @@
         "title": "DashboardKpis",
         "type": "object"
       },
-      "DashboardSummaryResponse": {
-        "description": "Metric cards for the dashboard header row.\n\n``income`` and ``expenses`` include VAT, by document date.",
+      "DashboardResponse": {
         "properties": {
-          "balance": {
-            "$ref": "#/components/schemas/OverviewMetric",
-            "description": "Outstanding receivables: SUM(balance_due) over recognized invoices issued in the window."
-          },
-          "currency": {
-            "pattern": "^[A-Z]{3}$",
-            "title": "Currency",
-            "type": "string"
-          },
-          "expenses": {
-            "$ref": "#/components/schemas/OverviewMetric",
-            "description": "Tax-inclusive recognized expenses, amount + VAT (including VAT)."
-          },
-          "income": {
-            "$ref": "#/components/schemas/OverviewMetric",
-            "description": "Tax-inclusive recognized revenue, amount + VAT (including VAT)."
-          },
-          "new_customers": {
-            "$ref": "#/components/schemas/CountMetric",
-            "description": "Customers created in the window (UTC), excluding soft-deleted customers. Currency-agnostic by design."
-          },
-          "period": {
-            "$ref": "#/components/schemas/ResolvedPeriod"
-          }
-        },
-        "required": [
-          "period",
-          "currency",
-          "balance",
-          "income",
-          "expenses",
-          "new_customers"
-        ],
-        "title": "DashboardSummaryResponse",
-        "type": "object"
-      },
-      "DashboardTransaction": {
-        "description": "One recent recognized document in the signed ledger convention.",
-        "properties": {
-          "amount": {
-            "description": "Signed, tax-inclusive total: income positive, expense negative",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Amount",
-            "type": "string"
-          },
-          "category": {
-            "enum": [
-              "income",
-              "expense"
-            ],
-            "title": "Category",
-            "type": "string"
-          },
-          "date": {
+          "as_of": {
+            "description": "Today, which balances and counts are as of",
             "format": "date",
-            "title": "Date",
+            "title": "As Of",
             "type": "string"
           },
-          "entity_name": {
-            "title": "Entity Name",
-            "type": "string"
+          "attention": {
+            "$ref": "#/components/schemas/NeedsAttention"
           },
-          "id": {
-            "description": "Stable ledger key: '<source_type>:<source_id>'",
-            "title": "Id",
-            "type": "string"
+          "bills_paid": {
+            "$ref": "#/components/schemas/Performance",
+            "description": "Paid to date on the period's expenses, against their total including VAT"
           },
-          "item_name": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "First line item of the source document (by line number)",
-            "title": "Item Name"
+          "collection_performance": {
+            "$ref": "#/components/schemas/Performance",
+            "description": "Paid to date on the period's invoices, against their total including VAT"
           },
-          "recorded_at": {
-            "description": "When the document was recorded (UTC)",
-            "format": "date-time",
-            "title": "Recorded At",
-            "type": "string"
-          },
-          "ref_no": {
-            "title": "Ref No",
-            "type": "string"
-          },
-          "source_id": {
-            "format": "uuid",
-            "title": "Source Id",
-            "type": "string"
-          },
-          "source_type": {
-            "enum": [
-              "quote_invoice",
-              "expense"
-            ],
-            "title": "Source Type",
-            "type": "string"
-          },
-          "website": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Counterparty website, when on file",
-            "title": "Website"
-          }
-        },
-        "required": [
-          "id",
-          "source_id",
-          "source_type",
-          "ref_no",
-          "entity_name",
-          "category",
-          "date",
-          "recorded_at",
-          "amount"
-        ],
-        "title": "DashboardTransaction",
-        "type": "object"
-      },
-      "DashboardTransactionsResponse": {
-        "properties": {
           "currency": {
             "pattern": "^[A-Z]{3}$",
             "title": "Currency",
             "type": "string"
           },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/DashboardTransaction"
-            },
-            "title": "Items",
-            "type": "array"
+          "financials": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DashboardFinancials"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null for those who may not view the financial reports"
+          },
+          "payables": {
+            "$ref": "#/components/schemas/OpenBalance"
           },
           "period": {
-            "$ref": "#/components/schemas/ResolvedPeriod"
+            "$ref": "#/components/schemas/ReportPeriod"
+          },
+          "receivables": {
+            "$ref": "#/components/schemas/OpenBalance"
           }
         },
         "required": [
           "period",
           "currency",
-          "items"
+          "as_of",
+          "financials",
+          "receivables",
+          "payables",
+          "collection_performance",
+          "bills_paid",
+          "attention"
         ],
-        "title": "DashboardTransactionsResponse",
+        "title": "DashboardResponse",
         "type": "object"
       },
       "DealActivityCreate": {
@@ -5359,6 +5221,18 @@
         "title": "ExpenseStatisticsResponse",
         "type": "object"
       },
+      "ExpenseStatus": {
+        "description": "Expense status.\n\nOnly PENDING (the design's \"Unpaid\") and CANCELED are stored\n(:attr:`stored`). The others are what an open expense *shows as* on a\ngiven date, worked out from its payments and due date, as for\n:class:`InvoiceStatus`.",
+        "enum": [
+          "pending",
+          "partial",
+          "paid",
+          "overdue",
+          "canceled"
+        ],
+        "title": "ExpenseStatus",
+        "type": "string"
+      },
       "ExpenseStatusCounts": {
         "description": "Status counts for the filter-tab bar.\nMirrors QuoteStatusCounts / InvoiceStatusCounts pattern.",
         "properties": {
@@ -5787,7 +5661,6 @@
       "Granularity": {
         "description": "Bucket size of a chart.",
         "enum": [
-          "day",
           "week",
           "month"
         ],
@@ -6944,6 +6817,19 @@
         "title": "InvoiceStatisticsResponse",
         "type": "object"
       },
+      "InvoiceStatus": {
+        "description": "Invoice status.\n\nOnly DRAFT, SENT and CANCELED are stored (:attr:`stored`). PARTIAL, PAID\nand OVERDUE are what a SENT invoice *shows as* on a given date; they are\nworked out from its payments and due date and never written down, so the\nstatus of a past date can always be reproduced.",
+        "enum": [
+          "draft",
+          "sent",
+          "partial",
+          "paid",
+          "overdue",
+          "canceled"
+        ],
+        "title": "InvoiceStatus",
+        "type": "string"
+      },
       "InvoiceStatusCounts": {
         "description": "Invoice counts by status for dashboard.",
         "properties": {
@@ -7251,6 +7137,52 @@
           }
         },
         "title": "InvoiceUpdate",
+        "type": "object"
+      },
+      "KeyFigure": {
+        "description": "An amount and how it changed.",
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "change_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In whole percent; null when there is no percentage",
+            "title": "Change Percent"
+          },
+          "is_new": {
+            "default": false,
+            "description": "There was nothing in the comparison period and there is now: show \"New\" in place of a percentage",
+            "title": "Is New",
+            "type": "boolean"
+          },
+          "previous_amount": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null without a comparison period",
+            "title": "Previous Amount"
+          }
+        },
+        "required": [
+          "amount"
+        ],
+        "title": "KeyFigure",
         "type": "object"
       },
       "LoginRequest": {
@@ -7620,6 +7552,35 @@
           "modules"
         ],
         "title": "ModuleSettingsResponse",
+        "type": "object"
+      },
+      "NeedsAttention": {
+        "description": "As of today, whatever period is shown. All zero means all clear.",
+        "properties": {
+          "bills_due_soon": {
+            "$ref": "#/components/schemas/AttentionItem"
+          },
+          "invoices_due_soon": {
+            "$ref": "#/components/schemas/AttentionItem"
+          },
+          "orders_awaiting_action": {
+            "$ref": "#/components/schemas/AttentionItem"
+          },
+          "overdue_bills": {
+            "$ref": "#/components/schemas/AttentionItem"
+          },
+          "overdue_invoices": {
+            "$ref": "#/components/schemas/AttentionItem"
+          }
+        },
+        "required": [
+          "overdue_invoices",
+          "overdue_bills",
+          "orders_awaiting_action",
+          "invoices_due_soon",
+          "bills_due_soon"
+        ],
+        "title": "NeedsAttention",
         "type": "object"
       },
       "NurtureDueState": {
@@ -8157,6 +8118,64 @@
         "title": "OnboardingTaskResponse",
         "type": "object"
       },
+      "OpenBalance": {
+        "description": "What is owed as of today, whatever period is shown.\n\nThe previous amount is what was owed at the end of the comparison period.",
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "change_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "In whole percent; null when there is no percentage",
+            "title": "Change Percent"
+          },
+          "is_new": {
+            "default": false,
+            "description": "There was nothing in the comparison period and there is now: show \"New\" in place of a percentage",
+            "title": "Is New",
+            "type": "boolean"
+          },
+          "open_count": {
+            "description": "Documents with something left to pay",
+            "title": "Open Count",
+            "type": "integer"
+          },
+          "overdue": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue",
+            "type": "string"
+          },
+          "previous_amount": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null without a comparison period",
+            "title": "Previous Amount"
+          }
+        },
+        "required": [
+          "amount",
+          "overdue",
+          "open_count"
+        ],
+        "title": "OpenBalance",
+        "type": "object"
+      },
       "OrganisationCreate": {
         "description": "A new organisation and the person who will administer it.",
         "properties": {
@@ -8461,39 +8480,6 @@
           "days_overdue"
         ],
         "title": "OutstandingInvoice",
-        "type": "object"
-      },
-      "OverviewMetric": {
-        "description": "A money metric with its previous-period baseline and delta.",
-        "properties": {
-          "amount": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Amount",
-            "type": "string"
-          },
-          "change_percent": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Percent change vs the previous period. Null when the previous period is zero (a 0 -> x jump has no meaningful percentage).",
-            "title": "Change Percent"
-          },
-          "previous_amount": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Previous Amount",
-            "type": "string"
-          }
-        },
-        "required": [
-          "amount",
-          "previous_amount"
-        ],
-        "title": "OverviewMetric",
         "type": "object"
       },
       "OwnerProfileResponse": {
@@ -9363,6 +9349,47 @@
           "created_at"
         ],
         "title": "PaymentResponse",
+        "type": "object"
+      },
+      "Performance": {
+        "description": "One amount as a share of another; the bar of a dashboard section.",
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when there is nothing to measure against",
+            "title": "Percent"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What ``amount`` is measured against",
+            "title": "Target"
+          }
+        },
+        "required": [
+          "amount",
+          "target"
+        ],
+        "title": "Performance",
         "type": "object"
       },
       "PipelineOverviewResponse": {
@@ -11207,6 +11234,20 @@
         ],
         "title": "PurchaseOrderSendResponse",
         "type": "object"
+      },
+      "PurchaseOrderStatus": {
+        "description": "Purchase order status.\n\nDraft, pending, approved, sent, or cancelled is stored. PARTIAL and\nRECEIVED are derived from the quantities received against an approved or\nsent order. A purchase order is a commitment, never a payable: it takes\nno payments, and is billed by turning it into an expense.",
+        "enum": [
+          "draft",
+          "pending",
+          "approved",
+          "sent",
+          "partial",
+          "received",
+          "canceled"
+        ],
+        "title": "PurchaseOrderStatus",
+        "type": "string"
       },
       "PurchaseOrderStatusCounts": {
         "description": "Status counts for the filter-tab bar; every order is in ``all``.",
@@ -13556,43 +13597,6 @@
         "title": "ResetPasswordRequest",
         "type": "object"
       },
-      "ResolvedPeriod": {
-        "description": "A closed reporting window plus its equal-length predecessor.\n\n``previous_*`` is the window of identical length ending the day\nbefore ``date_from`` \u2014 the baseline for all change percentages.",
-        "properties": {
-          "date_from": {
-            "format": "date",
-            "title": "Date From",
-            "type": "string"
-          },
-          "date_to": {
-            "format": "date",
-            "title": "Date To",
-            "type": "string"
-          },
-          "previous_date_from": {
-            "format": "date",
-            "title": "Previous Date From",
-            "type": "string"
-          },
-          "previous_date_to": {
-            "format": "date",
-            "title": "Previous Date To",
-            "type": "string"
-          },
-          "range": {
-            "$ref": "#/components/schemas/RangePreset"
-          }
-        },
-        "required": [
-          "range",
-          "date_from",
-          "date_to",
-          "previous_date_from",
-          "previous_date_to"
-        ],
-        "title": "ResolvedPeriod",
-        "type": "object"
-      },
       "SalesByCustomer": {
         "description": "A customer with activity in the period or a balance at its end.",
         "properties": {
@@ -15374,66 +15378,6 @@
           "user"
         ],
         "title": "TokenResponse",
-        "type": "object"
-      },
-      "TopSaleLine": {
-        "description": "One top-selling item (invoice line items grouped by name).",
-        "properties": {
-          "amount": {
-            "description": "Pre-tax SUM(line_total) \u2014 the same measurement as the income statement's revenue lines.",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Amount",
-            "type": "string"
-          },
-          "document_count": {
-            "description": "Distinct recognized invoices containing the item",
-            "title": "Document Count",
-            "type": "integer"
-          },
-          "item_name": {
-            "title": "Item Name",
-            "type": "string"
-          },
-          "units_sold": {
-            "description": "SUM(quantity) across recognized invoices",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Units Sold",
-            "type": "string"
-          }
-        },
-        "required": [
-          "item_name",
-          "units_sold",
-          "document_count",
-          "amount"
-        ],
-        "title": "TopSaleLine",
-        "type": "object"
-      },
-      "TopSalesResponse": {
-        "properties": {
-          "currency": {
-            "pattern": "^[A-Z]{3}$",
-            "title": "Currency",
-            "type": "string"
-          },
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/TopSaleLine"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "period": {
-            "$ref": "#/components/schemas/ResolvedPeriod"
-          }
-        },
-        "required": [
-          "period",
-          "currency",
-          "items"
-        ],
-        "title": "TopSalesResponse",
         "type": "object"
       },
       "TotalArrPipelineKpi": {
@@ -18784,11 +18728,30 @@
         ]
       }
     },
-    "/api/v1/dashboard/cashflow-series": {
+    "/api/v1/dashboard": {
       "get": {
-        "description": "Zero-filled income/expense buckets covering the selected period exactly, plus period totals. Measured at tax-inclusive totals (by document, not by payment).",
-        "operationId": "get_cashflow_series_api_v1_dashboard_cashflow_series_get",
+        "description": "Key figures with their change against the comparison period, what needs attention today, and how sales and purchases perform. `financials` is null unless the user is a manager or an administrator.",
+        "operationId": "get_dashboard_api_v1_dashboard_get",
         "parameters": [
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
+            }
+          },
           {
             "description": "Reporting period preset",
             "in": "query",
@@ -18796,7 +18759,7 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/RangePreset",
-              "default": "this_month",
+              "default": "this_year",
               "description": "Reporting period preset"
             }
           },
@@ -18839,40 +18802,14 @@
             }
           },
           {
-            "description": "Chart bucket size. Auto-selected from the window length (day/week/month) when omitted.",
+            "description": "What to compare the period with, or none",
             "in": "query",
-            "name": "granularity",
+            "name": "compare",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "$ref": "#/components/schemas/Granularity"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Chart bucket size. Auto-selected from the window length (day/week/month) when omitted.",
-              "title": "Granularity"
-            }
-          },
-          {
-            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-              "title": "Currency"
+              "$ref": "#/components/schemas/Comparison",
+              "default": "previous",
+              "description": "What to compare the period with, or none"
             }
           }
         ],
@@ -18881,11 +18818,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CashflowSeriesResponse"
+                  "$ref": "#/components/schemas/DashboardResponse"
                 }
               }
             },
-            "description": "Bucketed cashflow series"
+            "description": "Successful Response"
           },
           "400": {
             "description": "Invalid period parameters"
@@ -18906,365 +18843,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Cashflow chart series",
-        "tags": [
-          "Dashboard"
-        ]
-      }
-    },
-    "/api/v1/dashboard/summary": {
-      "get": {
-        "description": "Balance (outstanding receivables), income, expenses and new-customers count for the selected period, each with a delta against the immediately preceding period of equal length. Income and expenses include VAT. Deltas are null (not a division-by-zero error) when the baseline is zero.",
-        "operationId": "get_summary_api_v1_dashboard_summary_get",
-        "parameters": [
-          {
-            "description": "Reporting period preset",
-            "in": "query",
-            "name": "range",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/RangePreset",
-              "default": "this_month",
-              "description": "Reporting period preset"
-            }
-          },
-          {
-            "description": "Window start (range=custom only)",
-            "in": "query",
-            "name": "dateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Window start (range=custom only)",
-              "title": "Datefrom"
-            }
-          },
-          {
-            "description": "Window end (range=custom only)",
-            "in": "query",
-            "name": "dateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Window end (range=custom only)",
-              "title": "Dateto"
-            }
-          },
-          {
-            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-              "title": "Currency"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DashboardSummaryResponse"
-                }
-              }
-            },
-            "description": "Summary metrics"
-          },
-          "400": {
-            "description": "Invalid period parameters"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Dashboard metric cards",
-        "tags": [
-          "Dashboard"
-        ]
-      }
-    },
-    "/api/v1/dashboard/top-sales": {
-      "get": {
-        "description": "Invoice line items grouped by name, ordered by pre-tax amount descending (the same measurement as the income statement's revenue lines), with units sold and document counts.",
-        "operationId": "get_top_sales_api_v1_dashboard_top_sales_get",
-        "parameters": [
-          {
-            "description": "Reporting period preset",
-            "in": "query",
-            "name": "range",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/RangePreset",
-              "default": "this_month",
-              "description": "Reporting period preset"
-            }
-          },
-          {
-            "description": "Window start (range=custom only)",
-            "in": "query",
-            "name": "dateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Window start (range=custom only)",
-              "title": "Datefrom"
-            }
-          },
-          {
-            "description": "Window end (range=custom only)",
-            "in": "query",
-            "name": "dateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Window end (range=custom only)",
-              "title": "Dateto"
-            }
-          },
-          {
-            "description": "Max rows to return",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 5,
-              "description": "Max rows to return",
-              "maximum": 20,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-              "title": "Currency"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TopSalesResponse"
-                }
-              }
-            },
-            "description": "Top sales lines"
-          },
-          "400": {
-            "description": "Invalid period parameters"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Top-selling items",
-        "tags": [
-          "Dashboard"
-        ]
-      }
-    },
-    "/api/v1/dashboard/transactions": {
-      "get": {
-        "description": "Most recent recognized documents in the signed ledger convention (income positive, expense negative), newest first, enriched with the counterparty website and the document's first line item.",
-        "operationId": "get_recent_transactions_api_v1_dashboard_transactions_get",
-        "parameters": [
-          {
-            "description": "Reporting period preset",
-            "in": "query",
-            "name": "range",
-            "required": false,
-            "schema": {
-              "$ref": "#/components/schemas/RangePreset",
-              "default": "this_month",
-              "description": "Reporting period preset"
-            }
-          },
-          {
-            "description": "Window start (range=custom only)",
-            "in": "query",
-            "name": "dateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Window start (range=custom only)",
-              "title": "Datefrom"
-            }
-          },
-          {
-            "description": "Window end (range=custom only)",
-            "in": "query",
-            "name": "dateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Window end (range=custom only)",
-              "title": "Dateto"
-            }
-          },
-          {
-            "description": "Max rows to return",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 10,
-              "description": "Max rows to return",
-              "maximum": 50,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
-              "title": "Currency"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DashboardTransactionsResponse"
-                }
-              }
-            },
-            "description": "Recent transactions"
-          },
-          "400": {
-            "description": "Invalid period parameters"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Recent transactions",
+        "summary": "Dashboard",
         "tags": [
           "Dashboard"
         ]
@@ -20155,6 +19734,46 @@
         "operationId": "list_expenses_api_v1_expenses_get",
         "parameters": [
           {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
             "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
@@ -20615,6 +20234,25 @@
         "operationId": "get_expense_counts_api_v1_expenses_counts_get",
         "parameters": [
           {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
             "in": "query",
             "name": "asOf",
             "required": false,
@@ -20670,6 +20308,46 @@
         "description": "Export currently-filtered expenses as an .xlsx workbook.",
         "operationId": "export_expenses_to_excel_api_v1_expenses_export_excel_get",
         "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
           {
             "in": "query",
             "name": "status",
@@ -21840,6 +21518,46 @@
         "operationId": "list_invoices_api_v1_invoices_get",
         "parameters": [
           {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
             "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
@@ -22273,6 +21991,25 @@
         "operationId": "get_invoice_counts_api_v1_invoices_counts_get",
         "parameters": [
           {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
             "description": "Filter by customer ID",
             "in": "query",
             "name": "customerId",
@@ -22349,6 +22086,46 @@
         "description": "Export filtered invoices to Excel spreadsheet.",
         "operationId": "export_invoices_to_excel_api_v1_invoices_export_excel_get",
         "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
           {
             "in": "query",
             "name": "status",
@@ -25599,6 +25376,46 @@
         "operationId": "list_purchase_orders_api_v1_purchase_orders_get",
         "parameters": [
           {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/PurchaseOrderStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
             "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
@@ -25986,6 +25803,27 @@
       "get": {
         "description": "Per-status counts for the filter-tab bar badges.",
         "operationId": "get_purchase_order_counts_api_v1_purchase_orders_counts_get",
+        "parameters": [
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -25996,6 +25834,16 @@
               }
             },
             "description": "Counts by status"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -26014,6 +25862,46 @@
         "description": "Export the currently-filtered purchase orders as an .xlsx workbook.",
         "operationId": "export_purchase_orders_to_excel_api_v1_purchase_orders_export_excel_get",
         "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/PurchaseOrderStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
           {
             "in": "query",
             "name": "status",
