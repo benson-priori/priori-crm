@@ -11,6 +11,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.common.document_filters import DocumentFilterParams
 from app.common.reporting_time import reporting_date
 from app.common.validators import empty_str_to_none as normalize_empty_str
 from app.constants.enums import (
@@ -487,7 +488,7 @@ class PurchaseOrderStatusCounts(BaseModel):
     canceled: int = 0
 
 
-class PurchaseOrderFilterParams(BaseModel):
+class PurchaseOrderFilterParams(DocumentFilterParams[PurchaseOrderStatus]):
     """Query parameters for filtering the purchase-orders list.
 
     Single contract shared by the list view and the Excel export so the two
@@ -495,7 +496,6 @@ class PurchaseOrderFilterParams(BaseModel):
     (order_date / delivery_date).
     """
 
-    status: PurchaseOrderStatus | None = Field(None, description="Filter by status")
     vendor_id: UUID | None = Field(
         None,
         alias="vendorId",
@@ -526,8 +526,6 @@ class PurchaseOrderFilterParams(BaseModel):
         max_length=100,
         description="Search number, reference, vendor quote number or vendor",
     )
-
-    model_config = {"populate_by_name": True}
 
 
 # SEND ACTION SCHEMAS

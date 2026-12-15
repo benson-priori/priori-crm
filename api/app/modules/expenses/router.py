@@ -27,12 +27,18 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.document_filters import STATUSES_HELP, CurrencyFilter
 from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
 from app.common.uploads import MAX_EXPENSE_FILE_BYTES, validate_upload
-from app.constants.enums import DiscountType, DocumentSource, PurchaseCategory
+from app.constants.enums import (
+    DiscountType,
+    DocumentSource,
+    ExpenseStatus,
+    PurchaseCategory,
+)
 from app.lib.storage import storage_service
 from app.modules.expenses.schemas import (
     ExpenseCalculationResponse,
@@ -100,6 +106,10 @@ def create_expense(
 )
 def list_expenses(
     service: ExpenseServiceDep,
+    statuses: Annotated[
+        list[ExpenseStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    currency: CurrencyFilter = None,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     filter_status: Annotated[
@@ -160,6 +170,8 @@ def list_expenses(
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     filters = ExpenseFilterParams(
         status=filter_status,
+        statuses=statuses,
+        currency=currency,
         vendor_id=vendor_id,
         date_from=date_from,
         date_to=date_to,
@@ -188,9 +200,10 @@ def list_expenses(
 )
 def get_expense_counts(
     service: ExpenseServiceDep,
+    currency: CurrencyFilter = None,
     as_of: Annotated[date | None, Query(alias="asOf")] = None,
 ) -> ExpenseStatusCounts:
-    return service.get_status_counts(as_of)
+    return service.get_status_counts(as_of, currency)
 
 
 @router.get(
@@ -266,6 +279,10 @@ def calculate_expense_totals(
 )
 async def export_expenses_to_excel(
     service: ExpenseServiceDep,
+    statuses: Annotated[
+        list[ExpenseStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    currency: CurrencyFilter = None,
     filter_status: Annotated[str | None, Query(alias="status")] = None,
     vendor_id: Annotated[UUID | None, Query(alias="vendorId")] = None,
     date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
@@ -297,6 +314,8 @@ async def export_expenses_to_excel(
 
     filters = ExpenseFilterParams(
         status=filter_status,
+        statuses=statuses,
+        currency=currency,
         vendor_id=vendor_id,
         date_from=date_from,
         date_to=date_to,

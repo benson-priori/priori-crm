@@ -42,8 +42,10 @@ def apply_purchase_order_filters(query, filters: PurchaseOrderFilterParams | Non
     if not filters:
         return query
 
-    if filters.status:
-        query = query.filter(PurchaseOrder.status == filters.status)
+    if filters.wanted_statuses:
+        query = query.filter(PurchaseOrder.status.in_(filters.wanted_statuses))
+    if filters.currency:
+        query = query.filter(PurchaseOrder.currency == filters.currency)
     if filters.vendor_id:
         query = query.filter(PurchaseOrder.vendor_id == filters.vendor_id)
     if filters.date_from:
@@ -77,20 +79,20 @@ class PurchaseOrderStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def status_counts(self) -> PurchaseOrderStatusCounts:
+    def status_counts(self, currency: str | None = None) -> PurchaseOrderStatusCounts:
         """Every order once, under the status it shows."""
         from sqlalchemy import func
 
         try:
-            rows = (
-                self._db.query(
-                    PurchaseOrder.status.label("shown_status"),
-                    func.count(PurchaseOrder.id),
-                )
-                .group_by("shown_status")
-                .all()
+            query = self._db.query(
+                PurchaseOrder.status.label("shown_status"),
+                func.count(PurchaseOrder.id),
             )
-            counts = {str(shown): count for shown, count in rows}
+            if currency:
+                query = query.filter(PurchaseOrder.currency == currency)
+            counts = {
+                str(shown): count for shown, count in query.group_by("shown_status")
+            }
             return PurchaseOrderStatusCounts(all=sum(counts.values()), **counts)
 
         except SQLAlchemyError as exc:

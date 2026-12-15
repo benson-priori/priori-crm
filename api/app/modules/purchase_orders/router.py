@@ -33,6 +33,7 @@ from app.common.dependencies import (
     require_module,
     require_privileged,
 )
+from app.common.document_filters import STATUSES_HELP, CurrencyFilter
 from app.common.exceptions import BadRequestException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
@@ -44,6 +45,7 @@ from app.constants.enums import (
     DocumentSource,
     DocumentType,
     ModuleKey,
+    PurchaseOrderStatus,
 )
 from app.lib.storage import storage_service
 from app.modules.expenses.schemas import ExpenseResponse
@@ -116,6 +118,10 @@ def create_purchase_order(
 )
 def list_purchase_orders(
     service: PurchaseOrderServiceDep,
+    statuses: Annotated[
+        list[PurchaseOrderStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    currency: CurrencyFilter = None,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     filter_status: Annotated[
@@ -160,6 +166,8 @@ def list_purchase_orders(
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     filters = PurchaseOrderFilterParams(
         status=filter_status,
+        statuses=statuses,
+        currency=currency,
         vendor_id=vendor_id,
         date_from=date_from,
         date_to=date_to,
@@ -181,8 +189,9 @@ def list_purchase_orders(
 )
 def get_purchase_order_counts(
     service: PurchaseOrderServiceDep,
+    currency: CurrencyFilter = None,
 ) -> PurchaseOrderStatusCounts:
-    return service.get_status_counts()
+    return service.get_status_counts(currency)
 
 
 @router.get(
@@ -200,6 +209,10 @@ def get_purchase_order_counts(
 )
 async def export_purchase_orders_to_excel(
     service: PurchaseOrderServiceDep,
+    statuses: Annotated[
+        list[PurchaseOrderStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    currency: CurrencyFilter = None,
     filter_status: Annotated[str | None, Query(alias="status")] = None,
     vendor_id: Annotated[UUID | None, Query(alias="vendorId")] = None,
     date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
@@ -223,6 +236,8 @@ async def export_purchase_orders_to_excel(
 
     filters = PurchaseOrderFilterParams(
         status=filter_status,
+        statuses=statuses,
+        currency=currency,
         vendor_id=vendor_id,
         date_from=date_from,
         date_to=date_to,

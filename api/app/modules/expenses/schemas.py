@@ -16,6 +16,7 @@ from pydantic import (
 )
 
 from app.common.currencies import CurrencyCode
+from app.common.document_filters import DocumentFilterParams
 from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
@@ -562,13 +563,12 @@ class ExpenseStatisticsResponse(BaseModel):
 # FILTER SCHEMA
 
 
-class ExpenseFilterParams(BaseModel):
+class ExpenseFilterParams(DocumentFilterParams[ExpenseStatus]):
     """
     Query parameters for filtering the expenses list.
     Mirrors InvoiceFilterParams / QuoteFilterParams pattern.
     """
 
-    status: ExpenseStatus | None = Field(None, description="Filter by status")
     vendor_id: UUID | None = Field(
         None,
         alias="vendorId",
@@ -609,8 +609,6 @@ class ExpenseFilterParams(BaseModel):
         max_length=100,
         description="Search expense_number, expense_reference, or vendor name",
     )
-
-    model_config = {"populate_by_name": True}
 
 
 # CALCULATION PREVIEW

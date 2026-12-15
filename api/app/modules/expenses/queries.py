@@ -44,15 +44,17 @@ def apply_expense_filters(query, filters: ExpenseFilterParams | None):
     """
     from app.modules.vendors.models import Vendor
 
-    if filters and filters.status:
+    if filters and filters.wanted_statuses:
         status, _balance = Expense.as_of_columns(filters.as_of)
-        query = query.filter(status == filters.status.value)
+        query = query.filter(status.in_(filters.wanted_statuses))
     else:
         query = query.filter(Expense.is_posted)
 
     if not filters:
         return query
 
+    if filters.currency:
+        query = query.filter(Expense.currency == filters.currency)
     if filters.vendor_id:
         query = query.filter(Expense.vendor_id == filters.vendor_id)
     if filters.category:
@@ -93,7 +95,9 @@ class ExpenseStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def status_counts(self, as_of: date | None = None) -> ExpenseStatusCounts:
+    def status_counts(
+        self, as_of: date | None = None, currency: str | None = None
+    ) -> ExpenseStatusCounts:
         """Counts for the filter-tab bar, by the status the list filters on.
 
         Every expense falls in exactly one bucket. Cancelled ones are counted
@@ -103,12 +107,14 @@ class ExpenseStatisticsRepository:
             status, _balance = Expense.as_of_columns(as_of)
             # Grouped by label: repeating the expression would give it other
             # bind parameters, which PostgreSQL treats as another expression.
+            query = self._db.query(
+                status.label("shown_status"),
+                func.count(Expense.id).label("cnt"),
+            )
+            if currency:
+                query = query.filter(Expense.currency == currency)
             counts: dict[str, int] = {
-                row.shown_status: row.cnt
-                for row in self._db.query(
-                    status.label("shown_status"),
-                    func.count(Expense.id).label("cnt"),
-                ).group_by("shown_status")
+                row.shown_status: row.cnt for row in query.group_by("shown_status")
             }
             return ExpenseStatusCounts(
                 all=sum(counts.values()) - counts.get(ExpenseStatus.CANCELED, 0),

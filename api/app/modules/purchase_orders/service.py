@@ -490,12 +490,14 @@ class PurchaseOrderService(PurchaseDocumentService):
         """
         return PurchaseOrderExportQuery(self._db).list(filters, limit=limit)
 
-    def get_status_counts(self) -> PurchaseOrderStatusCounts:
+    def get_status_counts(
+        self, currency: str | None = None
+    ) -> PurchaseOrderStatusCounts:
         """Per-status counts for the filter-tab badges.
 
         Delegates to PurchaseOrderStatisticsRepository (single grouped query).
         """
-        return PurchaseOrderStatisticsRepository(self._db).status_counts()
+        return PurchaseOrderStatisticsRepository(self._db).status_counts(currency)
 
     # APPROVAL
 

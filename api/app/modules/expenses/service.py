@@ -524,12 +524,14 @@ class ExpenseService(PurchaseDocumentService):
             filters, include_line_items=include_line_items, limit=limit
         )
 
-    def get_status_counts(self, as_of: date | None = None) -> ExpenseStatusCounts:
+    def get_status_counts(
+        self, as_of: date | None = None, currency: str | None = None
+    ) -> ExpenseStatusCounts:
         """Status counts for the filter-tab bar.
 
         Delegates to ExpenseStatisticsRepository.
         """
-        return ExpenseStatisticsRepository(self._db).status_counts(as_of)
+        return ExpenseStatisticsRepository(self._db).status_counts(as_of, currency)
 
     def get_statistics(
         self,

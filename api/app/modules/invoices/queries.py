@@ -44,9 +44,11 @@ def apply_invoice_filters(query, filters: InvoiceFilterParams | None):
 
     if not filters:
         return query
-    if filters.status:
+    if filters.wanted_statuses:
         status, _balance = Invoice.as_of_columns(filters.as_of)
-        query = query.filter(status == filters.status.value)
+        query = query.filter(status.in_(filters.wanted_statuses))
+    if filters.currency:
+        query = query.filter(Invoice.currency == filters.currency)
     if filters.customer_id:
         query = query.filter(Invoice.customer_id == filters.customer_id)
     if filters.date_from:
@@ -82,7 +84,10 @@ class InvoiceStatisticsRepository:
         self._db = db
 
     def status_counts(
-        self, customer_id: uuid.UUID | None = None, as_of: date | None = None
+        self,
+        customer_id: uuid.UUID | None = None,
+        as_of: date | None = None,
+        currency: str | None = None,
     ) -> InvoiceStatusCounts:
         """Get counts of invoices by status.
 
@@ -100,6 +105,8 @@ class InvoiceStatisticsRepository:
             )
             if customer_id:
                 query = query.filter(Invoice.customer_id == customer_id)
+            if currency:
+                query = query.filter(Invoice.currency == currency)
 
             counts_dict: dict[str, int] = {
                 row.shown_status: row.cnt for row in query.group_by("shown_status")

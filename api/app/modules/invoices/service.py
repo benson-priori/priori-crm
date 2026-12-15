@@ -311,13 +311,18 @@ class InvoiceService(SalesDocumentService):
         )
 
     def get_status_counts(
-        self, customer_id: uuid.UUID | None = None, as_of: date | None = None
+        self,
+        customer_id: uuid.UUID | None = None,
+        as_of: date | None = None,
+        currency: str | None = None,
     ) -> InvoiceStatusCounts:
         """Get counts of invoices by status.
 
         Delegates to InvoiceStatisticsRepository.
         """
-        return InvoiceStatisticsRepository(self._db).status_counts(customer_id, as_of)
+        return InvoiceStatisticsRepository(self._db).status_counts(
+            customer_id, as_of, currency
+        )
 
     def get_invoice_statistics(
         self,

@@ -14,6 +14,7 @@ from pydantic import (
 )
 
 from app.common.currencies import CurrencyCode
+from app.common.document_filters import DocumentFilterParams
 from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
@@ -700,7 +701,7 @@ class InvoiceCalculationResponse(BaseModel):
 # FILTER & SEARCH SCHEMAS
 
 
-class InvoiceFilterParams(BaseModel):
+class InvoiceFilterParams(DocumentFilterParams[InvoiceStatus]):
     """Query parameters for filtering invoices."""
 
     as_of: date | None = Field(
@@ -708,8 +709,6 @@ class InvoiceFilterParams(BaseModel):
         description="Work out status and balance on this date (default: today)",
         alias="asOf",
     )
-
-    status: InvoiceStatus | None = Field(None, description="Filter by status")
 
     customer_id: UUID | None = Field(
         None, description="Filter by customer", alias="customerId"
@@ -740,8 +739,6 @@ class InvoiceFilterParams(BaseModel):
         max_length=100,
         description="Search in invoice number, customer name, or reference",
     )
-
-    model_config = {"populate_by_name": True}
 
 
 # DETAIL VIEW SCHEMAS

@@ -14,11 +14,12 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.document_filters import STATUSES_HELP, CurrencyFilter
 from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import ModuleKey
+from app.constants.enums import InvoiceStatus, ModuleKey
 from app.modules.invoices.schemas import (
     InvoiceCalculationResponse,
     InvoiceCreate,
@@ -85,6 +86,10 @@ def create_invoice(
 )
 def list_invoices(
     service: InvoiceServiceDep,
+    statuses: Annotated[
+        list[InvoiceStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    currency: CurrencyFilter = None,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     status: Annotated[
@@ -148,6 +153,8 @@ def list_invoices(
 
     filters = InvoiceFilterParams(
         status=status,
+        statuses=statuses,
+        currency=currency,
         customer_id=customer_id,
         date_from=date_from,
         date_to=date_to,
@@ -171,6 +178,7 @@ def list_invoices(
 )
 def get_invoice_counts(
     service: InvoiceServiceDep,
+    currency: CurrencyFilter = None,
     customer_id: Annotated[
         UUID | None,
         Query(description="Filter by customer ID", alias="customerId"),
@@ -189,7 +197,7 @@ def get_invoice_counts(
     """
     Get invoice counts grouped by status.
     """
-    return service.get_status_counts(customer_id, as_of)
+    return service.get_status_counts(customer_id, as_of, currency)
 
 
 # CALCULATIONS
@@ -285,6 +293,10 @@ def calculate_invoice_totals(
 )
 async def export_invoices_to_excel(
     service: InvoiceServiceDep,
+    statuses: Annotated[
+        list[InvoiceStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    currency: CurrencyFilter = None,
     status: Annotated[str | None, Query()] = None,
     customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
     date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
@@ -307,6 +319,8 @@ async def export_invoices_to_excel(
 
     filters = InvoiceFilterParams(
         status=status,
+        statuses=statuses,
+        currency=currency,
         customer_id=customer_id,
         date_from=date_from,
         date_to=date_to,
