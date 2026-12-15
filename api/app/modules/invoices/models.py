@@ -16,9 +16,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    case,
     func,
-    literal,
     select,
     text,
 )
@@ -28,6 +26,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.common.database import Base
 from app.common.financial import calculate_discount, get_tax_rate
+from app.common.payment_status import payment_status, payment_status_case
 from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
 from app.constants.enums import (
@@ -410,21 +409,24 @@ class Invoice(TenantScoped, Base):
         stored = InvoiceStatus(self.stored_status or InvoiceStatus.DRAFT)
         if stored != InvoiceStatus.SENT:
             return stored
-        if (balance or Decimal("0")) <= 0:
-            return InvoiceStatus.PAID
-        if self.due_date < as_of:
-            return InvoiceStatus.OVERDUE
-        return InvoiceStatus.PARTIAL if paid > 0 else InvoiceStatus.SENT
+        return payment_status(
+            InvoiceStatus.SENT,
+            paid=paid,
+            balance=balance,
+            due_date=self.due_date,
+            as_of=as_of,
+        )
 
     @classmethod
     def _status_case(cls, paid: Any, balance: Any, as_of: date) -> ColumnElement[str]:
         """SQL twin of _derive_status."""
-        return case(
-            (cls.stored_status != InvoiceStatus.SENT.value, cls.stored_status),
-            (balance <= 0, literal(InvoiceStatus.PAID.value)),
-            (cls.due_date < as_of, literal(InvoiceStatus.OVERDUE.value)),
-            (paid > 0, literal(InvoiceStatus.PARTIAL.value)),
-            else_=literal(InvoiceStatus.SENT.value),
+        return payment_status_case(
+            cls.stored_status,
+            InvoiceStatus.SENT,
+            paid=paid,
+            balance=balance,
+            due_date=cls.due_date,
+            as_of=as_of,
         )
 
     @classmethod

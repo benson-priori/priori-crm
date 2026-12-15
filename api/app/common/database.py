@@ -1,9 +1,10 @@
 """Database configuration with connection pooling and session management."""
 
 import logging
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
 from fastapi import Request
 from sqlalchemy import MetaData, create_engine, event, text
@@ -129,6 +130,27 @@ def assert_version(
                 f"{current_version}). Please refresh and try again."
             ),
         )
+
+
+def lock_rows[Row: "Base"](db: Session, model: type[Row], *ids: uuid.UUID) -> list[Row]:
+    """Lock rows of ``model`` until the transaction ends and re-read them.
+
+    Always in id order, so two requests that need the same pair of rows
+    cannot deadlock. ``key_share`` lets other sessions keep inserting rows
+    that merely reference them.
+    """
+    # The session does not autoflush, and populate_existing would discard
+    # changes still waiting in memory.
+    db.flush()
+    row_id = cast(Any, model).id
+    return (
+        db.query(model)
+        .filter(row_id.in_(set(ids)))
+        .order_by(row_id)
+        .populate_existing()
+        .with_for_update(key_share=True)
+        .all()
+    )
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

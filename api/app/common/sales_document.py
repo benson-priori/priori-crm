@@ -1,21 +1,13 @@
-"""What invoices and quotes do the same way: pricing, editing and issuing."""
+"""What invoices and quotes do the same way: customer, currency and issuing."""
 
 import uuid
-from collections.abc import Iterable
 from datetime import date, timedelta
-from decimal import Decimal
-from typing import Any, ClassVar
+from typing import Any
 
-from app.common.audit import record_audit_event
-from app.common.document_service import BaseDocumentService, document_settings
+from app.common.document_service import document_settings
 from app.common.exceptions import BadRequestException
-from app.common.financial import (
-    DocumentTotals,
-    apply_document_totals,
-    build_line_items,
-    validate_document_vat_rate_for_date,
-    validate_line_item_treatments_for_date,
-)
+from app.common.financial import DocumentTotals
+from app.common.priced_document import PricedDocumentService
 from app.constants.enums import DiscountType
 from app.modules.customers import billing
 from app.modules.customers.models import Customer
@@ -53,12 +45,15 @@ AUDITED_FIELDS = (
 )
 
 
-class SalesDocumentService(BaseDocumentService):
+class SalesDocumentService(PricedDocumentService):
     """Base of InvoiceService and QuoteService."""
 
-    #: The line-item model, and its column pointing back at the document.
-    _line_model: ClassVar[Any]
-    _line_parent: ClassVar[str]
+    _party_field = "customer_id"
+    _date_field = "transaction_date"
+    _due_field = "due_date"
+    _pricing_fields = PRICING_FIELDS
+    _required_fields = REQUIRED_FIELDS
+    _audited_fields = AUDITED_FIELDS
 
     # Customer and currency
 
@@ -93,56 +88,16 @@ class SalesDocumentService(BaseDocumentService):
             days = document_settings(self._db).invoice_due_days
         return start + timedelta(days=days)
 
-    # Lines and totals
+    # Lines
 
     def _price_lines(
         self, raw_lines: list[Any], tax_point: date, pricing: dict[str, Any]
     ) -> tuple[list[dict], DocumentTotals]:
-        """Build line rows from a request, with the document's totals."""
-        validate_document_vat_rate_for_date(pricing["vat_rate"], tax_point)
-        lines = build_line_items(raw_lines, tax_point_date=tax_point)
+        lines, totals = super()._price_lines(raw_lines, tax_point, pricing)
         # The shared builder knows nothing of products: record which
         # catalogue product each line was priced from (checked to exist here).
         attach_product_ids(self._db, lines, raw_lines)
-        return lines, apply_document_totals(lines, **pricing)
-
-    def _add_lines(self, document: Any, lines: Iterable[dict]) -> None:
-        for line in lines:
-            columns = {k: v for k, v in line.items() if hasattr(self._line_model, k)}
-            self._db.add(
-                self._line_model(**{self._line_parent: document.id}, **columns)
-            )
-        self._db.flush()
-        # The collection may have been loaded before the rows changed.
-        self._db.expire(document, ["line_items"])
-
-    def _set_totals(self, document: Any, totals: DocumentTotals) -> None:
-        document.subtotal = totals.subtotal
-        document.tax_total = totals.tax_total
-        document.total_due = totals.total_due
-
-    def _reprice(self, document: Any) -> None:
-        """Work the totals out again from the lines already stored."""
-        lines = list(document.line_items)
-        if not lines:
-            return
-        values = [
-            {
-                "line_total": Decimal(str(line.line_total)),
-                "tax_type": line.tax_type,
-                "tax_amount": Decimal(str(line.tax_amount)),
-            }
-            for line in lines
-        ]
-        totals = apply_document_totals(
-            values, **{name: getattr(document, name) for name in PRICING_FIELDS}
-        )
-        for line, value in zip(lines, values, strict=True):
-            line.tax_type = value["tax_type"]
-            line.tax_amount = value["tax_amount"]
-            if hasattr(self._line_model, "taxable_value"):
-                line.taxable_value = value["taxable_value"]
-        self._set_totals(document, totals)
+        return lines, totals
 
     # Creating
 
@@ -220,6 +175,10 @@ class SalesDocumentService(BaseDocumentService):
 
     # Editing
 
+    def _prepare_edit(self, document: Any, changes: dict[str, Any]) -> None:
+        self._pair_discount(changes)
+        self._resolve_customer_change(document, changes)
+
     @staticmethod
     def _pair_discount(changes: dict[str, Any]) -> None:
         """Clear the discount value that does not go with a new type."""
@@ -255,98 +214,6 @@ class SalesDocumentService(BaseDocumentService):
             (customer,) = billing.lock_customers(self._db, customer_id)
         changes["currency"] = self._document_currency(
             customer, requested, deal_id=deal_id
-        )
-
-    def _apply_edit(self, document: Any, changes: dict[str, Any]) -> None:
-        """Apply an edit to a row-locked document.
-
-        Totals are worked out again only when the edit sends lines or changes
-        a discount or VAT field: correcting the notes of an issued document
-        never alters its figures. Edits to an issued document are audited.
-        """
-        for name in REQUIRED_FIELDS:
-            if name in changes and changes[name] is None:
-                del changes[name]
-        self._pair_discount(changes)
-        self._resolve_customer_change(document, changes)
-
-        def after(name: str) -> Any:
-            return changes.get(name, getattr(document, name))
-
-        transaction_date = after("transaction_date")
-        if after("due_date") < transaction_date:
-            raise BadRequestException(
-                detail="due_date must be on or after transaction_date",
-                field="due_date",
-            )
-        pricing = {name: after(name) for name in PRICING_FIELDS}
-        if pricing["vat_enabled"] and pricing["vat_rate"] is None:
-            raise BadRequestException(
-                detail="vat_rate is required when vat_enabled is true",
-                field="vat_rate",
-            )
-        reprice = any(pricing[name] != getattr(document, name) for name in pricing)
-        if reprice or "transaction_date" in changes:
-            validate_document_vat_rate_for_date(pricing["vat_rate"], transaction_date)
-
-        raw_lines = changes.pop("line_items", None)
-        issued = document.stored_status != self._send_draft_status
-        before = self._audit_image(document) if issued else {}
-
-        if raw_lines is not None:
-            lines, totals = self._price_lines(raw_lines, transaction_date, pricing)
-            self._db.query(self._line_model).filter(
-                getattr(self._line_model, self._line_parent) == document.id
-            ).delete()
-            self._add_lines(document, lines)
-        elif "transaction_date" in changes:
-            validate_line_item_treatments_for_date(
-                document.line_items, transaction_date
-            )
-
-        for name, value in changes.items():
-            setattr(document, name, value)
-        if raw_lines is not None:
-            self._set_totals(document, totals)
-        elif reprice:
-            self._reprice(document)
-
-        document.version += 1
-        self._db.flush()
-        if "customer_id" in changes:
-            self._db.expire(document, ["customer"])
-
-        if issued:
-            self._record_edit(document, before)
-
-    @staticmethod
-    def _audit_image(document: Any) -> dict[str, Any]:
-        """The figures and parties of a document, as stored in the audit trail."""
-
-        def text(value: Any) -> str | None:
-            return None if value is None else str(value)
-
-        image: dict[str, Any] = {
-            name: text(getattr(document, name)) for name in AUDITED_FIELDS
-        }
-        image["lines"] = [
-            [line.item_name, text(line.quantity), text(line.unit_price), line.tax_type]
-            for line in document.line_items
-        ]
-        return image
-
-    def _record_edit(self, document: Any, before: dict[str, Any]) -> None:
-        """Audit what an edit changed on an issued document."""
-        after = self._audit_image(document)
-        changed = [name for name in before if before[name] != after[name]]
-        record_audit_event(
-            self._db,
-            actor_id=self._actor_id,
-            entity_type=self._document_noun,
-            entity_id=document.id,
-            action="edited_after_issue",
-            before={name: before[name] for name in changed},
-            after={name: after[name] for name in changed},
         )
 
     # Issuing

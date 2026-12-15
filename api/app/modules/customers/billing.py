@@ -13,29 +13,15 @@ from decimal import Decimal
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from app.common.database import lock_rows
 from app.common.exceptions import BadRequestException, NotFoundException
 from app.constants.enums import CustomerStatus
 from app.modules.customers.models import Customer
 
 
 def lock_customers(db: Session, *customer_ids: uuid.UUID) -> list[Customer]:
-    """Lock customer rows until the transaction ends and re-read them.
-
-    Always in id order, so two requests that need the same pair of customers
-    cannot deadlock. ``key_share`` lets other sessions keep inserting rows
-    that merely reference the customer.
-    """
-    # The session does not autoflush, and populate_existing would discard
-    # changes still waiting in memory.
-    db.flush()
-    return (
-        db.query(Customer)
-        .filter(Customer.id.in_(set(customer_ids)))
-        .order_by(Customer.id)
-        .populate_existing()
-        .with_for_update(key_share=True)
-        .all()
-    )
+    """Lock customer rows until the transaction ends and re-read them."""
+    return lock_rows(db, Customer, *customer_ids)
 
 
 def lock_billable_customer(db: Session, customer_id: uuid.UUID, noun: str) -> Customer:

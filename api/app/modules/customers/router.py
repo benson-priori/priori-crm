@@ -20,7 +20,13 @@ from app.common.exceptions import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.common.statement import StatementRange
+from app.common.statement_api import (
+    PeriodEndParam,
+    PeriodStartParam,
+    StatementRangeParam,
+    safe_filename_token,
+    statement_file,
+)
 from app.constants.enums import BillingCurrency, UserRole
 from app.modules.customers.schemas import (
     BillingProfileResponse,
@@ -41,20 +47,6 @@ from app.modules.invoices.schemas import CustomerPayment
 logger = logging.getLogger(__name__)
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
-
-# The period of a statement, shared by the statement and its two exports.
-PeriodStartParam = Annotated[
-    date | None,
-    Query(description="First day (default: 12 months before the last day)"),
-]
-PeriodEndParam = Annotated[date | None, Query(description="Last day (default: today)")]
-StatementRangeParam = Annotated[
-    StatementRange | None,
-    Query(
-        alias="range",
-        description="Period preset, instead of dates (custom = the two dates)",
-    ),
-]
 
 
 @router.post(
@@ -500,28 +492,6 @@ def generate_customer_statement(
     return statement
 
 
-def _safe_filename_token(value: str) -> str:
-    """Reduce a value to a safe Content-Disposition filename token.
-
-    Keeps alphanumerics, dash and underscore; collapses everything else to
-    underscores so a value can never break the header or escape the filename.
-    """
-    import re
-
-    token = re.sub(r"[^A-Za-z0-9_-]+", "_", value).strip("_")
-    return token or "customer"
-
-
-def _statement_file(content: bytes, name: str, media_type: str) -> StreamingResponse:
-    import io
-
-    return StreamingResponse(
-        io.BytesIO(content),
-        media_type=media_type,
-        headers={"Content-Disposition": f'attachment; filename="{name}"'},
-    )
-
-
 @router.get(
     "/{customer_id}/statement/pdf",
     summary="Download customer statement as PDF",
@@ -558,9 +528,9 @@ async def download_customer_statement_pdf(
         "customer_statement_pdf_downloaded",
         {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
     )
-    return _statement_file(
+    return statement_file(
         pdf_data,
-        f"{_safe_filename_token(statement.statement_number)}.pdf",
+        f"{safe_filename_token(statement.statement_number, 'statement')}.pdf",
         "application/pdf",
     )
 
@@ -602,8 +572,8 @@ async def export_customer_statement_excel(
         "customer_statement_excel_exported",
         {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
     )
-    account = _safe_filename_token(statement.customer.customer_code or "")
-    return _statement_file(
+    account = safe_filename_token(statement.customer.customer_code or "", "customer")
+    return statement_file(
         xlsx_bytes,
         f"Statement_{account}_{statement.period_start}_to_{statement.period_end}.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

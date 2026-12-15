@@ -324,7 +324,7 @@ class DocumentSendMixin:
 
         # Issue a draft before writing the email, which quotes the total.
         sent_at = datetime.now(UTC)
-        if entity.status == self._send_draft_status:
+        if entity.stored_status == self._send_draft_status:
             self._issue(entity, sent_at)
 
         email_subject = subject or self._generate_email_subject(entity)
