@@ -20,6 +20,7 @@ from app.common.exceptions import (
 )
 from app.common.pagination import PaginationParams
 from app.constants.enums import (
+    Currency,
     PaymentMethod,
     PurchaseCategory,
     PurchaseOrderStatus,
@@ -41,7 +42,8 @@ from app.modules.purchase_orders.schemas import (
     PurchaseOrderReceive,
     PurchaseOrderUpdate,
 )
-from app.modules.reports.queries import ReportsRepository
+from app.modules.reports.service import ReportsService
+from app.modules.statements.schemas import RangePreset, ReportPeriod
 from app.modules.vendors.models import Vendor
 from app.modules.vendors.schemas import VendorFilterParams, VendorUpdate
 from app.modules.vendors.service import VendorService
@@ -81,6 +83,10 @@ postgres_only = pytest.mark.skipif(not USING_POSTGRES, reason="PostgreSQL only")
 @pytest.fixture
 def vendor(db) -> Vendor:
     return make_vendor(db)
+
+
+def _report_period() -> ReportPeriod:
+    return ReportPeriod.resolve(RangePreset.CUSTOM, day(-1), day(0))
 
 
 def audit_actions(db, record) -> list[str]:
@@ -424,16 +430,17 @@ def test_an_order_is_a_commitment_never_a_payable(db, vendor):
     )
 
     # Reports: the billed part is spend, and only the rest is committed.
-    reports = ReportsRepository(db)
-    summary = reports.purchases_summary(day(-1), day(0), "KES")
-    assert (summary.actual_spend, summary.po_commitments) == (
+    reports = ReportsService(db)
+    today = _report_period()
+    metrics = reports.get_purchases_summary(today, Currency.KES).metrics
+    assert (metrics.actual_spend, metrics.po_ordered, metrics.po_not_yet_billed) == (
         Decimal("400.00"),
+        Decimal("2000.00"),
         Decimal("1600.00"),
     )
-    assert summary.outstanding_payables == Decimal("400.00")
-    ledger = reports.purchases_ledger(day(-1), day(0), "KES")
-    assert sum(row.amount for row in ledger) == Decimal("2000.00")
-    assert {row.balance_due for row in ledger if row.source_type != "expense"} == {0}
+    assert metrics.outstanding_payables == Decimal("400.00")
+    ledger = reports.list_purchases_ledger(today, Currency.KES, PAGE).items
+    assert [row.amount for row in ledger] == [Decimal("400.00")]
 
 
 # Expenses
@@ -456,12 +463,13 @@ def test_expense_totals_take_the_discount_before_vat(db, vendor):
         Decimal("42.00"),
         Decimal("304.52"),
     )
-    by_type = ReportsRepository(db).tax_by_type_purchases(day(-1), day(0), "KES")
+    reports, today = ReportsService(db), _report_period()
+    by_type = reports.get_tax_report(today, Currency.KES).purchases_by_tax_type
     assert [(r.tax_type, r.taxable_value, r.tax_amount) for r in by_type] == [
         ("vat_16", Decimal("262.52"), Decimal("42.00"))
     ]
-    spend = ReportsRepository(db).spend_by_vendor(day(-1), day(0), "KES")
-    assert [row.amount for row in spend] == [Decimal("262.52")]
+    spend = reports.get_purchases_summary(today, Currency.KES).vendors
+    assert [row.actual_spend for row in spend] == [Decimal("262.52")]
 
 
 def test_line_tax_follows_the_discount_in_the_tax_report(db, vendor):
@@ -471,7 +479,8 @@ def test_line_tax_follows_the_discount_in_the_tax_report(db, vendor):
         lines=[line("100.00", "1", TaxType.VAT_16), line("100.00")],
         discount_percentage=Decimal("50"),
     )
-    rows = ReportsRepository(db).tax_by_type_purchases(day(-1), day(0), "KES")
+    report = ReportsService(db).get_tax_report(_report_period(), Currency.KES)
+    rows = report.purchases_by_tax_type
     assert {(r.tax_type, r.taxable_value, r.tax_amount) for r in rows} == {
         ("vat_16", Decimal("50.00"), Decimal("8.00")),
         ("no_tax", Decimal("50.00"), Decimal("0.00")),

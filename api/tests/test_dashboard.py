@@ -1,7 +1,7 @@
 """Dashboard read-model tests.
 
 Covers: granularity auto-selection and bucket math (pure), summary-card
-parity with the statements overview, receivables and new-customer
+figures, receivables and new-customer
 windows with zero-safe deltas, cashflow-series zero-fill / exclusions /
 currency isolation / explicit granularity, top-sales grouping, ordering
 and limit, and recent-transaction ordering, signs and enrichment.
@@ -16,12 +16,9 @@ from itertools import pairwise
 
 import pytest
 
+from app.common.report_periods import Granularity, build_buckets
 from app.constants.enums import Currency
-from app.modules.dashboard.schemas import (
-    Granularity,
-    build_buckets,
-    resolve_granularity,
-)
+from app.modules.dashboard.schemas import resolve_granularity
 from app.modules.dashboard.service import DashboardService
 from app.modules.statements.schemas import RangePreset, ResolvedPeriod
 from tests.test_statements import (
@@ -83,15 +80,13 @@ class TestGranularityAndBuckets:
 
 
 class TestSummary:
-    def test_income_and_expenses_match_statements_overview(self, db):
+    def test_income_and_expenses_compare_with_the_window_before(self, db):
         _seed_october(db)
-        service = DashboardService(db)
-        summary = service.get_summary(PERIOD, Currency.KES)
-        overview = service.get_overview(PERIOD, Currency.KES)
-        # Verbatim reuse: the dashboard cards can never disagree with the
-        # statements overview for the same window.
-        assert summary.income == overview.total_revenue
-        assert summary.expenses == overview.total_expenses
+        summary = DashboardService(db).get_summary(PERIOD, Currency.KES)
+        income, expenses = summary.income, summary.expenses
+        assert (income.amount, income.previous_amount) == (1750, 800)
+        assert income.change_percent == pytest.approx(118.75)
+        assert (expenses.amount, expenses.previous_amount) == (300, 100)
 
     def test_balance_is_outstanding_receivables(self, db):
         customer = _customer(db)
@@ -180,15 +175,13 @@ class TestCashflowSeries:
         assert result.total_expense == Decimal("300.00")
         assert result.net_total == Decimal("1450.00")
 
-    def test_series_totals_match_overview_for_tax_free_data(self, db):
-        # The fixtures carry no tax, so the tax-inclusive cash view must
-        # equal the pre-tax overview totals.
+    def test_series_totals_match_the_summary_cards(self, db):
         _seed_october(db)
         service = DashboardService(db)
         series = service.get_cashflow_series(PERIOD, Currency.KES)
-        overview = service.get_overview(PERIOD, Currency.KES)
-        assert series.total_income == overview.total_revenue.amount
-        assert series.total_expense == overview.total_expenses.amount
+        summary = service.get_summary(PERIOD, Currency.KES)
+        assert series.total_income == summary.income.amount
+        assert series.total_expense == summary.expenses.amount
 
     def test_draft_canceled_and_foreign_currency_excluded(self, db):
         customer, vendor, *_ = _seed_october(db)

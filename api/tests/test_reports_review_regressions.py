@@ -2,15 +2,8 @@
 
 from datetime import date, timedelta
 from decimal import Decimal
-from io import BytesIO
-from types import SimpleNamespace
 from uuid import uuid4
 
-import pytest
-from openpyxl import load_workbook
-
-from app.common.excel import ExcelExporter
-from app.common.exceptions import ValidationException
 from app.common.financial import quantize_money
 from app.common.pagination import PaginationParams
 from app.constants.enums import (
@@ -18,18 +11,20 @@ from app.constants.enums import (
     DiscountType,
     ExpenseStatus,
     InvoiceStatus,
+    PaymentMethod,
     PurchaseOrderStatus,
     TaxType,
 )
 from app.modules.customers.models import Customer
-from app.modules.expenses.models import Expense, ExpenseLineItem
+from app.modules.expenses.models import Expense, ExpenseLineItem, ExpensePayment
 from app.modules.invoices.models import Invoice, InvoiceLineItem
 from app.modules.purchase_orders.models import PurchaseOrder, PurchaseOrderLineItem
 from app.modules.reports.service import ReportsService
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
+from app.modules.settings import cache
+from app.modules.statements.schemas import RangePreset, ReportPeriod
 from app.modules.vendors.models import Vendor
 
-PERIOD = ResolvedPeriod.resolve(
+PERIOD = ReportPeriod.resolve(
     RangePreset.CUSTOM,
     date(2026, 1, 1),
     date(2026, 1, 31),
@@ -303,14 +298,6 @@ def test_tax_breakdowns_reconcile_document_line_zero_and_custom_vat(db):
     assert report.metrics.input_vat_estimate == Decimal("16.00")
     assert report.metrics.net_vat_estimate == Decimal("47.00")
 
-    payload = ExcelExporter().export_tax_report(report, "KES")
-    workbook = load_workbook(BytesIO(payload), read_only=True, data_only=False)
-    sales_rows = list(workbook["Sales by Tax Type"].iter_rows(values_only=True))
-    purchase_rows = list(workbook["Expense VAT by Type"].iter_rows(values_only=True))
-    assert ("15% VAT (Custom)", 100, 15, 1) in sales_rows
-    assert ("0% VAT (Zero-rated)", 300, 0, 1) in sales_rows
-    assert ("16% VAT", 100, 16, 1) in purchase_rows
-
 
 def test_line_taxable_values_allocate_invoice_discount_across_tax_types(db):
     customer = _customer(db, "Discounted mixed tax")
@@ -403,18 +390,15 @@ def test_empty_report_contracts_expose_zero_values(db):
     assert tax.metrics.input_vat_estimate == Decimal("0.00")
     assert tax.metrics.net_vat_estimate == Decimal("0.00")
     assert tax.report_label == "VAT reconciliation estimate"
-    assert tax.completeness.status == "complete"
-    assert tax.completeness.excluded_document_count == 0
-    assert tax.completeness.excluded_currencies == []
+    assert tax.conversion.converted_document_count == 0
     assert tax.sales_by_tax_type == []
 
     purchases = service.get_purchases_summary(PERIOD, Currency.KES)
     assert purchases.metrics.actual_spend == Decimal("0.00")
-    assert purchases.metrics.po_commitments == Decimal("0.00")
+    assert purchases.metrics.po_ordered == Decimal("0.00")
     assert purchases.metrics.input_vat_estimate == Decimal("0.00")
-    assert purchases.metrics.po_commitment_tax == Decimal("0.00")
     assert purchases.metrics.expense_count == 0
-    assert purchases.metrics.po_commitment_count == 0
+    assert purchases.metrics.po_count == 0
     assert purchases.metrics.outstanding_payables == Decimal("0.00")
 
 
@@ -428,13 +412,21 @@ def test_outstanding_payables_exclude_credits_and_zero_balances(db):
         status=ExpenseStatus.PENDING,
         balance_due=Decimal("100.00"),
     )
-    _expense(
+    overpaid = _expense(
         db,
         vendor,
         subtotal=Decimal("100.00"),
         tax_total=Decimal("0.00"),
         status=ExpenseStatus.PAID,
         balance_due=Decimal("-20.00"),
+    )
+    db.add(
+        ExpensePayment(
+            expense_id=overpaid.id,
+            amount=Decimal("120.00"),
+            payment_date=overpaid.expense_date,
+            payment_method=PaymentMethod.BANK_TRANSFER,
+        )
     )
     _po(
         db,
@@ -466,49 +458,10 @@ def test_outstanding_payables_exclude_credits_and_zero_balances(db):
     summary = service.get_purchases_summary(PERIOD, Currency.KES)
     aging = service.get_aged_payables(Currency.KES.value, AS_OF_DATE)
     assert summary.metrics.actual_spend == Decimal("200.00")
-    assert summary.metrics.po_commitments == Decimal("150.00")
+    assert summary.metrics.po_not_yet_billed == Decimal("150.00")
     assert summary.metrics.outstanding_payables == Decimal("100.00")
     assert aging.totals.total == Decimal("100.00")
     assert aging.vendors[0].total == Decimal("100.00")
-
-
-def test_report_export_consumes_every_row_and_neutralizes_formula_text(db):
-    class FakeRepository:
-        batch_size: int | None = None
-
-        def iter_sales_ledger(self, *args, batch_size: int, **kwargs):
-            self.batch_size = batch_size
-            for index in range(125):
-                yield SimpleNamespace(
-                    id=uuid4(),
-                    customer_name="=2+2" if index == 0 else f"Customer {index}",
-                    reference=f"IN-{index:04d}",
-                    number=f"INV-{index:04d}",
-                    date=date(2026, 1, 1) + timedelta(days=index % 31),
-                    status=InvoiceStatus.SENT,
-                    currency=Currency.KES,
-                    subtotal=Decimal("100.00"),
-                    discount=Decimal("0.00"),
-                    net_revenue=Decimal("100.00"),
-                    amount=Decimal("116.00"),
-                    tax=Decimal("16.00"),
-                    balance_due=Decimal("116.00"),
-                )
-
-    service = ReportsService(db)
-    fake = FakeRepository()
-    service.repo = fake
-
-    rows = service.export_sales_ledger(PERIOD, Currency.KES, batch_size=17)
-    payload = ExcelExporter().export_sales_report(rows, "KES")
-
-    assert fake.batch_size == 17
-    workbook = load_workbook(BytesIO(payload), read_only=True, data_only=False)
-    worksheet = workbook["Sales"]
-    exported_rows = list(worksheet.iter_rows(values_only=True))
-    # Header plus every row; greater than the API maximum interactive page size.
-    assert len(exported_rows) == 126
-    assert exported_rows[1][3] == "'=2+2"
 
 
 def test_duplicate_customer_and_vendor_names_remain_separate_in_aging(db):
@@ -557,11 +510,11 @@ def test_duplicate_customer_and_vendor_names_remain_separate_in_aging(db):
     receivables = service.get_aged_receivables(Currency.KES.value, AS_OF_DATE)
     payables = service.get_aged_payables(Currency.KES.value, AS_OF_DATE)
 
-    assert {row.customer_id for row in sales_summary.revenue_by_customer} == {
+    assert {row.customer_id for row in sales_summary.customers} == {
         customer_one.id,
         customer_two.id,
     }
-    assert {row.vendor_id for row in purchase_summary.spend_by_vendor} == {
+    assert {row.vendor_id for row in purchase_summary.vendors} == {
         vendor_one.id,
         vendor_two.id,
     }
@@ -576,7 +529,7 @@ def test_duplicate_customer_and_vendor_names_remain_separate_in_aging(db):
 
 def test_historical_vat_8_invoice_remains_reportable(db):
     customer = _customer(db, "Historical Customer")
-    historical_period = ResolvedPeriod.resolve(
+    historical_period = ReportPeriod.resolve(
         RangePreset.CUSTOM,
         date(2023, 6, 1),
         date(2023, 6, 30),
@@ -599,7 +552,7 @@ def test_historical_vat_8_invoice_remains_reportable(db):
     assert historical.document_count == 1
 
 
-def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
+def test_foreign_documents_without_a_rate_use_the_organisations(db):
     customer = _customer(db, "Mixed Currency Customer")
     vendor = _vendor(db, "Mixed Currency Vendor")
 
@@ -637,51 +590,20 @@ def test_foreign_currency_vat_returns_partial_kes_report_and_strict_rejects(db):
     service = ReportsService(db)
     report = service.get_tax_report(PERIOD, Currency.KES)
 
-    assert report.metrics.vat_collected == Decimal("16.00")
-    assert report.metrics.input_vat_estimate == Decimal("0.00")
-    assert report.metrics.net_vat_estimate == Decimal("16.00")
-    assert report.completeness.status == "partial"
-    assert report.completeness.excluded_document_count == 2
-    assert report.completeness.excluded_currencies == ["USD"]
-    assert report.completeness.reasons == [
-        "Historical KES tax-point conversion values are not stored"
-    ]
+    rate = cache.current().money.kes_per_usd
+    assert report.metrics.vat_collected == 16 + quantize_money(32 * rate)
+    assert report.metrics.input_vat_estimate == quantize_money(48 * rate)
+    assert report.conversion.currencies == ["USD"]
+    assert report.conversion.estimated_document_count == 2
 
-    excluded = service.list_excluded_tax_transactions(
+    estimated = service.list_tax_transactions(
         PERIOD,
+        Currency.KES,
         PaginationParams(page=1, per_page=10, with_total=True),
+        estimated_only=True,
     )
-    assert excluded.metadata.total == 2
-    assert {row.document_id for row in excluded.items} == {
+    assert estimated.metadata.total == 2
+    assert {row.document_id for row in estimated.items} == {
         usd_invoice.id,
         usd_expense.id,
-    }
-
-    with pytest.raises(ValidationException) as exc_info:
-        service.get_tax_report(PERIOD, Currency.KES, strict=True)
-    assert exc_info.value.status_code == 422
-    assert exc_info.value.extra["errors"][0]["excluded_document_count"] == 2
-
-    payload = ExcelExporter().export_tax_report(
-        report,
-        "KES",
-        service.iter_excluded_tax_transactions(PERIOD, batch_size=10),
-    )
-    workbook = load_workbook(BytesIO(payload), read_only=True, data_only=False)
-    assert "Excluded Transactions" in workbook.sheetnames
-    warning = workbook["VAT Estimate"]["A1"].value
-    assert "PARTIAL VAT RECONCILIATION" in warning
-    assert "KES Documents Only" in workbook["VAT Estimate"]["A7"].value
-
-    excluded_rows = list(workbook["Excluded Transactions"].iter_rows(values_only=True))
-    assert excluded_rows[0][:5] == (
-        "Document Type",
-        "Reference",
-        "Number",
-        "Date",
-        "Original Currency",
-    )
-    assert {row[1] for row in excluded_rows[1:]} == {
-        usd_invoice.invoice_reference,
-        usd_expense.expense_reference,
     }

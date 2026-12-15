@@ -67,6 +67,7 @@ class TestReading:
             "locale",
             "money",
             "documents",
+            "reports",
             "sales_desk",
             "security",
         }

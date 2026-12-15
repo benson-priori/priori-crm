@@ -154,11 +154,11 @@ class TestSections:
         assert "catalogue" not in sales_desk
         assert "products" not in sections
 
-    def test_managers_edit_money_documents_and_sales_desk_only(self, client, db):
+    def test_managers_edit_only_the_business_sections(self, client, db):
         manager = _seed_user(db, UserRole.MANAGER)
         sections = client.get(SETTINGS, headers=_auth(manager)).json()["sections"]
         editable = {s["key"] for s in sections if s["canEdit"]}
-        assert editable == {"money", "documents", "sales_desk"}
+        assert editable == {"money", "documents", "reports", "sales_desk"}
 
         assert (
             _save(client, manager, "documents", {"invoiceDueDays": 14}).status_code
