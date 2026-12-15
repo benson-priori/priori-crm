@@ -15,7 +15,7 @@ Delivery surface:
 Scheduling: one external scheduler (GitLab scheduled pipeline /
 k8s CronJob / cron + curl) should periodically call the internal job
 endpoints: ``/invoices/internal/transition-overdue``,
-``/quotes/internal/transition-expired``, ``/auth/internal/purge-otps`` and
+``/expenses/internal/transition-overdue``, ``/auth/internal/purge-otps`` and
 ``/internal/email-outbox/drain``. Alert if a job has not run in its window.
 
 PDF attachments are rendered at delivery time from the document

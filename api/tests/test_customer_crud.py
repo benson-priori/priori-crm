@@ -58,7 +58,7 @@ def test_duplicate_email_rejected_case_insensitive(db):
 def test_list_excludes_soft_deleted_by_default(db):
     svc = CustomerService(db)
     keep = svc.create(_create_payload(email="keep@acme.com"))
-    gone = svc.create(_create_payload(email="gone@acme.com"))
+    gone = svc.create(_create_payload(email="gone@acme.com", company_name="Gone Ltd"))
     svc.delete(gone.id)  # soft delete
 
     result = svc.list_customers(PaginationParams(page=1, per_page=50))
@@ -137,7 +137,7 @@ def test_multiple_customers_may_omit_email(db):
     """
     svc = CustomerService(db)
     first = svc.create(_create_payload(email=None))
-    second = svc.create(_create_payload(email=None))
+    second = svc.create(_create_payload(email=None, company_name="Beta Ltd"))
 
     assert first.id != second.id
 
@@ -155,7 +155,7 @@ def test_update_can_clear_email(db):
     """Clearing an address is allowed and does not report a false conflict."""
     svc = CustomerService(db)
     other = svc.create(_create_payload(email=None))
-    c = svc.create(_create_payload(email="clearme@acme.com"))
+    c = svc.create(_create_payload(email="clearme@acme.com", company_name="Beta Ltd"))
 
     updated = svc.update(c.id, CustomerUpdate(email=None), expected_version=c.version)
 

@@ -144,7 +144,7 @@ class TestSections:
             documents["quotePrefix"],
             documents["expensePrefix"],
             documents["purchaseOrderPrefix"],
-        ) == ("IN", "QT", "EXP", "PO")
+        ) == ("INV", "QT", "EXP", "PO")
         assert documents["invoiceTerms"] is None
         assert documents["purchaseOrderTerms"] == DEFAULT_PURCHASE_ORDER_TERMS
         assert documents["jurisdiction"] == "KE"

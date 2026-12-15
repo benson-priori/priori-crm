@@ -121,7 +121,7 @@ class TestCurrencyCheckConstraint:
 
 
 class TestBalanceNonDrift:
-    def test_balance_resyncs_on_cancel_after_partial_payment(self, db):
+    def test_balance_follows_send_payment_and_cancel(self, db):
         customer = _customer(db, email="bal1@acme.test")
         service = InvoiceService(db)
 
@@ -139,42 +139,47 @@ class TestBalanceNonDrift:
         db.refresh(customer)
         assert customer.balance == Decimal("60.00")
 
-        # Canceling must remove the invoice from the outstanding balance.
-        service.cancel_invoice(invoice.id)
+        # An invoice with payments cannot be cancelled; one without can, and
+        # then no longer counts in what the customer owes.
+        with pytest.raises(BadRequestException, match="payments"):
+            service.cancel_invoice(invoice.id)
+        other = service.create(_invoice_create(customer.id))
+        service.mark_as_sent(other.id)
         db.refresh(customer)
-        assert customer.balance == Decimal("0.00")
+        assert customer.balance == Decimal("160.00")
+        service.cancel_invoice(other.id)
+        db.refresh(customer)
+        assert customer.balance == Decimal("60.00")
 
-    def test_sent_invoice_edit_is_rejected_without_balance_drift(self, db):
+    def test_sent_invoice_edit_moves_the_balance_with_the_total(self, db):
         customer = _customer(db, email="bal2@acme.test")
         service = InvoiceService(db)
 
         invoice = service.create(_invoice_create(customer.id))
         service.mark_as_sent(invoice.id)
-        db.flush()
-        # A SENT invoice with no payments is included in the balance.
-        service._update_customer_balance(customer.id)
+        # Sending alone puts the invoice in the balance.
         db.refresh(customer)
         assert customer.balance == Decimal("100.00")
 
         # Edit line items to raise the total; balance must follow.
-        with pytest.raises(BadRequestException, match="issued invoice"):
-            service.update(
-                invoice.id,
-                InvoiceUpdate(
-                    lineItems=[
-                        InvoiceLineItemCreate(
-                            itemName="Widget",
-                            description="A widget",
-                            quantity=Decimal("2"),
-                            unitPrice=Decimal("100.00"),
-                            taxType=TaxType.NO_TAX,
-                        )
-                    ]
-                ),
-                expected_version=invoice.version,
-            )
+        service.update(
+            invoice.id,
+            InvoiceUpdate(
+                lineItems=[
+                    InvoiceLineItemCreate(
+                        itemName="Widget",
+                        description="A widget",
+                        quantity=Decimal("2"),
+                        unitPrice=Decimal("100.00"),
+                        taxType=TaxType.NO_TAX,
+                    )
+                ]
+            ),
+            expected_version=invoice.version,
+        )
 
         db.refresh(invoice)
         db.refresh(customer)
-        assert invoice.total_due == Decimal("100.00")
-        assert customer.balance == Decimal("100.00")
+        assert invoice.total_due == Decimal("200.00")
+        assert invoice.balance_due == Decimal("200.00")
+        assert customer.balance == Decimal("200.00")

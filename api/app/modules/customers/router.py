@@ -35,6 +35,7 @@ from app.modules.customers.schemas import (
     CustomerUpdate,
     FinancialSummary,
 )
+from app.modules.invoices.schemas import CustomerPayment
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +50,7 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
     responses={
         201: {"description": "Customer created successfully"},
         400: {"description": "Invalid request data"},
-        409: {"description": "Customer with email already exists"},
+        409: {"description": "Customer with this name or email already exists"},
     },
 )
 def create_customer(
@@ -76,11 +77,16 @@ def list_customers(
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     status: Annotated[
         str | None,
-        Query(description="Filter by status: all, active, inactive, deleted"),
+        Query(
+            description=(
+                "Filter: all, active, inactive, deleted, owing (unpaid "
+                "balance) or overdue (an overdue invoice)"
+            )
+        ),
     ] = None,
     search: Annotated[
         str | None,
-        Query(description="Search in name, email, or company name"),
+        Query(description="Search in name, company name, email, code or phone"),
     ] = None,
     with_total: Annotated[
         bool,
@@ -184,7 +190,7 @@ def get_customer(
     responses={
         200: {"description": "Customer updated successfully"},
         404: {"description": "Customer not found"},
-        409: {"description": "Email already in use by another customer"},
+        409: {"description": "Name or email already in use by another customer"},
     },
 )
 def update_customer(
@@ -429,6 +435,30 @@ def get_customer_invoices(
     """Get customer's invoice history with pagination and filtering."""
     params = PaginationParams(page=page, per_page=per_page)
     return service.get_invoices(customer_id, params, status_filter=status)
+
+
+@router.get(
+    "/{customer_id}/payments",
+    summary="Get customer payments",
+    description="Payments received on the customer's invoices, newest first.",
+    responses={404: {"description": "Customer not found"}},
+)
+def get_customer_payments(
+    customer_id: UUID,
+    service: CustomerServiceDep,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 10,
+    with_total: Annotated[
+        bool,
+        Query(alias="withTotal", description="Include total/total_pages"),
+    ] = False,
+) -> PaginatedResponse[CustomerPayment]:
+    """Get a customer's payment history."""
+    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
+    payments: PaginatedResponse[CustomerPayment] = service.get_payments(
+        customer_id, params
+    )
+    return payments
 
 
 @router.get(

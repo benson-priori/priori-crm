@@ -3,7 +3,6 @@
 import hashlib
 import json
 import logging
-import re
 import secrets
 import uuid
 from collections.abc import Iterator
@@ -16,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.common import tenancy
 from app.common.uploads import validate_upload
+from app.common.validators import validate_tax_pin
 from app.constants.enums import DealStage, ModuleKey, OwnerStatus
 from app.lib.config import settings
 from app.lib.storage import StorageService, storage_service
@@ -143,25 +143,6 @@ def ensure_organisation_name_free(
         raise ConflictException(
             detail=f"An organisation called '{name.strip()}' already exists."
         )
-
-
-#: Kenya Revenue Authority PIN: a letter, nine digits, a letter.
-KRA_PIN_PATTERN = re.compile(r"^[A-Z]\d{9}[A-Z]$")
-
-
-def validate_tax_pin(pin: str | None, jurisdiction: str | None) -> str | None:
-    """Upper-case the PIN and, for Kenya, require the KRA format."""
-    from app.common.exceptions import ValidationException
-
-    if not pin:
-        return None
-    pin = pin.strip().upper()
-    if (jurisdiction or "").upper() == "KE" and not KRA_PIN_PATTERN.match(pin):
-        raise ValidationException(
-            detail="A KRA PIN is a letter, nine digits and a letter, such as P051234567Q.",
-            errors=[{"field": "taxPin", "reason": "invalid_kra_pin"}],
-        )
-    return pin
 
 
 @dataclass(frozen=True)

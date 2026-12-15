@@ -15,7 +15,6 @@ from pydantic import (
 
 from app.common.reporting_time import (
     calculate_days_overdue,
-    check_is_overdue,
     reporting_date,
 )
 from app.constants.enums import (
@@ -180,6 +179,7 @@ class PaymentResponse(BaseModel):
     """Schema for payment in responses."""
 
     id: UUID
+    payment_number: str | None = Field(None, description="Such as PMT-0001")
     amount: Decimal
     payment_date: date
     payment_method: str
@@ -189,6 +189,15 @@ class PaymentResponse(BaseModel):
     recorded_by: UUID | None = None
 
     model_config = {"from_attributes": True}
+
+
+class CustomerPayment(PaymentResponse):
+    """A payment in a customer's history, with the invoice it settled."""
+
+    invoice_id: UUID
+    invoice_number: str
+    invoice_reference: str
+    currency: str
 
 
 # INVOICE REQUEST SCHEMAS
@@ -381,9 +390,8 @@ class InvoiceCreate(BaseModel):
 
 
 class InvoiceUpdate(BaseModel):
-    """Schema for updating an existing invoice (only editable fields)."""
+    """Schema for updating an invoice that has no payments (all fields)."""
 
-    # Customer can only be changed in DRAFT status
     customer_id: UUID | None = Field(None, alias="customerId")
 
     transaction_date: date | None = Field(None, alias="transactionDate")
@@ -472,6 +480,10 @@ class InvoiceResponse(BaseModel):
     updated_at: datetime
     sent_at: datetime | None = None
     paid_at: datetime | None = None
+    canceled_at: datetime | None = None
+    quote_id: UUID | None = Field(
+        None, description="The quote this invoice was converted from, if any"
+    )
 
     created_by: UUID | None = None
     version: int
@@ -485,18 +497,14 @@ class InvoiceResponse(BaseModel):
     @computed_field
     @property
     def is_editable(self) -> bool:
-        """Check if invoice can be edited."""
-        return self.status == InvoiceStatus.DRAFT
+        """Editable until it is cancelled or has a payment."""
+        return self.status != InvoiceStatus.CANCELED and self.amount_paid <= 0
 
     @computed_field
     @property
     def is_overdue(self) -> bool:
         """Check if invoice is overdue."""
-        return self.balance_due > 0 and check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={InvoiceStatus.PAID, InvoiceStatus.CANCELED},
-        )
+        return self.status == InvoiceStatus.OVERDUE
 
     @computed_field
     @property
@@ -534,16 +542,15 @@ class InvoiceSummary(BaseModel):
 
     _as_of_date: date = PrivateAttr(default_factory=reporting_date)
 
+    def set_as_of(self, as_of: date) -> None:
+        """Count days overdue from ``as_of`` instead of today."""
+        self._as_of_date = as_of
+
     @computed_field
     @property
     def is_overdue(self) -> bool:
         """Check if invoice is overdue."""
-        return self.balance_due > 0 and check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={InvoiceStatus.PAID, InvoiceStatus.CANCELED},
-            as_of_date=self._as_of_date,
-        )
+        return self.status == InvoiceStatus.OVERDUE
 
     @computed_field
     @property
@@ -683,6 +690,12 @@ class InvoiceCalculationResponse(BaseModel):
 
 class InvoiceFilterParams(BaseModel):
     """Query parameters for filtering invoices."""
+
+    as_of: date | None = Field(
+        None,
+        description="Work out status and balance on this date (default: today)",
+        alias="asOf",
+    )
 
     status: InvoiceStatus | None = Field(None, description="Filter by status")
 

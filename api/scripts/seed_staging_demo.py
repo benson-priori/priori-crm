@@ -440,7 +440,7 @@ def _seed_quotes(db, customers: list[Customer]) -> tuple[list[Quote], list[Invoi
 
     # draft (recent)
     for c in _RNG.sample(business, 4):
-        quotes.append(_new(c, (0, 20)))
+        quotes.append(_new(c, (0, 20), due_days=30))
 
     # sent, still within validity window
     for c in _RNG.sample(business, 3):
@@ -448,20 +448,22 @@ def _seed_quotes(db, customers: list[Customer]) -> tuple[list[Quote], list[Invoi
         svc.mark_as_sent(q.id)
         quotes.append(q)
 
-    # sent, due_date already past -> candidate for bulk_transition_expired
+    # expired: sent while still valid, then the valid-until date is moved back
+    # (an expired quote cannot be sent, and the script runs in one day)
     for c in _RNG.sample(business, 3):
         txn = _ago(60, 90)
         q = svc.create(
             QuoteCreate(
                 customer_id=c.id,
                 transaction_date=txn,
-                due_date=txn + timedelta(days=14),  # well before "today"
+                due_date=TODAY,
                 currency=Currency.KES,
                 line_items=_quote_line_items(),
-                notes="Staging demo quote (will expire).",
+                notes="Staging demo quote (expired).",
             )
         )
         svc.mark_as_sent(q.id)
+        q.due_date = txn + timedelta(days=14)
         quotes.append(q)
 
     # approved — due_days must clear the widest txn offset below (40) so
@@ -823,22 +825,15 @@ def _seed_deals(db, customers: list[Customer], reps: list[User]) -> list[Deal]:
 
 
 # --------------------------------------------------------------------------
-# Overdue / expired sweep — the same nightly-scheduler methods production uses.
+# Overdue sweep — the same nightly-scheduler method production uses. Invoices
+# and quotes need none: their overdue and expired statuses are derived.
 # --------------------------------------------------------------------------
 
 
 def _run_overdue_sweeps(db) -> None:
-    n_quotes = QuoteService(db).bulk_transition_expired()
-    n_invoices = InvoiceService(db).bulk_transition_overdue()
     n_expenses = ExpenseService(db).bulk_transition_overdue()
     db.flush()
-    logger.info(
-        "Overdue/expired sweep: %d quotes expired, %d invoices overdue, "
-        "%d expenses overdue",
-        n_quotes,
-        n_invoices,
-        n_expenses,
-    )
+    logger.info("Overdue sweep: %d expenses overdue", n_expenses)
 
 
 # --------------------------------------------------------------------------

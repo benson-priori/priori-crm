@@ -129,6 +129,16 @@ def list_invoices(
             description="Include total/total_pages (runs a COUNT(*); off by default)",
         ),
     ] = False,
+    as_of: Annotated[
+        date | None,
+        Query(
+            alias="asOf",
+            description=(
+                "Work out status and balance on this date, counting only "
+                "payments received by then (default: today)"
+            ),
+        ),
+    ] = None,
 ) -> PaginatedResponse[InvoiceSummary]:
     """
     List invoices with pagination and filtering.
@@ -143,6 +153,7 @@ def list_invoices(
         due_date_from=due_date_from,
         due_date_to=due_date_to,
         search=search,
+        as_of=as_of,
     )
 
     return service.list_invoices(params, filters)
@@ -163,11 +174,21 @@ def get_invoice_counts(
         UUID | None,
         Query(description="Filter by customer ID", alias="customerId"),
     ] = None,
+    as_of: Annotated[
+        date | None,
+        Query(
+            alias="asOf",
+            description=(
+                "Work out status and balance on this date, counting only "
+                "payments received by then (default: today)"
+            ),
+        ),
+    ] = None,
 ) -> InvoiceStatusCounts:
     """
     Get invoice counts grouped by status.
     """
-    return service.get_status_counts(customer_id)
+    return service.get_status_counts(customer_id, as_of)
 
 
 # CALCULATIONS
@@ -419,7 +440,10 @@ def get_invoice(
     "/{invoice_id}",
     response_model=InvoiceResponse,
     summary="Update invoice",
-    description="Update invoice details (restrictions apply based on status).",
+    description=(
+        "Change a draft or a sent invoice, the customer included, as long as "
+        "it is not cancelled and has no payments."
+    ),
     responses={
         200: {"description": "Invoice updated successfully"},
         400: {"description": "Invoice not editable or validation failed"},
@@ -508,11 +532,19 @@ def send_invoice(
     response_model=PaymentResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Record payment",
-    description="Record a payment against an invoice and update balance.",
+    description=(
+        "Record a payment against a sent invoice. The date must fall between "
+        "the invoice date and today, and a reference is required unless the "
+        "method is cash. An amount above the balance is accepted and leaves "
+        "a credit."
+    ),
     responses={
         201: {"description": "Payment recorded successfully"},
         400: {
-            "description": "Payment amount exceeds balance or invoice is DRAFT/CANCELED"
+            "description": (
+                "Invoice is DRAFT/CANCELED, the date is out of range or the "
+                "reference is missing"
+            )
         },
         403: {"description": "Insufficient role to record payments"},
         404: {"description": "Invoice not found"},
@@ -535,10 +567,12 @@ def record_payment(
     "/{invoice_id}/cancel",
     response_model=InvoiceResponse,
     summary="Cancel invoice",
-    description="Cancel an invoice (terminal state - irreversible).",
+    description=(
+        "Cancel an invoice that has no payments (terminal state - irreversible)."
+    ),
     responses={
         200: {"description": "Invoice canceled successfully"},
-        400: {"description": "Invoice already canceled"},
+        400: {"description": "Invoice already canceled, or it has payments"},
         403: {"description": "Insufficient role to cancel invoices"},
         404: {"description": "Invoice not found"},
     },
@@ -559,7 +593,10 @@ def cancel_invoice(
     "/{invoice_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete invoice",
-    description="Delete an invoice (only DRAFT invoices can be deleted).",
+    description=(
+        "Delete an invoice (only DRAFT invoices can be deleted). A quote it "
+        "was converted from goes back to approved."
+    ),
     responses={
         204: {"description": "Invoice deleted successfully"},
         400: {"description": "Invoice is not in DRAFT status"},
@@ -621,12 +658,12 @@ async def download_invoice_pdf(
     "/internal/transition-overdue",
     status_code=status.HTTP_200_OK,
     include_in_schema=False,
-    summary="Nightly overdue transition (internal)",
+    summary="Nightly overdue email (internal)",
     description=(
-        "Bulk-transitions past-due, unpaid SENT/PARTIAL invoices to OVERDUE "
-        "in every active organisation with Invoices on, and emails each "
-        "organisation's opted-in admins and managers the list. Called by the "
-        "nightly scheduler. Requires the X-Internal-Secret header; not a "
+        "Emails each active organisation's opted-in admins and managers the "
+        "invoices that became overdue since the last run. Overdue itself is "
+        "worked out on every read and does not depend on this job. Called by "
+        "the nightly scheduler. Requires the X-Internal-Secret header; not a "
         "public client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
@@ -636,12 +673,12 @@ def trigger_invoice_overdue_transition(db: DbSession) -> dict:
 
     results = for_each_organisation(
         db,
-        lambda _profile: InvoiceService(db).transition_overdue_and_notify(),
+        lambda _profile: InvoiceService(db).notify_overdue(),
         ModuleKey.INVOICES,
     )
     updated = total(results)
     return {
         "transitioned": updated,
         "organisations": results,
-        "message": f"{updated} invoice(s) transitioned to OVERDUE",
+        "message": f"{updated} invoice(s) became overdue",
     }

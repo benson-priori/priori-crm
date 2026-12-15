@@ -113,6 +113,9 @@ class Customer(TenantScoped, Base):
             text("lower(email)"),
             unique=True,
         ),
+        UniqueConstraint(
+            "owner_profile_id", "customer_code", name="uq_customers_customer_code"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -120,6 +123,12 @@ class Customer(TenantScoped, Base):
         primary_key=True,
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
+    )
+
+    customer_code: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        comment="System-generated customer number (e.g. CUS-0001)",
     )
 
     customer_type: Mapped[str] = mapped_column(
@@ -310,6 +319,28 @@ class Customer(TenantScoped, Base):
         order_by="CustomerBillingProfile.currency",
         lazy="selectin",
     )
+
+    @property
+    def own_profile(self) -> "CustomerBillingProfile | None":
+        """The billing profile in the customer's own currency.
+
+        The customer's payment terms and credit limit are the ones on it.
+        """
+        return next(
+            (p for p in self.billing_profiles if p.currency == self.currency), None
+        )
+
+    @property
+    def payment_terms_days(self) -> int | None:
+        """Days the customer has to pay; None without a billing profile."""
+        profile = self.own_profile
+        return BillingPaymentTerms(profile.payment_terms).days if profile else None
+
+    @property
+    def credit_limit(self) -> Decimal | None:
+        """Credit limit in the customer's currency (0 = no limit)."""
+        profile = self.own_profile
+        return profile.credit_limit if profile else None
 
     def __init__(self, *args, **kwargs):
         """Support legacy `is_active` constructor arguments for tests and callers."""

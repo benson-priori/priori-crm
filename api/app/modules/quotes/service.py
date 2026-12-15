@@ -2,17 +2,15 @@
 
 import logging
 import uuid
-from datetime import UTC, date, datetime
-from decimal import Decimal
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, ClassVar
 
-from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import joinedload, lazyload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService, document_settings
+from app.common.document_service import document_settings
 from app.common.exceptions import (
     BadRequestException,
     ConflictException,
@@ -20,20 +18,11 @@ from app.common.exceptions import (
     NotFoundException,
     UnsyncedBillingProfileException,
 )
-from app.common.financial import (
-    build_line_items,
-    calculate_discount,
-    calculate_subtotal_vat,
-    neutralize_line_tax,
-    sum_line_totals,
-    validate_document_vat_rate_for_date,
-    validate_line_item_treatments_for_date,
-)
 from app.common.fx import usd_equivalent
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
-from app.constants.enums import DiscountType, QuoteStatus, TaxType
-from app.modules.products.catalogue import attach_product_ids
+from app.common.sales_document import SalesDocumentService
+from app.constants.enums import QuoteStatus
 from app.modules.quotes.models import Quote, QuoteLineItem
 from app.modules.quotes.queries import (
     QuoteExportQuery,
@@ -52,7 +41,7 @@ from app.modules.quotes.schemas import (
 logger = logging.getLogger(__name__)
 
 
-class QuoteService(BaseDocumentService):
+class QuoteService(SalesDocumentService):
     """
     Service layer for quote operations.
 
@@ -74,16 +63,15 @@ class QuoteService(BaseDocumentService):
 
     Editable-field matrix
     The single, authoritative statement of which fields may change in which
-    status. Enforced by ``QuoteResponse.is_editable`` and the SENT
-    restricted-field guard in ``update()`` below; mirrors the invoices policy.
+    status. Enforced by ``Quote.is_editable``; mirrors the invoices policy.
 
       DRAFT     fully editable (customer, dates, currency, line items,
                 discount, notes).
-      SENT      limited: line items / discount / notes / due_date only —
-                customer_id, transaction_date and currency are frozen.
+      SENT      fully editable, and audited. Like a draft, a Sales Desk
+                quote keeps its deal's customer.
       APPROVED  read-only.
       INVOICED  read-only (converted; the invoice owns the figures).
-      EXPIRED   read-only.
+      EXPIRED   read-only; duplicate it to quote again.
     """
 
     # Max retries for number collision (advisory lock makes this very rare)
@@ -102,26 +90,25 @@ class QuoteService(BaseDocumentService):
     _send_draft_status = QuoteStatus.DRAFT
     _send_sent_status = QuoteStatus.SENT
 
+    # Line items (SalesDocumentService)
+    _line_model = QuoteLineItem
+    _line_parent = "quote_id"
+
     # Shared preview-totals + reference-retry wiring
     _calculation_response_cls = QuoteCalculationResponse
     MAX_REFERENCE_RETRIES = MAX_QUOTE_NUMBER_RETRIES
 
-    # Formal state machine — enforced via _transition()
+    # Formal state machine — enforced via _transition(). EXPIRED is derived
+    # from the valid-until date (see Quote.status) and allows no move.
     ALLOWED_TRANSITIONS: ClassVar[dict[QuoteStatus, list[QuoteStatus]]] = {
-        QuoteStatus.DRAFT: [
-            QuoteStatus.SENT,
-            QuoteStatus.APPROVED,
-            QuoteStatus.EXPIRED,
-        ],
+        QuoteStatus.DRAFT: [QuoteStatus.SENT, QuoteStatus.APPROVED],
         # SENT must be APPROVED before it can be INVOICED — no direct
         # SENT -> INVOICED edge, so conversion can never skip approval
-        QuoteStatus.SENT: [
-            QuoteStatus.APPROVED,
-            QuoteStatus.EXPIRED,
-        ],
-        QuoteStatus.APPROVED: [QuoteStatus.INVOICED, QuoteStatus.EXPIRED],
-        QuoteStatus.INVOICED: [],  # terminal
-        QuoteStatus.EXPIRED: [QuoteStatus.SENT],
+        QuoteStatus.SENT: [QuoteStatus.APPROVED],
+        QuoteStatus.APPROVED: [QuoteStatus.INVOICED],
+        # Back only when the draft invoice is deleted (release_invoice).
+        QuoteStatus.INVOICED: [QuoteStatus.APPROVED],
+        QuoteStatus.EXPIRED: [],
     }
 
     def create(
@@ -134,109 +121,21 @@ class QuoteService(BaseDocumentService):
 
         ``deal_id`` links the quote to the Sales Desk deal it was created from.
         It is set only by the deals prefill flow, never directly from the public create endpoint.
+        Only such a quote may be in the customer's other billing currency.
         """
-        from app.constants.enums import CustomerStatus
-        from app.modules.customers.models import Customer
-
-        customer = (
-            self._db.query(Customer).filter(Customer.id == data.customer_id).first()
-        )
-        if not customer:
-            raise NotFoundException(
-                detail=f"Customer with ID '{data.customer_id}' not found",
-                resource="customer",
-            )
-        if customer.status != CustomerStatus.ACTIVE:
-            raise BadRequestException(
-                detail=f"Cannot create quote for inactive customer: {customer.display_name}",
-                field="customer_id",
-            )
-
-        # Currency policy: a quote may be billed in the customer's own
-        # currency (legacy single-currency contract) or in any of the
-        # customer's billing-profile currencies (USD/KES dual-profile
-        # contract). Anything else is rejected; when the
-        # client sent no currency it is pinned to the customer's.
-        if "currency" in data.model_fields_set and data.currency != customer.currency:
-            profile_currencies = {p.currency for p in customer.billing_profiles}
-            if data.currency not in profile_currencies:
-                raise BadRequestException(
-                    detail=(
-                        f"Quote currency '{data.currency}' matches neither "
-                        f"the customer's currency '{customer.currency}' nor "
-                        "any of the customer's billing-profile currencies "
-                        f"{sorted(profile_currencies)}."
-                    ),
-                    field="currency",
-                )
-            quote_currency = data.currency
-        else:
-            quote_currency = customer.currency
-
-        # Document-level VAT: when the client sent neither field, default
-        # from the owner profile so new quotes inherit our own VAT
-        # settings. An explicit toggle always wins.
-        vat_enabled, vat_rate = self._resolve_vat(
-            data.vat_enabled,
-            data.vat_rate,
-            fields_sent={"vat_enabled", "vat_rate"} & data.model_fields_set,
-        )
-        validate_document_vat_rate_for_date(vat_rate, data.transaction_date)
-
-        line_items_data = build_line_items(
-            data.line_items, tax_point_date=data.transaction_date
-        )
-        # The shared builder knows nothing of products: record which
-        # catalogue product each line was priced from (checked to exist here).
-        attach_product_ids(self._db, line_items_data, data.line_items)
-        if vat_enabled:
-            # Document-level VAT replaces per-line tax (mirrors PO-level VAT).
-            neutralize_line_tax(line_items_data)
-        subtotal, tax_total = sum_line_totals(line_items_data)
-
-        discount_value = calculate_discount(
-            subtotal, data.discount_type, data.discount_amount, data.discount_percentage
-        )
-        if vat_enabled:
-            # VAT is charged once on the discounted base.
-            tax_total = calculate_subtotal_vat(
-                subtotal - discount_value, vat_enabled, vat_rate
-            )
-        total_due = subtotal - discount_value + tax_total
-
-        # Left out entirely, a new quote carries the organisation's terms.
-        terms_and_conditions = data.terms_and_conditions
-        if "terms_and_conditions" not in data.model_fields_set:
-            terms_and_conditions = document_settings(self._db).quote_terms
+        values, lines = self._new_document(data, user_id, deal_id)
 
         def _build() -> Quote:
             quote = Quote(
                 quote_number=self._generate_quote_number(),
                 quote_reference=self._generate_quote_reference(),
-                customer_id=data.customer_id,
                 deal_id=deal_id,
-                transaction_date=data.transaction_date,
-                due_date=data.due_date,
-                currency=quote_currency,
-                status=QuoteStatus.DRAFT,
-                subtotal=subtotal,
-                discount_type=data.discount_type,
-                discount_amount=data.discount_amount,
-                discount_percentage=data.discount_percentage,
-                vat_enabled=vat_enabled,
-                vat_rate=vat_rate,
-                tax_total=tax_total,
-                total_due=total_due,
                 rfq_rfp_number=data.rfq_rfp_number,
-                notes=data.notes,
-                terms_and_conditions=terms_and_conditions,
-                created_by=user_id,
+                **values,
             )
             self._db.add(quote)
             self._db.flush()
-            for item in line_items_data:
-                self._db.add(QuoteLineItem(quote_id=quote.id, **item))
-            self._db.flush()
+            self._add_lines(quote, lines)
             return quote
 
         quote = self._with_reference_retry(_build, "quote")
@@ -247,7 +146,7 @@ class QuoteService(BaseDocumentService):
             extra={
                 "quote_id": str(quote.id),
                 "customer_id": str(data.customer_id),
-                "total_due": float(total_due),
+                "total_due": float(quote.total_due),
                 "created_by": str(user_id) if user_id else None,
             },
         )
@@ -457,169 +356,31 @@ class QuoteService(BaseDocumentService):
         """
         Update an existing quote with optimistic locking.
 
-        Editing restrictions based on status:
-        - DRAFT: Full editing allowed
-        - SENT: Limited editing (no customer/amount changes)
-        - APPROVED/INVOICED/EXPIRED: Read-only (no edits)
+        Drafts and sent quotes can be changed in full until they expire;
+        changes to a sent quote are audited.
         """
         # Lock the row before checking status to serialize with transitions
         assert_version(self._db, Quote, quote_id, expected_version)
 
         quote = self.get_by_id(quote_id)
 
+        self._refuse_expired(quote)
         if not quote.is_editable:
             raise BadRequestException(
                 detail=f"Cannot edit quote in {quote.status} status", field="status"
             )
 
-        update_data = data.model_dump(exclude_unset=True, mode="python")
-
-        if not update_data:
+        changes = data.model_dump(exclude_unset=True, mode="python")
+        if not changes:
             return quote  # No updates
 
-        if quote.status == QuoteStatus.SENT:
-            restricted_fields = {"customer_id", "transaction_date", "currency"}
-            for field in restricted_fields:
-                if field in update_data:
-                    raise BadRequestException(
-                        detail=f"Cannot change {field} after quote has been sent",
-                        field=field,
-                    )
-
-        if "discount_type" in update_data:
-            new_type = update_data["discount_type"]
-
-            if new_type == DiscountType.AMOUNT:
-                update_data.setdefault("discount_percentage", None)
-
-            elif new_type == DiscountType.PERCENTAGE:
-                update_data.setdefault("discount_amount", None)
-
-            else:
-                update_data.setdefault("discount_amount", None)
-                update_data.setdefault("discount_percentage", None)
-
-        # Effective document-level VAT after this update: supplied fields
-        # win, otherwise the persisted values are kept.
-        effective_vat_enabled = bool(update_data.get("vat_enabled", quote.vat_enabled))
-        effective_vat_rate = update_data.get("vat_rate", quote.vat_rate)
-        effective_transaction_date = update_data.get(
-            "transaction_date", quote.transaction_date
-        )
-
-        validate_document_vat_rate_for_date(
-            effective_vat_rate, effective_transaction_date
-        )
-
-        if effective_vat_enabled and effective_vat_rate is None:
-            raise BadRequestException(
-                detail="vat_rate is required when vat_enabled is true",
-                field="vat_rate",
-            )
-
-        if "transaction_date" in update_data and "line_items" not in update_data:
-            validate_line_item_treatments_for_date(
-                quote.line_items, effective_transaction_date
-            )
-
-        # Handle line items update (replace all)
-        line_items_replaced = False
-        if "line_items" in update_data:
-            self._db.query(QuoteLineItem).filter(
-                QuoteLineItem.quote_id == quote_id
-            ).delete()
-
-            line_items_raw: list[dict] = update_data.pop("line_items")
-            line_items_data = build_line_items(
-                line_items_raw, tax_point_date=effective_transaction_date
-            )
-            # Lines are replaced wholesale, so the product links are too: a
-            # client keeps a link by sending productId again.
-            attach_product_ids(self._db, line_items_data, line_items_raw)
-            if effective_vat_enabled:
-                # Document-level VAT replaces per-line tax (mirrors POs).
-                neutralize_line_tax(line_items_data)
-            subtotal, tax_total = sum_line_totals(line_items_data)
-
-            for item in line_items_data:
-                self._db.add(QuoteLineItem(quote_id=quote.id, **item))
-
-            update_data["subtotal"] = subtotal
-            update_data["tax_total"] = tax_total
-            line_items_replaced = True
-        elif "vat_enabled" in update_data:
-            if effective_vat_enabled:
-                # VAT switched on without replacing line items: neutralise
-                # the persisted per-line tax so it can never double-tax the
-                # document.
-                self._db.query(QuoteLineItem).filter(
-                    QuoteLineItem.quote_id == quote_id
-                ).update(
-                    {"tax_type": TaxType.NO_TAX.value, "tax_amount": Decimal("0.00")}
-                )
-            else:
-                # VAT switched off: tax falls back to the per-line sum of
-                # the persisted items.
-                update_data["tax_total"] = Decimal(
-                    str(
-                        self._db.query(
-                            func.coalesce(func.sum(QuoteLineItem.tax_amount), 0)
-                        )
-                        .filter(QuoteLineItem.quote_id == quote_id)
-                        .scalar()
-                        or 0
-                    )
-                )
-
-        if any(
-            k in update_data
-            for k in (
-                "subtotal",
-                "discount_type",
-                "discount_amount",
-                "discount_percentage",
-                "vat_enabled",
-                "vat_rate",
-            )
-        ):
-            s = update_data.get("subtotal", quote.subtotal)
-            t = update_data.get("tax_total", quote.tax_total)
-
-            effective_type = update_data.get("discount_type", quote.discount_type)
-            effective_amount = update_data.get("discount_amount", quote.discount_amount)
-            effective_percentage = update_data.get(
-                "discount_percentage", quote.discount_percentage
-            )
-
-            disc = calculate_discount(
-                s, effective_type, effective_amount, effective_percentage
-            )
-
-            if effective_vat_enabled:
-                # Document-level VAT is charged once on the discounted base.
-                t = calculate_subtotal_vat(s - disc, True, effective_vat_rate)
-                update_data["tax_total"] = t
-
-            update_data["total_due"] = s - disc + t
-
-        # Apply updates
-        for field, value in update_data.items():
-            setattr(quote, field, value)
-
-        quote.version += 1
-        self._db.flush()
-
-        if line_items_replaced:
-            # get_by_id loaded the collection before the rows were replaced,
-            # so the caller would otherwise serialise the deleted lines --
-            # and a line that dropped its product would still show it.
-            self._db.expire(quote, ["line_items"])
+        self._apply_edit(quote, changes)
 
         logger.info(
             f"Updated quote: {quote.quote_number}",
             extra={
                 "quote_id": str(quote.id),
-                "updated_fields": list(update_data.keys()),
+                "updated_fields": list(changes.keys()),
                 "new_version": quote.version,
             },
         )
@@ -627,6 +388,19 @@ class QuoteService(BaseDocumentService):
         return quote
 
     # STATUS TRANSITIONS & ACTIONS
+
+    @staticmethod
+    def _refuse_expired(quote: Quote) -> None:
+        """An expired quote can only be duplicated (handoff §4)."""
+        if quote.is_expired:
+            raise BadRequestException(
+                detail=(
+                    "This quote expired on "
+                    f"{quote.due_date.strftime('%d %B %Y')}. Duplicate it to "
+                    "quote again."
+                ),
+                field="status",
+            )
 
     def _capture_owner_snapshot(self, quote: Quote) -> None:
         """Stamp an immutable owner-header snapshot the first time issued."""
@@ -679,11 +453,9 @@ class QuoteService(BaseDocumentService):
         convert_to_invoice so a concurrent transition cannot race this one.
         """
         quote = self._get_locked(quote_id)
+        self._refuse_expired(quote)
         self._assert_billing_profile_synced(quote)
-        self._transition(quote, QuoteStatus.SENT)
-        quote.sent_at = sent_at or datetime.now(UTC)
-        self._capture_owner_snapshot(quote)
-        self._db.flush()
+        self._issue(quote, sent_at or datetime.now(UTC))
         logger.info(
             "Marked quote as sent: %s",
             quote.quote_number,
@@ -692,7 +464,8 @@ class QuoteService(BaseDocumentService):
         return quote
 
     def _validate_sendable(self, quote: Quote) -> None:
-        """Reject sends for converted quotes (DocumentSendMixin hook)."""
+        """Reject sends for expired or converted quotes (DocumentSendMixin hook)."""
+        self._refuse_expired(quote)
         if quote.status == QuoteStatus.INVOICED:
             raise BadRequestException(
                 detail="Cannot send a quote that has already been converted to an invoice",
@@ -766,17 +539,15 @@ class QuoteService(BaseDocumentService):
         relationships suppressed by the bare lazyload("*") row.
         """
         quote = self._get_locked(quote_id)
+        self._refuse_expired(quote)
         if quote.status not in [QuoteStatus.SENT, QuoteStatus.DRAFT]:
             raise BadRequestException(
                 detail=f"Can only approve SENT or DRAFT quotes. Current status: {quote.status}",
                 field="status",
             )
-        if quote.is_expired:
-            raise BadRequestException(
-                detail="Cannot approve an expired quote. Update the due date first.",
-                field="due_date",
-            )
         self._assert_billing_profile_synced(quote)
+        if quote.status == QuoteStatus.DRAFT:
+            self._reprice(quote)
         self._transition(quote, QuoteStatus.APPROVED)  # enforces state machine
         quote.approved_at = approved_at or datetime.now(UTC)
         quote.approved_by = approved_by
@@ -798,7 +569,11 @@ class QuoteService(BaseDocumentService):
         user_id: uuid.UUID | None = None,
     ) -> dict[str, Any]:
         """
-        Convert an approved quote to a new invoice.
+        Convert a sent or approved quote to a new draft invoice.
+
+        The invoice takes over the lines, discount and reference, and falls
+        due on the customer's terms, counted from today. An approved quote can
+        be converted at any time; a sent one only until it expires.
 
         Atomicity: all mutations run inside a single SAVEPOINT so a
         mid-operation failure cannot leave orphan invoices or a half-converted quote.
@@ -826,24 +601,17 @@ class QuoteService(BaseDocumentService):
             raise NotFoundException(
                 detail=f"Quote with ID '{quote_id}' not found", resource="quote"
             )
+        self._refuse_expired(quote)
+        if quote.related_invoice_id is not None:
+            raise BadRequestException(
+                detail="This quote has already been converted to an invoice.",
+                field="status",
+            )
         if not quote.can_convert_to_invoice:
-            if quote.status != QuoteStatus.APPROVED:
-                raise BadRequestException(
-                    detail="Only approved quotes can be converted to invoices.",
-                    field="status",
-                )
-
-            if quote.is_expired:
-                raise BadRequestException(
-                    detail="Expired quotes cannot be converted to invoices.",
-                    field="status",
-                )
-
-            if quote.related_invoice_id is not None:
-                raise BadRequestException(
-                    detail="This quote has already been converted to an invoice.",
-                    field="status",
-                )
+            raise BadRequestException(
+                detail="Only sent or approved quotes can be converted to invoices.",
+                field="status",
+            )
 
         # Finalize gate: the billing profile may have been edited (and so
         # unsynced) after approval — re-check before posting to accounting.
@@ -855,37 +623,12 @@ class QuoteService(BaseDocumentService):
             with self._db.begin_nested():
                 invoice_svc = InvoiceService(self._db)
 
-                new_transaction_date = reporting_date()
-                if quote.due_date < new_transaction_date:
-                    raise BadRequestException(
-                        detail="The quote due_date is before the new invoice date.",
-                        field="due_date",
-                    )
-
+                today = reporting_date()
                 payload = InvoiceCreate(
-                    customer_id=quote.customer_id,
-                    transaction_date=new_transaction_date,
-                    due_date=quote.due_date,
-                    currency=quote.currency,
-                    line_items=[
-                        {
-                            "item_name": item.item_name,
-                            "description": item.description,
-                            "quantity": item.quantity,
-                            "unit_price": item.unit_price,
-                            "tax_type": item.tax_type,
-                            "product_id": item.product_id,
-                        }
-                        for item in quote.line_items
-                    ],
-                    discount_type=quote.discount_type,
-                    discount_amount=quote.discount_amount,
-                    discount_percentage=quote.discount_percentage,
-                    vat_enabled=quote.vat_enabled,
-                    vat_rate=quote.vat_rate,
+                    transaction_date=today,
+                    due_date=self._terms_due_date(quote.customer_id, today),
                     rfq_number=quote.rfq_rfp_number,
-                    notes=quote.notes,
-                    terms_and_conditions=quote.terms_and_conditions,
+                    **self._copied_values(quote),
                 )
 
                 try:
@@ -925,6 +668,52 @@ class QuoteService(BaseDocumentService):
         except SQLAlchemyError as e:
             logger.exception("Database error converting quote %s", quote_id)
             raise DatabaseException("Failed to convert quote to invoice") from e
+
+    def release_invoice(self, invoice_id: uuid.UUID) -> None:
+        """The draft invoice made from a quote is being deleted.
+
+        The quote goes back to approved, ready to be converted again.
+        """
+        quote = (
+            self._db.query(Quote)
+            .options(lazyload("*"))
+            .filter(Quote.related_invoice_id == invoice_id)
+            .with_for_update()
+            .first()
+        )
+        if quote is None:
+            return
+        self._transition(quote, QuoteStatus.APPROVED)
+        quote.related_invoice_id = None
+        quote.invoiced_at = None
+        self._db.flush()
+
+    def duplicate_quote(
+        self, quote_id: uuid.UUID, user_id: uuid.UUID | None = None
+    ) -> Quote:
+        """Copy a quote into a new draft dated today.
+
+        Works in any status, and is the way to quote again after a quote has
+        expired. The copy is valid for the organisation's usual period and
+        stays with the same Sales Desk deal.
+        """
+        original = self.get_by_id(quote_id)
+        if not original.line_items:
+            raise BadRequestException(
+                detail="Cannot duplicate a quote without line items.",
+                field="line_items",
+            )
+        today = reporting_date()
+        valid_days = document_settings(self._db).quote_valid_days
+        return self.create(
+            QuoteCreate(
+                transaction_date=today,
+                due_date=today + timedelta(days=valid_days),
+                **self._copied_values(original),
+            ),
+            user_id=user_id,
+            deal_id=original.deal_id,
+        )
 
     def delete_quote(self, quote_id: uuid.UUID) -> None:
         """
@@ -986,55 +775,6 @@ class QuoteService(BaseDocumentService):
         Delegates to QuoteStatisticsRepository.
         """
         return QuoteStatisticsRepository(self._db).statistics(date_from, date_to)
-
-    # NIGHTLY SCHEDULER
-
-    def bulk_transition_expired(self) -> int:
-        """
-        Bulk-update past-due DRAFT/SENT quotes to EXPIRED.
-
-        Mirrors the expense/invoice overdue jobs. Matches the model
-        is_expired predicate: a quote that is neither APPROVED nor INVOICED
-        and whose due_date has passed. Stamps expired_at and bumps version
-        once. Uses synchronize_session=False and expire_all so subsequent
-        reads reflect the new status. Returns the number of rows transitioned.
-
-        Deliberate exception to the locked-load transition contract: this
-        is a single atomic UPDATE whose WHERE clause re-checks eligibility
-        row-by-row, so no FOR UPDATE pre-read is needed.
-        """
-        try:
-            now = datetime.now(UTC)
-            today = reporting_date(now)
-
-            updated = (
-                self._db.query(Quote)
-                .filter(
-                    Quote.status.in_([QuoteStatus.DRAFT, QuoteStatus.SENT]),
-                    Quote.due_date < today,
-                )
-                .update(
-                    {
-                        Quote.status: QuoteStatus.EXPIRED,
-                        Quote.expired_at: now,
-                        Quote.version: Quote.version + 1,
-                    },
-                    synchronize_session=False,
-                )
-            )
-            self._db.flush()
-            self._db.expire_all()
-
-            logger.info(
-                "Bulk transitioned %d quotes to EXPIRED",
-                updated,
-                extra={"count": updated, "as_of": str(today)},
-            )
-            return updated
-
-        except SQLAlchemyError as e:
-            logger.exception("Error in bulk expired transition")
-            raise DatabaseException("Failed to transition expired quotes") from e
 
     def _generate_quote_number(self) -> str:
         """Generate a unique quote number via ReferenceGenerator."""

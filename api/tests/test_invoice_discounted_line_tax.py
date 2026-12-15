@@ -299,7 +299,7 @@ def test_legacy_draft_is_reconciled_before_it_becomes_issued(db):
     issued = InvoiceService(db).mark_as_sent(invoice.id)
 
     db.refresh(line)
-    assert issued.status == InvoiceStatus.SENT
+    assert issued.stored_status == InvoiceStatus.SENT
     assert line.taxable_value == Decimal("160.00")
     assert line.tax_amount == Decimal("25.60")
     assert issued.tax_total == Decimal("25.60")

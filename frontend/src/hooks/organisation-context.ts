@@ -42,7 +42,7 @@ export const DEFAULT_DOCUMENT_SETTINGS: DocumentSettings = {
   invoiceDueDays: 30,
   quoteValidDays: 30,
   expenseDueDays: 30,
-  invoicePrefix: "IN",
+  invoicePrefix: "INV",
   quotePrefix: "QT",
   expensePrefix: "EXP",
   purchaseOrderPrefix: "PO",

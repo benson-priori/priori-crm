@@ -10,7 +10,6 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.common.dependencies import (
-    DbSession,
     QuoteServiceDep,
     require_privileged,
     verify_internal_secret,
@@ -18,7 +17,7 @@ from app.common.dependencies import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import DiscountType, ModuleKey
+from app.constants.enums import DiscountType
 from app.modules.quotes.schemas import (
     QuoteApproveRequest,
     QuoteCalculationResponse,
@@ -340,7 +339,7 @@ def get_quote(quote_id: UUID, service: QuoteServiceDep) -> QuoteResponse:
     "/{quote_id}",
     response_model=QuoteResponse,
     summary="Update quote",
-    description="Update quote details (restrictions apply based on status).",
+    description="Change a draft or sent quote that has not expired.",
     responses={
         200: {"description": "Quote updated successfully"},
         400: {"description": "Quote not editable or validation failed"},
@@ -449,11 +448,14 @@ def approve_quote(
     response_model=QuoteConvertToInvoiceResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Convert quote to invoice",
-    description="Convert an approved quote to a new invoice.",
+    description=(
+        "Convert a sent or approved quote to a new draft invoice, due on the "
+        "customer's payment terms counted from today."
+    ),
     responses={
         201: {"description": "Quote converted to invoice successfully"},
         400: {
-            "description": "Quote cannot be converted (not approved, expired, or already converted)"
+            "description": "Quote cannot be converted (still a draft, expired, or already converted)"
         },
         403: {"description": "Insufficient role to convert quotes"},
         404: {"description": "Quote not found"},
@@ -467,6 +469,28 @@ def convert_quote_to_invoice(
     """Convert an approved quote to an invoice."""
     result = service.convert_to_invoice(quote_id, service.actor_id)
     return QuoteConvertToInvoiceResponse(**result)
+
+
+@router.post(
+    "/{quote_id}/duplicate",
+    response_model=QuoteResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Duplicate quote",
+    description=(
+        "Copy a quote, in any status, into a new DRAFT dated today and valid "
+        "for the organisation's usual period. The way to quote again after a "
+        "quote has expired."
+    ),
+    responses={
+        201: {"description": "The new draft quote"},
+        400: {"description": "Customer inactive or quote has no line items"},
+        404: {"description": "Quote not found"},
+    },
+)
+def duplicate_quote(quote_id: UUID, service: QuoteServiceDep) -> QuoteResponse:
+    """Duplicate an existing quote."""
+    quote = service.duplicate_quote(quote_id, service.actor_id)
+    return QuoteResponse.model_validate(quote)
 
 
 @router.delete(
@@ -527,24 +551,15 @@ async def download_quote_pdf(quote_id: UUID, service: QuoteServiceDep):
     include_in_schema=False,
     summary="Nightly expired transition (internal)",
     description=(
-        "Bulk-transitions past-due DRAFT/SENT quotes to EXPIRED and stamps "
-        "expired_at, in every active organisation with Quotes on. Called by "
-        "the nightly scheduler. Requires the X-Internal-Secret header; not a "
-        "public client endpoint."
+        "Does nothing: expiry is worked out on every read. Kept for one "
+        "release so a scheduler that still calls it does not fail. Requires "
+        "the X-Internal-Secret header; not a public client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
-def trigger_quote_expired_transition(db: DbSession) -> dict:
-    from app.common.jobs import for_each_organisation, total
-
-    results = for_each_organisation(
-        db,
-        lambda _profile: QuoteService(db).bulk_transition_expired(),
-        ModuleKey.QUOTES,
-    )
-    updated = total(results)
+def trigger_quote_expired_transition() -> dict:
     return {
-        "transitioned": updated,
-        "organisations": results,
-        "message": f"{updated} quote(s) transitioned to EXPIRED",
+        "transitioned": 0,
+        "organisations": {},
+        "message": "Quotes expire by themselves; nothing to transition",
     }

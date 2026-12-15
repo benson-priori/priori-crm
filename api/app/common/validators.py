@@ -140,3 +140,27 @@ def validate_password_strength(password: str) -> str:
         raise ValueError("Password must contain at least one number.")
 
     return password
+
+
+#: Kenya Revenue Authority PIN: a letter, nine digits, a letter.
+KRA_PIN_PATTERN = re.compile(r"^[A-Z]\d{9}[A-Z]$")
+
+
+def validate_tax_pin(
+    pin: str | None, country: str | None, *, field: str = "taxPin"
+) -> str | None:
+    """Upper-case the PIN and, for Kenya, require the KRA format.
+
+    ``field`` names the input in the error, as the form that sent it knows it.
+    """
+    from app.common.exceptions import ValidationException
+
+    if not pin:
+        return None
+    pin = pin.strip().upper()
+    if (country or "").upper() == "KE" and not KRA_PIN_PATTERN.fullmatch(pin):
+        raise ValidationException(
+            detail="A KRA PIN is a letter, nine digits and a letter, such as P051234567Q.",
+            errors=[{"field": field, "reason": "invalid_kra_pin"}],
+        )
+    return pin

@@ -539,7 +539,7 @@ class DocumentSettings(SectionModel):
     expense_due_days: int = Field(
         30, ge=0, le=365, description="Days from the expense date to its due date"
     )
-    invoice_prefix: str = Field("IN", description="Invoice references, as in IN-0101")
+    invoice_prefix: str = Field("INV", description="Invoice references, as in INV-0101")
     quote_prefix: str = Field("QT", description="Quote references, as in QT-0101")
     expense_prefix: str = Field("EXP", description="Expense references, as in EXP-0101")
     purchase_order_prefix: str = Field(

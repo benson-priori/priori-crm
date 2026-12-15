@@ -6,7 +6,7 @@ Shares the recognition predicates from statements.queries — the single
 source of truth for what counts as recognized revenue and expense. Both
 modules must agree; importing rather than redefining prevents drift.
 
-  RECOGNIZED_INVOICE_STATUSES  — (SENT, PARTIAL, PAID, OVERDUE)
+  Invoice.is_posted            — issued and not cancelled
   RECOGNIZED_EXPENSE_STATUSES  — (PENDING, PAID, OVERDUE)
   RECOGNIZED_PO_STATUSES       — (SENT, PAID) — DRAFT is pre-financial
 
@@ -81,7 +81,6 @@ from app.modules.purchase_orders.models import PurchaseOrder
 # Single source of truth — import, never redefine
 from app.modules.statements.queries import (
     RECOGNIZED_EXPENSE_STATUSES,
-    RECOGNIZED_INVOICE_STATUSES,
     customer_display_name,
 )
 from app.modules.vendors.models import Vendor
@@ -94,11 +93,6 @@ RECOGNIZED_PO_STATUSES: Final[tuple[PurchaseOrderStatus, ...]] = (
     PurchaseOrderStatus.PAID,
 )
 
-OUTSTANDING_INVOICE_STATUSES: Final[tuple[InvoiceStatus, ...]] = (
-    InvoiceStatus.SENT,
-    InvoiceStatus.PARTIAL,
-    InvoiceStatus.OVERDUE,
-)
 OUTSTANDING_EXPENSE_STATUSES: Final[tuple[ExpenseStatus, ...]] = (
     ExpenseStatus.PENDING,
     ExpenseStatus.OVERDUE,
@@ -107,7 +101,7 @@ OUTSTANDING_EXPENSE_STATUSES: Final[tuple[ExpenseStatus, ...]] = (
 
 def _invoice_outstanding_conds() -> list[Any]:
     return [
-        Invoice.status.in_(OUTSTANDING_INVOICE_STATUSES),
+        Invoice.is_posted,
         Invoice.balance_due > 0,
     ]
 
@@ -170,7 +164,7 @@ def _document_tax_type(vat_rate_column: Any) -> Any:
 def _invoice_conds(date_from: date, date_to: date, currency: str) -> list:
     """Invoice recognition predicates — mirrors StatementsRepository._invoice_conds."""
     return [
-        Invoice.status.in_(RECOGNIZED_INVOICE_STATUSES),
+        Invoice.is_posted,
         Invoice.transaction_date >= date_from,
         Invoice.transaction_date <= date_to,
         Invoice.currency == currency,
@@ -288,7 +282,6 @@ class ReportsRepository:
                     func.coalesce(
                         func.sum(Invoice.balance_due).filter(
                             Invoice.status == InvoiceStatus.OVERDUE,
-                            Invoice.balance_due > 0,
                         ),
                         Decimal("0"),
                     ).label("overdue"),
@@ -520,13 +513,13 @@ class ReportsRepository:
         conds = _invoice_conds(date_from, date_to, currency)
         try:
             stmt = (
-                select(Invoice.status, func.count().label("cnt"))
+                select(Invoice.status.label("shown_status"), func.count().label("cnt"))
                 .select_from(Invoice)
                 .where(*conds)
-                .group_by(Invoice.status)
+                .group_by("shown_status")
             )
             rows = self._db.execute(stmt).all()
-            return {row.status: row.cnt for row in rows}
+            return {row.shown_status: row.cnt for row in rows}
         except SQLAlchemyError as exc:
             logger.exception("Database error in sales_status_counts")
             raise DatabaseException("Failed to count sales by status") from exc
@@ -887,7 +880,7 @@ class ReportsRepository:
             Invoice.total_due.label("original_amount"),
             Invoice.tax_total.label("original_vat_amount"),
         ).where(
-            Invoice.status.in_(RECOGNIZED_INVOICE_STATUSES),
+            Invoice.is_posted,
             Invoice.transaction_date.between(date_from, date_to),
             Invoice.currency != Currency.KES,
             or_(

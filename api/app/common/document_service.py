@@ -293,6 +293,13 @@ class DocumentSendMixin:
             )
         return entity
 
+    def _issue(self, entity: Any, sent_at: datetime) -> None:
+        """Move a locked draft to sent and freeze the branding it shows."""
+        self._transition(entity, self._send_sent_status)
+        entity.sent_at = sent_at
+        self._capture_owner_snapshot(entity)
+        self._db.flush()
+
     def _prepare_and_mark_sent(
         self,
         entity_id: Any,
@@ -315,16 +322,13 @@ class DocumentSendMixin:
 
         recipient = self._resolve_recipient(entity, to_email)
 
-        email_subject = subject or self._generate_email_subject(entity)
-        email_body = body or self._generate_email_body(entity, attached=attach_pdf)
-
-        # Mark as sent if currently draft.
+        # Issue a draft before writing the email, which quotes the total.
         sent_at = datetime.now(UTC)
         if entity.status == self._send_draft_status:
-            self._transition(entity, self._send_sent_status)
-            entity.sent_at = sent_at
-            self._capture_owner_snapshot(entity)
-            self._db.flush()
+            self._issue(entity, sent_at)
+
+        email_subject = subject or self._generate_email_subject(entity)
+        email_body = body or self._generate_email_body(entity, attached=attach_pdf)
 
         # Transactional outbox: queued in the SAME transaction
         # as the status change above.
@@ -448,9 +452,6 @@ class BaseDocumentService(
 
     #: Response class returned by calculate_totals (set per service).
     _calculation_response_cls: ClassVar[Any] = None
-    #: Invoice previews allocate document discounts across line-tax bases.
-    #: Quotes retain their existing gross-line-tax preview contract.
-    _discount_line_tax_in_preview: ClassVar[bool] = False
 
     @classmethod
     def calculate_totals(
@@ -466,21 +467,13 @@ class BaseDocumentService(
     ) -> Any:
         """Calculate document totals without saving (preview).
 
-        Shared by invoices and quotes: the computation was
-        duplicated verbatim, differing only in the response class, which
-        concrete services declare via ``_calculation_response_cls``.
-
-        ``vat_enabled`` / ``vat_rate`` switch on document-level VAT:
-        per-line tax is neutralised and VAT is charged once on the
-        discounted subtotal, mirroring the persisted computation.
+        Shared by invoices and quotes, and worked out by the same function
+        as a saved document (``apply_document_totals``). Concrete services
+        declare the response class via ``_calculation_response_cls``.
         """
         from app.common.financial import (
-            allocate_discounted_line_taxes,
+            apply_document_totals,
             build_line_items,
-            calculate_discount,
-            calculate_subtotal_vat,
-            neutralize_line_tax,
-            sum_line_totals,
             validate_document_vat_rate_for_date,
         )
 
@@ -494,24 +487,14 @@ class BaseDocumentService(
             line_items,
             tax_point_date=tax_point_date,
         )
-        subtotal, tax_total = sum_line_totals(built_items)
-        discount_value = calculate_discount(
-            subtotal, discount_type, discount_amount, discount_percentage
+        totals = apply_document_totals(
+            built_items,
+            discount_type=discount_type,
+            discount_amount=discount_amount,
+            discount_percentage=discount_percentage,
+            vat_enabled=vat_enabled,
+            vat_rate=vat_rate,
         )
-
-        if vat_enabled:
-            neutralize_line_tax(built_items)
-            for item in built_items:
-                item["taxable_value"] = None
-
-            tax_total = calculate_subtotal_vat(
-                subtotal - discount_value, True, vat_rate
-            )
-        elif cls._discount_line_tax_in_preview:
-            allocate_discounted_line_taxes(built_items, discount_value)
-            _, tax_total = sum_line_totals(built_items)
-        else:
-            _, tax_total = sum_line_totals(built_items)
 
         calculated_items = []
         for item in built_items:
@@ -523,19 +506,18 @@ class BaseDocumentService(
                 "line_total": float(item["line_total"]),
                 "tax_type": item["tax_type"],
                 "tax_amount": float(item["tax_amount"]),
+                "taxable_value": (
+                    float(item["taxable_value"])
+                    if item["taxable_value"] is not None
+                    else None
+                ),
             }
-            if "taxable_value" in item:
-                taxable_value = item["taxable_value"]
-                calculated_item["taxable_value"] = (
-                    float(taxable_value) if taxable_value is not None else None
-                )
             calculated_items.append(calculated_item)
 
-        total_due = subtotal - discount_value + tax_total
         return cls._calculation_response_cls(
-            subtotal=subtotal,
-            discount_value=discount_value,
-            tax_total=tax_total,
-            total_due=total_due,
+            subtotal=totals.subtotal,
+            discount_value=totals.discount_value,
+            tax_total=totals.tax_total,
+            total_due=totals.total_due,
             line_items=calculated_items,
         )

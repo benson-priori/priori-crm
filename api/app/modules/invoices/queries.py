@@ -45,7 +45,8 @@ def apply_invoice_filters(query, filters: InvoiceFilterParams | None):
     if not filters:
         return query
     if filters.status:
-        query = query.filter(Invoice.status == filters.status)
+        status, _balance = Invoice.as_of_columns(filters.as_of)
+        query = query.filter(status == filters.status.value)
     if filters.customer_id:
         query = query.filter(Invoice.customer_id == filters.customer_id)
     if filters.date_from:
@@ -81,35 +82,29 @@ class InvoiceStatisticsRepository:
         self._db = db
 
     def status_counts(
-        self, customer_id: uuid.UUID | None = None
+        self, customer_id: uuid.UUID | None = None, as_of: date | None = None
     ) -> InvoiceStatusCounts:
         """Get counts of invoices by status.
 
-        Every bucket is the stored ``status`` column. Overdue is a real
-        transition (the internal transition-overdue job sets status to
-        OVERDUE), so it is counted like any other status rather than
-        derived from ``due_date``. Deriving it would double-count a
-        sent/partial invoice that is past due but not yet transitioned —
-        it would land in both its own bucket and overdue — so the buckets
-        would no longer sum to ``all`` and each tab's count would no
-        longer match the rows its filter returns.
+        Every invoice falls in exactly one bucket, by the same derived status
+        the list filters on, so the buckets add up to ``all`` and each tab's
+        count matches its rows.
         """
         try:
+            status, _balance = Invoice.as_of_columns(as_of)
+            # Grouped by label: repeating the expression would give it other
+            # bind parameters, which PostgreSQL treats as another expression.
             query = self._db.query(
-                Invoice.status,
+                status.label("shown_status"),
                 func.count(Invoice.id).label("cnt"),
             )
-
             if customer_id:
                 query = query.filter(Invoice.customer_id == customer_id)
 
-            rows = query.group_by(Invoice.status).all()
-
-            counts_dict: dict[str, int] = {}
-            total = 0
-            for status_val, cnt in rows:
-                counts_dict[status_val] = cnt
-                total += cnt
+            counts_dict: dict[str, int] = {
+                row.shown_status: row.cnt for row in query.group_by("shown_status")
+            }
+            total = sum(counts_dict.values())
 
             return InvoiceStatusCounts(
                 all=total,
@@ -186,17 +181,7 @@ class InvoiceStatisticsRepository:
                     func.count(
                         case(
                             (
-                                and_(
-                                    Invoice.status.in_(
-                                        [
-                                            InvoiceStatus.SENT,
-                                            InvoiceStatus.PARTIAL,
-                                            InvoiceStatus.OVERDUE,
-                                        ]
-                                    ),
-                                    Invoice.due_date < today,
-                                    Invoice.balance_due > 0,
-                                ),
+                                Invoice.status == InvoiceStatus.OVERDUE,
                                 Invoice.id,
                             )
                         )
@@ -205,17 +190,7 @@ class InvoiceStatisticsRepository:
                         func.sum(
                             case(
                                 (
-                                    and_(
-                                        Invoice.status.in_(
-                                            [
-                                                InvoiceStatus.SENT,
-                                                InvoiceStatus.PARTIAL,
-                                                InvoiceStatus.OVERDUE,
-                                            ]
-                                        ),
-                                        Invoice.due_date < today,
-                                        Invoice.balance_due > 0,
-                                    ),
+                                    Invoice.status == InvoiceStatus.OVERDUE,
                                     Invoice.balance_due,
                                 ),
                                 else_=0,

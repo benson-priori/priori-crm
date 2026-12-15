@@ -16,7 +16,8 @@ We use a **transactional email outbox** plus **internal HTTP job endpoints drive
 - **Internal job endpoints** (all `include_in_schema=False`, gated by `X-Internal-Secret` via `verify_internal_secret`, which **fails closed** if the secret is unset and compares in constant time):
   - `POST /internal/email-outbox/drain`
   - `POST /invoices/internal/transition-overdue`
-  - `POST /quotes/internal/transition-expired`
+  - `POST /quotes/internal/transition-expired` (no longer called: since 2026-12 quote
+    expiry is derived on read, as is invoice overdue, whose job now only emails)
   - `POST /expenses/internal/transition-overdue`
   - `POST /auth/internal/purge-otps`
 - **Schedulers** (in-repo): Render cron services ([render.yaml](../../render.yaml)) — outbox drain `*/5 * * * *`, nightly `15 0 * * *`; and GitLab scheduled pipelines ([.gitlab/ci/scheduled-jobs.yml](../../.gitlab/ci/scheduled-jobs.yml)) with a helper that fails (alerts) on any non-2xx or dead-lettered rows.

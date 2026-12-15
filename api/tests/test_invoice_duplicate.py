@@ -60,6 +60,7 @@ class TestDuplicateInvoiceResponse:
         svc = InvoiceService(db)
         svc.get_by_id = MagicMock(return_value=original)  # type: ignore[method-assign]
         svc.create = MagicMock(return_value=created_invoice)  # type: ignore[method-assign]
+        svc._terms_due_date = lambda _customer_id, start: start  # type: ignore[method-assign]
 
         result = svc.duplicate_invoice(original.id)
 

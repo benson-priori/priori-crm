@@ -349,7 +349,7 @@ def test_live_generation_continues_after_backfill_without_reuse(db):
     backfill_billing_profiles(db.connection(), FIRST_ORGANISATION_ID)
 
     svc = CustomerService(db)
-    fresh = svc.create(_create_payload(company_name="Legacy Co"))
+    fresh = svc.create(_create_payload(company_name="Legacy Company"))
     fresh_codes = {p.code for p in _profiles_of(db, fresh.id).values()}
 
     all_codes = [c for (c,) in db.query(CustomerBillingProfile.code).all()]

@@ -185,10 +185,29 @@ class BillingPaymentTerms(StrEnum):
     """Payment-terms options offered on a customer billing profile."""
 
     ON_RECEIPT = "On receipt"
+    NET_7 = "7 days"
     NET_14 = "14 days"
     NET_30 = "30 days"
     NET_45 = "45 days"
     NET_60 = "60 days"
+
+    @property
+    def days(self) -> int:
+        """Days from the invoice date to its due date."""
+        if self is BillingPaymentTerms.ON_RECEIPT:
+            return 0
+        return int(self.value.split()[0])
+
+    @classmethod
+    def from_days(cls, days: int) -> "BillingPaymentTerms":
+        """The option for a number of days; ValueError if there is none."""
+        for terms in cls:
+            if terms.days == days:
+                return terms
+        raise ValueError(
+            "Payment terms must be one of "
+            f"{', '.join(str(terms.days) for terms in cls)} days"
+        )
 
 
 class DealStage(StrEnum):
@@ -335,14 +354,27 @@ class TransactionType(StrEnum):
 
 
 class InvoiceStatus(StrEnum):
-    """Invoice lifecycle status with strict state machine."""
+    """Invoice status.
+
+    Only DRAFT, SENT and CANCELED are stored (:attr:`stored`). PARTIAL, PAID
+    and OVERDUE are what a SENT invoice *shows as* on a given date; they are
+    worked out from its payments and due date and never written down, so the
+    status of a past date can always be reproduced.
+    """
 
     DRAFT = "draft"  # Created but not sent
     SENT = "sent"  # Sent to customer, awaiting payment
-    PARTIAL = "partial"  # Partially paid
-    PAID = "paid"  # Fully paid
-    OVERDUE = "overdue"  # Past due date, unpaid
+    PARTIAL = "partial"  # Derived: part paid, not yet past due
+    PAID = "paid"  # Derived: nothing left to pay
+    OVERDUE = "overdue"  # Derived: past the due date with a balance
     CANCELED = "canceled"  # Voided/cancelled (immutable)
+
+    @property
+    def stored(self) -> "InvoiceStatus":
+        """The stored status behind this one (derived ones are all SENT)."""
+        if self in (InvoiceStatus.DRAFT, InvoiceStatus.CANCELED):
+            return self
+        return InvoiceStatus.SENT
 
 
 class PaymentMethod(StrEnum):
@@ -386,7 +418,12 @@ class DiscountType(StrEnum):
 
 
 class QuoteStatus(StrEnum):
-    """Quote status values."""
+    """Quote status.
+
+    EXPIRED is derived, never stored: it is what a DRAFT or SENT quote shows
+    as once its valid-until date has passed. APPROVED is the design's
+    "Accepted".
+    """
 
     DRAFT = "draft"
     SENT = "sent"

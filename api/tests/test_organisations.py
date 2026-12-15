@@ -123,7 +123,7 @@ class TestIsolation:
         first = InvoiceService(db)._generate_invoice_reference()
         with tenancy.organisation_scope(beta.id, db):
             other = InvoiceService(db)._generate_invoice_reference()
-        assert first == other == "IN-0001"
+        assert first == other == "INV-0001"
         db.rollback()
 
     @postgres_only
@@ -634,7 +634,7 @@ class TestJobs:
         beta.status = "suspended"
         db.commit()
         resp = client.post(
-            "/api/v1/quotes/internal/transition-expired",
+            "/api/v1/invoices/internal/transition-overdue",
             headers={"X-Internal-Secret": "s3cret"},
         )
         assert set(resp.json()["organisations"]) == {"first"}
@@ -718,7 +718,7 @@ class TestImportOrganisation:
             with tenancy.organisation_scope(new_org, db):
                 from app.modules.invoices.service import InvoiceService
 
-                assert InvoiceService(db)._generate_invoice_reference() == "IN-0042"
+                assert InvoiceService(db)._generate_invoice_reference() == "INV-0042"
             db.rollback()
         finally:
             source.dispose()

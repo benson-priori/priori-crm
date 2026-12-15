@@ -2,10 +2,9 @@
 
 Regression cover for the Quotes tab bug:
 
-  * ``status_counts`` must count the stored EXPIRED status, not derive
-    expiry from ``due_date``. The old CASE both double-counted past-due
-    sent/draft rows and ignored rows already transitioned to EXPIRED, so
-    ``all`` came out larger than the visible tabs summed.
+  * ``status_counts`` must put every quote in one bucket. An earlier CASE
+    double-counted past-due sent/draft rows, so ``all`` came out larger
+    than the visible tabs summed.
 
   * ``list_quotes`` must honour ``statuses`` (OR over several) so the Sent
     tab — which spans sent + approved — shows exactly the rows its count
@@ -105,10 +104,9 @@ class TestStatusCounts:
             == counts.all
         )
 
-    def test_past_due_sent_is_not_counted_as_expired(self, db):
-        """A SENT quote whose due date has passed but which the expiry job
-        has not yet transitioned stays in `sent` — expiry is a stored
-        status, not a due-date derivation."""
+    def test_past_due_sent_is_counted_once_as_expired(self, db):
+        """Expiry is derived from the valid-until date, so no job has to run
+        first, and the quote is in exactly one bucket."""
         customer = _customer(db, email="quote-pastdue@acme.test")
         _quote(
             db,
@@ -120,8 +118,8 @@ class TestStatusCounts:
 
         counts = QuoteService(db).get_status_counts()
 
-        assert counts.sent == 1
-        assert counts.expired == 0
+        assert counts.sent == 0
+        assert counts.expired == 1
         assert counts.all == 1
 
 

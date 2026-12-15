@@ -8,7 +8,7 @@ the Invoices, Quotes, and Expenses modules. Any future tax type must be added he
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
-from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from enum import StrEnum
 from typing import Any, Protocol, runtime_checkable
 
@@ -311,43 +311,29 @@ def allocate_discounted_line_taxes(
     stores each line's post-discount base, while ``tax_amount`` is rounded from
     that base using the shared money policy.
 
-    The final line absorbs any cent-level allocation remainder so the persisted
-    taxable bases always sum exactly to ``subtotal - discount_value``.
+    Each line gives up ``round(line x discount / subtotal)`` on its own
+    (handoff §5.1). The shares are deliberately not forced to add up to the
+    discount: the document total is ``subtotal - discount + tax``, and the
+    per-line bases exist only to work out the tax, so they may differ from
+    ``subtotal - discount`` by a cent or so.
     """
     subtotal = sum(
         (Decimal(str(item["line_total"])) for item in line_items_data),
         Decimal("0.00"),
     )
-    net_subtotal = quantize_money(max(subtotal - discount_value, Decimal("0.00")))
+    discount_value = min(discount_value, subtotal)
 
-    if subtotal <= 0:
-        for item in line_items_data:
-            item["taxable_value"] = Decimal("0.00")
-            item["tax_amount"] = Decimal("0.00")
-        return line_items_data
-
-    exact_shares = [
-        Decimal(str(item["line_total"])) * net_subtotal / subtotal
-        for item in line_items_data
-    ]
-    taxable_values = [
-        share.quantize(MONEY_QUANTUM, rounding=ROUND_DOWN) for share in exact_shares
-    ]
-    remaining_cents = int(
-        (net_subtotal - sum(taxable_values, Decimal("0.00"))) / MONEY_QUANTUM
-    )
-    remainder_order = sorted(
-        range(len(line_items_data)),
-        key=lambda index: (exact_shares[index] - taxable_values[index], -index),
-        reverse=True,
-    )
-    for index in remainder_order[:remaining_cents]:
-        taxable_values[index] += MONEY_QUANTUM
-
-    for item, taxable_value in zip(line_items_data, taxable_values, strict=True):
-        tax_rate = get_tax_rate(TaxType(item["tax_type"]))
-        item["taxable_value"] = taxable_value
-        item["tax_amount"] = quantize_money(taxable_value * tax_rate)
+    for item in line_items_data:
+        line_total = Decimal(str(item["line_total"]))
+        share = (
+            quantize_money(line_total * discount_value / subtotal)
+            if subtotal > 0
+            else Decimal("0.00")
+        )
+        item["taxable_value"] = line_total - share
+        item["tax_amount"] = quantize_money(
+            item["taxable_value"] * get_tax_rate(TaxType(item["tax_type"]))
+        )
 
     return line_items_data
 
@@ -415,3 +401,53 @@ def calculate_discount(
     if discount_type == DiscountType.PERCENTAGE and discount_percentage:
         return quantize_money(subtotal * discount_percentage / Decimal("100"))
     return Decimal("0.00")
+
+
+# Document totals
+
+
+@dataclass(frozen=True)
+class DocumentTotals:
+    """The four figures every sales document stores and prints."""
+
+    subtotal: Decimal
+    discount_value: Decimal
+    tax_total: Decimal
+    total_due: Decimal
+
+
+def apply_document_totals(
+    line_items_data: list[dict],
+    *,
+    discount_type: DiscountType | None,
+    discount_amount: Decimal | None,
+    discount_percentage: Decimal | None,
+    vat_enabled: bool,
+    vat_rate: Decimal | None,
+) -> DocumentTotals:
+    """Work out a document's totals, setting each line's tax on the way.
+
+    The one calculation behind invoices, quotes and their previews, for new
+    and edited documents alike, so a quote and the invoice made from it
+    always agree. With document-level VAT the lines carry no tax and VAT is
+    charged once on the discounted subtotal; otherwise each line is taxed on
+    its share of the discounted subtotal.
+    """
+    subtotal, _ = sum_line_totals(line_items_data)
+    discount_value = calculate_discount(
+        subtotal, discount_type, discount_amount, discount_percentage
+    )
+    if vat_enabled:
+        neutralize_line_tax(line_items_data)
+        for item in line_items_data:
+            item["taxable_value"] = None
+        tax_total = calculate_subtotal_vat(subtotal - discount_value, True, vat_rate)
+    else:
+        allocate_discounted_line_taxes(line_items_data, discount_value)
+        _, tax_total = sum_line_totals(line_items_data)
+    return DocumentTotals(
+        subtotal=subtotal,
+        discount_value=discount_value,
+        tax_total=tax_total,
+        total_due=subtotal - discount_value + tax_total,
+    )

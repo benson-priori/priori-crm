@@ -350,7 +350,9 @@ def test_summary_treats_missing_est_arr_as_zero(db):
 
 def _make_parked_deal(db, owner, parked_until):
     """Create a parked deal and pin parked_until (park() requires future)."""
-    customer = CustomerService(db).create(_customer_payload())
+    customer = CustomerService(db).create(
+        _customer_payload(company=f"Parked until {parked_until}")
+    )
     deal = DealService(db, current_user=owner).create(
         DealCreate(
             customer_id=customer.id,

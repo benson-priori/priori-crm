@@ -455,6 +455,7 @@
         "description": "Payment-terms options offered on a customer billing profile.",
         "enum": [
           "On receipt",
+          "7 days",
           "14 days",
           "30 days",
           "45 days",
@@ -1314,7 +1315,7 @@
             "last_name": "Smith",
             "phone": "+254700000000",
             "postal_code": "00100",
-            "vat_number": "KE1234567890",
+            "vat_number": "P051234567Q",
             "website": "https://acme.com"
           }
         ],
@@ -1384,6 +1385,23 @@
             ],
             "description": "ISO country code",
             "title": "Country"
+          },
+          "creditLimit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credit limit in the customer's currency (0 = no limit)",
+            "title": "Creditlimit"
           },
           "currency": {
             "$ref": "#/components/schemas/Currency",
@@ -1456,6 +1474,18 @@
             ],
             "description": "Account owner (sales rep) user ID",
             "title": "Ownerid"
+          },
+          "paymentTermsDays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days to pay, stored on the billing profile in the customer's own currency: 0, 7, 14, 30, 45 or 60",
+            "title": "Paymenttermsdays"
           },
           "phone": {
             "anyOf": [
@@ -1693,6 +1723,111 @@
         "title": "CustomerDetailResponse",
         "type": "object"
       },
+      "CustomerPayment": {
+        "description": "A payment in a customer's history, with the invoice it settled.",
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_id": {
+            "format": "uuid",
+            "title": "Invoice Id",
+            "type": "string"
+          },
+          "invoice_number": {
+            "title": "Invoice Number",
+            "type": "string"
+          },
+          "invoice_reference": {
+            "title": "Invoice Reference",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "payment_date": {
+            "format": "date",
+            "title": "Payment Date",
+            "type": "string"
+          },
+          "payment_method": {
+            "title": "Payment Method",
+            "type": "string"
+          },
+          "payment_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Such as PMT-0001",
+            "title": "Payment Number"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          }
+        },
+        "required": [
+          "id",
+          "amount",
+          "payment_date",
+          "payment_method",
+          "created_at",
+          "invoice_id",
+          "invoice_number",
+          "invoice_reference",
+          "currency"
+        ],
+        "title": "CustomerPayment",
+        "type": "object"
+      },
       "CustomerResponse": {
         "description": "Full customer record returned in API responses.",
         "properties": {
@@ -1768,9 +1903,33 @@
             "title": "Created At",
             "type": "string"
           },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Limit"
+          },
           "currency": {
             "title": "Currency",
             "type": "string"
+          },
+          "customer_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Such as CUS-0001",
+            "title": "Customer Code"
           },
           "customer_type": {
             "title": "Customer Type",
@@ -1836,6 +1995,17 @@
               }
             ],
             "title": "Owner Id"
+          },
+          "payment_terms_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Terms Days"
           },
           "phone": {
             "anyOf": [
@@ -1995,6 +2165,16 @@
             "default": 0,
             "title": "Inactive",
             "type": "integer"
+          },
+          "overdue": {
+            "default": 0,
+            "title": "Overdue",
+            "type": "integer"
+          },
+          "owing": {
+            "default": 0,
+            "title": "Owing",
+            "type": "integer"
           }
         },
         "title": "CustomerStatusCounts",
@@ -2013,9 +2193,33 @@
             "title": "Created At",
             "type": "string"
           },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Limit"
+          },
           "currency": {
             "title": "Currency",
             "type": "string"
+          },
+          "customer_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Such as CUS-0001",
+            "title": "Customer Code"
           },
           "customer_type": {
             "title": "Customer Type",
@@ -2040,6 +2244,17 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "payment_terms_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Terms Days"
           },
           "phone": {
             "anyOf": [
@@ -2139,6 +2354,23 @@
             ],
             "title": "Country"
           },
+          "creditLimit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credit limit in the customer's currency (0 = no limit)",
+            "title": "Creditlimit"
+          },
           "currency": {
             "anyOf": [
               {
@@ -2218,6 +2450,18 @@
               }
             ],
             "title": "Ownerid"
+          },
+          "paymentTermsDays": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Days to pay, stored on the billing profile in the customer's own currency: 0, 7, 14, 30, 45 or 60",
+            "title": "Paymenttermsdays"
           },
           "phone": {
             "anyOf": [
@@ -4793,14 +5037,14 @@
           },
           "total_invoiced": {
             "default": "0.00",
-            "description": "Total invoiced amount (all time)",
+            "description": "Total of issued, not cancelled invoices (all time)",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total Invoiced",
             "type": "string"
           },
           "total_paid": {
             "default": "0.00",
-            "description": "Total paid amount (all time)",
+            "description": "Total received on those invoices (all time)",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total Paid",
             "type": "string"
@@ -5477,6 +5721,18 @@
             "title": "Balance Due",
             "type": "string"
           },
+          "canceled_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Canceled At"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -5566,7 +5822,7 @@
             "type": "string"
           },
           "is_editable": {
-            "description": "Check if invoice can be edited.",
+            "description": "Editable until it is cancelled or has a payment.",
             "readOnly": true,
             "title": "Is Editable",
             "type": "boolean"
@@ -5613,6 +5869,19 @@
             },
             "title": "Payments",
             "type": "array"
+          },
+          "quote_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The quote this invoice was converted from, if any",
+            "title": "Quote Id"
           },
           "rfq_number": {
             "anyOf": [
@@ -6033,7 +6302,7 @@
         "type": "object"
       },
       "InvoiceUpdate": {
-        "description": "Schema for updating an existing invoice (only editable fields).",
+        "description": "Schema for updating an invoice that has no payments (all fields).",
         "properties": {
           "currency": {
             "anyOf": [
@@ -7593,6 +7862,26 @@
         "title": "PaginatedResponse[CashflowEntry]",
         "type": "object"
       },
+      "PaginatedResponse_CustomerPayment_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerPayment"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[CustomerPayment]",
+        "type": "object"
+      },
       "PaginatedResponse_CustomerSummary_": {
         "properties": {
           "items": {
@@ -8042,6 +8331,18 @@
           "payment_method": {
             "title": "Payment Method",
             "type": "string"
+          },
+          "payment_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Such as PMT-0001",
+            "title": "Payment Number"
           },
           "recorded_by": {
             "anyOf": [
@@ -10823,7 +11124,7 @@
             "title": "Approved By"
           },
           "can_convert_to_invoice": {
-            "description": "Check if quote can be converted to invoice.\n\nRequires: status in APPROVED/SENT, not expired, and not already converted.",
+            "description": "Check if quote can be converted to invoice.\n\nRequires: status in APPROVED/SENT (an expired quote is neither), and\nnot already converted.",
             "readOnly": true,
             "title": "Can Convert To Invoice",
             "type": "boolean"
@@ -10913,7 +11214,7 @@
           },
           "display_status": {
             "$ref": "#/components/schemas/QuoteDisplayStatus",
-            "description": "Sales Desk display state (Quotes & pricing screen), mapped from the persisted lifecycle: Draft <- draft|expired, Pending <- sent|approved, Synced <- invoiced. Display-only; `status` remains the source of truth.",
+            "description": "Sales Desk display state (Quotes & pricing screen), mapped from the quote status: Draft <- draft|expired, Pending <- sent|approved, Synced <- invoiced. Display-only; `status` remains the source of truth.",
             "readOnly": true
           },
           "due_date": {
@@ -11293,7 +11594,7 @@
         "type": "object"
       },
       "QuoteStatus": {
-        "description": "Quote status values.",
+        "description": "Quote status.\n\nEXPIRED is derived, never stored: it is what a DRAFT or SENT quote shows\nas once its valid-until date has passed. APPROVED is the design's\n\"Accepted\".",
         "enum": [
           "draft",
           "sent",
@@ -11395,7 +11696,7 @@
           },
           "display_status": {
             "$ref": "#/components/schemas/QuoteDisplayStatus",
-            "description": "Sales Desk display state (Quotes & pricing screen), mapped from the persisted lifecycle: Draft <- draft|expired, Pending <- sent|approved, Synced <- invoiced. Display-only; `status` remains the source of truth.",
+            "description": "Sales Desk display state (Quotes & pricing screen), mapped from the quote status: Draft <- draft|expired, Pending <- sent|approved, Synced <- invoiced. Display-only; `status` remains the source of truth.",
             "readOnly": true
           },
           "due_date": {
@@ -11470,7 +11771,7 @@
         "type": "object"
       },
       "QuoteUpdate": {
-        "description": "Schema for updating an existing quote (only editable fields).",
+        "description": "Schema for updating a draft or sent quote (all fields).",
         "properties": {
           "currency": {
             "anyOf": [
@@ -15192,7 +15493,7 @@
             }
           },
           {
-            "description": "Filter by status: all, active, inactive, deleted",
+            "description": "Filter: all, active, inactive, deleted, owing (unpaid balance) or overdue (an overdue invoice)",
             "in": "query",
             "name": "status",
             "required": false,
@@ -15205,12 +15506,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by status: all, active, inactive, deleted",
+              "description": "Filter: all, active, inactive, deleted, owing (unpaid balance) or overdue (an overdue invoice)",
               "title": "Status"
             }
           },
           {
-            "description": "Search in name, email, or company name",
+            "description": "Search in name, company name, email, code or phone",
             "in": "query",
             "name": "search",
             "required": false,
@@ -15223,7 +15524,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Search in name, email, or company name",
+              "description": "Search in name, company name, email, code or phone",
               "title": "Search"
             }
           },
@@ -15315,7 +15616,7 @@
             "description": "Invalid request data"
           },
           "409": {
-            "description": "Customer with email already exists"
+            "description": "Customer with this name or email already exists"
           },
           "422": {
             "content": {
@@ -15545,7 +15846,7 @@
             "description": "Customer not found"
           },
           "409": {
-            "description": "Email already in use by another customer"
+            "description": "Name or email already in use by another customer"
           },
           "422": {
             "content": {
@@ -15875,6 +16176,93 @@
           }
         ],
         "summary": "Get customer invoices",
+        "tags": [
+          "Customers"
+        ]
+      }
+    },
+    "/api/v1/customers/{customer_id}/payments": {
+      "get": {
+        "description": "Payments received on the customer's invoices, newest first.",
+        "operationId": "get_customer_payments_api_v1_customers__customer_id__payments_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include total/total_pages",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include total/total_pages",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_CustomerPayment_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Customer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get customer payments",
         "tags": [
           "Customers"
         ]
@@ -19196,6 +19584,25 @@
               "title": "Withtotal",
               "type": "boolean"
             }
+          },
+          {
+            "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+              "title": "Asof"
+            }
           }
         ],
         "responses": {
@@ -19458,6 +19865,25 @@
               ],
               "description": "Filter by customer ID",
               "title": "Customerid"
+            }
+          },
+          {
+            "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+              "title": "Asof"
             }
           }
         ],
@@ -19737,7 +20163,7 @@
     },
     "/api/v1/invoices/{invoice_id}": {
       "delete": {
-        "description": "Delete an invoice (only DRAFT invoices can be deleted).",
+        "description": "Delete an invoice (only DRAFT invoices can be deleted). A quote it was converted from goes back to approved.",
         "operationId": "delete_invoice_api_v1_invoices__invoice_id__delete",
         "parameters": [
           {
@@ -19833,7 +20259,7 @@
         ]
       },
       "put": {
-        "description": "Update invoice details (restrictions apply based on status).",
+        "description": "Change a draft or a sent invoice, the customer included, as long as it is not cancelled and has no payments.",
         "operationId": "update_invoice_api_v1_invoices__invoice_id__put",
         "parameters": [
           {
@@ -19912,7 +20338,7 @@
     },
     "/api/v1/invoices/{invoice_id}/cancel": {
       "post": {
-        "description": "Cancel an invoice (terminal state - irreversible).",
+        "description": "Cancel an invoice that has no payments (terminal state - irreversible).",
         "operationId": "cancel_invoice_api_v1_invoices__invoice_id__cancel_post",
         "parameters": [
           {
@@ -19938,7 +20364,7 @@
             "description": "Invoice canceled successfully"
           },
           "400": {
-            "description": "Invoice already canceled"
+            "description": "Invoice already canceled, or it has payments"
           },
           "403": {
             "description": "Insufficient role to cancel invoices"
@@ -20094,7 +20520,7 @@
     },
     "/api/v1/invoices/{invoice_id}/payments": {
       "post": {
-        "description": "Record a payment against an invoice and update balance.",
+        "description": "Record a payment against a sent invoice. The date must fall between the invoice date and today, and a reference is required unless the method is cash. An amount above the balance is accepted and leaves a credit.",
         "operationId": "record_payment_api_v1_invoices__invoice_id__payments_post",
         "parameters": [
           {
@@ -20130,7 +20556,7 @@
             "description": "Payment recorded successfully"
           },
           "400": {
-            "description": "Payment amount exceeds balance or invoice is DRAFT/CANCELED"
+            "description": "Invoice is DRAFT/CANCELED, the date is out of range or the reference is missing"
           },
           "403": {
             "description": "Insufficient role to record payments"
@@ -25028,7 +25454,7 @@
         ]
       },
       "put": {
-        "description": "Update quote details (restrictions apply based on status).",
+        "description": "Change a draft or sent quote that has not expired.",
         "operationId": "update_quote_api_v1_quotes__quote_id__put",
         "parameters": [
           {
@@ -25182,7 +25608,7 @@
     },
     "/api/v1/quotes/{quote_id}/convert-to-invoice": {
       "post": {
-        "description": "Convert an approved quote to a new invoice.",
+        "description": "Convert a sent or approved quote to a new draft invoice, due on the customer's payment terms counted from today.",
         "operationId": "convert_quote_to_invoice_api_v1_quotes__quote_id__convert_to_invoice_post",
         "parameters": [
           {
@@ -25208,7 +25634,7 @@
             "description": "Quote converted to invoice successfully"
           },
           "400": {
-            "description": "Quote cannot be converted (not approved, expired, or already converted)"
+            "description": "Quote cannot be converted (still a draft, expired, or already converted)"
           },
           "403": {
             "description": "Insufficient role to convert quotes"
@@ -25233,6 +25659,61 @@
           }
         ],
         "summary": "Convert quote to invoice",
+        "tags": [
+          "Quotes"
+        ]
+      }
+    },
+    "/api/v1/quotes/{quote_id}/duplicate": {
+      "post": {
+        "description": "Copy a quote, in any status, into a new DRAFT dated today and valid for the organisation's usual period. The way to quote again after a quote has expired.",
+        "operationId": "duplicate_quote_api_v1_quotes__quote_id__duplicate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuoteResponse"
+                }
+              }
+            },
+            "description": "The new draft quote"
+          },
+          "400": {
+            "description": "Customer inactive or quote has no line items"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Duplicate quote",
         "tags": [
           "Quotes"
         ]

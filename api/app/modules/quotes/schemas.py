@@ -12,7 +12,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.common.reporting_time import check_is_overdue, reporting_date
+from app.common.reporting_time import reporting_date
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -312,9 +312,8 @@ class QuoteCreate(BaseModel):
 
 
 class QuoteUpdate(BaseModel):
-    """Schema for updating an existing quote (only editable fields)."""
+    """Schema for updating a draft or sent quote (all fields)."""
 
-    # Customer can only be changed in DRAFT status
     customer_id: UUID | None = Field(None, alias="customerId")
 
     transaction_date: date | None = Field(None, alias="transactionDate")
@@ -367,6 +366,14 @@ class QuoteUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_discount(self) -> "QuoteUpdate":
         """Ensure discount type is consistent with the provided values."""
+        if not self.model_fields_set & {
+            "discount_type",
+            "discount_amount",
+            "discount_percentage",
+        }:
+            # Assigning below marks the fields as sent, which would clear the
+            # discount of a quote whose edit never mentioned it.
+            return self
         has_amount = self.discount_amount is not None and self.discount_amount > 0
         has_percentage = (
             self.discount_percentage is not None and self.discount_percentage > 0
@@ -460,11 +467,7 @@ class QuoteResponse(BaseModel):
     @property
     def is_expired(self) -> bool:
         """Check if quote is expired."""
-        return check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={QuoteStatus.APPROVED, QuoteStatus.INVOICED},
-        )
+        return self.status == QuoteStatus.EXPIRED
 
     @computed_field
     @property
@@ -477,18 +480,18 @@ class QuoteResponse(BaseModel):
     def can_convert_to_invoice(self) -> bool:
         """Check if quote can be converted to invoice.
 
-        Requires: status in APPROVED/SENT, not expired, and not already converted.
+        Requires: status in APPROVED/SENT (an expired quote is neither), and
+        not already converted.
         """
         return (
             self.status in [QuoteStatus.APPROVED, QuoteStatus.SENT]
-            and not self.is_expired
             and self.related_invoice_id is None  # already-converted guard
         )
 
     @computed_field(
         description=(
             "Sales Desk display state (Quotes & pricing screen), mapped "
-            "from the persisted lifecycle: Draft <- draft|expired, "
+            "from the quote status: Draft <- draft|expired, "
             "Pending <- sent|approved, Synced <- invoiced. Display-only; "
             "`status` remains the source of truth."
         )
@@ -548,7 +551,7 @@ class QuoteSummary(BaseModel):
     @computed_field(
         description=(
             "Sales Desk display state (Quotes & pricing screen), mapped "
-            "from the persisted lifecycle: Draft <- draft|expired, "
+            "from the quote status: Draft <- draft|expired, "
             "Pending <- sent|approved, Synced <- invoiced. Display-only; "
             "`status` remains the source of truth."
         )
@@ -562,11 +565,7 @@ class QuoteSummary(BaseModel):
     @property
     def is_expired(self) -> bool:
         """Check if quote is expired."""
-        return check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={QuoteStatus.APPROVED, QuoteStatus.INVOICED},
-        )
+        return self.status == QuoteStatus.EXPIRED
 
     @computed_field
     @property

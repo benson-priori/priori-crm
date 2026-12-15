@@ -6,7 +6,7 @@ Every statements endpoint (overview, income statement, cashflow) derives
 from the same two recognition predicates defined here, so the three
 views can never disagree:
 
-- ``RECOGNIZED_INVOICE_STATUSES`` — an invoice contributes revenue once
+- ``Invoice.is_posted`` — an invoice contributes revenue once
   issued (sent / partial / paid / overdue), dated by ``transaction_date``.
   DRAFT and CANCELED invoices are excluded everywhere.
 - ``RECOGNIZED_EXPENSE_STATUSES`` — an expense contributes once recorded
@@ -52,7 +52,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.exceptions import DatabaseException
 from app.common.search import build_search_clause
-from app.constants.enums import CustomerType, ExpenseStatus, InvoiceStatus
+from app.constants.enums import CustomerType, ExpenseStatus
 from app.modules.customers.models import Customer
 from app.modules.expenses.models import Expense, ExpenseLineItem
 from app.modules.invoices.models import Invoice, InvoiceLineItem
@@ -60,14 +60,6 @@ from app.modules.statements.schemas import CashflowCounts
 from app.modules.vendors.models import Vendor
 
 logger = logging.getLogger(__name__)
-
-#: Invoice statuses that contribute revenue. Excludes DRAFT and CANCELED.
-RECOGNIZED_INVOICE_STATUSES: Final[tuple[InvoiceStatus, ...]] = (
-    InvoiceStatus.SENT,
-    InvoiceStatus.PARTIAL,
-    InvoiceStatus.PAID,
-    InvoiceStatus.OVERDUE,
-)
 
 #: Expense statuses that contribute expenses. Excludes CANCELED.
 RECOGNIZED_EXPENSE_STATUSES: Final[tuple[ExpenseStatus, ...]] = (
@@ -132,7 +124,7 @@ class StatementsRepository:
     @staticmethod
     def _invoice_conds(date_from: date, date_to: date, currency: str) -> list:
         return [
-            Invoice.status.in_(RECOGNIZED_INVOICE_STATUSES),
+            Invoice.is_posted,
             Invoice.transaction_date >= date_from,
             Invoice.transaction_date <= date_to,
             Invoice.currency == currency,

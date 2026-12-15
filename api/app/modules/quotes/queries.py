@@ -88,29 +88,18 @@ class QuoteStatisticsRepository:
         """
         Get counts of quotes by status in a single SQL query.
 
-        Every bucket is the stored ``status`` column: expiry is a real
-        transition (the internal transition-expired job sets status to
-        EXPIRED), not a due-date derivation, so it is counted like any
-        other status. Deriving it from ``due_date`` instead would both
-        double-count past-due sent/draft rows and miss the rows already
-        transitioned to EXPIRED — leaving ``all`` larger than the visible
-        tabs summed.
+        Every quote falls in exactly one bucket, by the same derived status
+        the list filters on, so the buckets add up to ``all``.
         """
         try:
-            rows = (
-                self._db.query(
-                    Quote.status,
-                    func.count(Quote.id).label("cnt"),
-                )
-                .group_by(Quote.status)
-                .all()
-            )
-
-            counts_dict: dict[str, int] = {}
-            total = 0
-            for status_val, cnt in rows:
-                counts_dict[status_val] = cnt
-                total += cnt
+            # Grouped by label: repeating the expression would give it other
+            # bind parameters, which PostgreSQL treats as another expression.
+            rows = self._db.query(
+                Quote.status.label("shown_status"),
+                func.count(Quote.id).label("cnt"),
+            ).group_by("shown_status")
+            counts_dict: dict[str, int] = {row.shown_status: row.cnt for row in rows}
+            total = sum(counts_dict.values())
 
             return QuoteStatusCounts(
                 all=total,
@@ -211,12 +200,7 @@ class QuoteStatisticsRepository:
                     func.count(
                         case(
                             (
-                                and_(
-                                    Quote.status.in_(
-                                        [QuoteStatus.DRAFT, QuoteStatus.SENT]
-                                    ),
-                                    Quote.due_date < today,
-                                ),
+                                Quote.status == QuoteStatus.EXPIRED,
                                 Quote.id,
                             )
                         )
@@ -225,12 +209,7 @@ class QuoteStatisticsRepository:
                         func.sum(
                             case(
                                 (
-                                    and_(
-                                        Quote.status.in_(
-                                            [QuoteStatus.DRAFT, QuoteStatus.SENT]
-                                        ),
-                                        Quote.due_date < today,
-                                    ),
+                                    Quote.status == QuoteStatus.EXPIRED,
                                     Quote.total_due,
                                 ),
                                 else_=0,

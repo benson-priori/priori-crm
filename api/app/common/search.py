@@ -18,7 +18,10 @@ trigram index instead of a full scan per keystroke.
 
 from __future__ import annotations
 
+from typing import Any
+
 from sqlalchemy import or_
+from sqlalchemy.orm import InstrumentedAttribute
 from sqlalchemy.sql.elements import ColumnElement
 
 # Backslash is the escape character we declare to ``ILIKE`` / ``LIKE`` below,
@@ -56,7 +59,7 @@ def like_pattern(term: str) -> str:
 
 def build_search_clause(
     term: str,
-    *columns: ColumnElement,
+    *columns: ColumnElement[Any] | InstrumentedAttribute[Any],
 ) -> ColumnElement[bool] | None:
     """Build a case-insensitive, LIKE-safe ``OR`` substring search clause.
 

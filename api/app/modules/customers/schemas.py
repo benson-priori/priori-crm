@@ -81,6 +81,22 @@ class CustomerCreate(BaseModel):
     postal_code: str | None = Field(
         None, min_length=3, max_length=20, description="Postal code", alias="postalCode"
     )
+    payment_terms_days: int | None = Field(
+        None,
+        description=(
+            "Days to pay, stored on the billing profile in the customer's own "
+            "currency: 0, 7, 14, 30, 45 or 60"
+        ),
+        alias="paymentTermsDays",
+    )
+    credit_limit: Decimal | None = Field(
+        None,
+        ge=0,
+        max_digits=15,
+        decimal_places=2,
+        description="Credit limit in the customer's currency (0 = no limit)",
+        alias="creditLimit",
+    )
 
     @field_validator(
         "company_name",
@@ -101,6 +117,12 @@ class CustomerCreate(BaseModel):
     def empty_str_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None for optional fields."""
         return _empty_str_to_none(v)
+
+    @field_validator("payment_terms_days")
+    @classmethod
+    def validate_payment_terms(cls, v: int | None) -> int | None:
+        """Only the terms the app offers."""
+        return None if v is None else BillingPaymentTerms.from_days(v).days
 
     @field_validator("phone")
     @classmethod
@@ -182,7 +204,7 @@ class CustomerCreate(BaseModel):
                     "email": "jane@acme.com",
                     "phone": "+254700000000",
                     "website": "https://acme.com",
-                    "vat_number": "KE1234567890",
+                    "vat_number": "P051234567Q",
                     "currency": "KES",
                     "address": "456 Business Ave",
                     "country": "KE",
@@ -217,6 +239,22 @@ class CustomerUpdate(BaseModel):
     country: str | None = Field(None, min_length=2, max_length=2)
     city: str | None = None
     postal_code: str | None = Field(None, alias="postalCode")
+    payment_terms_days: int | None = Field(
+        None,
+        description=(
+            "Days to pay, stored on the billing profile in the customer's own "
+            "currency: 0, 7, 14, 30, 45 or 60"
+        ),
+        alias="paymentTermsDays",
+    )
+    credit_limit: Decimal | None = Field(
+        None,
+        ge=0,
+        max_digits=15,
+        decimal_places=2,
+        description="Credit limit in the customer's currency (0 = no limit)",
+        alias="creditLimit",
+    )
     # `status` is intentionally NOT editable here: lifecycle changes must
     # go through the dedicated activate/deactivate endpoints so the state
     # machine is enforced. A plain PUT must not be able to deactivate/delete.
@@ -240,6 +278,12 @@ class CustomerUpdate(BaseModel):
     def empty_str_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None."""
         return _empty_str_to_none(v)
+
+    @field_validator("payment_terms_days")
+    @classmethod
+    def validate_payment_terms(cls, v: int | None) -> int | None:
+        """Only the terms the app offers."""
+        return None if v is None else BillingPaymentTerms.from_days(v).days
 
     @field_validator("phone")
     @classmethod
@@ -319,6 +363,7 @@ class CustomerResponse(BaseModel):
     """Full customer record returned in API responses."""
 
     id: UUID
+    customer_code: str | None = Field(None, description="Such as CUS-0001")
     customer_type: str
     status: str
     company_name: str | None = None
@@ -334,6 +379,8 @@ class CustomerResponse(BaseModel):
     tenant_domain: str | None = None
     owner_id: UUID | None = None
     primary_currency: str | None = None
+    payment_terms_days: int | None = None
+    credit_limit: Decimal | None = None
     billing_profiles: list[BillingProfileResponse] = Field(default_factory=list)
     address: str | None = None
     address2: str | None = None
@@ -351,6 +398,7 @@ class CustomerSummary(BaseModel):
     """Lightweight customer summary for lists."""
 
     id: UUID
+    customer_code: str | None = Field(None, description="Such as CUS-0001")
     customer_type: str
     status: str
     display_name: str
@@ -361,6 +409,8 @@ class CustomerSummary(BaseModel):
     phone: str | None = None
     balance: Decimal
     currency: str
+    payment_terms_days: int | None = None
+    credit_limit: Decimal | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -373,6 +423,9 @@ class CustomerStatusCounts(BaseModel):
     active: int = 0
     inactive: int = 0
     deleted: int = 0
+    # These two overlap with the ones above and are not part of ``all``.
+    owing: int = 0
+    overdue: int = 0
 
 
 class FinancialSummary(BaseModel):
@@ -385,10 +438,12 @@ class FinancialSummary(BaseModel):
         default=Decimal("0.00"), description="Total overdue invoice balance"
     )
     total_invoiced: Decimal = Field(
-        default=Decimal("0.00"), description="Total invoiced amount (all time)"
+        default=Decimal("0.00"),
+        description="Total of issued, not cancelled invoices (all time)",
     )
     total_paid: Decimal = Field(
-        default=Decimal("0.00"), description="Total paid amount (all time)"
+        default=Decimal("0.00"),
+        description="Total received on those invoices (all time)",
     )
 
 

@@ -8,7 +8,6 @@ name: Scheduled internal jobs
 # Calls the API's internal endpoints (all POST, all gated by the
 # X-Internal-Secret header via app.common.dependencies.verify_internal_secret):
 #   - /api/v1/invoices/internal/transition-overdue (nightly)
-#   - /api/v1/quotes/internal/transition-expired   (nightly)
 #   - /api/v1/auth/internal/purge-otps             (nightly)
 #   - /api/v1/internal/email-outbox/drain          (nightly — folded into the
 #     same 02:00 run; no longer a separate every-5-minutes schedule)
@@ -151,7 +150,6 @@ jobs:
 
           if [ "$TASK" = "nightly-transitions" ]; then
             call_internal "/api/v1/invoices/internal/transition-overdue"
-            call_internal "/api/v1/quotes/internal/transition-expired"
             # Was missing here while .gitlab/ci/scheduled-jobs.yml had it, so
             # overdue expenses never transitioned on the GitHub scheduler.
             # Matters now that GitHub runs operations.
