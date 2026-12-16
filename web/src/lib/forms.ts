@@ -41,3 +41,9 @@ export function submitWith<Input extends FieldValues, Output>(
     }
   });
 }
+
+/** "line_items[0].unit_price" is "lineItems.0.unitPrice": the API uses both. */
+export const camelPath = (path: string): string =>
+  path
+    .replace(/\[(\d+)\]/g, ".$1")
+    .replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());

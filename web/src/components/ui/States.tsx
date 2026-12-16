@@ -1,11 +1,11 @@
 /** What a screen shows when there is nothing to show: loading, empty, failed. */
-import { CircleAlert, Inbox, RotateCw, type LucideIcon } from "lucide-react";
+import { CircleAlert, Inbox, RotateCw, SearchX, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
 import type { Resource } from "@/hooks/useResource";
-import { errorMessage } from "@/lib/errors";
+import { ApiError, errorMessage } from "@/lib/errors";
 
 export function LoadingState({ label = "Loading" }: { label?: string }) {
   return (
@@ -104,6 +104,15 @@ export function ResourceView<T>({
 }) {
   const { data, error, reload } = resource;
   if (data !== undefined) return children(data);
+  if (error instanceof ApiError && error.status === 404) {
+    return (
+      <EmptyState
+        icon={SearchX}
+        title="Not found"
+        message="It may have been deleted, or it belongs to another organisation."
+      />
+    );
+  }
   if (error) {
     return <ErrorState message={errorMessage(error)} onRetry={reload} />;
   }

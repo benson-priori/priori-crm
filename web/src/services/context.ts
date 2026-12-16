@@ -30,12 +30,27 @@ const preferences = z.object({
   landingPage: z.string().catch("/dashboard"),
 });
 
-const money = z.object({ reportingCurrency: z.string().catch("KES") });
+const rate = z.union([z.string(), z.number()]).transform(String).nullable().catch(null);
+
+const money = z.object({
+  reportingCurrency: z.string().catch("KES"),
+  kesPerUsd: rate,
+});
 
 const currencies = z.object({
   currencies: z
-    .array(z.object({ code: z.string(), enabled: z.boolean() }))
+    .array(z.object({ code: z.string(), enabled: z.boolean(), kesRate: rate }))
     .catch([]),
+});
+
+const days = z.number().int().min(0).catch(30);
+const terms = z.string().nullable().catch(null);
+
+const documents = z.object({
+  invoiceDueDays: days,
+  quoteValidDays: days,
+  invoiceTerms: terms,
+  quoteTerms: terms,
 });
 
 type Raw = Schema<"SessionContext">;
@@ -57,12 +72,25 @@ export interface SessionContext
   reportingCurrency: string;
   /** The currencies something new can be in. Never add amounts across them. */
   currencies: string[];
+  /** Those and the ones turned off, which older records can still be in. */
+  allCurrencies: string[];
+  /** Shillings for one unit of each currency, from Settings. */
+  kesRates: Readonly<Record<string, string>>;
+  /** What new documents start with. */
+  documents: z.infer<typeof documents>;
 }
 
 export async function getSessionContext(
   signal?: AbortSignal
 ): Promise<SessionContext> {
   const raw = await apiGet<Raw>("me/context", undefined, signal);
+  const { reportingCurrency, kesPerUsd } = money.parse(raw.money ?? {});
+  const listed = currencies.parse(raw.currencies ?? {}).currencies;
+  const rates = listed.map(({ code, kesRate }) => [
+    code,
+    // The dollar's rate is kept with the prices that use it.
+    code === "USD" ? kesPerUsd : kesRate,
+  ]);
   return {
     user: raw.user,
     organisation: raw.organisation,
@@ -73,10 +101,13 @@ export async function getSessionContext(
     locale: locale.parse(raw.locale),
     screen: screen.parse(raw.screen),
     preferences: preferences.parse(raw.preferences),
-    reportingCurrency: money.parse(raw.money ?? {}).reportingCurrency,
-    currencies: currencies
-      .parse(raw.currencies ?? {})
-      .currencies.filter((entry) => entry.enabled)
-      .map((entry) => entry.code),
+    reportingCurrency,
+    currencies: listed.filter(({ enabled }) => enabled).map(({ code }) => code),
+    allCurrencies: listed.map(({ code }) => code),
+    kesRates: Object.fromEntries(rates.filter(([, value]) => value)) as Record<
+      string,
+      string
+    >,
+    documents: documents.parse(raw.documents ?? {}),
   };
 }

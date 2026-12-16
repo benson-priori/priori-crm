@@ -122,12 +122,16 @@ export async function apiSend<T>(
   method: Method,
   path: string,
   body?: unknown,
-  query?: Query
+  query?: Query,
+  /** Only for a request that saves nothing, such as adding a document up. */
+  signal?: AbortSignal
 ): Promise<T> {
   let init: RequestInit = { method };
   if (body instanceof FormData) init.body = body;
   else if (body !== undefined) init = jsonInit(method, body);
-  return json<T>(await request(apiUrl(path, query), init));
+  return json<T>(
+    await request(apiUrl(path, query), { ...init, signal: signal ?? null })
+  );
 }
 
 export interface ApiFile {

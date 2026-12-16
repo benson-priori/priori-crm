@@ -140,6 +140,13 @@ export function daysBetween(from: string, to: string): number {
   );
 }
 
+/** The calendar date a number of days after another. */
+export function addDays(date: string, days: number): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return Number.isNaN(day.getTime()) ? date : day.toISOString().slice(0, 10);
+}
+
 export function plural(count: number, one: string, many = `${one}s`): string {
   return `${formatNumber(count)} ${count === 1 ? one : many}`;
 }

@@ -61,7 +61,7 @@ export function SegmentedControl<V extends string>({
     <div
       role="group"
       aria-label={label}
-      className="inline-flex max-w-full flex-wrap gap-0.5 rounded-button bg-neutral-bg p-0.75"
+      className="inline-flex max-w-full flex-wrap self-start gap-0.5 rounded-button bg-neutral-bg p-0.75"
     >
       {options.map((option) => {
         const on = option.value === value;

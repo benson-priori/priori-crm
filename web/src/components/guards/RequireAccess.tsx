@@ -1,5 +1,5 @@
 import { Lock, PowerOff } from "lucide-react";
-import { Outlet } from "react-router-dom";
+import { Outlet, useOutletContext } from "react-router-dom";
 
 import { ButtonLink } from "@/components/ui/Button";
 import { PageTitle } from "@/components/ui/Page";
@@ -14,7 +14,9 @@ import { useOrganisation } from "@/providers/organisation-context";
  */
 export function RequireAccess({ section }: { section: Section }) {
   const { can, context } = useOrganisation();
-  if (can(section)) return <Outlet />;
+  // Handed on, so a tab of a record still gets the record.
+  const outer = useOutletContext();
+  if (can(section)) return <Outlet context={outer} />;
 
   const { modules = [], role = "member" } = section;
   const label =

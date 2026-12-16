@@ -10,8 +10,8 @@ import { DateText } from "@/components/ui/Figures";
 import { ActionMenu, type MenuItems } from "@/components/ui/Menu";
 import { PageHeader } from "@/components/ui/Page";
 import { ResourceView } from "@/components/ui/States";
+import { useAction } from "@/hooks/useAction";
 import { useResource } from "@/hooks/useResource";
-import { errorMessage, isCancelled } from "@/lib/errors";
 import { ROLE_LABELS } from "@/lib/roles";
 import type { StatusLook } from "@/lib/statuses";
 import { useConfirm, useToast } from "@/providers/feedback-context";
@@ -37,7 +37,7 @@ export default function MembersPage() {
   const members = useResource("organisation/members", getMembers);
   const confirm = useConfirm();
   const toast = useToast();
-  const [busy, setBusy] = useState<string>();
+  const { busy, act: run } = useAction();
   const [open, setOpen] = useState<Open>();
 
   const replace = (member: Member) =>
@@ -47,23 +47,14 @@ export default function MembersPage() {
       )
     );
 
-  /** The API refuses what would lock someone out, and says why. */
   const act = async (
     member: Member,
     action: () => Promise<Member | undefined>,
     done: string
   ) => {
-    setBusy(member.userId);
-    try {
-      const next = await action();
-      if (next) replace(next);
-      else members.reload();
-      toast.success(done);
-    } catch (error) {
-      if (!isCancelled(error)) toast.error(errorMessage(error));
-    } finally {
-      setBusy(undefined);
-    }
+    const result = await run(member.userId, action, done);
+    if (result?.answer) replace(result.answer);
+    else if (result) members.reload();
   };
 
   const deactivate = async (member: Member) => {

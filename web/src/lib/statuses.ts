@@ -75,3 +75,13 @@ export const STATUSES: {
     done: look("Completed", "ok"),
   },
 };
+
+const CUSTOMER: Record<string, StatusLook> = {
+  active: look("Active", "ok"),
+  inactive: look("Inactive", "neutral"),
+  deleted: look("Deleted", "bad"),
+};
+
+/** The API types this status as plain text, so it is not in the table above. */
+export const customerStatus = (status: string): StatusLook =>
+  CUSTOMER[status] ?? look(status, "neutral");

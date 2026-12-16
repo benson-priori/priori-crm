@@ -1,0 +1,92 @@
+/** Small facts: names with their values, and figures side by side. */
+import type { ReactNode } from "react";
+
+import { Money } from "@/components/ui/Figures";
+import { cn } from "@/lib/cn";
+
+/** Names and values below each other. Ones without a value are left out. */
+export function Facts({
+  facts,
+}: {
+  facts: readonly { label: string; value: ReactNode }[];
+}) {
+  return (
+    <dl className="flex flex-col gap-2.5 text-sm">
+      {facts
+        .filter(
+          ({ value }) => value !== null && value !== undefined && value !== ""
+        )
+        .map(({ label, value }) => (
+          <div key={label} className="flex justify-between gap-4">
+            <dt className="shrink-0 text-muted">{label}</dt>
+            <dd className="min-w-0 text-end break-words text-head">{value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+export interface Figure {
+  label: string;
+  value: ReactNode;
+  /** A quieter line below the value. */
+  note?: ReactNode;
+  tone?: "bad" | "ok" | undefined;
+}
+
+/** The main figures of a page, in a row that wraps. */
+export function FigureStrip({
+  label,
+  figures,
+}: {
+  label: string;
+  figures: readonly Figure[];
+}) {
+  return (
+    <dl
+      aria-label={label}
+      className="mb-4 grid grid-cols-2 gap-px overflow-hidden rounded-card bg-line shadow-card lg:flex"
+    >
+      {figures.map((figure) => (
+        <div
+          key={figure.label}
+          className="min-w-0 grow bg-surface px-4.5 py-3.5 max-lg:last:odd:col-span-2 lg:basis-0"
+        >
+          <dt className="text-xs text-muted">{figure.label}</dt>
+          <dd
+            className={cn(
+              "mt-1 font-heading text-lg font-semibold",
+              figure.tone === "bad"
+                ? "text-bad"
+                : figure.tone === "ok"
+                  ? "text-ok"
+                  : "text-head"
+            )}
+          >
+            {figure.value}
+          </dd>
+          {figure.note && (
+            <dd className="mt-0.5 text-xs text-muted">{figure.note}</dd>
+          )}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/**
+ * Amounts in several currencies, each on its own line. They are never added
+ * together. A dash when there are none.
+ */
+export function MoneyList({
+  amounts,
+}: {
+  amounts: readonly { currency: string; amount: string }[];
+}) {
+  if (amounts.length === 0) return <span className="text-muted">—</span>;
+  return amounts.map(({ currency, amount }) => (
+    <span key={currency} className="block">
+      <Money amount={amount} currency={currency} />
+    </span>
+  ));
+}

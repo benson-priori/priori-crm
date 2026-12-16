@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 import type { List } from "@/hooks/useList";
+import type { Selection } from "@/hooks/useSelection";
 import { cn } from "@/lib/cn";
 import { errorMessage } from "@/lib/errors";
 
@@ -27,6 +28,10 @@ interface DataTableProps<T> {
   rowLink?: (row: T) => string;
   /** The `⋯` menu at the end of the row. */
   actions?: (row: T) => ReactNode;
+  /** A box to tick on each row (`useSelection`), to do one thing to several. */
+  selection?: Selection | undefined;
+  /** Names a row for its box, as in "Select INV-0005". */
+  rowName?: (row: T) => string;
   /** Marks rows that need attention, such as overdue ones. */
   flagged?: (row: T) => boolean;
   /** Newer rows are on their way. */
@@ -45,6 +50,8 @@ export function DataTable<T>({
   rowKey,
   rowLink,
   actions,
+  selection,
+  rowName,
   flagged,
   refreshing = false,
 }: DataTableProps<T>) {
@@ -61,6 +68,16 @@ export function DataTable<T>({
       >
         <thead role="rowgroup" className="max-md:sr-only">
           <tr role="row" className="table-head border-b border-line">
+            {selection && (
+              <th role="columnheader" scope="col" className="w-0 ps-4">
+                <SelectBox
+                  label="Select every row on this page"
+                  checked={selection.all}
+                  partly={selection.some}
+                  onChange={selection.toggleAll}
+                />
+              </th>
+            )}
             {columns.map((column) => (
               <th
                 key={column.key}
@@ -88,10 +105,24 @@ export function DataTable<T>({
               role="row"
               className={cn(
                 "relative border-b border-line last:border-0 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3.5",
+                selection && "max-md:ps-11",
                 rowLink && "hover:bg-hover",
                 flagged?.(row) && "shadow-[inset_3px_0_0_var(--color-bad)]"
               )}
             >
+              {selection && (
+                // Above the link that covers the row.
+                <td
+                  role="cell"
+                  className="relative z-1 w-0 ps-4 align-middle max-md:absolute max-md:start-0 max-md:top-3.5 max-md:ps-3.5"
+                >
+                  <SelectBox
+                    label={`Select ${rowName?.(row) ?? "this row"}`}
+                    checked={selection.has(rowKey(row))}
+                    onChange={() => selection.toggle(rowKey(row))}
+                  />
+                </td>
+              )}
               {columns.map((column, index) => (
                 <td
                   key={column.key}
@@ -136,6 +167,31 @@ export function DataTable<T>({
         </tbody>
       </table>
     </div>
+  );
+}
+
+function SelectBox({
+  label,
+  checked,
+  partly = false,
+  onChange,
+}: {
+  label: string;
+  checked: boolean;
+  partly?: boolean;
+  onChange: () => void;
+}) {
+  return (
+    <input
+      type="checkbox"
+      aria-label={label}
+      checked={checked}
+      ref={(box) => {
+        if (box) box.indeterminate = partly;
+      }}
+      onChange={onChange}
+      className="block size-4 cursor-pointer accent-accent"
+    />
   );
 }
 

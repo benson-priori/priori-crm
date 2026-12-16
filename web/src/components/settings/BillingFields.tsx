@@ -8,7 +8,10 @@ import { PAYMENT_TERMS, TAX_TREATMENTS } from "@/lib/settings/values";
 const choices = (values: readonly string[]) =>
   values.map((value) => ({ value, label: value }));
 
-/** What a new customer billed in one currency starts with. `name` is its place in the form. */
+/**
+ * How someone is billed in one currency. `name` is its place in the form, or
+ * empty when these are the form's own fields.
+ */
 export function BillingFields<Values extends FieldValues, Output>({
   form,
   name,
@@ -18,7 +21,7 @@ export function BillingFields<Values extends FieldValues, Output>({
   name: string;
   currency: string;
 }) {
-  const at = (field: string) => `${name}.${field}` as Path<Values>;
+  const at = (field: string) => (name ? `${name}.${field}` : field) as Path<Values>;
   return (
     <FieldGrid columns={3}>
       <FormField form={form} name={at("paymentTerms")} label="Payment terms">

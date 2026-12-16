@@ -79,3 +79,20 @@ export const optionalWhole = (rules: { min: number; max?: number }) =>
 
 export const whole = (rules: { min: number; max?: number }) =>
   decimal(counted(rules)).transform(Number);
+
+/** An amount as whole cents, exact however large it is. */
+function cents(amount: string): bigint {
+  const [whole = "0", decimals = ""] = amount.replace("-", "").split(".");
+  const value = BigInt(whole + decimals.padEnd(2, "0").slice(0, 2));
+  return amount.startsWith("-") ? -value : value;
+}
+
+/** What is left of an amount after another in the same currency, as text. */
+export function subtractAmounts(from: string, amount: string): string {
+  const left = cents(from) - cents(amount);
+  const digits = String(left < 0n ? -left : left).padStart(3, "0");
+  return `${left < 0n ? "-" : ""}${digits.slice(0, -2)}.${digits.slice(-2)}`;
+}
+
+export const isZero = (amount: string): boolean => cents(amount) === 0n;
+export const isNegative = (amount: string): boolean => cents(amount) < 0n;
