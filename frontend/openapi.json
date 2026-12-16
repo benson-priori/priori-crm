@@ -558,6 +558,60 @@
         "title": "BillingPaymentTerms",
         "type": "string"
       },
+      "BillingProfileCreate": {
+        "description": "A billing profile in one more currency.\n\nWhat is left out comes from the organisation's billing settings.",
+        "properties": {
+          "creditLimit": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Credit limit in the profile's own currency",
+            "title": "Creditlimit"
+          },
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "paymentTerms": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BillingPaymentTerms"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Payment terms"
+          },
+          "taxTreatment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TaxTreatment"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tax treatment"
+          }
+        },
+        "required": [
+          "currency"
+        ],
+        "title": "BillingProfileCreate",
+        "type": "object"
+      },
       "BillingProfileResponse": {
         "description": "One per-currency billing profile of a customer.",
         "properties": {
@@ -6699,6 +6753,13 @@
       "FinancialSummary": {
         "description": "Financial summary for customer overview, in one currency.",
         "properties": {
+          "credit": {
+            "default": "0.00",
+            "description": "Paid above what invoices came to. Never set against the rest",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit",
+            "type": "string"
+          },
           "currency": {
             "title": "Currency",
             "type": "string"
@@ -7572,6 +7633,13 @@
             ],
             "title": "Discount Type"
           },
+          "discount_value": {
+            "default": "0.00",
+            "description": "What the discount comes to",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Value",
+            "type": "string"
+          },
           "due_date": {
             "format": "date",
             "title": "Due Date",
@@ -8118,6 +8186,63 @@
           "days_overdue"
         ],
         "title": "InvoiceSummary",
+        "type": "object"
+      },
+      "InvoiceTotals": {
+        "description": "The invoices in one currency. Currencies are never added together.",
+        "properties": {
+          "credit": {
+            "description": "Paid above what invoices came to",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "draft": {
+            "description": "Not issued yet, so not owed",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Draft",
+            "type": "string"
+          },
+          "draft_count": {
+            "title": "Draft Count",
+            "type": "integer"
+          },
+          "outstanding": {
+            "description": "Owed on issued invoices",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Outstanding",
+            "type": "string"
+          },
+          "outstanding_count": {
+            "title": "Outstanding Count",
+            "type": "integer"
+          },
+          "overdue": {
+            "description": "The part of it that is past due",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue",
+            "type": "string"
+          },
+          "overdue_count": {
+            "title": "Overdue Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "outstanding",
+          "outstanding_count",
+          "overdue",
+          "overdue_count",
+          "credit",
+          "draft",
+          "draft_count"
+        ],
+        "title": "InvoiceTotals",
         "type": "object"
       },
       "InvoiceUpdate": {
@@ -14529,6 +14654,13 @@
             ],
             "title": "Discount Type"
           },
+          "discount_value": {
+            "default": "0.00",
+            "description": "What the discount comes to",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Value",
+            "type": "string"
+          },
           "display_status": {
             "$ref": "#/components/schemas/QuoteDisplayStatus",
             "description": "Sales Desk display state (Quotes & pricing screen), mapped from the quote status: Draft <- draft|expired, Pending <- sent|approved, Synced <- invoiced. Display-only; `status` remains the source of truth.",
@@ -15114,6 +15246,66 @@
           "days_until_expiry"
         ],
         "title": "QuoteSummary",
+        "type": "object"
+      },
+      "QuoteTotals": {
+        "description": "The quotes in one currency. Currencies are never added together.",
+        "properties": {
+          "approved": {
+            "description": "Accepted, and still to be invoiced",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Approved",
+            "type": "string"
+          },
+          "approved_count": {
+            "title": "Approved Count",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "draft": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Draft",
+            "type": "string"
+          },
+          "draft_count": {
+            "title": "Draft Count",
+            "type": "integer"
+          },
+          "invoiced": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Invoiced",
+            "type": "string"
+          },
+          "invoiced_count": {
+            "title": "Invoiced Count",
+            "type": "integer"
+          },
+          "sent": {
+            "description": "Open: sent, and still to be answered",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Sent",
+            "type": "string"
+          },
+          "sent_count": {
+            "title": "Sent Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "draft",
+          "draft_count",
+          "sent",
+          "sent_count",
+          "approved",
+          "approved_count",
+          "invoiced",
+          "invoiced_count"
+        ],
+        "title": "QuoteTotals",
         "type": "object"
       },
       "QuoteUpdate": {
@@ -20978,6 +21170,74 @@
         ]
       }
     },
+    "/api/v1/customers/{customer_id}/profiles": {
+      "post": {
+        "description": "Let the customer be billed in one more of the currencies the organisation uses. What is left out comes from the billing settings.",
+        "operationId": "add_billing_profile_api_v1_customers__customer_id__profiles_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BillingProfileCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingProfileResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The organisation does not use this currency"
+          },
+          "404": {
+            "description": "Customer not found"
+          },
+          "409": {
+            "description": "The customer already has a profile in this currency"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a billing profile",
+        "tags": [
+          "Customers"
+        ]
+      }
+    },
     "/api/v1/customers/{customer_id}/profiles/sync-all": {
       "post": {
         "description": "Flip every billing profile of the customer to synced.",
@@ -24779,46 +25039,6 @@
         "operationId": "list_invoices_api_v1_invoices_get",
         "parameters": [
           {
-            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
-            "in": "query",
-            "name": "statuses",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "$ref": "#/components/schemas/InvoiceStatus"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
-              "title": "Statuses"
-            }
-          },
-          {
-            "description": "Only documents in this currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only documents in this currency",
-              "title": "Currency"
-            }
-          },
-          {
             "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
@@ -24843,137 +25063,6 @@
               "minimum": 1,
               "title": "Per Page",
               "type": "integer"
-            }
-          },
-          {
-            "description": "Filter by status: draft, sent, partial, paid, overdue, canceled",
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by status: draft, sent, partial, paid, overdue, canceled",
-              "title": "Status"
-            }
-          },
-          {
-            "description": "Filter by customer ID",
-            "in": "query",
-            "name": "customerId",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by customer ID",
-              "title": "Customerid"
-            }
-          },
-          {
-            "description": "Filter invoices from this date (transaction_date)",
-            "in": "query",
-            "name": "dateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter invoices from this date (transaction_date)",
-              "title": "Datefrom"
-            }
-          },
-          {
-            "description": "Filter invoices up to this date (transaction_date)",
-            "in": "query",
-            "name": "dateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter invoices up to this date (transaction_date)",
-              "title": "Dateto"
-            }
-          },
-          {
-            "description": "Filter by due date range start",
-            "in": "query",
-            "name": "dueDateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by due date range start",
-              "title": "Duedatefrom"
-            }
-          },
-          {
-            "description": "Filter by due date range end",
-            "in": "query",
-            "name": "dueDateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by due date range end",
-              "title": "Duedateto"
-            }
-          },
-          {
-            "description": "Search invoice number, reference, or customer name",
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Search invoice number, reference, or customer name",
-              "title": "Search"
             }
           },
           {
@@ -25005,6 +25094,178 @@
               ],
               "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
               "title": "Asof"
+            }
+          },
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by customer ID",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by customer ID",
+              "title": "Customerid"
+            }
+          },
+          {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Search number, reference, or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, or customer name",
+              "title": "Search"
             }
           }
         ],
@@ -25348,6 +25609,18 @@
         "operationId": "export_invoices_to_excel_api_v1_invoices_export_excel_get",
         "parameters": [
           {
+            "description": "Include line items in separate sheet",
+            "in": "query",
+            "name": "includeLineItems",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include line items in separate sheet",
+              "title": "Includelineitems",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
             "in": "query",
             "name": "statuses",
@@ -25366,6 +25639,24 @@
               ],
               "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
               "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
             }
           },
           {
@@ -25388,22 +25679,7 @@
             }
           },
           {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
+            "description": "Filter by customer ID",
             "in": "query",
             "name": "customerId",
             "required": false,
@@ -25417,10 +25693,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Filter by customer ID",
               "title": "Customerid"
             }
           },
           {
+            "description": "Dated on or after this",
             "in": "query",
             "name": "dateFrom",
             "required": false,
@@ -25434,10 +25712,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Dated on or after this",
               "title": "Datefrom"
             }
           },
           {
+            "description": "Dated on or before this",
             "in": "query",
             "name": "dateTo",
             "required": false,
@@ -25451,19 +25731,65 @@
                   "type": "null"
                 }
               ],
+              "description": "Dated on or before this",
               "title": "Dateto"
             }
           },
           {
-            "description": "Include line items in separate sheet",
+            "description": "Due on or after this",
             "in": "query",
-            "name": "includeLineItems",
+            "name": "dueDateFrom",
             "required": false,
             "schema": {
-              "default": false,
-              "description": "Include line items in separate sheet",
-              "title": "Includelineitems",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Search number, reference, or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, or customer name",
+              "title": "Search"
             }
           }
         ],
@@ -25978,6 +26304,87 @@
           }
         ],
         "summary": "Get invoice statistics",
+        "tags": [
+          "Invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/totals": {
+      "get": {
+        "description": "What is owed, overdue, in credit and still a draft, for each currency on its own. Amounts in different currencies are never added together.",
+        "operationId": "get_invoice_totals_api_v1_invoices_totals_get",
+        "parameters": [
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by customer ID",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by customer ID",
+              "title": "Customerid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceTotals"
+                  },
+                  "title": "Response Get Invoice Totals Api V1 Invoices Totals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get invoice totals",
         "tags": [
           "Invoices"
         ]
@@ -31715,25 +32122,19 @@
             }
           },
           {
-            "description": "Filter by status: draft, sent, approved, invoiced, expired",
+            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
             "in": "query",
-            "name": "status",
+            "name": "withTotal",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by status: draft, sent, approved, invoiced, expired",
-              "title": "Status"
+              "default": false,
+              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+              "title": "Withtotal",
+              "type": "boolean"
             }
           },
           {
-            "description": "Filter by any of several statuses (repeat the param). Takes precedence over `status`.",
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
             "in": "query",
             "name": "statuses",
             "required": false,
@@ -31741,7 +32142,7 @@
               "anyOf": [
                 {
                   "items": {
-                    "type": "string"
+                    "$ref": "#/components/schemas/QuoteStatus"
                   },
                   "type": "array"
                 },
@@ -31749,8 +32150,45 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by any of several statuses (repeat the param). Takes precedence over `status`.",
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
               "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/QuoteStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
             }
           },
           {
@@ -31773,7 +32211,7 @@
             }
           },
           {
-            "description": "Filter quotes from this date (transaction_date)",
+            "description": "Dated on or after this",
             "in": "query",
             "name": "dateFrom",
             "required": false,
@@ -31787,12 +32225,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter quotes from this date (transaction_date)",
+              "description": "Dated on or after this",
               "title": "Datefrom"
             }
           },
           {
-            "description": "Filter quotes up to this date (transaction_date)",
+            "description": "Dated on or before this",
             "in": "query",
             "name": "dateTo",
             "required": false,
@@ -31806,12 +32244,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter quotes up to this date (transaction_date)",
+              "description": "Dated on or before this",
               "title": "Dateto"
             }
           },
           {
-            "description": "Filter by due date range start",
+            "description": "Due on or after this",
             "in": "query",
             "name": "dueDateFrom",
             "required": false,
@@ -31825,12 +32263,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by due date range start",
+              "description": "Due on or after this",
               "title": "Duedatefrom"
             }
           },
           {
-            "description": "Filter by due date range end",
+            "description": "Due on or before this",
             "in": "query",
             "name": "dueDateTo",
             "required": false,
@@ -31844,38 +32282,27 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by due date range end",
+              "description": "Due on or before this",
               "title": "Duedateto"
             }
           },
           {
-            "description": "Search quote number, reference, or customer name",
+            "description": "Search number, reference, or customer name",
             "in": "query",
             "name": "search",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 100,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Search quote number, reference, or customer name",
+              "description": "Search number, reference, or customer name",
               "title": "Search"
-            }
-          },
-          {
-            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-            "in": "query",
-            "name": "withTotal",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-              "title": "Withtotal",
-              "type": "boolean"
             }
           }
         ],
@@ -32109,6 +32536,46 @@
       "get": {
         "description": "Get count of quotes grouped by status for dashboard displays.",
         "operationId": "get_quote_counts_api_v1_quotes_counts_get",
+        "parameters": [
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by customer ID",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by customer ID",
+              "title": "Customerid"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -32119,6 +32586,16 @@
               }
             },
             "description": "Quote counts by status"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -32138,22 +32615,77 @@
         "operationId": "export_quotes_to_excel_api_v1_quotes_export_excel_get",
         "parameters": [
           {
+            "description": "Include line items in separate sheet",
+            "in": "query",
+            "name": "includeLineItems",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include line items in separate sheet",
+              "title": "Includelineitems",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/QuoteStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "$ref": "#/components/schemas/QuoteStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "title": "Status"
+              "description": "Only documents in this currency",
+              "title": "Currency"
             }
           },
           {
+            "description": "Filter by customer ID",
             "in": "query",
             "name": "customerId",
             "required": false,
@@ -32167,10 +32699,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Filter by customer ID",
               "title": "Customerid"
             }
           },
           {
+            "description": "Dated on or after this",
             "in": "query",
             "name": "dateFrom",
             "required": false,
@@ -32184,10 +32718,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Dated on or after this",
               "title": "Datefrom"
             }
           },
           {
+            "description": "Dated on or before this",
             "in": "query",
             "name": "dateTo",
             "required": false,
@@ -32201,19 +32737,65 @@
                   "type": "null"
                 }
               ],
+              "description": "Dated on or before this",
               "title": "Dateto"
             }
           },
           {
-            "description": "Include line items in separate sheet",
+            "description": "Due on or after this",
             "in": "query",
-            "name": "includeLineItems",
+            "name": "dueDateFrom",
             "required": false,
             "schema": {
-              "default": false,
-              "description": "Include line items in separate sheet",
-              "title": "Includelineitems",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Search number, reference, or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, or customer name",
+              "title": "Search"
             }
           }
         ],
@@ -32368,6 +32950,87 @@
           }
         ],
         "summary": "Get quote statistics",
+        "tags": [
+          "Quotes"
+        ]
+      }
+    },
+    "/api/v1/quotes/totals": {
+      "get": {
+        "description": "What drafts, open, accepted and invoiced quotes come to, for each currency on its own. Amounts in different currencies are never added together.",
+        "operationId": "get_quote_totals_api_v1_quotes_totals_get",
+        "parameters": [
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by customer ID",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by customer ID",
+              "title": "Customerid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/QuoteTotals"
+                  },
+                  "title": "Response Get Quote Totals Api V1 Quotes Totals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get quote totals",
         "tags": [
           "Quotes"
         ]

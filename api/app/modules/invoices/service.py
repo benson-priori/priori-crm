@@ -40,6 +40,7 @@ from app.modules.invoices.schemas import (
     InvoiceFilterParams,
     InvoiceStatusCounts,
     InvoiceSummary,
+    InvoiceTotals,
     InvoiceUpdate,
     PaymentCreate,
     PaymentFilterParams,
@@ -235,6 +236,7 @@ class InvoiceService(SalesDocumentService):
                 Invoice.transaction_date,
                 Invoice.due_date,
                 status.label("shown_status"),
+                Invoice.email_status,
                 Invoice.currency,
                 Invoice.total_due,
                 balance.label("shown_balance"),
@@ -274,6 +276,7 @@ class InvoiceService(SalesDocumentService):
                     transaction_date=row.transaction_date,
                     due_date=row.due_date,
                     status=row.shown_status,
+                    email_status=row.email_status,
                     currency=row.currency,
                     total_due=row.total_due,
                     balance_due=row.shown_balance,
@@ -328,6 +331,12 @@ class InvoiceService(SalesDocumentService):
         return InvoiceStatisticsRepository(self._db).status_counts(
             customer_id, as_of, currency
         )
+
+    def get_totals(
+        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+    ) -> list[InvoiceTotals]:
+        """What is owed, overdue, in credit and still a draft, per currency."""
+        return InvoiceStatisticsRepository(self._db).totals(customer_id, currency)
 
     def get_invoice_statistics(
         self,

@@ -39,6 +39,7 @@ from app.common.statement_api import (
 )
 from app.constants.enums import UserRole
 from app.modules.customers.schemas import (
+    BillingProfileCreate,
     BillingProfileResponse,
     BillingProfileUpdate,
     CustomerCreate,
@@ -229,6 +230,28 @@ def update_customer(
     """Update an existing customer with optimistic locking."""
     customer = service.update(customer_id, body, expected_version)
     return CustomerResponse.model_validate(customer)
+
+
+@router.post(
+    "/{customer_id}/profiles",
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a billing profile",
+    description=(
+        "Let the customer be billed in one more of the currencies the "
+        "organisation uses. What is left out comes from the billing settings."
+    ),
+    responses={
+        400: {"description": "The organisation does not use this currency"},
+        404: {"description": "Customer not found"},
+        409: {"description": "The customer already has a profile in this currency"},
+    },
+)
+def add_billing_profile(
+    customer_id: UUID, body: BillingProfileCreate, service: CustomerServiceDep
+) -> BillingProfileResponse:
+    """Add a billing profile in another currency."""
+    profile = service.add_profile(customer_id, body)
+    return BillingProfileResponse.model_validate(profile)
 
 
 @router.patch(

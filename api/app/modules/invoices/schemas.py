@@ -533,6 +533,9 @@ class InvoiceResponse(BaseModel):
     discount_type: str | None = None
     discount_amount: Decimal | None = None
     discount_percentage: Decimal | None = None
+    discount_value: Decimal = Field(
+        default=Decimal("0.00"), description="What the discount comes to"
+    )
     vat_enabled: bool = False
     vat_rate: Decimal | None = None
     exchange_rate: Decimal | None = None
@@ -654,6 +657,19 @@ class InvoiceStatusCounts(BaseModel):
     paid: int = 0
     overdue: int = 0
     canceled: int = 0
+
+
+class InvoiceTotals(BaseModel):
+    """The invoices in one currency. Currencies are never added together."""
+
+    currency: str
+    outstanding: Decimal = Field(description="Owed on issued invoices")
+    outstanding_count: int
+    overdue: Decimal = Field(description="The part of it that is past due")
+    overdue_count: int
+    credit: Decimal = Field(description="Paid above what invoices came to")
+    draft: Decimal = Field(description="Not issued yet, so not owed")
+    draft_count: int
 
 
 class InvoiceStatisticsResponse(BaseModel):

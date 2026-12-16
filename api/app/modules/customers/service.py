@@ -64,6 +64,7 @@ from app.modules.customers.profile_backfill import (
     profile_code_slug,
 )
 from app.modules.customers.schemas import (
+    BillingProfileCreate,
     BillingProfileUpdate,
     CurrencyBalance,
     CustomerCreate,
@@ -389,6 +390,26 @@ class CustomerService(ServiceBase):
             action="updated",
             before=before,
             after=self._profile_snapshot(profile),
+        )
+
+    def add_profile(
+        self, customer_id: uuid.UUID, data: BillingProfileCreate
+    ) -> CustomerBillingProfile:
+        """Let a customer be billed in one more currency."""
+        customer = self.get_by_id(customer_id)
+        require_enabled(self._db, data.currency)
+        lock_customers(self._db, customer.id)
+        self._db.refresh(customer, ["billing_profiles"])
+        if customer.profile_in(data.currency):
+            raise ConflictException(
+                f"{customer.display_name} already has a billing profile in "
+                f"{data.currency}.",
+                field="currency",
+            )
+        return self.ensure_billing_profile(
+            customer,
+            data.currency,
+            data.model_dump(exclude={"currency"}, exclude_none=True),
         )
 
     def update_profile(
@@ -1286,6 +1307,9 @@ class CustomerService(ServiceBase):
                     ).label("overdue"),
                     func.sum(Invoice.total_due).label("total_invoiced"),
                     func.sum(Invoice.amount_paid).label("total_paid"),
+                    func.sum(
+                        case((Invoice.balance_due < 0, -Invoice.balance_due), else_=0)
+                    ).label("credit"),
                 )
                 # Drafts and cancelled invoices are not owed and do not count.
                 .filter(Invoice.customer_id == customer.id, Invoice.is_posted)

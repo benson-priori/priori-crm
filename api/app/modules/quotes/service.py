@@ -35,6 +35,7 @@ from app.modules.quotes.schemas import (
     QuoteFilterParams,
     QuoteStatusCounts,
     QuoteSummary,
+    QuoteTotals,
     QuoteUpdate,
 )
 
@@ -244,6 +245,7 @@ class QuoteService(SalesDocumentService):
                     Quote.due_date,
                     Quote.status,
                     Quote.stored_status,
+                    Quote.email_status,
                     Quote.currency,
                     Quote.total_due,
                     Quote.created_at,
@@ -295,6 +297,7 @@ class QuoteService(SalesDocumentService):
                         transaction_date=row.transaction_date,
                         due_date=row.due_date,
                         status=row.status,
+                        email_status=row.email_status,
                         is_draft=row.stored_status == QuoteStatus.DRAFT,
                         currency=row.currency,
                         total_due=row.total_due,
@@ -340,12 +343,20 @@ class QuoteService(SalesDocumentService):
             filters, include_line_items=include_line_items, limit=limit
         )
 
-    def get_status_counts(self) -> QuoteStatusCounts:
+    def get_status_counts(
+        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+    ) -> QuoteStatusCounts:
         """Get counts of quotes by status.
 
         Delegates to QuoteStatisticsRepository.
         """
-        return QuoteStatisticsRepository(self._db).status_counts()
+        return QuoteStatisticsRepository(self._db).status_counts(customer_id, currency)
+
+    def get_totals(
+        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+    ) -> list[QuoteTotals]:
+        """What the quotes of each status come to, in each currency."""
+        return QuoteStatisticsRepository(self._db).totals(customer_id, currency)
 
     # UPDATE
 

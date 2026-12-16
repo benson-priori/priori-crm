@@ -14,6 +14,7 @@ from pydantic import (
 
 from app.common.currencies import CurrencyCode
 from app.common.document_email import DocumentSendRequest, DocumentSendResponse
+from app.common.document_filters import DocumentFilterParams
 from app.common.email_outbox import EmailStatus
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
@@ -439,6 +440,9 @@ class QuoteResponse(BaseModel):
     discount_type: str | None = None
     discount_amount: Decimal | None = None
     discount_percentage: Decimal | None = None
+    discount_value: Decimal = Field(
+        default=Decimal("0.00"), description="What the discount comes to"
+    )
     vat_enabled: bool = False
     vat_rate: Decimal | None = None
     tax_total: Decimal
@@ -604,6 +608,20 @@ class QuoteStatusCounts(BaseModel):
     expired: int = 0
 
 
+class QuoteTotals(BaseModel):
+    """The quotes in one currency. Currencies are never added together."""
+
+    currency: str
+    draft: Decimal
+    draft_count: int
+    sent: Decimal = Field(description="Open: sent, and still to be answered")
+    sent_count: int
+    approved: Decimal = Field(description="Accepted, and still to be invoiced")
+    approved_count: int
+    invoiced: Decimal
+    invoiced_count: int
+
+
 class QuoteStatisticsResponse(BaseModel):
     """Response schema for quote statistics."""
 
@@ -690,19 +708,8 @@ class QuoteCalculationResponse(BaseModel):
 # FILTER & SEARCH SCHEMAS
 
 
-class QuoteFilterParams(BaseModel):
+class QuoteFilterParams(DocumentFilterParams[QuoteStatus]):
     """Query parameters for filtering quotes."""
-
-    status: QuoteStatus | None = Field(None, description="Filter by status")
-
-    statuses: list[QuoteStatus] | None = Field(
-        None,
-        description=(
-            "Filter by any of several statuses (OR). Takes precedence over "
-            "`status` when both are given. Lets one tab (e.g. Sent) cover "
-            "more than one underlying status."
-        ),
-    )
 
     customer_id: UUID | None = Field(
         None, description="Filter by customer", alias="customerId"
@@ -733,5 +740,3 @@ class QuoteFilterParams(BaseModel):
         max_length=100,
         description="Search in quote number, customer name, or reference",
     )
-
-    model_config = {"populate_by_name": True}

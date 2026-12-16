@@ -15,6 +15,7 @@ callers are unaffected.
 """
 
 import logging
+import uuid
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -28,7 +29,7 @@ from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
 from app.constants.enums import QuoteStatus
 from app.modules.quotes.models import Quote
-from app.modules.quotes.schemas import QuoteFilterParams, QuoteStatusCounts
+from app.modules.quotes.schemas import QuoteFilterParams, QuoteStatusCounts, QuoteTotals
 
 logger = logging.getLogger(__name__)
 
@@ -43,13 +44,10 @@ def apply_quote_filters(query, filters: QuoteFilterParams | None):
 
     if not filters:
         return query
-    # `statuses` (OR over several) wins over the single `status` when both are
-    # given, so a tab that spans more than one status (e.g. Sent = sent +
-    # approved) filters the list the same way it counts.
-    if filters.statuses:
-        query = query.filter(Quote.status.in_(filters.statuses))
-    elif filters.status:
-        query = query.filter(Quote.status == filters.status)
+    if filters.wanted_statuses:
+        query = query.filter(Quote.status.in_(filters.wanted_statuses))
+    if filters.currency:
+        query = query.filter(Quote.currency == filters.currency)
     if filters.customer_id:
         query = query.filter(Quote.customer_id == filters.customer_id)
     if filters.date_from:
@@ -84,7 +82,41 @@ class QuoteStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def status_counts(self) -> QuoteStatusCounts:
+    @staticmethod
+    def _narrowed(query, customer_id: uuid.UUID | None, currency: str | None):
+        if customer_id:
+            query = query.filter(Quote.customer_id == customer_id)
+        if currency:
+            query = query.filter(Quote.currency == currency)
+        return query
+
+    def totals(
+        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+    ) -> list[QuoteTotals]:
+        """What the quotes of each status come to, in each currency."""
+        columns = []
+        for status in ("draft", "sent", "approved", "invoiced"):
+            shown = Quote.status == status
+            amount = func.sum(Quote.total_due).filter(shown)
+            columns += [
+                func.coalesce(amount, Decimal("0.00")).label(status),
+                func.count().filter(shown).label(f"{status}_count"),
+            ]
+        try:
+            query = self._narrowed(
+                self._db.query(Quote.currency, *columns), customer_id, currency
+            )
+            return [
+                QuoteTotals(**row._asdict())
+                for row in query.group_by(Quote.currency).order_by(Quote.currency)
+            ]
+        except SQLAlchemyError as e:
+            logger.exception("Database error totalling quotes")
+            raise DatabaseException("Failed to total the quotes") from e
+
+    def status_counts(
+        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+    ) -> QuoteStatusCounts:
         """
         Get counts of quotes by status in a single SQL query.
 
@@ -94,9 +126,13 @@ class QuoteStatisticsRepository:
         try:
             # Grouped by label: repeating the expression would give it other
             # bind parameters, which PostgreSQL treats as another expression.
-            rows = self._db.query(
-                Quote.status.label("shown_status"),
-                func.count(Quote.id).label("cnt"),
+            rows = self._narrowed(
+                self._db.query(
+                    Quote.status.label("shown_status"),
+                    func.count(Quote.id).label("cnt"),
+                ),
+                customer_id,
+                currency,
             ).group_by("shown_status")
             counts_dict: dict[str, int] = {row.shown_status: row.cnt for row in rows}
             total = sum(counts_dict.values())

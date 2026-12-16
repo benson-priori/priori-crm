@@ -41,6 +41,7 @@ from app.modules.invoices.schemas import (
     CustomerPayment,
     InvoiceFilterParams,
     InvoiceStatusCounts,
+    InvoiceTotals,
     PaymentFilterParams,
     PaymentResponse,
     PaymentState,
@@ -99,6 +100,49 @@ class InvoiceStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
+    @staticmethod
+    def _narrowed(query, customer_id: uuid.UUID | None, currency: str | None):
+        if customer_id:
+            query = query.filter(Invoice.customer_id == customer_id)
+        if currency:
+            query = query.filter(Invoice.currency == currency)
+        return query
+
+    def totals(
+        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+    ) -> list[InvoiceTotals]:
+        """What is owed, overdue, in credit and still a draft, per currency.
+
+        Credit on one invoice never hides what is owed on another.
+        """
+        owed = and_(Invoice.is_posted, Invoice.balance_due > 0)
+        overdue = Invoice.status == InvoiceStatus.OVERDUE
+        credit = and_(Invoice.is_posted, Invoice.balance_due < 0)
+        draft = Invoice.status == InvoiceStatus.DRAFT
+
+        def amount(column, condition):
+            return func.coalesce(func.sum(column).filter(condition), Decimal("0.00"))
+
+        try:
+            query = self._db.query(
+                Invoice.currency,
+                amount(Invoice.balance_due, owed).label("outstanding"),
+                func.count().filter(owed).label("outstanding_count"),
+                amount(Invoice.balance_due, overdue).label("overdue"),
+                func.count().filter(overdue).label("overdue_count"),
+                amount(-Invoice.balance_due, credit).label("credit"),
+                amount(Invoice.total_due, draft).label("draft"),
+                func.count().filter(draft).label("draft_count"),
+            )
+            query = self._narrowed(query, customer_id, currency)
+            return [
+                InvoiceTotals(**row._asdict())
+                for row in query.group_by(Invoice.currency).order_by(Invoice.currency)
+            ]
+        except SQLAlchemyError as e:
+            logger.exception("Database error totalling invoices")
+            raise DatabaseException("Failed to total the invoices") from e
+
     def status_counts(
         self,
         customer_id: uuid.UUID | None = None,
@@ -119,10 +163,7 @@ class InvoiceStatisticsRepository:
                 status.label("shown_status"),
                 func.count(Invoice.id).label("cnt"),
             )
-            if customer_id:
-                query = query.filter(Invoice.customer_id == customer_id)
-            if currency:
-                query = query.filter(Invoice.currency == currency)
+            query = self._narrowed(query, customer_id, currency)
 
             counts_dict: dict[str, int] = {
                 row.shown_status: row.cnt for row in query.group_by("shown_status")

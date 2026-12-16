@@ -36,6 +36,7 @@ from app.modules.invoices.schemas import (
     InvoiceStatisticsResponse,
     InvoiceStatusCounts,
     InvoiceSummary,
+    InvoiceTotals,
     InvoiceUpdate,
     PaymentCreate,
     PaymentFilterParams,
@@ -81,6 +82,51 @@ def create_invoice(
 # READ
 
 
+def invoice_filters(
+    statuses: Annotated[
+        list[InvoiceStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    status: Annotated[
+        InvoiceStatus | None, Query(description="Filter by status")
+    ] = None,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None, Query(alias="customerId", description="Filter by customer ID")
+    ] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Dated on or after this")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Dated on or before this")
+    ] = None,
+    due_date_from: Annotated[
+        date | None, Query(alias="dueDateFrom", description="Due on or after this")
+    ] = None,
+    due_date_to: Annotated[
+        date | None, Query(alias="dueDateTo", description="Due on or before this")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=100, description="Search number, reference, or customer name"),
+    ] = None,
+) -> InvoiceFilterParams:
+    """What the invoice list and its export are narrowed by."""
+    return InvoiceFilterParams(
+        status=status,
+        statuses=statuses,
+        currency=currency,
+        customer_id=customer_id,
+        date_from=date_from,
+        date_to=date_to,
+        due_date_from=due_date_from,
+        due_date_to=due_date_to,
+        search=search,
+    )
+
+
+InvoiceFilters = Annotated[InvoiceFilterParams, Depends(invoice_filters)]
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[InvoiceSummary],
@@ -93,48 +139,9 @@ def create_invoice(
 )
 def list_invoices(
     service: InvoiceServiceDep,
-    statuses: Annotated[
-        list[InvoiceStatus] | None, Query(description=STATUSES_HELP)
-    ] = None,
-    currency: CurrencyFilter = None,
+    filters: InvoiceFilters,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    status: Annotated[
-        str | None,
-        Query(
-            description="Filter by status: draft, sent, partial, paid, overdue, canceled"
-        ),
-    ] = None,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
-    ] = None,
-    date_from: Annotated[
-        date | None,
-        Query(
-            description="Filter invoices from this date (transaction_date)",
-            alias="dateFrom",
-        ),
-    ] = None,
-    date_to: Annotated[
-        date | None,
-        Query(
-            description="Filter invoices up to this date (transaction_date)",
-            alias="dateTo",
-        ),
-    ] = None,
-    due_date_from: Annotated[
-        date | None,
-        Query(description="Filter by due date range start", alias="dueDateFrom"),
-    ] = None,
-    due_date_to: Annotated[
-        date | None,
-        Query(description="Filter by due date range end", alias="dueDateTo"),
-    ] = None,
-    search: Annotated[
-        str | None,
-        Query(description="Search invoice number, reference, or customer name"),
-    ] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -157,20 +164,7 @@ def list_invoices(
     List invoices with pagination and filtering.
     """
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-
-    filters = InvoiceFilterParams(
-        status=status,
-        statuses=statuses,
-        currency=currency,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-        due_date_from=due_date_from,
-        due_date_to=due_date_to,
-        search=search,
-        as_of=as_of,
-    )
-
+    filters.as_of = as_of
     return service.list_invoices(params, filters)
 
 
@@ -205,6 +199,26 @@ def get_invoice_counts(
     Get invoice counts grouped by status.
     """
     return service.get_status_counts(customer_id, as_of, currency)
+
+
+@router.get(
+    "/totals",
+    summary="Get invoice totals",
+    description=(
+        "What is owed, overdue, in credit and still a draft, for each currency on its own. Amounts in different currencies "
+        "are never added together."
+    ),
+)
+def get_invoice_totals(
+    service: InvoiceServiceDep,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None,
+        Query(description="Filter by customer ID", alias="customerId"),
+    ] = None,
+) -> list[InvoiceTotals]:
+    """Get invoice totals by currency."""
+    return service.get_totals(customer_id, currency)
 
 
 # PAYMENTS
@@ -376,14 +390,7 @@ def calculate_invoice_totals(
 )
 async def export_invoices_to_excel(
     service: InvoiceServiceDep,
-    statuses: Annotated[
-        list[InvoiceStatus] | None, Query(description=STATUSES_HELP)
-    ] = None,
-    currency: CurrencyFilter = None,
-    status: Annotated[str | None, Query()] = None,
-    customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
-    date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
-    date_to: Annotated[date | None, Query(alias="dateTo")] = None,
+    filters: InvoiceFilters,
     include_line_items: Annotated[
         bool,
         Query(
@@ -399,15 +406,6 @@ async def export_invoices_to_excel(
     from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
     from app.lib.config import settings
-
-    filters = InvoiceFilterParams(
-        status=status,
-        statuses=statuses,
-        currency=currency,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-    )
 
     # Batch-load full ORM rows (customer eager-joined; line items via
     # selectinload when requested) instead of one get_by_id per row.

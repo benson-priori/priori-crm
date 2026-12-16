@@ -15,11 +15,12 @@ from app.common.dependencies import (
     verify_internal_secret,
 )
 from app.common.document_email import DocumentEmailDraft
+from app.common.document_filters import STATUSES_HELP, CurrencyFilter
 from app.common.downloads import pdf_download
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import DiscountType
+from app.constants.enums import DiscountType, QuoteStatus
 from app.modules.quotes.schemas import (
     QuoteApproveRequest,
     QuoteCalculationResponse,
@@ -34,6 +35,7 @@ from app.modules.quotes.schemas import (
     QuoteStatisticsResponse,
     QuoteStatusCounts,
     QuoteSummary,
+    QuoteTotals,
     QuoteUpdate,
 )
 from app.modules.quotes.service import QuoteService
@@ -62,6 +64,49 @@ def create_quote(body: QuoteCreate, service: QuoteServiceDep) -> QuoteResponse:
     return QuoteResponse.model_validate(quote)
 
 
+def quote_filters(
+    statuses: Annotated[
+        list[QuoteStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    status: Annotated[QuoteStatus | None, Query(description="Filter by status")] = None,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None, Query(alias="customerId", description="Filter by customer ID")
+    ] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Dated on or after this")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Dated on or before this")
+    ] = None,
+    due_date_from: Annotated[
+        date | None, Query(alias="dueDateFrom", description="Due on or after this")
+    ] = None,
+    due_date_to: Annotated[
+        date | None, Query(alias="dueDateTo", description="Due on or before this")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=100, description="Search number, reference, or customer name"),
+    ] = None,
+) -> QuoteFilterParams:
+    """What the quote list and its export are narrowed by."""
+    return QuoteFilterParams(
+        status=status,
+        statuses=statuses,
+        currency=currency,
+        customer_id=customer_id,
+        date_from=date_from,
+        date_to=date_to,
+        due_date_from=due_date_from,
+        due_date_to=due_date_to,
+        search=search,
+    )
+
+
+QuoteFilters = Annotated[QuoteFilterParams, Depends(quote_filters)]
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[QuoteSummary],
@@ -74,51 +119,9 @@ def create_quote(body: QuoteCreate, service: QuoteServiceDep) -> QuoteResponse:
 )
 def list_quotes(
     service: QuoteServiceDep,
+    filters: QuoteFilters,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    status: Annotated[
-        str | None,
-        Query(description="Filter by status: draft, sent, approved, invoiced, expired"),
-    ] = None,
-    statuses: Annotated[
-        list[str] | None,
-        Query(
-            description=(
-                "Filter by any of several statuses (repeat the param). "
-                "Takes precedence over `status`."
-            ),
-        ),
-    ] = None,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
-    ] = None,
-    date_from: Annotated[
-        date | None,
-        Query(
-            description="Filter quotes from this date (transaction_date)",
-            alias="dateFrom",
-        ),
-    ] = None,
-    date_to: Annotated[
-        date | None,
-        Query(
-            description="Filter quotes up to this date (transaction_date)",
-            alias="dateTo",
-        ),
-    ] = None,
-    due_date_from: Annotated[
-        date | None,
-        Query(description="Filter by due date range start", alias="dueDateFrom"),
-    ] = None,
-    due_date_to: Annotated[
-        date | None,
-        Query(description="Filter by due date range end", alias="dueDateTo"),
-    ] = None,
-    search: Annotated[
-        str | None,
-        Query(description="Search quote number, reference, or customer name"),
-    ] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -129,16 +132,6 @@ def list_quotes(
 ) -> PaginatedResponse[QuoteSummary]:
     """List quotes with pagination and filtering."""
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    filters = QuoteFilterParams(
-        status=status,
-        statuses=statuses,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-        due_date_from=due_date_from,
-        due_date_to=due_date_to,
-        search=search,
-    )
     return service.list_quotes(params, filters)
 
 
@@ -151,9 +144,36 @@ def list_quotes(
         200: {"description": "Quote counts by status"},
     },
 )
-def get_quote_counts(service: QuoteServiceDep) -> QuoteStatusCounts:
+def get_quote_counts(
+    service: QuoteServiceDep,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None,
+        Query(description="Filter by customer ID", alias="customerId"),
+    ] = None,
+) -> QuoteStatusCounts:
     """Get quote counts grouped by status."""
-    return service.get_status_counts()
+    return service.get_status_counts(customer_id, currency)
+
+
+@router.get(
+    "/totals",
+    summary="Get quote totals",
+    description=(
+        "What drafts, open, accepted and invoiced quotes come to, for each currency on its own. Amounts in different currencies "
+        "are never added together."
+    ),
+)
+def get_quote_totals(
+    service: QuoteServiceDep,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None,
+        Query(description="Filter by customer ID", alias="customerId"),
+    ] = None,
+) -> list[QuoteTotals]:
+    """Get quote totals by currency."""
+    return service.get_totals(customer_id, currency)
 
 
 @router.post(
@@ -225,10 +245,7 @@ def calculate_quote_totals(
 )
 async def export_quotes_to_excel(
     service: QuoteServiceDep,
-    status: Annotated[str | None, Query()] = None,
-    customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
-    date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
-    date_to: Annotated[date | None, Query(alias="dateTo")] = None,
+    filters: QuoteFilters,
     include_line_items: Annotated[
         bool,
         Query(
@@ -244,13 +261,6 @@ async def export_quotes_to_excel(
     from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
     from app.lib.config import settings
-
-    filters = QuoteFilterParams(
-        status=status,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-    )
 
     # Batch-load full ORM rows instead of one get_by_id per row.
     # Fetch one row beyond the cap so truncation is detectable.

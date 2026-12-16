@@ -44,7 +44,7 @@ class TestStatisticsDelegation:
         monkeypatch.setattr(
             quote_queries.QuoteStatisticsRepository,
             "status_counts",
-            lambda self: counts,
+            lambda self, customer_id=None, currency=None: counts,
         )
         monkeypatch.setattr(
             quote_queries.QuoteStatisticsRepository,

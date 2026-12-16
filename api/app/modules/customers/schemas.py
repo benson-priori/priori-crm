@@ -338,6 +338,15 @@ class BillingProfileUpdate(BaseModel):
     }
 
 
+class BillingProfileCreate(BillingProfileUpdate):
+    """A billing profile in one more currency.
+
+    What is left out comes from the organisation's billing settings.
+    """
+
+    currency: CurrencyCode
+
+
 # Response Schemas
 
 
@@ -464,6 +473,10 @@ class FinancialSummary(BaseModel):
     total_paid: Decimal = Field(
         default=Decimal("0.00"),
         description="Total received on those invoices (all time)",
+    )
+    credit: Decimal = Field(
+        default=Decimal("0.00"),
+        description="Paid above what invoices came to. Never set against the rest",
     )
 
 
