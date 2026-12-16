@@ -8,10 +8,9 @@
  * names, industries, closing reasons, currency symbols) transcribed from the
  * server's enums rather than invented here.
  *
- * The desk's own routes live under `/sales-desk`; the rest of it is a view
- * over modules that already existed, which is why there is no parallel deal,
- * customer or quote entity: the pipeline is `/deals`, companies are
- * `/customers`, the future pipeline is `/nurture`, and quotes are the quotes
+ * The pipeline is `/deals`, companies are `/sales-desk/companies` (each may be
+ * linked to a Business Central customer, whose billing profiles the company
+ * drawer edits), the future pipeline is `/nurture`, and quotes are the quotes
  * module reached through `/deals/{id}/quotes`.
  *
  * Server ids are UUID strings, so every id in the view types below is a
@@ -32,9 +31,9 @@ import type { PaginatedApiResponse } from "@/lib/types";
 import {
     BILLING_CURRENCIES,
     CURRENCY_SYMBOLS,
-    DEAL_STAGES,
     type BillingCurrency,
     type DealStage,
+    type DealStageKey,
     type DealStatus,
     type QuoteCurrency,
     type QuoteStatus,
@@ -51,14 +50,12 @@ export {
     INDUSTRIES,
     LOST_REASONS,
     PAYMENT_TERMS,
-    TAX_TREATMENTS, taxTreatmentLabel, WON_REASONS
+    TAX_TREATMENTS,
+    taxTreatmentLabel,
 } from "./salesDeskVocabulary";
-export type { BillingCurrency, DealStage, DealStatus } from "./salesDeskVocabulary";
+export type { BillingCurrency, DealStage, DealStageKey, DealStatus } from "./salesDeskVocabulary";
 
 export const DEFAULT_DESK_CURRENCY: BillingCurrency = "USD";
-
-/** A deal is stale once this many days pass with no logged activity. */
-export const STALE_AFTER_DAYS = 30;
 
 /**
  * Desk lists are working sets a rep scans in one go rather than pages through,
@@ -66,13 +63,6 @@ export const STALE_AFTER_DAYS = 30;
  * asking for more is a 422, not a bigger page.
  */
 const LIST_PAGE_SIZE = 100;
-
-/**
- * The desk's companies endpoint answers in one shot rather than in pages, and
- * caps a request at 500 rows. The directory is read whole, so it asks for the
- * ceiling.
- */
-const COMPANY_LIMIT = 500;
 
 /**
  * Read every page of a list endpoint.
@@ -161,101 +151,63 @@ export interface RecentCompany {
     registered_on: string;
 }
 
-/** A record in a deal's audit trail. */
+/** A line in a deal's history. */
 export interface DealRecord {
+    id: string;
     stage: string;
     note: string;
     /** ISO date (yyyy-mm-dd). */
     logged_on: string;
+    author: string | null;
 }
 
-/** A pipeline row. Amounts are in the requested display currency. */
+/** A pipeline row. Amounts are in the deal's own currency. */
 export interface PipelineDeal {
     id: string;
+    deal_number: string;
     company_id: string;
     company_name: string;
-    product: string;
-    seats: number;
-    /** Annual contract value, converted to the display currency. */
+    /** What is being sold. */
+    name: string;
+    /** Annual contract value. */
     value: number;
-    /** Forecast value, annual value × stage probability. Null once closed. */
-    weighted_value: number | null;
-    /** Currency the deal actually bills in, independent of the display currency. */
+    /** Value times the chance of winning. */
+    weighted_value: number;
     billing_currency: BillingCurrency;
-    stage_index: number;
+    stage: DealStageKey;
     /** Stage label, or "Won" / "Lost" once closed. */
     stage_label: string;
-    status: DealStatus;
+    status: DealStatus | "parked";
     close_reason: string | null;
+    expected_close: string | null;
     owner_id: string;
     owner_name: string;
     owner_initials: string;
     owner_color: string;
-    /** Days since the deal was opened. */
-    age_days: number;
     /** Days since the last logged record. */
     idle_days: number;
-    latest_record: DealRecord;
-    history: DealRecord[];
+    follow_up: { date: string; type: string; note: string | null; overdue: boolean } | null;
 }
 
-/** How a rep's book looks at a glance, for the pipeline's rep selector. */
-export interface RepPipelineCard {
+/** Someone a deal, prospect or company can be assigned to. */
+export interface SalesRep {
     id: string;
     name: string;
     initials: string;
     color: string;
-    open_deal_count: number;
-    open_value: number;
-    /** Won as a share of closed deals, 0 to 1. Null when nothing has closed. */
-    win_rate: number | null;
-    /** Open deals with no activity for STALE_AFTER_DAYS or more. */
-    cold_deal_count: number;
 }
 
-/** One column of the pipeline's stage summary strip. */
-export interface StageSummaryColumn {
-    stage: DealStage;
-    deal_count: number;
-    value: number;
-    /** Mean age in days of the open deals sitting at this stage. */
-    average_age_days: number;
-}
-
-/** The closed column of the stage strip, which counts rather than totals. */
-export interface ClosedSummary {
-    deal_count: number;
+/** The pipeline header: open deals by stage in one currency, never converted. */
+export interface PipelineSummary {
+    currency: BillingCurrency;
+    open_count: number;
     won_count: number;
     lost_count: number;
-    /** Won as a share of closed deals, 0 to 1. Null when nothing has closed. */
-    win_rate: number | null;
-    /** Why the lost deals were lost: one bar per enumerated reason (#57). */
-    lost_reasons: CloseReasonSlice[];
-}
-
-/** Named activity filters over the open pipeline, with live counts. */
-export type ActivityFilterKey =
-    | "all"
-    | "active_week"
-    | "quiet_8_30"
-    | "no_activity_30"
-    | "open_45";
-
-export interface ActivityFilter {
-    key: ActivityFilterKey;
-    label: string;
-    count: number;
-}
-
-/** Everything the pipeline header needs in one round trip. */
-export interface PipelineOverview {
-    reps: RepPipelineCard[];
-    team: Omit<RepPipelineCard, "id" | "initials" | "color">;
-    stages: StageSummaryColumn[];
-    closed: ClosedSummary;
-    filters: ActivityFilter[];
-    open_pipeline_value: number;
-    currency: BillingCurrency;
+    open_value: number;
+    weighted_value: number;
+    stages: Array<{ key: DealStageKey; label: string; deal_count: number; value: number }>;
+    /** Currencies open deals are in, so one left out of the totals is named. */
+    currencies: string[];
 }
 
 /** A company's posting profile, as shown on the deal drawer. */
@@ -266,111 +218,42 @@ export interface BillingProfile {
     synced: boolean;
 }
 
-/**
- * The server numbers stages from one ("Stage 1 of 5" as a rep says it); the
- * stage path draws segments, so it counts from zero. Converting here keeps the
- * off-by-one in one place rather than in every component that draws a bar.
- */
-const toStageIndex = (serverIndex: number) => Math.max(0, serverIndex - 1);
-
-/**
- * The next open stage a deal can advance to, or null when it is closed or
- * already at the last selling stage.
- *
- * `serverStageIndex` is the server's 1-BASED index, and `DEAL_STAGES` is
- * 0-based, so the base difference IS the +1: `DEAL_STAGES[serverStageIndex]`
- * is the stage after the current one. Negotiation (4) walks off the end of
- * the four-stage list, which is exactly the null the drawer wants.
- */
-function nextDealStage(status: DealStatus, serverStageIndex: number): DealStage | null {
-    if (status !== "open") return null;
-    const next: DealStage | undefined = DEAL_STAGES[serverStageIndex];
-    return next ?? null;
-}
-
-/**
- * Pins next-stage per stage against the server's 1-based indices, checked at
- * module load in dev: Activation → Qualification → Proposal & Quote →
- * Negotiation → null, and closed deals never advance. Regressing the base
- * conversion (the off-by-one this replaces skipped a stage) fails loudly
- * here instead of mislabelling the drawer's "Advance to X" button.
- */
-if (import.meta.env.DEV) {
-    const NEXT_STAGE_TABLE: ReadonlyArray<[DealStatus, number, DealStage | null]> = [
-        ["open", 1, "Qualification"], // Activation
-        ["open", 2, "Proposal & Quote"], // Qualification
-        ["open", 3, "Negotiation"], // Proposal & Quote
-        ["open", 4, null], // Negotiation is the last selling stage
-        ["won", 2, null], // closed deals never advance
-        ["lost", 3, null],
-    ];
-    for (const [status, index, expected] of NEXT_STAGE_TABLE) {
-        const actual = nextDealStage(status, index);
-        if (actual !== expected) {
-            throw new Error(
-                `nextDealStage(${status}, ${index}) returned ${actual}; expected ${expected}`
-            );
-        }
-    }
-}
-
 function toDealRecord(record: Schema<"DealActivityResponse">): DealRecord {
     return {
+        id: record.id,
         stage: record.stage_label,
         note: record.note,
         logged_on: record.activity_date,
+        author: record.author?.name ?? null,
     };
 }
 
 /** Server deal to pipeline row. Every derived figure is server-computed. */
-function toPipelineDeal(record: Schema<"DealResponse">): PipelineDeal {
-    const history = (record.stage_history ?? []).map(toDealRecord);
-    const latest = record.latest_record
-        ? toDealRecord(record.latest_record)
-        : (history.at(-1) ?? { stage: record.stage_label, note: "", logged_on: "" });
-
+function toPipelineDeal(record: Schema<"DealSummaryRow">): PipelineDeal {
+    const closed = { won: "Won", lost: "Lost" } as Record<string, string>;
     return {
         id: record.id,
-        company_id: record.customer_id,
-        company_name: record.company_name,
-        product: record.product,
-        seats: record.seats,
+        deal_number: record.deal_number,
+        company_id: record.company.id,
+        company_name: record.company.name,
+        name: record.name,
         value: money(record.value),
-        weighted_value: record.weighted_value == null ? null : money(record.weighted_value),
+        weighted_value: money(record.weighted_value),
         billing_currency: record.currency as BillingCurrency,
-        stage_index: toStageIndex(record.stage_index),
-        // `stage_label` is the stage the deal reached, which stays meaningful
-        // after it closes, and the stage path still draws it. The chip beside
-        // the row asks a different question, so a closed deal answers with its
-        // outcome instead.
-        stage_label:
-            record.status === "open"
-                ? record.stage_label
-                : record.status === "won"
-                    ? "Won"
-                    : "Lost",
-        status: record.status as DealStatus,
+        stage: record.stage,
+        stage_label: closed[record.status] ?? record.stage_label,
+        status: record.status,
         close_reason: record.close_reason,
+        expected_close: record.expected_close,
         owner_id: record.owner.id,
         owner_name: record.owner.name,
         owner_initials: record.owner.initials,
         owner_color: avatarColor(record.owner.id),
-        age_days: record.age_days,
         idle_days: record.idle_days,
-        latest_record: latest,
-        history,
+        follow_up: record.follow_up,
     };
 }
 
-
-
-const ACTIVITY_LABELS: Record<ActivityFilterKey, string> = {
-    all: "All deals",
-    active_week: "Active this week",
-    quiet_8_30: "8-30 days quiet",
-    no_activity_30: "No activity 30d+",
-    open_45: "Open 45d+",
-};
 
 
 /**
@@ -465,154 +348,79 @@ export async function getSalesDeskDashboard(
 export interface PipelineQuery {
     /** Restrict to one rep's book. Omit for the whole team. */
     ownerId?: string;
-    /** Named activity filter over open deals. Defaults to "all". */
-    activity?: ActivityFilterKey;
-    /** Include won and lost deals. Defaults to true. */
-    includeClosed?: boolean;
-    /** Free-text match over company, product and contact. */
-    search?: string;
-    /** Restrict to a single status, used by the compact view's tabs. */
+    companyId?: string;
     status?: DealStatus;
 }
 
-/** Query string shared by the deal list and its CSV export. */
-function dealListParams(query: PipelineQuery) {
-    const { ownerId, activity = "all", includeClosed = true, search, status } = query;
-    return {
-        ownerId,
-        // "all" is the absence of a bucket, not a bucket the server knows.
-        hygiene: activity === "all" ? undefined : activity,
-        showClosed: includeClosed,
-        tab: status ?? "all",
-        search: search?.trim() || undefined,
-    };
-}
-
-/**
- * Pipeline rows, ordered the way a rep reads them: open deals first by stage,
- * then won, then lost. The server returns them in that order.
- */
+/** Pipeline rows, in the order the server lists them. */
 export async function getPipelineDeals(query: PipelineQuery = {}): Promise<PipelineDeal[]> {
-    const rows = await apiGetAll<Schema<"DealResponse">>("/deals", dealListParams(query));
+    const rows = await apiGetAll<Schema<"DealSummaryRow">>("/deals", {
+        ownerId: query.ownerId,
+        companyId: query.companyId,
+        tab: query.status ?? "all",
+    });
     return rows.map(toPipelineDeal);
 }
 
-/**
- * The pipeline as a CSV file, honoring the same filters as the deal list.
- *
- * The server builds the file (#47 mandates the server export from #45), so the
- * filters are passed through and the response blob is returned as-is.
- */
+/** The whole pipeline as a CSV file, which the server builds. */
 export async function exportPipelineCsv(query: PipelineQuery = {}): Promise<Blob> {
-    return apiDownload("/sales-desk/exports/pipeline", dealListParams(query));
+    return apiDownload("/sales-desk/exports/pipeline", {
+        ownerId: query.ownerId,
+        tab: query.status ?? "all",
+    });
 }
 
-/**
- * Rep cards, stage strip, filter counts and the open-pipeline total,
- * expressed in the requested reporting currency (USD when omitted).
- */
-export async function getPipelineOverview(
-    ownerId?: string,
-    currency?: BillingCurrency
-): Promise<PipelineOverview> {
-    // The desk's aggregate endpoints scope by `owner` (not the deal list's
-    // `ownerId`); sending the wrong name silently returns unscoped numbers.
-    const data = await apiGet<Schema<"PipelineOverviewResponse">>(
-        "/sales-desk/pipeline/overview",
-        { owner: ownerId, currency }
-    );
-
-    /** Hygiene counts arrive keyed by the server's names, not the filter keys. */
-    const counts: Record<ActivityFilterKey, number> = {
-        all: data.hygiene.all,
-        active_week: data.hygiene.active_week,
-        quiet_8_30: data.hygiene.quiet_8_30,
-        no_activity_30: data.hygiene.no_activity_30,
-        open_45: data.hygiene.open_45,
-    };
-
+export async function getPipelineSummary(
+    currency: BillingCurrency,
+    ownerId?: string
+): Promise<PipelineSummary> {
+    const data = await apiGet<Schema<"DealPipelineSummary">>("/deals/summary", {
+        currency,
+        ownerId,
+    });
     return {
-        reps: data.reps.map((rep) => ({
-            id: rep.user.id,
-            name: rep.user.name,
-            initials: rep.user.initials,
-            color: avatarColor(rep.user.id),
-            open_deal_count: rep.open_count,
-            open_value: money(rep.open_value),
-            win_rate: rep.win_rate,
-            cold_deal_count: rep.cold_count,
-        })),
-        team: {
-            name: "Whole team",
-            open_deal_count: data.team.open_count,
-            open_value: money(data.team.open_value),
-            win_rate: data.team.win_rate,
-            cold_deal_count: data.team.cold_count,
-        },
-        stages: data.stages.map((column) => ({
-            stage: column.stage_label as DealStage,
-            deal_count: column.count,
-            value: money(column.value),
-            average_age_days: column.avg_days_in_stage,
-        })),
-        closed: {
-            deal_count: data.closed.count,
-            won_count: data.closed.won_count,
-            lost_count: data.closed.lost_count,
-            win_rate: data.closed.win_rate,
-            lost_reasons: data.closed.lost_reasons.map((line) => ({
-                reason: line.reason,
-                count: line.count,
-                share: line.share,
-            })),
-        },
-        filters: (Object.keys(ACTIVITY_LABELS) as ActivityFilterKey[]).map((key) => ({
-            key,
-            label: ACTIVITY_LABELS[key],
-            count: counts[key],
-        })),
-        open_pipeline_value: money(data.open_pipeline_total),
         currency: data.currency as BillingCurrency,
+        open_count: data.open,
+        won_count: data.won,
+        lost_count: data.lost,
+        open_value: money(data.open_value),
+        weighted_value: money(data.weighted_value),
+        stages: data.stages.map((line) => ({
+            key: line.stage,
+            label: line.stage_label,
+            deal_count: line.deal_count,
+            value: money(line.value),
+        })),
+        currencies: Object.keys(data.open_by_currency),
     };
 }
 
-/**
- * The reps a deal or company can be assigned to.
- *
- * There is no user directory endpoint, but the pipeline overview already
- * returns every rep with a book, which is the same set the owner filters and
- * the "assign to" selects need. Reusing it keeps one server-side definition of
- * who a rep is instead of inventing a second.
- */
-export async function getSalesReps(): Promise<RepPipelineCard[]> {
-    const overview = await getPipelineOverview();
-    return overview.reps;
+/** Everyone a deal or company can be assigned to. */
+export async function getSalesReps(): Promise<SalesRep[]> {
+    const people = await apiGet<Schema<"PersonResponse">[]>("/sales-desk/reps");
+    return people.map((person) => ({ ...person, color: avatarColor(person.id) }));
 }
 
-/** One deal plus the billing profile it will invoice against. */
+/** One deal plus its history and the billing profile it will invoice against. */
 export interface DealDetail {
     deal: PipelineDeal;
-    billing_profile: BillingProfile;
-    /** Annual value in the deal's own billing currency, for the drawer tile. */
-    billed_value: number;
-    /** The next stage this deal can advance to, or null when it is last/closed. */
-    next_stage: DealStage | null;
+    history: DealRecord[];
+    /** Null until the company is a customer billed in the deal's currency. */
+    billing_profile: BillingProfile | null;
 }
 
 export async function getDealDetail(dealId: string): Promise<DealDetail> {
     const record = await apiGet<Schema<"DealResponse">>(`/deals/${dealId}`);
     const profile = record.billing_profile;
-
     return {
         deal: toPipelineDeal(record),
-        billing_profile: {
-            code: profile?.code ?? "",
-            terms: profile?.payment_terms ?? "",
-            tax: profile?.tax_treatment ?? "",
-            synced: profile?.synced ?? false,
+        history: record.activities.map(toDealRecord),
+        billing_profile: profile && {
+            code: profile.code,
+            terms: profile.payment_terms,
+            tax: profile.tax_treatment,
+            synced: profile.synced,
         },
-        billed_value: money(record.value),
-        next_stage: nextDealStage(record.status as DealStatus, record.stage_index),
     };
 }
 
@@ -621,85 +429,54 @@ export async function getDealDetail(dealId: string): Promise<DealDetail> {
 // Each resolves with the server's updated deal, so callers refresh from the
 // returned value rather than refetching the list.
 
-/**
- * What the pipeline needs to open a deal on an existing company.
- *
- * `engageProspect` is the other way a deal is born, and it leaves product,
- * seats and currency to the server's defaults because a promoted prospect has
- * not been scoped yet. This path is the opposite case — the rep already knows
- * what they are selling — so those three are required rather than defaulted.
- */
 export interface NewDealInput {
-    /** An existing company; the desk has no path that creates one inline. */
     companyId: string;
     ownerId: string;
-    product: string;
-    seats: number;
+    /** What is being sold. */
+    name: string;
     /** Annual value (ARR) in `currency`, not converted. */
     value: number;
-    /**
-     * Must be one of the company's billing-profile currencies — the server
-     * rejects anything else, so the caller picks from `CompanyRow.profiles`.
-     */
     currency: BillingCurrency;
-    /** First stage record; the server writes "Deal created." when blank. */
-    note?: string;
+    /** ISO date (yyyy-mm-dd). */
+    expectedClose: string;
 }
 
-/**
- * Open a deal at Activation against a company already on the book.
- *
- * The deal starts at the first stage with an open status, exactly as a
- * promoted prospect does, so it enters the same activity and ageing counts
- * the rest of the pipeline is measured by.
- */
+/** Open a deal at Activation. */
 export async function createDeal(input: NewDealInput): Promise<PipelineDeal> {
-    const deal = await apiPost<Schema<"DealResponse">>("/deals", {
-        customerId: input.companyId,
-        ownerId: input.ownerId,
-        product: input.product,
-        seats: input.seats,
-        value: input.value,
-        currency: input.currency,
-        // Omitted rather than sent empty, so the server's own default note
-        // stands instead of this writing a blank first record.
-        ...(input.note?.trim() ? { note: input.note.trim() } : {}),
-    });
-
-    // A new open deal changes the company's deal counts and the desk's
-    // scoreboards, which subscribed views read off this signal.
+    const deal = await apiPost<Schema<"DealResponse">>("/deals", input);
+    // A new open deal changes the desk's scoreboards, which subscribed views
+    // read off this signal.
     announceDeskChange();
     return toPipelineDeal(deal);
 }
 
 /** Record what happened without moving the deal. */
-export async function logDealActivity(dealId: string, note: string): Promise<PipelineDeal> {
-    return toPipelineDeal(
-        await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/activities`, { note })
-    );
+export async function logDealActivity(dealId: string, note: string): Promise<void> {
+    await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/activities`, { note });
 }
 
-/** Move the deal to the next stage, recording why. */
-export async function advanceDeal(dealId: string, note: string): Promise<PipelineDeal> {
-    return toPipelineDeal(
-        await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/advance`, { note })
-    );
+/** Move an open deal to another stage. */
+export async function moveDeal(dealId: string, stage: DealStageKey): Promise<void> {
+    await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/stage`, { stage });
 }
 
-/** Close the deal as won or lost, with a reason and a closing note. */
+/** Close the deal as won or lost. Only a lost deal has a reason. */
 export async function closeDeal(
     dealId: string,
     outcome: Extract<DealStatus, "won" | "lost">,
-    reason: string,
+    reason: string | null,
     note: string
-): Promise<PipelineDeal> {
-    return toPipelineDeal(
-        await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/close`, {
-            result: outcome,
-            reason,
-            note,
-        })
-    );
+): Promise<void> {
+    await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/close`, {
+        result: outcome,
+        ...(outcome === "lost" ? { reason } : {}),
+        note: note.trim() || null,
+    });
+}
+
+/** Put a closed deal back in the pipeline. */
+export async function reopenDeal(dealId: string): Promise<void> {
+    await apiPost<Schema<"DealResponse">>(`/deals/${dealId}/reopen`, {});
 }
 
 /**
@@ -729,8 +506,7 @@ export async function moveDealToFuturePipeline(
 export interface ParkedDealRow {
     id: string;
     company: string;
-    product: string;
-    seats: number;
+    name: string;
     /** Annual contract value in the deal's own billing currency. */
     value: number;
     billing_currency: BillingCurrency;
@@ -741,8 +517,6 @@ export interface ParkedDealRow {
     /** Days until that date. Negative once it has passed. */
     days_until: number;
     urgency: ProspectUrgency;
-    /** Why the deal was parked — the note recorded when it left the pipeline. */
-    note: string;
     owner_id: string;
     owner_name: string;
     owner_initials: string;
@@ -770,22 +544,18 @@ function parkedDueState(parkedUntil: string): {
     };
 }
 
-function toParkedDealRow(record: Schema<"DealResponse">): ParkedDealRow {
+function toParkedDealRow(record: Schema<"DealSummaryRow">): ParkedDealRow {
     const { days_until, urgency } = parkedDueState(record.parked_until ?? "");
     return {
         id: record.id,
-        company: record.company_name,
-        product: record.product,
-        seats: record.seats,
+        company: record.company.name,
+        name: record.name,
         value: money(record.value),
         billing_currency: record.currency as BillingCurrency,
-        // stage_label is the stage the deal reached — for a parked deal, the
-        // stage it resumes at.
         resume_stage_label: record.stage_label,
         parked_until: record.parked_until ?? "",
         days_until,
         urgency,
-        note: record.latest_record?.note ?? "",
         owner_id: record.owner.id,
         owner_name: record.owner.name,
         owner_initials: record.owner.initials,
@@ -801,9 +571,8 @@ function toParkedDealRow(record: Schema<"DealResponse">): ParkedDealRow {
  * deals" carries and "Open" excludes on the pipeline.
  */
 export async function getParkedDeals(ownerId?: string): Promise<ParkedDealRow[]> {
-    const rows = await apiGetAll<Schema<"DealResponse">>("/deals", {
+    const rows = await apiGetAll<Schema<"DealSummaryRow">>("/deals", {
         tab: "all",
-        showClosed: true,
         ownerId,
     });
     return rows
@@ -849,136 +618,84 @@ export interface CompanyRow {
     email: string;
     phone: string;
     tenant: string | null;
-    primary_currency: BillingCurrency;
+    currency: BillingCurrency;
+    status: "prospect" | "onboarding" | "customer";
     registered_on: string;
     owner_id: string;
     owner_name: string;
     owner_initials: string;
     owner_color: string;
-    profiles: CompanyBillingProfile[];
-    /** True when either profile still has to be pushed to accounting. */
-    needs_sync: boolean;
-    open_deal_count: number;
-    closed_deal_count: number;
-    total_deal_count: number;
-}
-
-/** A company's deal, trimmed to what the drawer's deal cards show. */
-export interface CompanyDealSummary {
-    id: string;
-    product: string;
-    billing_currency: BillingCurrency;
-    value: number;
-    stage_index: number;
-    stage_label: string;
-    status: DealStatus;
-    close_reason: string | null;
-    age_days: number;
+    /** The Business Central customer it is linked to, if it is one yet. */
+    customer_id: string | null;
+    /** Open deals, one total per currency. */
+    open_pipeline: Array<{ currency: string; value: number; deal_count: number }>;
 }
 
 export interface CompanyDetail {
     company: CompanyRow;
-    deals: CompanyDealSummary[];
+    /** The linked customer's billing profiles; empty for a prospect. */
+    profiles: CompanyBillingProfile[];
+    deals: PipelineDeal[];
 }
 
-export interface CompanyQuery {
-    /** Free-text match over name, industry, contact and tenant. */
-    search?: string;
-    /** Restrict to companies with an unsynced profile. */
-    unsynced?: boolean;
-}
-
-/** Server company row to the directory row the table renders. */
-function toCompanyRowFromServer(record: Schema<"DeskCompanyRow">): CompanyRow {
+function toCompanyRow(record: Schema<"CompanyResponse">): CompanyRow {
     return {
         id: record.id,
         name: record.name,
         industry: record.industry ?? "",
-        contact: record.contact,
-        // Optional on the customer record; the table renders a blank cell,
-        // matching how `industry` above is coerced.
+        contact: record.contact ?? "",
         email: record.email ?? "",
         phone: record.phone ?? "",
-        tenant: record.tenant,
-        primary_currency: record.primary_currency as BillingCurrency,
-        registered_on: record.registered_on,
+        tenant: record.tenant_domain,
+        currency: record.currency as BillingCurrency,
+        status: record.status,
+        registered_on: record.created_at,
         owner_id: record.owner?.id ?? "",
         owner_name: record.owner?.name ?? "—",
         owner_initials: record.owner?.initials ?? "—",
         owner_color: avatarColor(record.owner?.id ?? ""),
-        profiles: record.profiles.map((profile) => ({
-            currency: profile.currency as BillingCurrency,
-            code: profile.code,
-            terms: profile.payment_terms,
-            tax: profile.tax_treatment,
-            credit_limit: money(profile.credit_limit),
-            synced: profile.synced,
-            is_default: profile.is_default,
-            version: profile.version,
+        customer_id: record.customer?.id ?? null,
+        open_pipeline: record.open_pipeline.map((total) => ({
+            ...total,
+            value: money(total.value),
         })),
-        needs_sync: record.needs_sync,
-        open_deal_count: record.open_deal_count,
-        closed_deal_count: record.closed_deal_count,
-        total_deal_count: record.total_deal_count,
     };
 }
 
-/** The companies directory page plus the true match count on the server. */
-export interface CompanyList {
-    items: CompanyRow[];
-    /**
-     * How many companies matched on the server, before the row limit. When it
-     * exceeds `items.length` the directory is showing a truncated window.
-     */
-    total: number;
-}
-
-/** The companies directory, newest registration first. */
-export async function getCompanyList(query: CompanyQuery = {}): Promise<CompanyList> {
-    const data = await apiGet<Schema<"DeskCompaniesResponse">>("/sales-desk/companies", {
-        search: query.search?.trim() || undefined,
-        unsynced: query.unsynced || undefined,
-        limit: COMPANY_LIMIT,
+/** The companies directory, by name. */
+export async function getCompanyList(search?: string): Promise<CompanyRow[]> {
+    const rows = await apiGetAll<Schema<"CompanyResponse">>("/sales-desk/companies", {
+        search: search?.trim() || undefined,
     });
-    return { items: data.items.map(toCompanyRowFromServer), total: data.total };
+    return rows.map(toCompanyRow);
 }
 
-/**
- * One company plus its deals, for the drawer.
- *
- * The row comes back from the directory's single-company endpoint, assembled
- * server-side by the same path as the table, so the drawer and the table can
- * never disagree about a company. The deals are the pipeline's, narrowed to
- * the company by the list's own customer filter.
- */
+/** One company with its deals and billing profiles, for the drawer. */
 export async function getCompanyDetail(companyId: string): Promise<CompanyDetail> {
-    const record = await apiGet<Schema<"DeskCompanyRow">>(
-        `/sales-desk/companies/${companyId}`
-    );
-
-    const dealRows = await apiGetAll<Schema<"DealResponse">>("/deals", {
-        customerId: companyId,
-        showClosed: true,
-        tab: "all",
-    });
-
+    const [record, deals] = await Promise.all([
+        apiGet<Schema<"CompanyDetailResponse">>(`/sales-desk/companies/${companyId}`),
+        getPipelineDeals({ companyId }),
+    ]);
+    const company = toCompanyRow(record);
     return {
-        company: toCompanyRowFromServer(record),
-        deals: dealRows.map((deal) => ({
-            id: deal.id,
-            product: deal.product,
-            billing_currency: deal.currency as BillingCurrency,
-            // In the deal's own billing currency, which is what the card
-            // labels it with. Converting to the caller's currency here
-            // would print a USD figure beside a KES chip.
-            value: money(deal.value),
-            stage_index: toStageIndex(deal.stage_index),
-            stage_label: deal.stage_label,
-            status: deal.status as DealStatus,
-            close_reason: deal.close_reason ?? null,
-            age_days: deal.age_days,
-        })),
+        company,
+        deals,
+        profiles: company.customer_id ? await getBillingProfiles(company.customer_id) : [],
     };
+}
+
+async function getBillingProfiles(customerId: string): Promise<CompanyBillingProfile[]> {
+    const customer = await apiGet<Schema<"CustomerResponse">>(`/customers/${customerId}`);
+    return (customer.billing_profiles ?? []).map((profile) => ({
+        currency: profile.currency as BillingCurrency,
+        code: profile.code,
+        terms: profile.payment_terms,
+        tax: profile.tax_treatment,
+        credit_limit: money(profile.credit_limit),
+        synced: profile.synced,
+        is_default: profile.currency === customer.primary_currency,
+        version: profile.version,
+    }));
 }
 
 /** Commercial terms a user may change on a billing profile. */
@@ -997,11 +714,11 @@ export interface BillingProfilePatch {
  * profile's `version` from the last read, and a stale value returns 409.
  */
 export async function updateBillingProfile(
-    companyId: string,
+    customerId: string,
     currency: BillingCurrency,
     patch: BillingProfilePatch,
     expectedVersion: number
-): Promise<CompanyRow> {
+): Promise<void> {
     if (patch.credit_limit !== undefined) {
         if (!Number.isFinite(patch.credit_limit) || patch.credit_limit < 0) {
             throw new Error("Credit limit must be a positive number.");
@@ -1009,7 +726,7 @@ export async function updateBillingProfile(
     }
 
     await apiPatch<Schema<"BillingProfileResponse">>(
-        `/customers/${companyId}/profiles/${currency}?expectedVersion=${expectedVersion}`,
+        `/customers/${customerId}/profiles/${currency}?expectedVersion=${expectedVersion}`,
         {
             ...(patch.terms !== undefined ? { paymentTerms: patch.terms } : {}),
             ...(patch.tax !== undefined ? { taxTreatment: patch.tax } : {}),
@@ -1018,97 +735,48 @@ export async function updateBillingProfile(
                 : {}),
         }
     );
-
-    // The response is the one profile; the drawer redraws the whole company
-    // (both profiles, the sync banner, the deal counts), so the row is re-read
-    // rather than patched in place.
-    return reloadCompany(companyId);
+    announceDeskChange();
 }
 
 /** Push one currency profile to accounting. */
 export async function syncBillingProfile(
-    companyId: string,
+    customerId: string,
     currency: BillingCurrency
-): Promise<CompanyRow> {
+): Promise<void> {
     await apiPost<Schema<"BillingProfileResponse">>(
-        `/customers/${companyId}/profiles/${currency}/sync`,
+        `/customers/${customerId}/profiles/${currency}/sync`,
         {}
     );
-    return reloadCompany(companyId);
-}
-
-/** Push both currency profiles to accounting. */
-export async function syncBothProfiles(companyId: string): Promise<CompanyRow> {
-    await apiPost(`/customers/${companyId}/profiles/sync-all`, {});
-    return reloadCompany(companyId);
-}
-
-/**
- * Re-read one company after a write, through the single-company endpoint.
- *
- * Every company write changes the needs-sync queue behind the nav badge, so
- * the re-read is also where the change is announced.
- */
-async function reloadCompany(companyId: string): Promise<CompanyRow> {
-    const record = await apiGet<Schema<"DeskCompanyRow">>(
-        `/sales-desk/companies/${companyId}`
-    );
     announceDeskChange();
-    return toCompanyRowFromServer(record);
 }
 
-/** Fields collected when registering a company. */
+/** Fields collected when adding a company. Only the name is required. */
 export interface NewCompanyInput {
     name: string;
     industry: string;
-    /**
-     * The primary contact, as a first and last name. The customers module
-     * holds the two separately and requires both, so the desk asks for both
-     * rather than guessing at a split.
-     */
-    firstName: string;
-    lastName: string;
+    contact: string;
     email: string;
     phone: string;
-    tenant?: string;
-    primaryCurrency: BillingCurrency;
+    tenant: string;
+    currency: BillingCurrency;
     ownerId: string;
 }
 
-/**
- * Register a company.
- *
- * The customers module owns the whole registration: it allocates the profile
- * codes (unique even when two company names reduce to the same initials) and
- * opens one billing profile per currency, all unsynced: nothing exists in
- * accounting until someone pushes it, which is what the Companies screen's
- * "Needs sync" filter surfaces.
- */
+/** Add a company. It is a prospect until it is linked to a customer. */
 export async function createCompany(input: NewCompanyInput): Promise<CompanyRow> {
-    const name = input.name.trim();
-    if (!name) throw new Error("Company name is required.");
-    if (!input.firstName.trim() || !input.lastName.trim()) {
-        throw new Error("A primary contact's first and last name are required.");
-    }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(input.email.trim())) {
-        throw new Error("Enter a valid email address.");
-    }
-
-    const created = await apiPost<Schema<"CustomerResponse">>("/customers", {
-        customerType: "business",
-        companyName: name,
-        firstName: input.firstName.trim(),
-        lastName: input.lastName.trim(),
-        email: input.email.trim(),
-        phone: input.phone.trim(),
-        currency: input.primaryCurrency,
-        primaryCurrency: input.primaryCurrency,
-        ...(input.industry.trim() ? { industry: input.industry.trim() } : {}),
-        ...(input.tenant?.trim() ? { tenantDomain: input.tenant.trim() } : {}),
-        ...(input.ownerId ? { ownerId: input.ownerId } : {}),
+    if (!input.name.trim()) throw new Error("Company name is required.");
+    const created = await apiPost<Schema<"CompanyDetailResponse">>("/sales-desk/companies", {
+        name: input.name.trim(),
+        industry: input.industry.trim() || null,
+        contact: input.contact.trim() || null,
+        email: input.email.trim() || null,
+        phone: input.phone.trim() || null,
+        tenantDomain: input.tenant.trim() || null,
+        currency: input.currency,
+        ownerId: input.ownerId || null,
     });
-
-    return reloadCompany(created.id);
+    announceDeskChange();
+    return toCompanyRow(created);
 }
 
 // Future pipeline endpoints
@@ -1245,81 +913,18 @@ export async function addProspect(input: NewProspectInput): Promise<ProspectRow>
 }
 
 /**
- * The customer details engaging a prospect must supply.
+ * Open a deal with a prospect's company and drop the prospect.
  *
- * A prospect records only a company, a contact name and a note, but a
- * customer needs an email and phone, so the engage dialog collects them.
+ * The server finds the company by name, or adds it. The estimate carries over
+ * as the deal's value only in US dollars, which is what it was made in.
  */
-export interface EngageCustomerInput {
-    firstName: string;
-    lastName: string;
-    email: string;
-    phone: string;
-}
-
-/**
- * Thrown when a customer with the prospect's email is already on the book.
- * Mirrors the backend's 409: the caller resolves it by re-invoking with the
- * existing customer's id, or by cancelling the engage.
- */
-export class DuplicateCustomerError extends Error {
-    readonly companyName: string;
-    readonly existingCustomerId: string;
-
-    constructor(companyName: string, existingCustomerId: string) {
-        super(`A customer named "${companyName}" already exists.`);
-        this.name = "DuplicateCustomerError";
-        this.companyName = companyName;
-        this.existingCustomerId = existingCustomerId;
-    }
-}
-
-/**
- * Promote a prospect into the live pipeline.
- *
- * The server creates the customer and an open deal at Activation and drops
- * the prospect, all in one transaction. Product, seats and currency are left
- * to the server's defaults (first catalogued product, one seat, the
- * customer's primary currency); the rep adjusts them in the deal drawer.
- */
-export async function engageProspect(
-    prospectId: string,
-    input: { customerId: string } | { customer: EngageCustomerInput; company: string }
-): Promise<{ dealId: string }> {
-    const body =
-        "customerId" in input
-            ? { customerId: input.customerId }
-            : {
-                customer: {
-                    customerType: "business",
-                    companyName: input.company,
-                    firstName: input.customer.firstName,
-                    lastName: input.customer.lastName,
-                    email: input.customer.email,
-                    phone: input.customer.phone,
-                },
-            };
-
-    try {
-        const deal = await apiPost<Schema<"DealResponse">>(
-            `/nurture/${prospectId}/engage`,
-            body
-        );
-        // The prospect leaves the due queue behind the nav badge.
-        announceDeskChange();
-        return { dealId: deal.id };
-    } catch (error) {
-        // A 409 carries the existing customer, which the caller offers to link.
-        const conflict = error as { status?: number; data?: Record<string, unknown> };
-        if (conflict.status === 409) {
-            const existing = String(conflict.data?.customer_id ?? "");
-            throw new DuplicateCustomerError(
-                "company" in input ? input.company : "",
-                existing
-            );
-        }
-        throw error;
-    }
+export async function engageProspect(prospectId: string): Promise<{ dealId: string }> {
+    const deal = await apiPost<Schema<"DealResponse">>(`/nurture/${prospectId}/engage`, {
+        currency: DEFAULT_DESK_CURRENCY,
+    });
+    // The prospect leaves the due queue behind the nav badge.
+    announceDeskChange();
+    return { dealId: deal.id };
 }
 
 // Onboarding endpoints
@@ -1362,7 +967,7 @@ function toOnboardingRow(record: Schema<"OnboardingResponse">): OnboardingRow {
 
     return {
         id: record.id,
-        company_id: record.customer_id,
+        company_id: record.company_id,
         company_name: record.company_name,
         plan: record.plan_label,
         tasks,
@@ -1745,6 +1350,10 @@ export async function pushQuoteToAccounting(quoteId: string): Promise<SavedQuote
 
 // Formatting
 
+/** An organisation may use currencies this screen has no symbol for. */
+const symbolOf = (currency: string) =>
+    (CURRENCY_SYMBOLS as Record<string, string>)[currency] ?? `${currency} `;
+
 /**
  * Format a desk amount the way the design does: currency symbol, thousands
  * separators, no minor units. Deal values are whole-currency annual contract
@@ -1754,7 +1363,7 @@ export function formatDeskMoney(
     amount: number,
     currency: QuoteCurrency = DEFAULT_DESK_CURRENCY
 ): string {
-    return `${CURRENCY_SYMBOLS[currency]}${Math.round(amount).toLocaleString("en-US")}`;
+    return `${symbolOf(currency)}${Math.round(amount).toLocaleString("en-US")}`;
 }
 
 /**
@@ -1766,7 +1375,7 @@ export function formatDeskMoney(
  * asked to sign.
  */
 export function formatQuoteMoney(amount: number, currency: QuoteCurrency): string {
-    return `${CURRENCY_SYMBOLS[currency]}${amount.toLocaleString("en-US", {
+    return `${symbolOf(currency)}${amount.toLocaleString("en-US", {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     })}`;
@@ -1785,7 +1394,7 @@ export function formatDeskMoneyCompact(
     amount: number,
     currency: QuoteCurrency = DEFAULT_DESK_CURRENCY
 ): string {
-    const symbol = CURRENCY_SYMBOLS[currency];
+    const symbol = symbolOf(currency);
     const magnitude = Math.abs(amount);
 
     if (magnitude >= 1_000_000_000) return `${symbol}${(amount / 1_000_000_000).toFixed(1)}B`;

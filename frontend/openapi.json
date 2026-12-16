@@ -1035,50 +1035,672 @@
         "title": "ClosedPeriodKpi",
         "type": "object"
       },
-      "ClosedStripColumn": {
-        "description": "The CLOSED column of the stage strip (counts, not totals).",
+      "CompanyCounts": {
+        "description": "Companies by status, over the search and owner filters.",
         "properties": {
-          "count": {
-            "title": "Count",
+          "all": {
+            "title": "All",
             "type": "integer"
           },
-          "lost_count": {
-            "title": "Lost Count",
+          "customer": {
+            "title": "Customer",
             "type": "integer"
           },
-          "lost_reasons": {
-            "description": "Lost-deal counts per close reason (owner-scoped, #57), one line per DealLostReason member in enum order",
-            "items": {
-              "$ref": "#/components/schemas/CloseReasonLine"
-            },
-            "title": "Lost Reasons",
-            "type": "array"
+          "onboarding": {
+            "title": "Onboarding",
+            "type": "integer"
           },
-          "win_rate": {
+          "prospect": {
+            "title": "Prospect",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "prospect",
+          "onboarding",
+          "customer"
+        ],
+        "title": "CompanyCounts",
+        "type": "object"
+      },
+      "CompanyCreate": {
+        "description": "A new company, optionally one that is already a customer.\n\nWith ``customerId`` whatever is left out is copied from the customer.",
+        "properties": {
+          "city": {
             "anyOf": [
               {
-                "type": "number"
+                "maxLength": 100,
+                "minLength": 2,
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Won share of closed deals, 0..1; null when nothing closed",
-            "title": "Win Rate"
+            "title": "City"
           },
-          "won_count": {
-            "title": "Won Count",
+          "contact": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main contact person",
+            "title": "Contact"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Currency its deals start in; defaults to the customer's, else to the organisation's base currency",
+            "title": "Currency"
+          },
+          "customerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The customer this company already is",
+            "title": "Customerid"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "format": "email",
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ownerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sales rep who looks after the company",
+            "title": "Ownerid"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "tenantDomain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Microsoft 365 tenant domain",
+            "title": "Tenantdomain"
+          }
+        },
+        "title": "CompanyCreate",
+        "type": "object"
+      },
+      "CompanyCustomer": {
+        "description": "The customer a company is linked to.",
+        "properties": {
+          "customer_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer Code"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customer_code",
+          "name",
+          "status"
+        ],
+        "title": "CompanyCustomer",
+        "type": "object"
+      },
+      "CompanyCustomerLink": {
+        "description": "Link a company to a customer, or remove the link with null.",
+        "properties": {
+          "customerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customerid"
+          }
+        },
+        "required": [
+          "customerId"
+        ],
+        "title": "CompanyCustomerLink",
+        "type": "object"
+      },
+      "CompanyDetailResponse": {
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "currency_locked": {
+            "description": "It has deals, so the currency is fixed",
+            "title": "Currency Locked",
+            "type": "boolean"
+          },
+          "customer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyCustomer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: not a customer yet"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_pipeline": {
+            "description": "Value of its open deals, one entry per currency",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyTotal"
+            },
+            "title": "Open Pipeline",
+            "type": "array"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CompanyStatus",
+            "description": "onboarding while any onboarding is open, else customer when linked or with a won deal, else prospect"
+          },
+          "tenant_domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Domain"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "won": {
+            "description": "Value of its won deals, one entry per currency",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyTotal"
+            },
+            "title": "Won",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "industry",
+          "contact",
+          "email",
+          "phone",
+          "city",
+          "tenant_domain",
+          "currency",
+          "owner",
+          "customer",
+          "status",
+          "open_pipeline",
+          "created_at",
+          "updated_at",
+          "version",
+          "won",
+          "currency_locked"
+        ],
+        "title": "CompanyDetailResponse",
+        "type": "object"
+      },
+      "CompanyResponse": {
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "customer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompanyCustomer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: not a customer yet"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "open_pipeline": {
+            "description": "Value of its open deals, one entry per currency",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyTotal"
+            },
+            "title": "Open Pipeline",
+            "type": "array"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "status": {
+            "$ref": "#/components/schemas/CompanyStatus",
+            "description": "onboarding while any onboarding is open, else customer when linked or with a won deal, else prospect"
+          },
+          "tenant_domain": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tenant Domain"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
             "type": "integer"
           }
         },
         "required": [
-          "count",
-          "win_rate",
-          "won_count",
-          "lost_count",
-          "lost_reasons"
+          "id",
+          "name",
+          "industry",
+          "contact",
+          "email",
+          "phone",
+          "city",
+          "tenant_domain",
+          "currency",
+          "owner",
+          "customer",
+          "status",
+          "open_pipeline",
+          "created_at",
+          "updated_at",
+          "version"
         ],
-        "title": "ClosedStripColumn",
+        "title": "CompanyResponse",
+        "type": "object"
+      },
+      "CompanyStatus": {
+        "description": "Where a Sales Desk company stands. Always derived, never stored.",
+        "enum": [
+          "prospect",
+          "onboarding",
+          "customer"
+        ],
+        "title": "CompanyStatus",
+        "type": "string"
+      },
+      "CompanyUpdate": {
+        "description": "Change a company. Only the fields sent are changed.",
+        "properties": {
+          "city": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "contact": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Main contact person",
+            "title": "Contact"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Cannot change once the company has a deal",
+            "title": "Currency"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "format": "email",
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "industry": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Industry"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "ownerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Sales rep who looks after the company",
+            "title": "Ownerid"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "maxLength": 30,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "tenantDomain": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Microsoft 365 tenant domain",
+            "title": "Tenantdomain"
+          }
+        },
+        "title": "CompanyUpdate",
         "type": "object"
       },
       "Comparison": {
@@ -1343,6 +1965,31 @@
           "role"
         ],
         "title": "ContextUser",
+        "type": "object"
+      },
+      "CurrencyTotal": {
+        "description": "Deals added up in one currency. Currencies are never mixed.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "deal_count": {
+            "title": "Deal Count",
+            "type": "integer"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "value",
+          "deal_count"
+        ],
+        "title": "CurrencyTotal",
         "type": "object"
       },
       "CustomerCreate": {
@@ -2783,13 +3430,41 @@
         "type": "object"
       },
       "DealActivityCreate": {
-        "description": "Request body for logging an activity at the current stage.",
+        "description": "Something that happened on the deal, today or earlier.",
         "properties": {
+          "activityDate": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to today",
+            "title": "Activitydate"
+          },
+          "followUp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FollowUp"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next follow-up: a new one, or null when there is none left. Leave it out to keep the one planned"
+          },
           "note": {
-            "description": "What happened \u2014 every stage keeps a record",
+            "description": "What happened",
             "maxLength": 5000,
             "title": "Note",
             "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/LoggedActivityType",
+            "default": "note"
           }
         },
         "required": [
@@ -2799,24 +3474,23 @@
         "type": "object"
       },
       "DealActivityResponse": {
-        "description": "One stage-record entry (stage label, ISO date, note).",
+        "description": "One line of the deal's history.",
         "properties": {
           "activity_date": {
             "format": "date",
             "title": "Activity Date",
             "type": "string"
           },
-          "author_id": {
+          "author": {
             "anyOf": [
               {
-                "format": "uuid",
-                "type": "string"
+                "$ref": "#/components/schemas/PersonResponse"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Author Id"
+            "description": "Null: written by the system"
           },
           "created_at": {
             "format": "date-time",
@@ -2833,35 +3507,73 @@
             "type": "string"
           },
           "stage_label": {
+            "description": "Where the deal stood at the time",
             "title": "Stage Label",
             "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DealActivityType"
           }
         },
         "required": [
           "id",
+          "type",
           "stage_label",
           "note",
           "activity_date",
-          "author_id",
+          "author",
           "created_at"
         ],
         "title": "DealActivityResponse",
         "type": "object"
       },
-      "DealAdvanceRequest": {
-        "description": "Request body for advancing a deal one stage. The note is mandatory.",
+      "DealActivityType": {
+        "description": "What a line in a deal's history is about.\n\nOnly a call, an email, a meeting or a note is logged by a person; the\nrest are written when the deal or one of its quotes changes.",
+        "enum": [
+          "call",
+          "email",
+          "meeting",
+          "note",
+          "stage",
+          "quote",
+          "won",
+          "lost"
+        ],
+        "title": "DealActivityType",
+        "type": "string"
+      },
+      "DealAttentionCounts": {
+        "description": "How many open deals each focus filter would show.",
         "properties": {
-          "note": {
-            "description": "A note is required to advance or close.",
-            "maxLength": 5000,
-            "title": "Note",
-            "type": "string"
+          "attention": {
+            "title": "Attention",
+            "type": "integer"
+          },
+          "closing_soon": {
+            "title": "Closing Soon",
+            "type": "integer"
+          },
+          "follow_up_overdue": {
+            "title": "Follow Up Overdue",
+            "type": "integer"
+          },
+          "high_value": {
+            "title": "High Value",
+            "type": "integer"
+          },
+          "stalled": {
+            "title": "Stalled",
+            "type": "integer"
           }
         },
         "required": [
-          "note"
+          "attention",
+          "high_value",
+          "follow_up_overdue",
+          "closing_soon",
+          "stalled"
         ],
-        "title": "DealAdvanceRequest",
+        "title": "DealAttentionCounts",
         "type": "object"
       },
       "DealBillingProfileResponse": {
@@ -2894,53 +3606,8 @@
         "type": "object"
       },
       "DealCloseRequest": {
-        "description": "Request body for closing a deal won or lost.\n\nThe reason must come from the enumerated won/lost list matching the\nresult, and the note is mandatory.",
+        "description": "Win or lose a deal. Losing one needs a reason.",
         "properties": {
-          "note": {
-            "description": "A note is required to advance or close.",
-            "maxLength": 5000,
-            "title": "Note",
-            "type": "string"
-          },
-          "reason": {
-            "description": "Main reason we won/lost (enumerated list)",
-            "maxLength": 50,
-            "title": "Reason",
-            "type": "string"
-          },
-          "result": {
-            "description": "Close outcome: won or lost",
-            "enum": [
-              "won",
-              "lost"
-            ],
-            "title": "Result",
-            "type": "string"
-          }
-        },
-        "required": [
-          "result",
-          "reason",
-          "note"
-        ],
-        "title": "DealCloseRequest",
-        "type": "object"
-      },
-      "DealCreate": {
-        "description": "Request body for creating a new deal.",
-        "properties": {
-          "currency": {
-            "description": "Deal currency; must be turned on for the organisation. The customer gets a billing profile in it if they have none",
-            "pattern": "^[A-Z]{3}$",
-            "title": "Currency",
-            "type": "string"
-          },
-          "customerId": {
-            "description": "Customer (company) this deal belongs to",
-            "format": "uuid",
-            "title": "Customerid",
-            "type": "string"
-          },
           "note": {
             "anyOf": [
               {
@@ -2951,27 +3618,168 @@
                 "type": "null"
               }
             ],
-            "description": "Optional first stage-record note; defaults to 'Deal created.'",
             "title": "Note"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealLostReason"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why it was lost"
+          },
+          "result": {
+            "enum": [
+              "won",
+              "lost"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "title": "DealCloseRequest",
+        "type": "object"
+      },
+      "DealCloseWindow": {
+        "description": "Pipeline filter on the close date (expected, or actual once closed).",
+        "enum": [
+          "overdue",
+          "next_30_days",
+          "this_month",
+          "this_quarter",
+          "next_quarter"
+        ],
+        "title": "DealCloseWindow",
+        "type": "string"
+      },
+      "DealCompany": {
+        "properties": {
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
+          },
+          "customer_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: not a customer yet",
+            "title": "Customer Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "contact",
+          "customer_id"
+        ],
+        "title": "DealCompany",
+        "type": "object"
+      },
+      "DealCreate": {
+        "description": "A new deal. It starts open.",
+        "properties": {
+          "companyId": {
+            "format": "uuid",
+            "title": "Companyid",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to the company's. Must be turned on. A company that is a customer gets a billing profile in it if they have none",
+            "title": "Currency"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "expectedClose": {
+            "format": "date",
+            "title": "Expectedclose",
+            "type": "string"
+          },
+          "followUp": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FollowUp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "description": "What is being sold",
+            "maxLength": 255,
+            "title": "Name",
+            "type": "string"
+          },
           "ownerId": {
-            "description": "Sales rep who owns this deal",
+            "description": "Sales rep",
             "format": "uuid",
             "title": "Ownerid",
             "type": "string"
           },
-          "product": {
-            "description": "Product being sold",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Product",
-            "type": "string"
+          "probability": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Chance of winning in percent; null uses the stage's",
+            "title": "Probability"
           },
-          "seats": {
-            "description": "Number of seats/licences",
-            "exclusiveMinimum": 0.0,
-            "title": "Seats",
-            "type": "integer"
+          "stage": {
+            "$ref": "#/components/schemas/DealStage",
+            "default": "activation"
           },
           "value": {
             "anyOf": [
@@ -2980,34 +3788,34 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
                 "type": "string"
               }
             ],
             "default": "0",
-            "description": "Annual deal value (ARR) in the deal currency; 0 when not yet priced",
+            "description": "Annual value in the deal's currency; 0 when not priced yet",
             "title": "Value"
           }
         },
         "required": [
-          "customerId",
+          "companyId",
           "ownerId",
-          "product",
-          "seats",
-          "currency"
+          "name",
+          "expectedClose"
         ],
         "title": "DealCreate",
         "type": "object"
       },
-      "DealHygieneBucket": {
-        "description": "Activity-hygiene list filters for the pipeline (open deals only).\n\nMirrors the design's filter chips: Active this week / 8-30 days quiet /\nNo activity 30d+ / Open 45d+.",
+      "DealFocus": {
+        "description": "Pipeline filter on open deals that stand out.",
         "enum": [
-          "active_week",
-          "quiet_8_30",
-          "no_activity_30",
-          "open_45"
+          "attention",
+          "high_value",
+          "follow_up_overdue",
+          "closing_soon",
+          "stalled"
         ],
-        "title": "DealHygieneBucket",
+        "title": "DealFocus",
         "type": "string"
       },
       "DealLostReason": {
@@ -3023,42 +3831,17 @@
         "title": "DealLostReason",
         "type": "string"
       },
-      "DealOwnerResponse": {
-        "description": "Owner as the deal list renders it: id, name, initials.",
-        "properties": {
-          "id": {
-            "format": "uuid",
-            "title": "Id",
-            "type": "string"
-          },
-          "initials": {
-            "title": "Initials",
-            "type": "string"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "initials"
-        ],
-        "title": "DealOwnerResponse",
-        "type": "object"
-      },
       "DealParkRequest": {
-        "description": "Request body for parking a deal into the future pipeline.",
+        "description": "Move a deal to the future pipeline until a later date.",
         "properties": {
           "note": {
-            "description": "Why the deal is parked \u2014 every stage keeps a record",
+            "description": "Why it waits",
             "maxLength": 5000,
             "title": "Note",
             "type": "string"
           },
           "parkedUntil": {
-            "description": "Re-engage date (must be in the future)",
+            "description": "Day to pick it up again, after today",
             "format": "date",
             "title": "Parkeduntil",
             "type": "string"
@@ -3069,6 +3852,79 @@
           "note"
         ],
         "title": "DealParkRequest",
+        "type": "object"
+      },
+      "DealPipelineSummary": {
+        "description": "The pipeline header, in one currency and over the filters sent.",
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "attention": {
+            "$ref": "#/components/schemas/DealAttentionCounts",
+            "description": "Ignores the focus filter, so its choices keep their counts"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "lost": {
+            "title": "Lost",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "open_by_currency": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Open deals in each currency, whatever currency was asked for",
+            "title": "Open By Currency",
+            "type": "object"
+          },
+          "open_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Open Value",
+            "type": "string"
+          },
+          "parked": {
+            "title": "Parked",
+            "type": "integer"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/DealStageTotal"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "weighted_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Weighted Value",
+            "type": "string"
+          },
+          "won": {
+            "title": "Won",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "all",
+          "open",
+          "won",
+          "lost",
+          "parked",
+          "open_value",
+          "weighted_value",
+          "stages",
+          "attention",
+          "open_by_currency"
+        ],
+        "title": "DealPipelineSummary",
         "type": "object"
       },
       "DealQuoteConversionsRow": {
@@ -3459,12 +4315,15 @@
         "type": "object"
       },
       "DealResponse": {
-        "description": "A deal exactly as the pipeline list and drawer consume it.\n\n``age_days``, ``idle_days``, ``weighted_value``, ``latest_record`` and\n``stage_history`` are server-computed \u2014 the UI never derives them.",
+        "description": "A deal in full.",
         "properties": {
-          "age_days": {
-            "description": "Days since the first record (UI: 'Nd in pipeline' / 'Nd total')",
-            "title": "Age Days",
-            "type": "integer"
+          "activities": {
+            "description": "Newest first",
+            "items": {
+              "$ref": "#/components/schemas/DealActivityResponse"
+            },
+            "title": "Activities",
+            "type": "array"
           },
           "billing_profile": {
             "anyOf": [
@@ -3475,7 +4334,7 @@
                 "type": "null"
               }
             ],
-            "description": "Customer billing profile matching the deal currency (drawer billing line); null if the customer has none"
+            "description": "How the customer is billed in this currency, once it is one"
           },
           "close_note": {
             "anyOf": [
@@ -3488,6 +4347,10 @@
             ],
             "title": "Close Note"
           },
+          "close_overdue": {
+            "title": "Close Overdue",
+            "type": "boolean"
+          },
           "close_reason": {
             "anyOf": [
               {
@@ -3499,21 +4362,20 @@
             ],
             "title": "Close Reason"
           },
-          "closed_at": {
+          "closed_on": {
             "anyOf": [
               {
-                "format": "date-time",
+                "format": "date",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Closed At"
+            "title": "Closed On"
           },
-          "company_name": {
-            "title": "Company Name",
-            "type": "string"
+          "company": {
+            "$ref": "#/components/schemas/DealCompany"
           },
           "created_at": {
             "format": "date-time",
@@ -3524,10 +4386,48 @@
             "title": "Currency",
             "type": "string"
           },
-          "customer_id": {
-            "format": "uuid",
-            "title": "Customer Id",
+          "deal_number": {
+            "title": "Deal Number",
             "type": "string"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "expected_close": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null only on deals from before a close date was asked for",
+            "title": "Expected Close"
+          },
+          "follow_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FollowUpResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_quotes": {
+            "description": "It has a quote, so its company and currency are fixed",
+            "title": "Has Quotes",
+            "type": "boolean"
           },
           "id": {
             "format": "uuid",
@@ -3535,22 +4435,45 @@
             "type": "string"
           },
           "idle_days": {
-            "description": "Days since the latest record (UI: 'Last activity Nd ago')",
+            "description": "Days since it was last worked on",
             "title": "Idle Days",
             "type": "integer"
           },
-          "latest_record": {
+          "is_high_value": {
+            "title": "Is High Value",
+            "type": "boolean"
+          },
+          "is_stalled": {
+            "description": "Open and untouched for over 14 days",
+            "title": "Is Stalled",
+            "type": "boolean"
+          },
+          "last_activity_on": {
+            "format": "date",
+            "title": "Last Activity On",
+            "type": "string"
+          },
+          "last_activity_type": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DealActivityResponse"
+                "$ref": "#/components/schemas/DealActivityType"
               },
               {
                 "type": "null"
               }
             ]
           },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needs_attention": {
+            "description": "Stalled, or past its close or follow-up date",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
           "owner": {
-            "$ref": "#/components/schemas/DealOwnerResponse"
+            "$ref": "#/components/schemas/PersonResponse"
           },
           "parked_until": {
             "anyOf": [
@@ -3564,12 +4487,26 @@
             ],
             "title": "Parked Until"
           },
-          "product": {
-            "title": "Product",
+          "probability": {
+            "description": "Chance of winning in percent: 100 won, 0 lost",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Probability",
             "type": "string"
           },
+          "probability_override": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set by hand; null when the stage's is used",
+            "title": "Probability Override"
+          },
           "quotes": {
-            "description": "Quotes created from this deal (deal-detail embed only; empty on list responses). Quotes survive deal closure unchanged.",
+            "description": "Business Central quotes of this deal, newest first",
             "items": {
               "$ref": "#/components/schemas/DealQuoteSummary"
             },
@@ -3586,33 +4523,12 @@
               }
             ]
           },
-          "seats": {
-            "title": "Seats",
-            "type": "integer"
-          },
           "stage": {
             "$ref": "#/components/schemas/DealStage"
-          },
-          "stage_history": {
-            "items": {
-              "$ref": "#/components/schemas/DealActivityResponse"
-            },
-            "title": "Stage History",
-            "type": "array"
-          },
-          "stage_index": {
-            "description": "1-based stage position (Stage N of 5)",
-            "title": "Stage Index",
-            "type": "integer"
           },
           "stage_label": {
             "title": "Stage Label",
             "type": "string"
-          },
-          "stage_total": {
-            "description": "Total pipeline steps the UI renders (5)",
-            "title": "Stage Total",
-            "type": "integer"
           },
           "status": {
             "$ref": "#/components/schemas/DealStatus"
@@ -3632,53 +4548,54 @@
             "type": "integer"
           },
           "weighted_value": {
-            "anyOf": [
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "value x stage probability while the deal is in play; null once closed (UI renders '\u2014')",
-            "title": "Weighted Value"
+            "description": "Value times the probability",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Weighted Value",
+            "type": "string"
           }
         },
         "required": [
           "id",
-          "customer_id",
-          "company_name",
+          "deal_number",
+          "name",
+          "company",
           "owner",
-          "product",
-          "seats",
           "value",
           "currency",
           "stage",
-          "stage_index",
-          "stage_total",
           "stage_label",
           "status",
-          "parked_until",
-          "resume_stage",
+          "probability",
+          "probability_override",
+          "weighted_value",
+          "expected_close",
+          "close_overdue",
+          "follow_up",
+          "last_activity_on",
+          "last_activity_type",
+          "idle_days",
+          "is_stalled",
+          "is_high_value",
+          "needs_attention",
+          "closed_on",
           "close_reason",
           "close_note",
-          "closed_at",
-          "age_days",
-          "idle_days",
-          "weighted_value",
-          "latest_record",
-          "stage_history",
-          "billing_profile",
+          "parked_until",
+          "resume_stage",
           "created_at",
           "updated_at",
-          "version"
+          "version",
+          "description",
+          "activities",
+          "has_quotes",
+          "billing_profile",
+          "quotes"
         ],
         "title": "DealResponse",
         "type": "object"
       },
       "DealStage": {
-        "description": "Open-pipeline stages of a Sales Desk deal, in order.\n\nA deal moves strictly one stage at a time (no skipping) and every\nadvance requires a note. The UI renders \"Stage N of 5\" where the fifth\nstep is the closed (won/lost) state carried by :class:`DealStatus`, so\nthe stage enum itself only holds the four open stages.",
+        "description": "Open-pipeline stages of a Sales Desk deal, in order.\n\nAn open deal can move to any of them, forwards or back. Won and lost are\n:class:`DealStatus` values, so the enum only holds the open stages.",
         "enum": [
           "activation",
           "qualification",
@@ -3688,8 +4605,54 @@
         "title": "DealStage",
         "type": "string"
       },
+      "DealStageRequest": {
+        "properties": {
+          "stage": {
+            "$ref": "#/components/schemas/DealStage"
+          }
+        },
+        "required": [
+          "stage"
+        ],
+        "title": "DealStageRequest",
+        "type": "object"
+      },
+      "DealStageTotal": {
+        "properties": {
+          "deal_count": {
+            "title": "Deal Count",
+            "type": "integer"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/DealStage"
+          },
+          "stage_label": {
+            "title": "Stage Label",
+            "type": "string"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          },
+          "weighted_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Weighted Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "stage_label",
+          "deal_count",
+          "value",
+          "weighted_value"
+        ],
+        "title": "DealStageTotal",
+        "type": "object"
+      },
       "DealStatus": {
-        "description": "Lifecycle status of a deal.\n\nOPEN deals sit in the pipeline; PARKED deals live in the future\npipeline (with ``parked_until``/``resume_stage``); WON/LOST are the\nterminal closed states carrying a close reason + note.",
+        "description": "Lifecycle status of a deal.\n\nOPEN deals sit in the pipeline; PARKED deals live in the future\npipeline (with ``parked_until``/``resume_stage``); WON/LOST are closed,\nand can be reopened. A lost deal always has a reason.",
         "enum": [
           "open",
           "won",
@@ -3699,38 +4662,236 @@
         "title": "DealStatus",
         "type": "string"
       },
-      "DealStatusCounts": {
-        "description": "Tab header counts: All (6) \u00b7 Open (4) \u00b7 Won (1) \u00b7 Lost (1).",
+      "DealSummaryRow": {
+        "description": "A deal as the pipeline lists it. Every derived value is worked out here.",
         "properties": {
-          "all": {
-            "title": "All",
+          "close_note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Note"
+          },
+          "close_overdue": {
+            "title": "Close Overdue",
+            "type": "boolean"
+          },
+          "close_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close Reason"
+          },
+          "closed_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Closed On"
+          },
+          "company": {
+            "$ref": "#/components/schemas/DealCompany"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "deal_number": {
+            "title": "Deal Number",
+            "type": "string"
+          },
+          "expected_close": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null only on deals from before a close date was asked for",
+            "title": "Expected Close"
+          },
+          "follow_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FollowUpResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "idle_days": {
+            "description": "Days since it was last worked on",
+            "title": "Idle Days",
             "type": "integer"
           },
-          "lost": {
-            "title": "Lost",
+          "is_high_value": {
+            "title": "Is High Value",
+            "type": "boolean"
+          },
+          "is_stalled": {
+            "description": "Open and untouched for over 14 days",
+            "title": "Is Stalled",
+            "type": "boolean"
+          },
+          "last_activity_on": {
+            "format": "date",
+            "title": "Last Activity On",
+            "type": "string"
+          },
+          "last_activity_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealActivityType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "needs_attention": {
+            "description": "Stalled, or past its close or follow-up date",
+            "title": "Needs Attention",
+            "type": "boolean"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PersonResponse"
+          },
+          "parked_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parked Until"
+          },
+          "probability": {
+            "description": "Chance of winning in percent: 100 won, 0 lost",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Probability",
+            "type": "string"
+          },
+          "probability_override": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set by hand; null when the stage's is used",
+            "title": "Probability Override"
+          },
+          "resume_stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "stage": {
+            "$ref": "#/components/schemas/DealStage"
+          },
+          "stage_label": {
+            "title": "Stage Label",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DealStatus"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
             "type": "integer"
           },
-          "open": {
-            "title": "Open",
-            "type": "integer"
-          },
-          "parked": {
-            "title": "Parked",
-            "type": "integer"
-          },
-          "won": {
-            "title": "Won",
-            "type": "integer"
+          "weighted_value": {
+            "description": "Value times the probability",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Weighted Value",
+            "type": "string"
           }
         },
         "required": [
-          "all",
-          "open",
-          "won",
-          "lost",
-          "parked"
+          "id",
+          "deal_number",
+          "name",
+          "company",
+          "owner",
+          "value",
+          "currency",
+          "stage",
+          "stage_label",
+          "status",
+          "probability",
+          "probability_override",
+          "weighted_value",
+          "expected_close",
+          "close_overdue",
+          "follow_up",
+          "last_activity_on",
+          "last_activity_type",
+          "idle_days",
+          "is_stalled",
+          "is_high_value",
+          "needs_attention",
+          "closed_on",
+          "close_reason",
+          "close_note",
+          "parked_until",
+          "resume_stage",
+          "created_at",
+          "updated_at",
+          "version"
         ],
-        "title": "DealStatusCounts",
+        "title": "DealSummaryRow",
         "type": "object"
       },
       "DealTab": {
@@ -3745,8 +4906,21 @@
         "type": "string"
       },
       "DealUpdate": {
-        "description": "Request body for updating an open/parked deal's commercial fields.",
+        "description": "Change a deal. Only the fields sent are changed.",
         "properties": {
+          "companyId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Locked once it has a quote",
+            "title": "Companyid"
+          },
           "currency": {
             "anyOf": [
               {
@@ -3757,8 +4931,44 @@
                 "type": "null"
               }
             ],
-            "description": "New deal currency; must be turned on for the organisation. The customer gets a billing profile in it if they have none",
+            "description": "Locked once the deal has a quote",
             "title": "Currency"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "expectedClose": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expectedclose"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
           },
           "ownerId": {
             "anyOf": [
@@ -3772,30 +4982,29 @@
             ],
             "title": "Ownerid"
           },
-          "product": {
+          "probability": {
             "anyOf": [
               {
-                "maxLength": 255,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Product"
-          },
-          "seats": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
+                "maximum": 100.0,
+                "minimum": 0.0,
                 "type": "integer"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Seats"
+            "description": "Chance of winning in percent; null uses the stage's",
+            "title": "Probability"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "value": {
             "anyOf": [
@@ -3804,7 +5013,7 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
                 "type": "string"
               },
               {
@@ -3815,211 +5024,6 @@
           }
         },
         "title": "DealUpdate",
-        "type": "object"
-      },
-      "DeskCompaniesResponse": {
-        "description": "The companies directory, newest registration first.",
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/DeskCompanyRow"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "total": {
-            "description": "Rows matching the filters, before the limit",
-            "title": "Total",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "items",
-          "total"
-        ],
-        "title": "DeskCompaniesResponse",
-        "type": "object"
-      },
-      "DeskCompanyProfile": {
-        "description": "One currency's billing profile as the Companies table renders it.\n\n``synced`` is the internal posting flag toward accounting (ADR 0010): any\nedit flips it back to false until the profile is pushed again.",
-        "properties": {
-          "code": {
-            "description": "Profile code, slug + sequence (#43)",
-            "title": "Code",
-            "type": "string"
-          },
-          "credit_limit": {
-            "description": "Ceiling in this profile's currency",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Credit Limit",
-            "type": "string"
-          },
-          "currency": {
-            "description": "Billing currency of this profile",
-            "title": "Currency",
-            "type": "string"
-          },
-          "is_default": {
-            "description": "The company's primary transacting currency",
-            "title": "Is Default",
-            "type": "boolean"
-          },
-          "payment_terms": {
-            "title": "Payment Terms",
-            "type": "string"
-          },
-          "synced": {
-            "description": "Pushed to accounting",
-            "title": "Synced",
-            "type": "boolean"
-          },
-          "tax_treatment": {
-            "title": "Tax Treatment",
-            "type": "string"
-          },
-          "version": {
-            "description": "Optimistic-locking version; pass as expectedVersion when editing the profile",
-            "title": "Version",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "currency",
-          "code",
-          "payment_terms",
-          "tax_treatment",
-          "credit_limit",
-          "synced",
-          "is_default",
-          "version"
-        ],
-        "title": "DeskCompanyProfile",
-        "type": "object"
-      },
-      "DeskCompanyRow": {
-        "description": "One row of the Sales Desk companies directory.\n\nThe customers list endpoint returns a lean summary built for the\naccounting screens; the desk table additionally shows industry, the\ncontact, both billing profiles with their sync state, the owning rep and\nthe company's deal counts, which is why this row exists separately.",
-        "properties": {
-          "closed_deal_count": {
-            "title": "Closed Deal Count",
-            "type": "integer"
-          },
-          "contact": {
-            "description": "Contact person full name",
-            "title": "Contact",
-            "type": "string"
-          },
-          "email": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Email"
-          },
-          "id": {
-            "description": "Customer id",
-            "title": "Id",
-            "type": "string"
-          },
-          "industry": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Industry"
-          },
-          "name": {
-            "title": "Name",
-            "type": "string"
-          },
-          "needs_sync": {
-            "description": "Any profile still unpushed to accounting",
-            "title": "Needs Sync",
-            "type": "boolean"
-          },
-          "open_deal_count": {
-            "title": "Open Deal Count",
-            "type": "integer"
-          },
-          "owner": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DealOwnerResponse"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "phone": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Phone"
-          },
-          "primary_currency": {
-            "title": "Primary Currency",
-            "type": "string"
-          },
-          "profiles": {
-            "description": "One entry per billing currency, primary currency first",
-            "items": {
-              "$ref": "#/components/schemas/DeskCompanyProfile"
-            },
-            "title": "Profiles",
-            "type": "array"
-          },
-          "registered_on": {
-            "description": "Org-local date the company was added",
-            "format": "date",
-            "title": "Registered On",
-            "type": "string"
-          },
-          "tenant": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Microsoft tenant domain, when set",
-            "title": "Tenant"
-          },
-          "total_deal_count": {
-            "title": "Total Deal Count",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "industry",
-          "contact",
-          "tenant",
-          "primary_currency",
-          "registered_on",
-          "owner",
-          "profiles",
-          "needs_sync",
-          "open_deal_count",
-          "closed_deal_count",
-          "total_deal_count"
-        ],
-        "title": "DeskCompanyRow",
         "type": "object"
       },
       "DetailedHealthResponse": {
@@ -5643,6 +6647,83 @@
         "title": "FinancialSummary",
         "type": "object"
       },
+      "FollowUp": {
+        "description": "The next contact planned on a deal.",
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What needs to happen",
+            "title": "Note"
+          },
+          "type": {
+            "$ref": "#/components/schemas/FollowUpType",
+            "default": "call"
+          }
+        },
+        "required": [
+          "date"
+        ],
+        "title": "FollowUp",
+        "type": "object"
+      },
+      "FollowUpResponse": {
+        "properties": {
+          "date": {
+            "format": "date",
+            "title": "Date",
+            "type": "string"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "overdue": {
+            "title": "Overdue",
+            "type": "boolean"
+          },
+          "type": {
+            "$ref": "#/components/schemas/FollowUpType"
+          }
+        },
+        "required": [
+          "date",
+          "type",
+          "note",
+          "overdue"
+        ],
+        "title": "FollowUpResponse",
+        "type": "object"
+      },
+      "FollowUpType": {
+        "description": "How the next contact on a deal will happen.",
+        "enum": [
+          "call",
+          "email",
+          "meeting"
+        ],
+        "title": "FollowUpType",
+        "type": "string"
+      },
       "ForgotPasswordRequest": {
         "description": "Request a password-reset link.\n\nCarries only the email. The endpoint always responds generically so it\ncannot be used to discover which addresses have accounts.",
         "properties": {
@@ -5708,45 +6789,6 @@
           "timestamp"
         ],
         "title": "HealthResponse",
-        "type": "object"
-      },
-      "HygieneCounts": {
-        "description": "Live counts behind the activity filter chips (list-filter semantics).",
-        "properties": {
-          "active_week": {
-            "description": "Open, last activity within 7 days",
-            "title": "Active Week",
-            "type": "integer"
-          },
-          "all": {
-            "description": "Every deal in scope, any status",
-            "title": "All",
-            "type": "integer"
-          },
-          "no_activity_30": {
-            "description": "Open, no activity for 30+ days",
-            "title": "No Activity 30",
-            "type": "integer"
-          },
-          "open_45": {
-            "description": "Open, in the pipeline for more than 45 days",
-            "title": "Open 45",
-            "type": "integer"
-          },
-          "quiet_8_30": {
-            "description": "Open, last activity 8-30 days ago",
-            "title": "Quiet 8 30",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "all",
-          "active_week",
-          "quiet_8_30",
-          "no_activity_30",
-          "open_45"
-        ],
-        "title": "HygieneCounts",
         "type": "object"
       },
       "IncomeSection": {
@@ -7185,6 +8227,17 @@
         "title": "KeyFigure",
         "type": "object"
       },
+      "LoggedActivityType": {
+        "description": "The activities a person can log on a deal.",
+        "enum": [
+          "call",
+          "email",
+          "meeting",
+          "note"
+        ],
+        "title": "LoggedActivityType",
+        "type": "string"
+      },
       "LoginRequest": {
         "description": "Login request with email and password.",
         "properties": {
@@ -7621,8 +8674,20 @@
         "type": "object"
       },
       "NurtureEngageRequest": {
-        "description": "Request body for the 'Start engaging \u2192' action.\n\nEngaging atomically creates a customer + an open deal at stage\nActivation and removes the prospect. Either a full ``customer`` payload\n(validated/deduplicated by the existing customers service) or a\n``customer_id`` linking an existing customer must be provided \u2014 the\nlatter is the re-submit path after a duplicate-email 409.",
+        "description": "Request body for the 'Start engaging' action. Everything is optional.\n\nOpens a deal with the company and removes the prospect. The company is the\none sent, else the one with the prospect's name, else a new one.",
         "properties": {
+          "companyId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Companyid"
+          },
           "currency": {
             "anyOf": [
               {
@@ -7633,32 +8698,35 @@
                 "type": "null"
               }
             ],
-            "description": "Deal currency; must be turned on for the organisation. Defaults to the customer's primary billing currency.",
+            "description": "Must be turned on; defaults to the company's",
             "title": "Currency"
           },
-          "customer": {
+          "expectedClose": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/CustomerCreate"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "New-customer payload (existing customers-service validation and dedup apply, incl. case-insensitive email uniqueness)"
-          },
-          "customerId": {
-            "anyOf": [
-              {
-                "format": "uuid",
+                "format": "date",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Link the deal to this existing customer instead of creating one \u2014 the re-submit option offered by the duplicate-email 409",
-            "title": "Customerid"
+            "description": "Defaults to 60 days from today",
+            "title": "Expectedclose"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What is being sold",
+            "title": "Name"
           },
           "note": {
             "anyOf": [
@@ -7670,7 +8738,7 @@
                 "type": "null"
               }
             ],
-            "description": "First stage-record note of the deal; defaults to the prospect's note",
+            "description": "First line of the deal's history; defaults to the prospect's note",
             "title": "Note"
           },
           "ownerId": {
@@ -7686,33 +8754,6 @@
             "description": "Deal owner; defaults to the prospect's owner",
             "title": "Ownerid"
           },
-          "product": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Product being sold; defaults to the first active product of the org's products catalogue, since 'Start engaging' is a one-click action that collects nothing (#40, #48)",
-            "title": "Product"
-          },
-          "seats": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Number of seats/licences; defaults to 1",
-            "title": "Seats"
-          },
           "value": {
             "anyOf": [
               {
@@ -7720,14 +8761,14 @@
                 "type": "number"
               },
               {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Annual deal value (ARR); defaults to the prospect's est. ARR",
+            "description": "Annual value in the deal's currency; needed when that is not USD, the currency of the prospect's estimate",
             "title": "Value"
           }
         },
@@ -7921,7 +8962,7 @@
           "owner": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/DealOwnerResponse"
+                "$ref": "#/components/schemas/PersonResponse"
               },
               {
                 "type": "null"
@@ -7982,6 +9023,11 @@
       "OnboardingResponse": {
         "description": "An onboarding checklist exactly as the Onboarding screen consumes it.\n\n``percent_complete`` and the ``tasks_completed`` / ``tasks_total``\ncounts are server-computed on every read AND every mutation \u2014 the UI\nnever derives them.",
         "properties": {
+          "company_id": {
+            "format": "uuid",
+            "title": "Company Id",
+            "type": "string"
+          },
           "company_name": {
             "title": "Company Name",
             "type": "string"
@@ -8001,11 +9047,6 @@
           "created_at": {
             "format": "date-time",
             "title": "Created At",
-            "type": "string"
-          },
-          "customer_id": {
-            "format": "uuid",
-            "title": "Customer Id",
             "type": "string"
           },
           "deal_id": {
@@ -8028,7 +9069,7 @@
             "type": "integer"
           },
           "plan_label": {
-            "description": "Plan line captured at creation: '{product} \u00b7 {seats} seats'",
+            "description": "What is being delivered: the name of the deal when it was won",
             "title": "Plan Label",
             "type": "string"
           },
@@ -8064,7 +9105,7 @@
         "required": [
           "id",
           "deal_id",
-          "customer_id",
+          "company_id",
           "company_name",
           "plan_label",
           "percent_complete",
@@ -8795,6 +9836,26 @@
         "title": "PaginatedResponse[CashflowEntry]",
         "type": "object"
       },
+      "PaginatedResponse_CompanyResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[CompanyResponse]",
+        "type": "object"
+      },
       "PaginatedResponse_CustomerPayment_": {
         "properties": {
           "items": {
@@ -8835,11 +9896,11 @@
         "title": "PaginatedResponse[CustomerSummary]",
         "type": "object"
       },
-      "PaginatedResponse_DealResponse_": {
+      "PaginatedResponse_DealSummaryRow_": {
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/DealResponse"
+              "$ref": "#/components/schemas/DealSummaryRow"
             },
             "title": "Items",
             "type": "array"
@@ -8852,7 +9913,7 @@
           "items",
           "metadata"
         ],
-        "title": "PaginatedResponse[DealResponse]",
+        "title": "PaginatedResponse[DealSummaryRow]",
         "type": "object"
       },
       "PaginatedResponse_ExpenseSummary_": {
@@ -9392,54 +10453,29 @@
         "title": "Performance",
         "type": "object"
       },
-      "PipelineOverviewResponse": {
-        "description": "Pipeline workspace aggregates (App.svg) under one read snapshot.\n\nRep cards and the team card are never owner-scoped (they ARE the\nselector); the stage strip, closed column, hygiene counts and the\nopen-pipeline total honour the ``owner`` filter.",
+      "PersonResponse": {
+        "description": "A person as lists show them: name and initials.",
         "properties": {
-          "closed": {
-            "$ref": "#/components/schemas/ClosedStripColumn"
-          },
-          "currency": {
-            "description": "Reporting currency every monetary value is converted into",
-            "title": "Currency",
+          "id": {
+            "format": "uuid",
+            "title": "Id",
             "type": "string"
           },
-          "hygiene": {
-            "$ref": "#/components/schemas/HygieneCounts"
-          },
-          "open_pipeline_total": {
-            "description": "Unweighted sum of open deal values in scope, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Open Pipeline Total",
+          "initials": {
+            "title": "Initials",
             "type": "string"
           },
-          "reps": {
-            "items": {
-              "$ref": "#/components/schemas/RepScoreboardCard"
-            },
-            "title": "Reps",
-            "type": "array"
-          },
-          "stages": {
-            "items": {
-              "$ref": "#/components/schemas/StageStripColumn"
-            },
-            "title": "Stages",
-            "type": "array"
-          },
-          "team": {
-            "$ref": "#/components/schemas/TeamScoreboardCard"
+          "name": {
+            "title": "Name",
+            "type": "string"
           }
         },
         "required": [
-          "currency",
-          "reps",
-          "team",
-          "stages",
-          "closed",
-          "hygiene",
-          "open_pipeline_total"
+          "id",
+          "name",
+          "initials"
         ],
-        "title": "PipelineOverviewResponse",
+        "title": "PersonResponse",
         "type": "object"
       },
       "PipelineWeightedKpi": {
@@ -13506,7 +14542,7 @@
             "type": "string"
           },
           "id": {
-            "description": "Customer id",
+            "description": "Company id",
             "title": "Id",
             "type": "string"
           },
@@ -13590,7 +14626,7 @@
             "type": "string"
           },
           "user": {
-            "$ref": "#/components/schemas/DealOwnerResponse"
+            "$ref": "#/components/schemas/PersonResponse"
           },
           "won_value": {
             "description": "Value won by this rep in the current quarter, reporting-currency equivalent",
@@ -13606,51 +14642,6 @@
           "percent"
         ],
         "title": "RepQuotaLine",
-        "type": "object"
-      },
-      "RepScoreboardCard": {
-        "description": "One rep card of the pipeline scoreboard.",
-        "properties": {
-          "cold_count": {
-            "description": "Open deals with no activity for more than 30 days",
-            "title": "Cold Count",
-            "type": "integer"
-          },
-          "open_count": {
-            "description": "Open deals (parked excluded)",
-            "title": "Open Count",
-            "type": "integer"
-          },
-          "open_value": {
-            "description": "Open value, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Open Value",
-            "type": "string"
-          },
-          "user": {
-            "$ref": "#/components/schemas/DealOwnerResponse"
-          },
-          "win_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Won share of closed deals, 0..1; null when nothing closed",
-            "title": "Win Rate"
-          }
-        },
-        "required": [
-          "user",
-          "open_count",
-          "open_value",
-          "win_rate",
-          "cold_count"
-        ],
-        "title": "RepScoreboardCard",
         "type": "object"
       },
       "ReportPeriod": {
@@ -13922,7 +14913,7 @@
             "type": "integer"
           },
           "stale_deals": {
-            "description": "Open deals with no activity for more than 30 days",
+            "description": "Open deals with no activity for more than 14 days",
             "title": "Stale Deals",
             "type": "integer"
           },
@@ -14815,42 +15806,6 @@
         "title": "StagePipelineLine",
         "type": "object"
       },
-      "StageStripColumn": {
-        "description": "One open-stage column of the stage summary strip.",
-        "properties": {
-          "avg_days_in_stage": {
-            "description": "Mean days-in-pipeline of the open deals at this stage",
-            "title": "Avg Days In Stage",
-            "type": "integer"
-          },
-          "count": {
-            "title": "Count",
-            "type": "integer"
-          },
-          "stage": {
-            "$ref": "#/components/schemas/DealStage"
-          },
-          "stage_label": {
-            "title": "Stage Label",
-            "type": "string"
-          },
-          "value": {
-            "description": "Open value at this stage, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Value",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage",
-          "stage_label",
-          "count",
-          "value",
-          "avg_days_in_stage"
-        ],
-        "title": "StageStripColumn",
-        "type": "object"
-      },
       "StatementAgeing": {
         "description": "What is still owed, by days past the due date (credit not deducted).",
         "properties": {
@@ -15497,43 +16452,6 @@
         ],
         "title": "TaxType",
         "type": "string"
-      },
-      "TeamScoreboardCard": {
-        "description": "The 'Whole team' card (never owner-scoped).",
-        "properties": {
-          "cold_count": {
-            "title": "Cold Count",
-            "type": "integer"
-          },
-          "open_count": {
-            "title": "Open Count",
-            "type": "integer"
-          },
-          "open_value": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Open Value",
-            "type": "string"
-          },
-          "win_rate": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Win Rate"
-          }
-        },
-        "required": [
-          "open_count",
-          "open_value",
-          "win_rate",
-          "cold_count"
-        ],
-        "title": "TeamScoreboardCard",
-        "type": "object"
       },
       "TokenResponse": {
         "description": "A token pair for one organisation (none for a platform operator).",
@@ -19051,30 +19969,26 @@
     },
     "/api/v1/deals": {
       "get": {
-        "description": "Paginated pipeline list with tab (all|open|won|lost), owner, activity-hygiene bucket, show-closed and search filters. All derived fields (age_days, idle_days, weighted_value, latest record, stage history) are server-computed.",
+        "description": "Open deals by expected close, then parked ones, then closed ones with the latest first.",
         "operationId": "list_deals_api_v1_deals_get",
         "parameters": [
           {
-            "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
             "required": false,
             "schema": {
               "default": 1,
-              "description": "Page number (1-indexed)",
               "minimum": 1,
               "title": "Page",
               "type": "integer"
             }
           },
           {
-            "description": "Items per page",
             "in": "query",
             "name": "per_page",
             "required": false,
             "schema": {
-              "default": 10,
-              "description": "Items per page",
+              "default": 25,
               "maximum": 100,
               "minimum": 1,
               "title": "Per Page",
@@ -19082,18 +19996,27 @@
             }
           },
           {
-            "description": "Pipeline tab: all | open | won | lost",
             "in": "query",
             "name": "tab",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/DealTab",
-              "default": "all",
-              "description": "Pipeline tab: all | open | won | lost"
+              "default": "all"
             }
           },
           {
-            "description": "Filter by deal owner (sales rep)",
+            "description": "Include the total count",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the total count",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "query",
             "name": "ownerId",
             "required": false,
@@ -19107,14 +20030,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by deal owner (sales rep)",
               "title": "Ownerid"
             }
           },
           {
-            "description": "Filter by customer (company)",
             "in": "query",
-            "name": "customerId",
+            "name": "companyId",
             "required": false,
             "schema": {
               "anyOf": [
@@ -19126,42 +20047,82 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by customer (company)",
-              "title": "Customerid"
+              "title": "Companyid"
             }
           },
           {
-            "description": "Activity-hygiene bucket (open deals only): active_week | quiet_8_30 | no_activity_30 | open_45",
+            "description": "Deals still in the pipeline at a stage",
             "in": "query",
-            "name": "hygiene",
+            "name": "stage",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/DealHygieneBucket"
+                  "$ref": "#/components/schemas/DealStage"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Activity-hygiene bucket (open deals only): active_week | quiet_8_30 | no_activity_30 | open_45",
-              "title": "Hygiene"
+              "description": "Deals still in the pipeline at a stage",
+              "title": "Stage"
             }
           },
           {
-            "description": "On the 'all' tab, include closed (won/lost) deals",
             "in": "query",
-            "name": "showClosed",
+            "name": "currency",
             "required": false,
             "schema": {
-              "default": true,
-              "description": "On the 'all' tab, include closed (won/lost) deals",
-              "title": "Showclosed",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
             }
           },
           {
-            "description": "Search company name, contact or product",
+            "description": "When it should close, or when it did if it is closed. Quarters follow the financial year",
+            "in": "query",
+            "name": "close",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealCloseWindow"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When it should close, or when it did if it is closed. Quarters follow the financial year",
+              "title": "Close"
+            }
+          },
+          {
+            "description": "Open deals that stand out; attention = stalled, or past the close or follow-up date",
+            "in": "query",
+            "name": "focus",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealFocus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Open deals that stand out; attention = stalled, or past the close or follow-up date",
+              "title": "Focus"
+            }
+          },
+          {
+            "description": "Deal name, number or company",
             "in": "query",
             "name": "search",
             "required": false,
@@ -19174,20 +20135,8 @@
                   "type": "null"
                 }
               ],
-              "description": "Search company name, contact or product",
+              "description": "Deal name, number or company",
               "title": "Search"
-            }
-          },
-          {
-            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-            "in": "query",
-            "name": "withTotal",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-              "title": "Withtotal",
-              "type": "boolean"
             }
           }
         ],
@@ -19196,14 +20145,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaginatedResponse_DealResponse_"
+                  "$ref": "#/components/schemas/PaginatedResponse_DealSummaryRow_"
                 }
               }
             },
-            "description": "List of deals"
-          },
-          "400": {
-            "description": "Invalid query parameters"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -19227,7 +20173,7 @@
         ]
       },
       "post": {
-        "description": "Create a pipeline deal for an existing customer. The deal currency must be turned on for the organisation; the customer gets a billing profile in it if they have none.",
+        "description": "Opens a deal with a company. The currency defaults to the company's and must be turned on; a company that is a customer gets a billing profile in it if they have none.",
         "operationId": "create_deal_api_v1_deals_post",
         "requestBody": {
           "content": {
@@ -19248,13 +20194,13 @@
                 }
               }
             },
-            "description": "Deal created successfully"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Customer inactive or currency not among the customer's billing profiles"
+            "description": "Currency not turned on, or the customer is inactive"
           },
           "404": {
-            "description": "Customer or owner not found"
+            "description": "Company or owner not found"
           },
           "422": {
             "content": {
@@ -19272,19 +20218,18 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create a new deal",
+        "summary": "Add a deal",
         "tags": [
           "Deals"
         ]
       }
     },
-    "/api/v1/deals/counts": {
+    "/api/v1/deals/summary": {
       "get": {
-        "description": "Counts per pipeline tab: All (n) \u00b7 Open (n) \u00b7 Won (n) \u00b7 Lost (n).",
-        "operationId": "get_deal_counts_api_v1_deals_counts_get",
+        "description": "Counts per tab, totals per stage and how many deals need attention, in one currency: the one sent, else the organisation's reporting currency. Nothing is converted.",
+        "operationId": "get_pipeline_summary_api_v1_deals_summary_get",
         "parameters": [
           {
-            "description": "Restrict counts to one owner",
             "in": "query",
             "name": "ownerId",
             "required": false,
@@ -19298,8 +20243,113 @@
                   "type": "null"
                 }
               ],
-              "description": "Restrict counts to one owner",
               "title": "Ownerid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Deals still in the pipeline at a stage",
+            "in": "query",
+            "name": "stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealStage"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Deals still in the pipeline at a stage",
+              "title": "Stage"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "When it should close, or when it did if it is closed. Quarters follow the financial year",
+            "in": "query",
+            "name": "close",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealCloseWindow"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When it should close, or when it did if it is closed. Quarters follow the financial year",
+              "title": "Close"
+            }
+          },
+          {
+            "description": "Open deals that stand out; attention = stalled, or past the close or follow-up date",
+            "in": "query",
+            "name": "focus",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealFocus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Open deals that stand out; attention = stalled, or past the close or follow-up date",
+              "title": "Focus"
+            }
+          },
+          {
+            "description": "Deal name, number or company",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Deal name, number or company",
+              "title": "Search"
             }
           }
         ],
@@ -19308,11 +20358,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DealStatusCounts"
+                  "$ref": "#/components/schemas/DealPipelineSummary"
                 }
               }
             },
-            "description": "Deal counts by status"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -19330,7 +20380,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Get deal status counts",
+        "summary": "Pipeline counts and totals",
         "tags": [
           "Deals"
         ]
@@ -19338,7 +20388,7 @@
     },
     "/api/v1/deals/{deal_id}": {
       "delete": {
-        "description": "Delete an open/parked deal. Closed deals are history and stay.",
+        "description": "Not possible once it is won or lost, or has an issued quote.",
         "operationId": "delete_deal_api_v1_deals__deal_id__delete",
         "parameters": [
           {
@@ -19354,10 +20404,10 @@
         ],
         "responses": {
           "204": {
-            "description": "Deal deleted successfully"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Deal is closed (won/lost)"
+            "description": "The deal has to stay"
           },
           "404": {
             "description": "Deal not found"
@@ -19378,13 +20428,13 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Delete deal",
+        "summary": "Delete a deal",
         "tags": [
           "Deals"
         ]
       },
       "get": {
-        "description": "Full deal for the drawer: stage history, latest record, derived values and the billing line joined from the customer's billing profile matching the deal currency.",
+        "description": "The deal with its history, newest first, and its quotes.",
         "operationId": "get_deal_api_v1_deals__deal_id__get",
         "parameters": [
           {
@@ -19407,7 +20457,7 @@
                 }
               }
             },
-            "description": "Deal details"
+            "description": "Successful Response"
           },
           "404": {
             "description": "Deal not found"
@@ -19428,13 +20478,13 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Get deal details",
+        "summary": "Get a deal",
         "tags": [
           "Deals"
         ]
       },
       "put": {
-        "description": "Update commercial fields (owner, product, seats, value, currency) of an open or parked deal. Closed deals are read-only.",
+        "description": "Changes only the fields sent. The company and currency are locked once the deal has a quote or is closed; the stage and probability of a deal that is not open cannot change.",
         "operationId": "update_deal_api_v1_deals__deal_id__put",
         "parameters": [
           {
@@ -19448,13 +20498,11 @@
             }
           },
           {
-            "description": "Expected version number for optimistic locking",
             "in": "query",
-            "name": "expected_version",
+            "name": "expectedVersion",
             "required": true,
             "schema": {
-              "description": "Expected version number for optimistic locking",
-              "title": "Expected Version",
+              "title": "Expectedversion",
               "type": "integer"
             }
           }
@@ -19478,16 +20526,16 @@
                 }
               }
             },
-            "description": "Deal updated successfully"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Deal closed or currency has no billing profile"
+            "description": "The field is locked"
           },
           "404": {
             "description": "Deal not found"
           },
           "409": {
-            "description": "Version conflict (concurrent edit detected)"
+            "description": "Someone else changed the deal"
           },
           "422": {
             "content": {
@@ -19505,7 +20553,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Update deal",
+        "summary": "Change a deal",
         "tags": [
           "Deals"
         ]
@@ -19513,7 +20561,7 @@
     },
     "/api/v1/deals/{deal_id}/activities": {
       "post": {
-        "description": "Append a stage record at the current stage of an open deal.",
+        "description": "Can also set the next follow-up, or clear it with null.",
         "operationId": "log_deal_activity_api_v1_deals__deal_id__activities_post",
         "parameters": [
           {
@@ -19546,74 +20594,23 @@
                 }
               }
             },
-            "description": "Activity logged"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Deal is not open"
+            "description": "The date is after today"
           },
           "404": {
             "description": "Deal not found"
           },
           "422": {
-            "description": "Note missing or empty"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Log deal activity",
-        "tags": [
-          "Deals"
-        ]
-      }
-    },
-    "/api/v1/deals/{deal_id}/advance": {
-      "post": {
-        "description": "Move an open deal to the next stage (no skipping). A non-empty note is required \u2014 every stage keeps a record.",
-        "operationId": "advance_deal_stage_api_v1_deals__deal_id__advance_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deal_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Deal Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DealAdvanceRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DealResponse"
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             },
-            "description": "Deal advanced"
-          },
-          "400": {
-            "description": "Deal closed/parked or already at the final stage"
-          },
-          "404": {
-            "description": "Deal not found"
-          },
-          "422": {
-            "description": "Note missing or empty"
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -19621,7 +20618,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Advance deal one stage",
+        "summary": "Log a call, email, meeting or note",
         "tags": [
           "Deals"
         ]
@@ -19629,7 +20626,7 @@
     },
     "/api/v1/deals/{deal_id}/close": {
       "post": {
-        "description": "Close an open deal with an enumerated won/lost reason and a mandatory note.",
+        "description": "A lost deal needs a reason. A win starts the company's onboarding unless one is under way.",
         "operationId": "close_deal_api_v1_deals__deal_id__close_post",
         "parameters": [
           {
@@ -19662,16 +20659,23 @@
                 }
               }
             },
-            "description": "Deal closed"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Deal not open or invalid reason for the result"
+            "description": "The deal is not open"
           },
           "404": {
             "description": "Deal not found"
           },
           "422": {
-            "description": "Note missing or empty"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -19679,7 +20683,120 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Close deal won or lost",
+        "summary": "Win or lose a deal",
+        "tags": [
+          "Deals"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/follow-up": {
+      "delete": {
+        "operationId": "clear_follow_up_api_v1_deals__deal_id__follow_up_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DealResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Deal not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear the next follow-up",
+        "tags": [
+          "Deals"
+        ]
+      },
+      "put": {
+        "operationId": "plan_follow_up_api_v1_deals__deal_id__follow_up_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowUp"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DealResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not open, or a past date"
+          },
+          "404": {
+            "description": "Deal not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Plan the next follow-up",
         "tags": [
           "Deals"
         ]
@@ -19687,7 +20804,6 @@
     },
     "/api/v1/deals/{deal_id}/park": {
       "post": {
-        "description": "Park an open deal until a future re-engage date. The deal keeps its stage as resume_stage and returns there on resume.",
         "operationId": "park_deal_api_v1_deals__deal_id__park_post",
         "parameters": [
           {
@@ -19720,16 +20836,23 @@
                 }
               }
             },
-            "description": "Deal parked"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Deal not open or re-engage date not in the future"
+            "description": "Not open, or not a later date"
           },
           "404": {
             "description": "Deal not found"
           },
           "422": {
-            "description": "Note missing or empty"
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "security": [
@@ -19737,7 +20860,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Park deal (move to future pipeline)",
+        "summary": "Move a deal to the future pipeline",
         "tags": [
           "Deals"
         ]
@@ -19873,9 +20996,63 @@
         ]
       }
     },
+    "/api/v1/deals/{deal_id}/reopen": {
+      "post": {
+        "description": "It goes back to negotiation. A close date that has passed becomes 14 days from today. An onboarding it started stays.",
+        "operationId": "reopen_deal_api_v1_deals__deal_id__reopen_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DealResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The deal is not closed"
+          },
+          "404": {
+            "description": "Deal not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Reopen a won or lost deal",
+        "tags": [
+          "Deals"
+        ]
+      }
+    },
     "/api/v1/deals/{deal_id}/resume": {
       "post": {
-        "description": "Re-engage a parked deal back to the stage it was parked at.",
         "operationId": "resume_deal_api_v1_deals__deal_id__resume_post",
         "parameters": [
           {
@@ -19898,10 +21075,10 @@
                 }
               }
             },
-            "description": "Deal resumed"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Deal is not parked"
+            "description": "The deal is not parked"
           },
           "404": {
             "description": "Deal not found"
@@ -19922,7 +21099,72 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Resume parked deal",
+        "summary": "Bring a parked deal back",
+        "tags": [
+          "Deals"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/stage": {
+      "post": {
+        "description": "Any stage, forwards or back, while the deal is open. A probability set by hand is cleared.",
+        "operationId": "move_deal_api_v1_deals__deal_id__stage_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DealStageRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DealResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The deal is not open"
+          },
+          "404": {
+            "description": "Deal not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Move a deal to a stage",
         "tags": [
           "Deals"
         ]
@@ -23801,7 +25043,7 @@
     },
     "/api/v1/nurture/{prospect_id}/engage": {
       "post": {
-        "description": "Atomically create a customer (via the existing customers service, reusing its validation and case-insensitive email dedup) plus an open deal at stage Activation, then remove the prospect. On a duplicate email the 409 response carries the existing customer's id in details.customer_id \u2014 re-submit with customer_id to link the deal to that customer instead. No orphan customer is left behind if deal creation fails.",
+        "description": "Opens a deal at Activation with the prospect's company, adding the company if it is new, and removes the prospect. No customer is created.",
         "operationId": "engage_prospect_api_v1_nurture__prospect_id__engage_post",
         "parameters": [
           {
@@ -23834,16 +25076,13 @@
                 }
               }
             },
-            "description": "Customer + deal created, prospect removed"
+            "description": "Deal opened, prospect removed"
           },
           "400": {
-            "description": "No owner/value to engage with, or the deal currency has no billing profile"
+            "description": "No owner, or no value in the deal's currency"
           },
           "404": {
-            "description": "Prospect, linked customer or owner not found"
-          },
-          "409": {
-            "description": "Duplicate customer email \u2014 details.customer_id offers the re-submit-linking option"
+            "description": "Prospect, company or owner not found"
           },
           "422": {
             "content": {
@@ -31247,13 +32486,52 @@
     },
     "/api/v1/sales-desk/companies": {
       "get": {
-        "description": "The Companies table (Companies.svg) in one round trip: each company with its industry, primary contact, both billing profiles and their accounting sync state, the owning rep and its deal counts. The customers list endpoint returns a leaner summary built for the accounting screens, which is why the desk has its own row shape. `unsynced=true` narrows to companies with at least one profile not yet pushed to accounting, the same semantics as the Needs sync tab and the sidebar badge.",
-        "operationId": "get_companies_api_v1_sales_desk_companies_get",
+        "description": "Companies by name, with their status and open pipeline.",
+        "operationId": "list_companies_api_v1_sales_desk_companies_get",
         "parameters": [
           {
-            "description": "Filter to one sales rep (deal/company owner)",
             "in": "query",
-            "name": "owner",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/CompanyStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only this rep's companies",
+            "in": "query",
+            "name": "ownerId",
             "required": false,
             "schema": {
               "anyOf": [
@@ -31265,12 +32543,12 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to one sales rep (deal/company owner)",
-              "title": "Owner"
+              "description": "Only this rep's companies",
+              "title": "Ownerid"
             }
           },
           {
-            "description": "Match company, contact, industry or tenant",
+            "description": "Name, industry, contact, email or tenant",
             "in": "query",
             "name": "search",
             "required": false,
@@ -31283,34 +32561,20 @@
                   "type": "null"
                 }
               ],
-              "description": "Match company, contact, industry or tenant",
+              "description": "Name, industry, contact, email or tenant",
               "title": "Search"
             }
           },
           {
-            "description": "Only companies with an unsynced billing profile",
+            "description": "Include the total count",
             "in": "query",
-            "name": "unsynced",
+            "name": "withTotal",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Only companies with an unsynced billing profile",
-              "title": "Unsynced",
+              "description": "Include the total count",
+              "title": "Withtotal",
               "type": "boolean"
-            }
-          },
-          {
-            "description": "Maximum rows",
-            "in": "query",
-            "name": "limit",
-            "required": false,
-            "schema": {
-              "default": 200,
-              "description": "Maximum rows",
-              "maximum": 500,
-              "minimum": 1,
-              "title": "Limit",
-              "type": "integer"
             }
           }
         ],
@@ -31319,11 +32583,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeskCompaniesResponse"
+                  "$ref": "#/components/schemas/PaginatedResponse_CompanyResponse_"
                 }
               }
             },
-            "description": "Companies directory"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -31341,15 +32605,140 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Sales Desk companies directory",
+        "summary": "List companies",
         "tags": [
-          "Sales Desk"
+          "Companies"
+        ]
+      },
+      "post": {
+        "description": "Adds a company to the Sales Desk. It is not a customer until it is linked to one; send `customerId` for a company that already is, and whatever is left out is copied from the customer.",
+        "operationId": "create_company_api_v1_sales_desk_companies_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Owner or customer not found"
+          },
+          "409": {
+            "description": "The name, or the customer, is already taken"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a company",
+        "tags": [
+          "Companies"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/companies/counts": {
+      "get": {
+        "operationId": "count_companies_api_v1_sales_desk_companies_counts_get",
+        "parameters": [
+          {
+            "description": "Only this rep's companies",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this rep's companies",
+              "title": "Ownerid"
+            }
+          },
+          {
+            "description": "Name, industry, contact, email or tenant",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Name, industry, contact, email or tenant",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Count companies by status",
+        "tags": [
+          "Companies"
         ]
       }
     },
     "/api/v1/sales-desk/companies/{company_id}": {
       "get": {
-        "description": "A single company exactly as the directory lists it \u2014 industry, primary contact, billing profiles with their accounting sync state, owning rep and deal counts \u2014 assembled by the same path as `GET /sales-desk/companies`, so the drawer and the table can never disagree about a company. 404 when the company does not exist.",
         "operationId": "get_company_api_v1_sales_desk_companies__company_id__get",
         "parameters": [
           {
@@ -31368,11 +32757,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeskCompanyRow"
+                  "$ref": "#/components/schemas/CompanyDetailResponse"
                 }
               }
             },
-            "description": "Company row"
+            "description": "Successful Response"
           },
           "404": {
             "description": "Company not found"
@@ -31393,9 +32782,152 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "One Sales Desk company row",
+        "summary": "Get a company",
         "tags": [
-          "Sales Desk"
+          "Companies"
+        ]
+      },
+      "put": {
+        "description": "Changes only the fields sent. The currency is locked once the company has a deal. The linked customer is not changed.",
+        "operationId": "update_company_api_v1_sales_desk_companies__company_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "title": "Expectedversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The currency is locked or not turned on"
+          },
+          "404": {
+            "description": "Company or owner not found"
+          },
+          "409": {
+            "description": "Name taken, or someone else changed the company"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change a company",
+        "tags": [
+          "Companies"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/companies/{company_id}/customer": {
+      "put": {
+        "description": "Links the company to a Business Central customer, or removes the link with null. Changing or removing a link takes an admin or a manager.",
+        "operationId": "link_company_customer_api_v1_sales_desk_companies__company_id__customer_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompanyCustomerLink"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Not allowed to change an existing link"
+          },
+          "404": {
+            "description": "Company or customer not found"
+          },
+          "409": {
+            "description": "The customer is linked to another company"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Link a company to a customer",
+        "tags": [
+          "Companies"
         ]
       }
     },
@@ -31529,22 +33061,19 @@
     },
     "/api/v1/sales-desk/exports/pipeline": {
       "get": {
-        "description": "Download the pipeline list as CSV, honouring the active list filters (tab, owner, activity-hygiene bucket, show-closed, search). Reads the exact filtered + ordered query the list serves, under one read snapshot.",
+        "description": "The pipeline list as CSV: the same filters, deals and order as `GET /deals`. Amounts are in each deal's own currency.",
         "operationId": "export_pipeline_api_v1_sales_desk_exports_pipeline_get",
         "parameters": [
           {
-            "description": "Pipeline tab: all | open | won | lost",
             "in": "query",
             "name": "tab",
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/DealTab",
-              "default": "all",
-              "description": "Pipeline tab: all | open | won | lost"
+              "default": "all"
             }
           },
           {
-            "description": "Filter by deal owner (sales rep)",
             "in": "query",
             "name": "ownerId",
             "required": false,
@@ -31558,42 +33087,99 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by deal owner (sales rep)",
               "title": "Ownerid"
             }
           },
           {
-            "description": "Activity-hygiene bucket (open deals only): active_week | quiet_8_30 | no_activity_30 | open_45",
             "in": "query",
-            "name": "hygiene",
+            "name": "companyId",
             "required": false,
             "schema": {
               "anyOf": [
                 {
-                  "$ref": "#/components/schemas/DealHygieneBucket"
+                  "format": "uuid",
+                  "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Activity-hygiene bucket (open deals only): active_week | quiet_8_30 | no_activity_30 | open_45",
-              "title": "Hygiene"
+              "title": "Companyid"
             }
           },
           {
-            "description": "On the 'all' tab, include closed (won/lost) deals",
+            "description": "Deals still in the pipeline at a stage",
             "in": "query",
-            "name": "showClosed",
+            "name": "stage",
             "required": false,
             "schema": {
-              "default": true,
-              "description": "On the 'all' tab, include closed (won/lost) deals",
-              "title": "Showclosed",
-              "type": "boolean"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealStage"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Deals still in the pipeline at a stage",
+              "title": "Stage"
             }
           },
           {
-            "description": "Search company name, contact or product",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "When it should close, or when it did if it is closed. Quarters follow the financial year",
+            "in": "query",
+            "name": "close",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealCloseWindow"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "When it should close, or when it did if it is closed. Quarters follow the financial year",
+              "title": "Close"
+            }
+          },
+          {
+            "description": "Open deals that stand out; attention = stalled, or past the close or follow-up date",
+            "in": "query",
+            "name": "focus",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealFocus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Open deals that stand out; attention = stalled, or past the close or follow-up date",
+              "title": "Focus"
+            }
+          },
+          {
+            "description": "Deal name, number or company",
             "in": "query",
             "name": "search",
             "required": false,
@@ -31606,7 +33192,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Search company name, contact or product",
+              "description": "Deal name, number or company",
               "title": "Search"
             }
           }
@@ -31645,7 +33231,7 @@
     },
     "/api/v1/sales-desk/notifications": {
       "get": {
-        "description": "The bell badge total and the grouped counts feeding the sidebar badges: companies with unsynced billing profiles, due future-pipeline items (due nurture prospects + due parked deals), items due within the next 14 days, and open deals idle for more than 30 days. The total always equals the sum of the four groups \u2014 the single source of truth for the shared-chrome badges.",
+        "description": "The bell badge total and the grouped counts feeding the sidebar badges: companies with unsynced billing profiles, due future-pipeline items (due nurture prospects + due parked deals), items due within the next 14 days, and open deals idle for more than 14 days. The total always equals the sum of the four groups \u2014 the single source of truth for the shared-chrome badges.",
         "operationId": "get_notifications_api_v1_sales_desk_notifications_get",
         "parameters": [
           {
@@ -31701,64 +33287,24 @@
         ]
       }
     },
-    "/api/v1/sales-desk/pipeline/overview": {
+    "/api/v1/sales-desk/reps": {
       "get": {
-        "description": "The Pipeline page header in one round trip: per-rep scoreboard cards and the whole-team card (never owner-scoped \u2014 they are the selector), the per-stage summary strip with the CLOSED column (including per-reason lost-deal counts, #57), the activity-hygiene chip counts (same semantics as the list filters) and the open-pipeline total. Parked deals are excluded from every open aggregate. All values are expressed in the requested reporting currency (USD by default).",
-        "operationId": "get_pipeline_overview_api_v1_sales_desk_pipeline_overview_get",
-        "parameters": [
-          {
-            "description": "Filter to one sales rep (deal/company owner)",
-            "in": "query",
-            "name": "owner",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "uuid",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter to one sales rep (deal/company owner)",
-              "title": "Owner"
-            }
-          },
-          {
-            "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "default": "USD",
-              "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)",
-              "pattern": "^[A-Z]{3}$",
-              "title": "Currency",
-              "type": "string"
-            }
-          }
-        ],
+        "description": "Every member of the organisation, by name. Open to every member.",
+        "operationId": "list_reps_api_v1_sales_desk_reps_get",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PipelineOverviewResponse"
+                  "items": {
+                    "$ref": "#/components/schemas/PersonResponse"
+                  },
+                  "title": "Response List Reps Api V1 Sales Desk Reps Get",
+                  "type": "array"
                 }
               }
             },
-            "description": "Pipeline workspace aggregates"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
+            "description": "Successful Response"
           }
         },
         "security": [
@@ -31766,7 +33312,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Pipeline workspace aggregates",
+        "summary": "List who deals and companies can be assigned to",
         "tags": [
           "Sales Desk"
         ]

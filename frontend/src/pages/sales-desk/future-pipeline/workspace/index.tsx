@@ -2,8 +2,8 @@
  * Future pipeline, prospect table.
  *
  * The same nurture list as the cards, arranged for working through rather than
- * reading. Engaging registers the company, opens a deal at Activation carrying
- * the nurture note, and drops the prospect, so the row leaves this screen and
+ * reading. Engaging opens a deal with the company at Activation carrying the
+ * nurture note, and drops the prospect, so the row leaves this screen and
  * lands in the pipeline.
  */
 
@@ -14,24 +14,20 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Avatar } from "@/components/ui/Avatar";
 import { Button } from "@/components/ui/Button";
-import { Dialog } from "@/components/ui/Dialog";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
-    DuplicateCustomerError,
     engageProspect,
     formatDeskMoney,
     getFuturePipelineSummary,
     getProspects,
-    type EngageCustomerInput,
     type FuturePipelineSummary,
     type ProspectRow,
 } from "@/services/salesDeskApi";
 import { AddProspectDialog } from "../components/AddProspectDialog";
 import { DueBadge, UrgencyDot } from "../components/DueBadge";
-import { EngageProspectDialog } from "../components/EngageProspectDialog";
 import { SuccessNotice } from "../components/SuccessNotice";
 
 const CELL_CLASS = "align-top";
@@ -41,18 +37,11 @@ const TABLE_OVERRIDES =
 /** First name only, since the column is narrow and the avatar disambiguates. */
 const firstNameOf = (name: string) => name.split(" ")[0];
 
-/** An engage that hit the duplicate-customer 409, awaiting a decision. */
-interface DuplicatePrompt {
-    prospectId: string;
-    companyName: string;
-    existingCustomerId: string;
-}
-
 export default function SalesDeskFuturePipelineWorkspacePage() {
     const navigate = useNavigate();
 
     // ?rep= scopes the table and its counts to one owner, the same
-    // URL-driven mechanism the pipeline workspace uses for ?deal=.
+    // URL-driven mechanism the pipeline uses for ?deal=.
     const [searchParams] = useSearchParams();
     const repFilter = searchParams.get("rep") ?? undefined;
 
@@ -96,63 +85,24 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
         };
     }, [debouncedSearch, repFilter, revision]);
 
-    // Set when engaging hits an already-registered company; drives the
-    // link-or-cancel dialog below.
-    const [duplicate, setDuplicate] = useState<DuplicatePrompt | null>(null);
-    const [isLinking, setIsLinking] = useState(false);
+    // The prospect a start is in flight for, so only its button spins.
+    const [engagingId, setEngagingId] = useState<string | null>(null);
 
-    // The prospect awaiting customer details, if the engage dialog is open.
-    const [engaging, setEngaging] = useState<ProspectRow | null>(null);
-    const [isEngaging, setIsEngaging] = useState(false);
-
-    /** Promote the prospect, then follow it through to the deal it became. */
-    const confirmEngage = useCallback(
-        async (customer: EngageCustomerInput) => {
-            if (!engaging) return;
-            setIsEngaging(true);
+    /** Open a deal with the prospect's company, then follow it there. */
+    const engage = useCallback(
+        async (prospect: ProspectRow) => {
+            setEngagingId(prospect.id);
             try {
-                const { dealId } = await engageProspect(engaging.id, {
-                    customer,
-                    company: engaging.company,
-                });
-                setEngaging(null);
-                navigate(`/sales-desk/pipeline/workspace?deal=${dealId}`);
+                const { dealId } = await engageProspect(prospect.id);
+                navigate(`/sales-desk/pipeline?deal=${dealId}`);
             } catch (err) {
-                if (err instanceof DuplicateCustomerError) {
-                    setDuplicate({
-                        prospectId: engaging.id,
-                        companyName: err.companyName || engaging.company,
-                        existingCustomerId: err.existingCustomerId,
-                    });
-                    setEngaging(null);
-                    return;
-                }
                 setError(err instanceof Error ? err.message : "Could not engage that prospect.");
                 setRevision((value) => value + 1);
-            } finally {
-                setIsEngaging(false);
+                setEngagingId(null);
             }
         },
-        [engaging, navigate]
+        [navigate]
     );
-
-    /** Resolve the duplicate by linking the deal to the existing customer. */
-    const linkToExisting = useCallback(async () => {
-        if (!duplicate) return;
-        setIsLinking(true);
-        try {
-            const { dealId } = await engageProspect(duplicate.prospectId, {
-                customerId: duplicate.existingCustomerId,
-            });
-            navigate(`/sales-desk/pipeline/workspace?deal=${dealId}`);
-        } catch (err) {
-            setDuplicate(null);
-            setError(err instanceof Error ? err.message : "Could not engage that prospect.");
-            setRevision((value) => value + 1);
-        } finally {
-            setIsLinking(false);
-        }
-    }, [duplicate, navigate]);
 
     const columns = useMemo<Column<ProspectRow>[]>(
         () => [
@@ -224,7 +174,9 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
                 render: (prospect) => (
                     <Button
                         variant="primary"
-                        onClick={() => setEngaging(prospect)}
+                        loading={engagingId === prospect.id}
+                        disabled={engagingId !== null}
+                        onClick={() => void engage(prospect)}
                         aria-label={`Start engaging ${prospect.company}`}
                     >
                         Start engaging <ArrowRight className={ICON} />
@@ -232,7 +184,7 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
                 ),
             },
         ],
-        []
+        [engage, engagingId]
     );
 
     return (
@@ -297,28 +249,6 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
                     setNotice("Planned deal added — you'll be notified when it's due");
                     setRevision((value) => value + 1);
                 }}
-            />
-
-            {/* The store already knows this company; link rather than duplicate. */}
-            <Dialog
-                isOpen={duplicate !== null}
-                onClose={() => setDuplicate(null)}
-                title="Customer already exists"
-                description={
-                    duplicate
-                        ? `${duplicate.companyName} is already a registered customer. Link this deal to the existing customer record instead of registering a new one?`
-                        : undefined
-                }
-                confirmLabel="Link to existing customer"
-                cancelLabel="Cancel"
-                onConfirm={() => void linkToExisting()}
-                isLoading={isLinking}
-            />
-            <EngageProspectDialog
-                prospect={engaging}
-                isSaving={isEngaging}
-                onClose={() => setEngaging(null)}
-                onConfirm={(customer) => void confirmEngage(customer)}
             />
 
         </div>

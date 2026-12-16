@@ -108,7 +108,7 @@ export default function SalesDeskQuoteBuilderPage() {
         let active = true;
 
         Promise.all([
-            getPipelineDeals({ includeClosed: false }),
+            getPipelineDeals({ status: "open" }),
             getSalesPricing(),
         ])
             .then(([openDeals, pricing]) => {
@@ -284,7 +284,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                 }}
                                 options={deals.map((entry) => ({
                                     value: entry.id,
-                                    label: `${entry.company_name} · ${entry.product}`,
+                                    label: `${entry.company_name} · ${entry.name}`,
                                 }))}
                                 triggerClassName="border-0 bg-transparent px-0 text-sm font-semibold hover:bg-transparent"
                             />

@@ -615,21 +615,14 @@ const routes = [
                                         handle: {
                                             header: {
                                                 title: "Pipeline",
-                                                description: "Every deal and what it is worth.",
+                                                description: "Every deal, where it stands and what it is worth.",
                                             },
                                         },
                                     },
                                     {
+                                        // Bookmarks from when this was two pages.
                                         path: "workspace",
-                                        element: lazyPage(
-                                            () => import("@/pages/sales-desk/pipeline/workspace")
-                                        ),
-                                        handle: {
-                                            header: {
-                                                title: "Pipeline",
-                                                description: "Work deals by owner, stage and activity.",
-                                            },
-                                        },
+                                        element: <Navigate to="/sales-desk/pipeline" replace />,
                                     },
                                 ],
                             },
@@ -647,16 +640,9 @@ const routes = [
                                         },
                                     },
                                     {
+                                        // Bookmarks from when this was two pages.
                                         path: "workspace",
-                                        element: lazyPage(
-                                            () => import("@/pages/sales-desk/companies/workspace")
-                                        ),
-                                        handle: {
-                                            header: {
-                                                title: "Companies",
-                                                description: "Billing profiles and accounting sync.",
-                                            },
-                                        },
+                                        element: <Navigate to="/sales-desk/companies" replace />,
                                     },
                                 ],
                             },

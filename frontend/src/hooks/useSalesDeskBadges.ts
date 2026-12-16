@@ -68,7 +68,7 @@ export function useSalesDeskBadges(enabled = true): SalesDeskBadgeState {
     /*
      * Re-read on navigation, and again whenever desk data changes. Navigation
      * alone is not enough: clearing the needs-sync queue happens on the
-     * companies workspace without leaving it, and the count beside that very
+     * companies page without leaving it, and the count beside that very
      * nav item would otherwise stay stale until the user navigated away and
      * back.
      */
