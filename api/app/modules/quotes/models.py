@@ -100,6 +100,8 @@ class Quote(TenantScoped, Base):
         Index("ix_quotes_status_due_date", "status", "due_date"),
         Index("ix_quotes_transaction_date", "transaction_date"),
         Index("ix_quotes_created_at", "created_at"),
+        # Lets a Sales Desk quote reference (organisation, quote).
+        UniqueConstraint("owner_profile_id", "id", name="uq_quotes_owner_id"),
         # Numbers and references are unique within an organisation
         UniqueConstraint(
             "owner_profile_id", "quote_number", name="uq_quotes_quote_number"

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from app.modules.companies.service import CompanyService
     from app.modules.deals.service import DealService
     from app.modules.products.service import ProductService
+    from app.modules.sales_quotes.service import SalesQuoteService
 
 # Type alias for database session dependency
 DbSession = Annotated[Session, Depends(get_db)]
@@ -398,17 +399,16 @@ def get_deal_service(db: DbSession, current_user: CurrentUser):
 DealServiceDep = Annotated["DealService", Depends(get_deal_service)]
 
 
-def get_deal_quote_service(db: DbSession, current_user: CurrentUser):
-    """Provide a DealQuoteService (deals <-> quotes integration, #44)."""
-    from app.modules.deals.quotes_integration import DealQuoteService
+def get_sales_quote_service(
+    db: DbSession, current_user: CurrentUser
+) -> "SalesQuoteService":
+    """Provide a SalesQuoteService for the current request and acting user."""
+    from app.modules.sales_quotes.service import SalesQuoteService
 
-    return DealQuoteService(db, current_user=current_user)
+    return SalesQuoteService(db, current_user=current_user)
 
 
-DealQuoteServiceDep = Annotated[
-    "DealQuoteService",  # noqa: F821
-    Depends(get_deal_quote_service),
-]
+SalesQuoteServiceDep = Annotated["SalesQuoteService", Depends(get_sales_quote_service)]
 
 
 def get_nurture_service(db: DbSession, current_user: CurrentUser):

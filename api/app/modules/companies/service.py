@@ -1,9 +1,8 @@
 """Sales Desk companies: add, change, list, and link to a customer."""
 
-import logging
 import uuid
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import ColumnElement, case, exists, func, or_
 from sqlalchemy.orm import Query
@@ -23,7 +22,15 @@ from app.common.exceptions import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reference import ReferenceGenerator
 from app.common.search import build_search_clause
-from app.constants.enums import CompanyStatus, CustomerStatus, DealStatus, ModuleKey
+from app.constants.enums import (
+    CompanyStatus,
+    CustomerStatus,
+    CustomerType,
+    DealStatus,
+    Industry,
+    ModuleKey,
+    SalesQuoteStatus,
+)
 from app.modules.companies.models import Company
 from app.modules.companies.schemas import (
     CompanyCounts,
@@ -34,14 +41,20 @@ from app.modules.companies.schemas import (
     CompanyUpdate,
     CurrencyTotal,
 )
-from app.modules.customers.models import Customer
+from app.modules.customers.models import Customer, CustomerBillingProfile
 from app.modules.deals.models import Deal
 from app.modules.members.schemas import PersonResponse
 from app.modules.members.service import require_member
 from app.modules.onboarding.models import Onboarding
+from app.modules.sales_quotes.models import SalesQuote
 from app.modules.settings import cache
 
-logger = logging.getLogger(__name__)
+if TYPE_CHECKING:
+    from app.modules.customers.service import CustomerService
+
+
+#: Business Central country of a company that becomes a customer.
+_NEW_CUSTOMER_COUNTRY = "KE"
 
 #: Serialises adding and renaming companies, so a name is taken once.
 _NAME_LOCK = "company_name"
@@ -206,6 +219,61 @@ class CompanyService(ServiceBase):
         if company.customer is not None:
             self._profiles_for_open_deals(company)
 
+    def ensure_customer(
+        self, company_id: uuid.UUID, currency: str
+    ) -> CustomerBillingProfile:
+        """Make sure Business Central can bill the company in ``currency``.
+
+        A company that is not a customer yet becomes one. The billing profile
+        comes back marked as synced, since a quote is about to use it.
+        """
+        from app.modules.customers.service import CustomerService
+
+        customers = CustomerService(self._db, current_user=self._current_user)
+        company = self.lock(company_id)
+        if company.customer_id is None:
+            customer = self._new_customer(customers, company, currency)
+            self.set_customer(company, customer.id)
+        elif not company.customer.is_active:
+            raise BadRequestException(
+                detail=f"{company.name} is an inactive customer.", field="company_id"
+            )
+        profile = customers.ensure_billing_profile(company.customer, currency)
+        if not profile.synced:
+            customers.sync_profile(profile.customer_id, currency)
+        return profile
+
+    @staticmethod
+    def _new_customer(
+        customers: "CustomerService", company: Company, currency: str
+    ) -> Customer:
+        from app.modules.customers.schemas import CustomerCreate
+
+        first, _, last = (company.contact or "").strip().partition(" ")
+        known_industry = company.industry in {industry.value for industry in Industry}
+        data = CustomerCreate(
+            customer_type=CustomerType.BUSINESS,
+            company_name=company.name,
+            first_name=first or None,
+            last_name=last or None,
+            email=company.email,
+            phone=company.phone,
+            city=company.city,
+            country=_NEW_CUSTOMER_COUNTRY,
+            industry=Industry(company.industry) if known_industry else None,
+            tenant_domain=company.tenant_domain,
+            owner_id=company.owner_id,
+            currency=currency,
+            primary_currency=currency,
+        )
+        try:
+            return customers.create(data)
+        except ConflictException as error:
+            raise ConflictException(
+                detail=f"{error.detail}. If it is the same company, link the two first.",
+                field="company_id",
+            ) from error
+
     def _profiles_for_open_deals(self, company: Company) -> None:
         """Give the customer a billing profile in each currency it is sold in."""
         from app.modules.customers.service import CustomerService
@@ -314,10 +382,23 @@ class CompanyService(ServiceBase):
 
     def build_detail(self, company: Company) -> CompanyDetailResponse:
         (summary,) = self.build_responses([company])
+        count, awaiting = (
+            self._db.query(
+                func.count(SalesQuote.id),
+                func.count(SalesQuote.id).filter(
+                    SalesQuote.status == SalesQuoteStatus.SENT.value
+                ),
+            )
+            .join(Deal, Deal.id == SalesQuote.deal_id)
+            .filter(Deal.company_id == company.id)
+            .one()
+        )
         return CompanyDetailResponse(
             **summary.model_dump(),
             won=self._totals([company.id], DealStatus.WON).get(company.id, []),
             currency_locked=self._has_deals(company.id),
+            quote_count=count,
+            quotes_awaiting_reply=awaiting,
         )
 
     @staticmethod

@@ -1,18 +1,12 @@
 """What a product costs in each currency: its kind, category and fixed prices."""
 
-from decimal import Decimal as D
-
 import pytest
 
 from app.common import tenancy
-from app.constants.enums import BillingPeriod, ProductKind, UserRole
-from app.modules.deals.quotes_integration import DealQuoteService
-from app.modules.deals.schemas import DealQuoteLineInput
+from app.constants.enums import UserRole
 from app.modules.owner.models import FIRST_ORGANISATION_ID
-from app.modules.products.models import Product, ProductPrice
-from app.modules.settings import cache
+from app.modules.products.models import ProductPrice
 from tests.conftest import auth_headers, create_organisation
-from tests.sales_helpers import make_customer
 from tests.test_reports import user
 
 API = "/api/v1/products"
@@ -186,38 +180,3 @@ def test_the_price_list_carries_every_currency(client, headers, create):
     (entry,) = body["catalog"]
     assert entry["usd_price"] == "22.00"
     assert entry["prices"] == {"KES": "2860.00", "USD": "22.00"}
-
-
-def test_a_deal_quote_line_uses_the_fixed_price_and_charges_a_service_once(db):
-    with tenancy.organisation_scope(FIRST_ORGANISATION_ID, db):
-        for position, (name, kind, usd, kes) in enumerate(
-            (
-                ("Premium", ProductKind.SEAT, "22.00", "2860.00"),
-                ("Migration", ProductKind.SERVICE, "20.00", "2500.00"),
-            ),
-            start=1,
-        ):
-            db.add(
-                Product(
-                    name=name,
-                    kind=kind,
-                    usd_price=D(usd),
-                    position=position,
-                    prices=[ProductPrice(currency="KES", price=D(kes))],
-                )
-            )
-        db.flush()
-        customer = make_customer(db)
-        profile = next(p for p in customer.billing_profiles if p.currency == "KES")
-        cache.load(db)
-        seat, service = DealQuoteService(db)._derive_line_items(
-            [
-                DealQuoteLineInput(
-                    product=name, seats=60, billing_period=BillingPeriod.ANNUAL
-                )
-                for name in ("Premium", "Migration")
-            ],
-            profile,
-        )
-    assert seat["unit_price"] == D("2431.00") * 12
-    assert (service["unit_price"], service["months"]) == (D("2500.00"), 1)

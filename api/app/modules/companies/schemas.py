@@ -153,6 +153,8 @@ class CompanyDetailResponse(CompanyResponse):
         description="Value of its won deals, one entry per currency"
     )
     currency_locked: bool = Field(description="It has deals, so the currency is fixed")
+    quote_count: int = Field(description="Sales Desk quotes on its deals")
+    quotes_awaiting_reply: int = Field(description="Those sent and not answered yet")
 
 
 class CompanyCounts(BaseModel):

@@ -505,16 +505,38 @@ _QUOTE_STATUS_TO_DISPLAY: dict[QuoteStatus, QuoteDisplayStatus] = {
 }
 
 
-class BillingPeriod(StrEnum):
-    """Billing period of a quote-builder line (Sales Desk, issue #44).
+class SalesQuoteStatus(StrEnum):
+    """Where a Sales Desk quote is: draft, sent, answered, then synced."""
 
-    ``annual`` applies the org's annual billing discount
-    (``annual_billing_discount_pct``, default 15) to the per-user/month
-    price and bills 12 months per seat; ``monthly`` bills 1 month at list.
+    DRAFT = "draft"
+    SENT = "sent"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    SYNCED = "synced"
+
+
+class SalesQuoteDisplayStatus(StrEnum):
+    """:class:`SalesQuoteStatus` plus expired, which is worked out from the
+    valid-until date and never stored."""
+
+    DRAFT = "draft"
+    SENT = "sent"
+    EXPIRED = "expired"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    SYNCED = "synced"
+
+
+class SalesQuoteBilling(StrEnum):
+    """How a Sales Desk quote line is billed.
+
+    Seats are billed annually, with the organisation's discount, or monthly. A
+    service is billed once.
     """
 
-    MONTHLY = "monthly"
     ANNUAL = "annual"
+    MONTHLY = "monthly"
+    ONCE = "once"
 
 
 class VendorStatus(StrEnum):

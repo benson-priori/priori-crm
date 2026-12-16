@@ -20,7 +20,7 @@ import pytest
 from app.common.fx import units_per_usd, usd_equivalent
 from app.common.reporting_time import reporting_date
 from app.common.security import create_access_token, hash_password
-from app.constants.enums import BillingPeriod, CustomerType, UserRole
+from app.constants.enums import CustomerType, UserRole
 from app.constants.settings_defaults import (
     DEFAULT_FX_UNITS_PER_USD,
     DEFAULT_PURCHASE_ORDER_TERMS,
@@ -29,14 +29,9 @@ from app.modules.auth.models import User
 from app.modules.customers.models import CustomerBillingProfile
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
-from app.modules.deals.quotes_integration import DealQuoteService
-from app.modules.deals.schemas import (
-    DealQuoteCreateRequest,
-    DealQuoteLineInput,
-)
 from app.modules.settings.models import OrganisationSettingsHistory
 from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
-from tests.desk import make_deal
+from tests.desk import make_deal, make_sales_quote
 
 SETTINGS = "/api/v1/settings"
 PRICING = "/api/v1/owner/settings/sales-pricing"
@@ -268,22 +263,10 @@ class TestAnnualDiscount:
         product_name, product_price = DESIGN_CATALOGUE[0]
         owner = _seed_user(db, UserRole.MEMBER)
         deal = make_deal(db, owner, _customer(db))
-        quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
-            deal.id,
-            DealQuoteCreateRequest(
-                lines=[
-                    DealQuoteLineInput(
-                        product=product_name,
-                        seats=2,
-                        billing_period=BillingPeriod.ANNUAL,
-                    )
-                ]
-            ),
-            user_id=owner.id,
-        )
-        # List price less the 20% annual discount, for 12 months.
+        quote = make_sales_quote(db, owner, deal, (product_name, 2))
+        # List price less the 20% annual discount, a month.
         monthly = (Decimal(product_price) * Decimal("0.80")).quantize(Decimal("0.01"))
-        assert quote.line_items[0].unit_price == monthly * 12
+        assert quote.lines[0].unit_price == monthly
 
 
 class TestDocuments:
@@ -296,20 +279,8 @@ class TestDocuments:
 
         owner = _seed_user(db, UserRole.MEMBER)
         deal = make_deal(db, owner, _customer(db))
-        quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
-            deal.id,
-            DealQuoteCreateRequest(
-                lines=[
-                    DealQuoteLineInput(
-                        product="Microsoft 365 Business Basic",
-                        seats=1,
-                        billing_period=BillingPeriod.MONTHLY,
-                    )
-                ]
-            ),
-            user_id=owner.id,
-        )
-        assert quote.due_date == reporting_date() + timedelta(days=7)
+        quote = make_sales_quote(db, owner, deal, ("Microsoft 365 Business Basic", 1))
+        assert quote.valid_until == reporting_date() + timedelta(days=7)
 
     def test_context_carries_the_document_days(self, client, db):
         manager = _seed_user(db, UserRole.MANAGER)

@@ -16,7 +16,6 @@ from pydantic.alias_generators import to_camel
 
 from app.common.currencies import CurrencyCode
 from app.constants.enums import (
-    BillingPeriod,
     DealActivityType,
     DealCloseWindow,
     DealFocus,
@@ -307,149 +306,8 @@ class DealPipelineSummary(BaseModel):
     )
 
 
-# QUOTES INTEGRATION (issue #44) — Sales Desk front-end over the EXISTING
-# quotes module. No parallel quote entity: these schemas only shape the
-# prefill request and the screen-contract projections of existing quotes.
-
-
-class DealQuoteLineInput(BaseModel):
-    """One quote-builder line: product + seats + billing period + discount.
-
-    The server derives all prices (catalog list price, FX conversion,
-    annual/extra discounts); the client never sends an amount.
-    """
-
-    product: str = Field(
-        ...,
-        min_length=1,
-        max_length=255,
-        description="Product name (must match an active product in the organisation's products catalogue)",
-    )
-    product_id: UUID | None = Field(
-        None,
-        alias="productId",
-        description=(
-            "Catalog product id. When sent it wins over the name, so a "
-            "product renamed since the builder loaded still resolves."
-        ),
-    )
-    seats: int = Field(..., gt=0, description="Number of seats/licences")
-    billing_period: BillingPeriod = Field(
-        BillingPeriod.MONTHLY,
-        alias="billingPeriod",
-        description="monthly (list price x 1 month) or annual (-15%, x 12 months)",
-    )
-    extra_discount_pct: Decimal = Field(
-        Decimal("0"),
-        ge=0,
-        lt=100,
-        decimal_places=2,
-        alias="extraDiscountPct",
-        description="Extra discount % applied on top of the billing-period price",
-    )
-
-    model_config = {"populate_by_name": True}
-
-
-class DealQuoteCreateRequest(BaseModel):
-    """Request body for POST /deals/{id}/quotes (prefill flow).
-
-    Customer, reference and totals are server-derived; the currency
-    defaults to the deal currency and picks the customer's matching
-    billing profile.
-    """
-
-    lines: list[DealQuoteLineInput] = Field(
-        ..., min_length=1, description="Quote-builder lines (at least one)"
-    )
-    currency: CurrencyCode | None = Field(
-        None,
-        description=("Billing currency; defaults to the deal currency."),
-    )
-    due_date: date | None = Field(
-        None,
-        alias="dueDate",
-        description="Quote expiry date; defaults to 30 days from today",
-    )
-    notes: str | None = Field(
-        None, max_length=5000, description="Customer-facing notes/terms"
-    )
-
-    model_config = {"populate_by_name": True}
-
-
-class DealQuoteLinePreview(BaseModel):
-    """Builder support fields for one line (all server-computed)."""
-
-    product: str
-    product_id: UUID | None = None
-    seats: int
-    billing_period: BillingPeriod
-    extra_discount_pct: Decimal
-    list_price_per_user_month: Decimal = Field(
-        description="Catalog list price per user/month in the quote currency"
-    )
-    discounted_price_per_user_month: Decimal = Field(
-        description=(
-            "Per user/month after the annual billing discount (annual "
-            "lines) and the extra discount"
-        )
-    )
-    months: int = Field(description="Months billed: 1 (monthly) or 12 (annual)")
-    unit_price: Decimal = Field(
-        description="Per-seat price for the billing period (discounted x months)"
-    )
-    line_total: Decimal = Field(
-        description="seats x unit_price, computed by the quotes service"
-    )
-    period_label: str = Field(description='"per month" or "per year"')
-    tax_type: str = Field(
-        description="Line tax treatment derived from the billing profile"
-    )
-
-
-class DealQuoteConversionsRow(BaseModel):
-    """The total in both currencies, for the totals block.
-
-    Display-only FX convention; nothing here is persisted
-    (design: "~= $1,489.44").
-    """
-
-    usd: Decimal
-    kes: Decimal
-
-
-class DealQuotePreviewResponse(BaseModel):
-    """Builder support payload: per-line prices + totals + profile banner.
-
-    Totals are produced exclusively by the existing
-    BaseDocumentService.calculate_totals delegation — this response only
-    projects them for the screen.
-    """
-
-    currency: str
-    lines: list[DealQuoteLinePreview]
-    subtotal: Decimal
-    tax_label: str = Field(
-        description='VAT line label from the billing profile (e.g. "VAT 16%")'
-    )
-    tax_total: Decimal
-    total_due: Decimal
-    conversions: DealQuoteConversionsRow
-    billing_profile: DealBillingProfileResponse = Field(
-        description=(
-            'Profile banner data ("Posts to {code} * {terms} * {tax} * synced")'
-        )
-    )
-
-
 class DealQuoteSummary(BaseModel):
-    """A linked quote as the deal detail / quotes rail renders it.
-
-    Projection of an EXISTING quote row: reference, company,
-    billing-profile code, currency chip, total in the quote currency AND
-    its server-computed USD equivalent, date and status.
-    """
+    """A Business Central quote of the deal."""
 
     id: UUID
     quote_number: str

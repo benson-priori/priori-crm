@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from app.common.currencies import CurrencyCode, require_configured
-from app.common.dependencies import CurrentUser, DealQuoteServiceDep, DealServiceDep
+from app.common.dependencies import CurrentUser, DealServiceDep
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import DealCloseWindow, DealFocus, DealStage, DealTab
@@ -17,15 +17,12 @@ from app.modules.deals.schemas import (
     DealFilterParams,
     DealParkRequest,
     DealPipelineSummary,
-    DealQuoteCreateRequest,
-    DealQuotePreviewResponse,
     DealResponse,
     DealStageRequest,
     DealSummaryRow,
     DealUpdate,
     FollowUp,
 )
-from app.modules.quotes.schemas import QuoteResponse
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
 
@@ -286,65 +283,3 @@ def park_deal(
 )
 def resume_deal(deal_id: UUID, service: DealServiceDep) -> DealResponse:
     return service.build_response(service.resume(deal_id))
-
-
-@router.post(
-    "/{deal_id}/quotes",
-    response_model=QuoteResponse,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create a quote from a deal (prefill flow)",
-    description=(
-        "Create a quote in the EXISTING quotes module, prefilled from the "
-        "deal: customer from the deal, currency from the matching customer "
-        "billing profile (defaulting to the deal currency), "
-        "line prices derived server-side from the organisation's products catalogue "
-        "(annual billing -15%, extra discount %), line tax treatment from "
-        "the billing profile, reference from the existing reference "
-        "sequence, and all totals/VAT computed by the existing document "
-        "services. The created quote is linked via deal_id and survives "
-        "deal closure unchanged."
-    ),
-    responses={
-        201: {"description": "Quote created and linked to the deal"},
-        400: {
-            "description": ("Unknown catalog product, closed deal, or invalid dates")
-        },
-        404: {"description": "Deal or billing profile not found"},
-    },
-)
-def create_deal_quote(
-    deal_id: UUID,
-    body: DealQuoteCreateRequest,
-    service: DealQuoteServiceDep,
-) -> QuoteResponse:
-    """Create a quote from a deal via the existing quotes service."""
-    quote = service.create_quote_for_deal(deal_id, body, user_id=service.actor_id)
-    return QuoteResponse.model_validate(quote)
-
-
-@router.post(
-    "/{deal_id}/quotes/preview",
-    response_model=DealQuotePreviewResponse,
-    summary="Preview quote-builder pricing for a deal",
-    description=(
-        "Builder support (nothing persisted): per-line server-computed "
-        "discounted per-user/month + list price, line totals with billing "
-        "period, the totals block (subtotal, VAT line per the billing "
-        "profile's tax treatment, grand total), the conversions row (the "
-        "total in USD and KES) and the profile "
-        "banner data. Totals are produced exclusively by the existing "
-        "BaseDocumentService.calculate_totals delegation."
-    ),
-    responses={
-        200: {"description": "Server-computed builder pricing"},
-        400: {"description": "Unknown catalog product"},
-        404: {"description": "Deal or billing profile not found"},
-    },
-)
-def preview_deal_quote(
-    deal_id: UUID,
-    body: DealQuoteCreateRequest,
-    service: DealQuoteServiceDep,
-) -> DealQuotePreviewResponse:
-    """Preview server-computed quote pricing for the builder."""
-    return service.preview_quote_for_deal(deal_id, body)

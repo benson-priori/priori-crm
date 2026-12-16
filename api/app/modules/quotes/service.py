@@ -127,7 +127,7 @@ class QuoteService(SalesDocumentService):
 
         def _build() -> Quote:
             quote = Quote(
-                quote_number=self._generate_quote_number(),
+                quote_number=self.next_quote_number(),
                 quote_reference=self._generate_quote_reference(),
                 deal_id=deal_id,
                 rfq_rfp_number=data.rfq_rfp_number,
@@ -738,6 +738,7 @@ class QuoteService(SalesDocumentService):
                 "total_due": str(quote.total_due),
             }
 
+            self._release_sales_quote(quote_id)
             self._db.delete(quote)
             self._db.flush()
 
@@ -776,8 +777,14 @@ class QuoteService(SalesDocumentService):
         """
         return QuoteStatisticsRepository(self._db).statistics(date_from, date_to)
 
-    def _generate_quote_number(self) -> str:
-        """Generate a unique quote number via ReferenceGenerator."""
+    def _release_sales_quote(self, quote_id: uuid.UUID) -> None:
+        """Let the Sales Desk quote this draft was synced from sync again."""
+        from app.modules.sales_quotes.service import SalesQuoteService
+
+        SalesQuoteService(self._db, current_user=self._current_user).release(quote_id)
+
+    def next_quote_number(self) -> str:
+        """Generate a unique quote number; Sales Desk quotes use the same ones."""
         return self._ref_gen().generate(
             model=Quote,
             column=Quote.quote_number,

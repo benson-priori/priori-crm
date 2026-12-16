@@ -25,6 +25,7 @@ from app.common.exceptions import (
     NotFoundException,
     ValidationException,
 )
+from app.common.fx import usd_equivalent
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reference import ReferenceGenerator
 from app.common.reporting_time import reporting_date
@@ -35,6 +36,7 @@ from app.constants.enums import (
     DealStage,
     DealStatus,
     DealTab,
+    QuoteDisplayStatus,
     QuoteStatus,
 )
 from app.modules.auth.models import User
@@ -51,6 +53,7 @@ from app.modules.deals.schemas import (
     DealCreate,
     DealFilterParams,
     DealPipelineSummary,
+    DealQuoteSummary,
     DealResponse,
     DealStageTotal,
     DealSummaryRow,
@@ -61,6 +64,7 @@ from app.modules.deals.schemas import (
 from app.modules.members.schemas import PersonResponse
 from app.modules.members.service import require_member
 from app.modules.quotes.models import Quote
+from app.modules.sales_quotes.models import SalesQuote
 from app.modules.settings import cache
 
 logger = logging.getLogger(__name__)
@@ -211,24 +215,47 @@ class DealService(StateMachineMixin, ServiceBase):
                 f"Reassigned to {PersonResponse.of(new_owner).name}",
             )
         if "value" in changes:
-            self._record(
-                deal,
-                DealActivityType.NOTE,
-                f"Value changed to {deal.currency} {deal.value:,.2f}",
-            )
+            self._record_value(deal)
         self._audit(deal, "updated", before=before)
         if new_owner is not None:
             self._notify_assigned(deal, new_owner, deal.company.name, self.actor_id)
         return deal
 
+    def set_value(self, deal: Deal, value: Decimal) -> None:
+        """Make a locked deal worth what was quoted."""
+        if deal.value == value:
+            return
+        before = self._snapshot(deal)
+        deal.value = value
+        deal.version += 1
+        self._record_value(deal)
+        self._audit(deal, "updated", before=before)
+
+    def _record_value(self, deal: Deal) -> None:
+        self._record(
+            deal,
+            DealActivityType.NOTE,
+            f"Value changed to {deal.currency} {deal.value:,.2f}",
+        )
+
+    def log_quote(self, deal: Deal, note: str) -> None:
+        """Tell the history what happened to one of the deal's quotes."""
+        self._record(deal, DealActivityType.QUOTE, note)
+
     def delete(self, deal_id: uuid.UUID) -> None:
-        """Delete a deal that is not closed and has no issued quote."""
-        deal = self._locked(deal_id)
+        """Delete a deal that is not closed and has no issued quote, with its
+        draft Sales Desk quotes."""
+        from app.modules.sales_quotes.service import SalesQuoteService
+
+        deal = self.lock(deal_id)
         if deal.is_closed:
             raise BadRequestException(
                 detail="A won or lost deal is part of the history and stays.",
                 field="status",
             )
+        SalesQuoteService(self._db, current_user=self._current_user).delete_drafts_of(
+            deal
+        )
         issued = (
             self._db.query(Quote.id)
             .filter(Quote.deal_id == deal_id, Quote.status != QuoteStatus.DRAFT)
@@ -247,7 +274,7 @@ class DealService(StateMachineMixin, ServiceBase):
 
     def move(self, deal_id: uuid.UUID, stage: DealStage) -> Deal:
         """Move an open deal to any stage. Its own probability is forgotten."""
-        deal = self._locked(deal_id)
+        deal = self.lock(deal_id)
         self._require_open(deal, "move")
         before = self._snapshot(deal)
         if self._move(deal, stage):
@@ -270,7 +297,7 @@ class DealService(StateMachineMixin, ServiceBase):
     def close(self, deal_id: uuid.UUID, data: DealCloseRequest) -> Deal:
         """Win or lose an open deal. A win starts the company's onboarding,
         unless one is already under way."""
-        deal = self._locked(deal_id)
+        deal = self.lock(deal_id)
         before = self._snapshot(deal)
         status = DealStatus(data.result)
         note = (data.note or "").strip() or None
@@ -299,7 +326,7 @@ class DealService(StateMachineMixin, ServiceBase):
 
     def reopen(self, deal_id: uuid.UUID) -> Deal:
         """Put a won or lost deal back in negotiation. Its onboarding stays."""
-        deal = self._locked(deal_id)
+        deal = self.lock(deal_id)
         if not deal.is_closed:
             raise BadRequestException(
                 detail="Only a won or lost deal can be reopened.", field="status"
@@ -325,7 +352,7 @@ class DealService(StateMachineMixin, ServiceBase):
                 detail="The re-engage date must be in the future.",
                 field="parked_until",
             )
-        deal = self._locked(deal_id)
+        deal = self.lock(deal_id)
         before = self._snapshot(deal)
         self._transition(deal, DealStatus.PARKED)
         deal.resume_stage = deal.stage
@@ -342,7 +369,7 @@ class DealService(StateMachineMixin, ServiceBase):
 
     def resume(self, deal_id: uuid.UUID) -> Deal:
         """Bring a parked deal back to the stage it left."""
-        deal = self._locked(deal_id)
+        deal = self.lock(deal_id)
         if deal.status != DealStatus.PARKED:
             raise BadRequestException(
                 detail="Only a parked deal can be resumed.", field="status"
@@ -362,7 +389,7 @@ class DealService(StateMachineMixin, ServiceBase):
 
     def log_activity(self, deal_id: uuid.UUID, data: DealActivityCreate) -> Deal:
         """Add a call, email, meeting or note, and what comes next if sent."""
-        deal = self._locked(deal_id)
+        deal = self.lock(deal_id)
         day = data.activity_date or reporting_date()
         if day > reporting_date():
             raise BadRequestException(
@@ -375,7 +402,7 @@ class DealService(StateMachineMixin, ServiceBase):
 
     def plan_follow_up(self, deal_id: uuid.UUID, follow_up: FollowUp | None) -> Deal:
         """Set the next follow-up, or clear it with None."""
-        return self._plan_follow_up(self._locked(deal_id), follow_up)
+        return self._plan_follow_up(self.lock(deal_id), follow_up)
 
     def _plan_follow_up(self, deal: Deal, follow_up: FollowUp | None) -> Deal:
         if follow_up is not None:
@@ -438,7 +465,7 @@ class DealService(StateMachineMixin, ServiceBase):
             raise self._missing(deal_id)
         return deal
 
-    def _locked(self, deal_id: uuid.UUID) -> Deal:
+    def lock(self, deal_id: uuid.UUID) -> Deal:
         """The deal, locked until the transaction ends."""
         deal = next(iter(lock_rows(self._db, Deal, deal_id)), None)
         if deal is None:
@@ -586,8 +613,6 @@ class DealService(StateMachineMixin, ServiceBase):
         return [DealSummaryRow(**self._row(deal, figures[deal.id])) for deal in deals]
 
     def build_response(self, deal: Deal) -> DealResponse:
-        from app.modules.deals.quotes_integration import DealQuoteService
-
         self._db.flush()
         figures = rules.figures(self._db, [deal])[deal.id]
         customer = deal.company.customer
@@ -599,9 +624,6 @@ class DealService(StateMachineMixin, ServiceBase):
             ),
             None,
         )
-        quotes = DealQuoteService(
-            self._db, current_user=self._current_user
-        ).quotes_for_deal(deal)
         return DealResponse(
             **self._row(deal, figures),
             description=deal.description,
@@ -623,8 +645,44 @@ class DealService(StateMachineMixin, ServiceBase):
             billing_profile=DealBillingProfileResponse.model_validate(profile)
             if profile
             else None,
-            quotes=quotes,
+            quotes=self._business_central_quotes(deal),
         )
+
+    def _business_central_quotes(self, deal: Deal) -> list[DealQuoteSummary]:
+        """Quotes synced from this deal, or made on it before Sales Desk quotes."""
+        quotes = (
+            self._db.query(Quote)
+            .filter(Quote.deal_id == deal.id)
+            .order_by(Quote.created_at.desc())
+            .all()
+        )
+        if not quotes:
+            return []
+
+        customer = deal.company.customer
+        profile_codes = {
+            p.currency: p.code for p in (customer.billing_profiles if customer else ())
+        }
+        return [
+            DealQuoteSummary(
+                id=quote.id,
+                quote_number=quote.quote_number,
+                quote_reference=quote.quote_reference,
+                deal_id=quote.deal_id,
+                customer_id=quote.customer_id,
+                company_name=deal.company.name,
+                billing_profile_code=profile_codes.get(quote.currency),
+                currency=quote.currency,
+                total_due=quote.total_due,
+                total_usd_equivalent=usd_equivalent(quote.total_due, quote.currency),
+                transaction_date=quote.transaction_date,
+                due_date=quote.due_date,
+                status=quote.status,
+                display_status=QuoteDisplayStatus.from_quote_status(quote.status),
+                created_at=quote.created_at,
+            )
+            for quote in quotes
+        ]
 
     @staticmethod
     def _row(deal: Deal, figures: rules.DealFigures) -> dict[str, Any]:
@@ -689,9 +747,9 @@ class DealService(StateMachineMixin, ServiceBase):
         return company
 
     def _has_quotes(self, deal_id: uuid.UUID) -> bool:
-        return (
-            self._db.query(Quote.id).filter(Quote.deal_id == deal_id).first()
-            is not None
+        return any(
+            self._db.query(model.id).filter(model.deal_id == deal_id).first()
+            for model in (SalesQuote, Quote)
         )
 
     def _check_commercial_lock(self, deal: Deal, changes: dict[str, Any]) -> None:

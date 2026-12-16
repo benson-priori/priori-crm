@@ -12,13 +12,10 @@ from pydantic import ValidationError
 from app.common import tenancy
 from app.common.exceptions import BadRequestException
 from app.common.fx import convert_from_usd, tax_currency_rate, usd_equivalent
-from app.constants.enums import BillingPeriod, TaxType, UserRole
+from app.constants.enums import TaxType, UserRole
 from app.modules.customers.schemas import CustomerUpdate
 from app.modules.customers.service import CustomerService
-from app.modules.deals.quotes_integration import DealQuoteService
 from app.modules.deals.schemas import (
-    DealQuoteCreateRequest,
-    DealQuoteLineInput,
     DealUpdate,
 )
 from app.modules.deals.service import DealService
@@ -35,6 +32,7 @@ from app.modules.vendors.schemas import VendorUpdate
 from app.modules.vendors.service import VendorService
 from tests import desk
 from tests.conftest import auth_headers, create_organisation, seed_design_catalogue
+from tests.desk import make_sales_quote
 from tests.purchase_helpers import (
     bill,
     expenses,
@@ -285,15 +283,6 @@ def test_turning_a_currency_off_stops_new_and_keeps_old(db, admin, save):
     db.commit()
     save(KES, USD, EUR_OFF)
 
-    quote_request = DealQuoteCreateRequest(
-        lines=[
-            DealQuoteLineInput(
-                product="Microsoft 365 Business Basic",
-                seats=1,
-                billing_period=BillingPeriod.MONTHLY,
-            )
-        ]
-    )
     for attempt in (
         lambda: make_customer(db, currency="EUR"),
         lambda: make_vendor(db, currency="EUR"),
@@ -308,9 +297,7 @@ def test_turning_a_currency_off_stops_new_and_keeps_old(db, admin, save):
         lambda: expenses(db).duplicate(expense.id),
         lambda: orders(db).duplicate(order.id),
         lambda: bill(db, order),
-        lambda: DealQuoteService(db, current_user=admin).create_quote_for_deal(
-            deal.id, quote_request
-        ),
+        lambda: make_sales_quote(db, admin, deal, ("Microsoft 365 Business Basic", 1)),
     ):
         with pytest.raises(BadRequestException, match="EUR is not turned on"):
             attempt()
@@ -349,20 +336,11 @@ def test_list_prices_are_converted_into_the_new_currency(db, admin, save):
     save(url=MONEY, value={"kesPerUsd": "140"})
     save(KES, USD, {"code": "EUR", "kesRate": "175"})
     deal = make_deal(db, admin, make_customer(db, currency="EUR"), "EUR")
-    quote = DealQuoteService(db, current_user=admin).create_quote_for_deal(
-        deal.id,
-        DealQuoteCreateRequest(
-            lines=[
-                DealQuoteLineInput(
-                    product="Microsoft 365 Business Basic",
-                    seats=10,
-                    billing_period=BillingPeriod.MONTHLY,
-                )
-            ]
-        ),
+    quote = make_sales_quote(
+        db, admin, deal, ("Microsoft 365 Business Basic", 10, {"billing": "monthly"})
     )
     # USD 6.00 a seat is EUR 4.80 at 140 and 175 shillings.
-    assert (quote.currency, quote.subtotal) == ("EUR", D("48.00"))
+    assert (quote.currency, quote.annual_total) == ("EUR", D("48.00") * 12)
 
 
 # Reports

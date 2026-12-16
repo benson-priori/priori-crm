@@ -19,6 +19,11 @@ from app.modules.deals.schemas import DealCreate
 from app.modules.deals.service import DealService
 from app.modules.members.models import OrganisationMembership
 from app.modules.owner.models import OwnerProfile
+from app.modules.products.models import Product
+from app.modules.quotes.models import Quote
+from app.modules.sales_quotes.models import SalesQuote
+from app.modules.sales_quotes.schemas import SalesQuoteCreate
+from app.modules.sales_quotes.service import SalesQuoteService
 from app.modules.settings.service import SettingsService
 
 
@@ -105,3 +110,27 @@ def make_deal(db, owner: User, company: Company | Customer, **values) -> Deal:
         ),
         user_id=owner.id,
     )
+
+
+def make_sales_quote(db, user: User, deal: Deal, *lines, **values) -> SalesQuote:
+    """A draft on a deal. Each line is (product name, quantity, other fields)."""
+    ids = dict(db.query(Product.name, Product.id))
+    return SalesQuoteService(db, current_user=user).create(
+        SalesQuoteCreate(
+            deal_id=deal.id,
+            lines=[
+                {"product_id": ids[name], "quantity": quantity, **dict(*extra)}
+                for name, quantity, *extra in lines
+            ],
+            **values,
+        )
+    )
+
+
+def make_synced_quote(db, user: User, deal: Deal, *lines, **values) -> Quote:
+    """The Business Central draft of a quote the customer accepted."""
+    quote = make_sales_quote(db, user, deal, *lines, **values)
+    service = SalesQuoteService(db, current_user=user)
+    service.mark_sent(quote.id)
+    service.accept(quote.id)
+    return service.sync(quote.id).synced_quote

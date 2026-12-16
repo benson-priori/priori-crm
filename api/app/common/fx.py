@@ -1,8 +1,8 @@
 """Display/conversion FX conventions (Sales Desk, issue #44).
 
 Single source of truth for currency conversion across the Quotes & pricing
-surfaces: the USD-equivalent column on the quote list, the conversions row
-in the quote builder, and any other display-only conversion.
+surfaces: the USD-equivalent column on the quote list and any other
+display-only conversion.
 
 Conventions (calibrated against the verbatim design exports on branch
 ``sales-desk-designs``):
@@ -65,18 +65,3 @@ def usd_equivalent(amount: Decimal, currency: str) -> Decimal:
 def convert_from_usd(amount_usd: Decimal, currency: str) -> Decimal:
     """Convert a USD amount into ``currency`` (2 dp)."""
     return quantize_money(Decimal(amount_usd) * units_per_usd(currency))
-
-
-def reference_conversions(amount: Decimal, currency: str) -> dict[str, Decimal]:
-    """The builder's conversions row for an amount in ``currency``.
-
-    The amount in both currencies: its own, unchanged, and the other one
-    converted through the organisation's rate (design: "~= $1,489.44").
-    """
-    usd = usd_equivalent(amount, currency)
-    return {
-        "USD": usd,
-        "KES": quantize_money(Decimal(amount))
-        if str(currency) == "KES"
-        else convert_from_usd(usd, "KES"),
-    }
