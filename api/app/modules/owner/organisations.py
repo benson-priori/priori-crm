@@ -17,7 +17,7 @@ import re
 import uuid
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 from app.common import tenancy
 from app.common.audit import record_audit_event
@@ -31,8 +31,18 @@ from app.constants.enums import OwnerStatus, UserRole
 from app.modules.auth.models import User
 from app.modules.members.models import OrganisationMembership
 from app.modules.owner.models import SLUG_PATTERN, OwnerProfile
-from app.modules.owner.schemas import OrganisationSelfCreate, OrganisationSummary
-from app.modules.owner.service import ensure_organisation_name_free
+from app.modules.owner.schemas import (
+    OrganisationDetails,
+    OrganisationSelfCreate,
+    OrganisationSummary,
+)
+from app.modules.owner.service import (
+    LogoDownload,
+    OwnerService,
+    ensure_organisation_name_free,
+)
+from app.modules.settings.models import OrganisationSetting
+from app.modules.settings.sections import ColourSettings, resolve_model
 
 logger = logging.getLogger(__name__)
 
@@ -103,12 +113,13 @@ class OrganisationsService:
     def _user_id(self) -> uuid.UUID:
         return self._current_user.id
 
-    def _administered_count(self) -> int:
-        return int(
-            self._db.query(func.count())
-            .select_from(OrganisationMembership)
+    def _administered(self) -> Query[OwnerProfile]:
+        """Active organisations the caller is an active admin of."""
+        return (
+            self._db.query(OwnerProfile)
             .join(
-                OwnerProfile, OwnerProfile.id == OrganisationMembership.owner_profile_id
+                OrganisationMembership,
+                OrganisationMembership.owner_profile_id == OwnerProfile.id,
             )
             .filter(
                 OrganisationMembership.user_id == self._user_id,
@@ -116,9 +127,59 @@ class OrganisationsService:
                 OrganisationMembership.status == "active",
                 OwnerProfile.status == OwnerStatus.ACTIVE.value,
             )
-            .scalar()
-            or 0
         )
+
+    def list_administered(self) -> list[OrganisationDetails]:
+        """The organisations the caller runs, by name, with their details.
+
+        Being an admin of each one is what allows reading it here, whichever
+        organisation the request acts in.
+        """
+        profiles = self._administered().order_by(func.lower(OwnerProfile.full_name))
+        found = profiles.all()
+        stored = {
+            row.owner_profile_id: row.value
+            for row in self._db.query(OrganisationSetting).filter(
+                OrganisationSetting.owner_profile_id.in_([p.id for p in found]),
+                OrganisationSetting.section == "colours",
+            )
+        }
+        return [
+            self._details(
+                profile, resolve_model(ColourSettings, stored.get(profile.id))
+            )
+            for profile in found
+        ]
+
+    @staticmethod
+    def _details(profile: OwnerProfile, colours: ColourSettings) -> OrganisationDetails:
+        return OrganisationDetails(
+            id=profile.id,
+            slug=profile.slug,
+            name=profile.full_name,
+            role=UserRole.ADMIN.value,
+            address=profile.address,
+            city=profile.city,
+            email=profile.email,
+            phone=profile.phone,
+            tax_pin=profile.tax_pin,
+            primary_colour=colours.printed_header,
+            accent_colour=colours.printed_accent,
+            has_logo=bool(profile.logo_storage_key),
+            updated_at=profile.updated_at,
+        )
+
+    def serve_logo(self, organisation_id: uuid.UUID) -> LogoDownload:
+        """The logo of an organisation the caller runs; 404 for any other."""
+        profile = (
+            self._administered().filter(OwnerProfile.id == organisation_id).first()
+        )
+        if profile is None:
+            raise NotFoundException(
+                detail="Organisation not found", resource="organisation"
+            )
+        with tenancy.organisation_scope(profile.id, self._db):
+            return OwnerService(self._db).serve_logo()
 
     def create(self, data: OrganisationSelfCreate) -> OrganisationSummary:
         """Create an organisation the caller administers.
@@ -126,7 +187,7 @@ class OrganisationsService:
         The caller is made its admin directly (they are already signed in),
         and switches to it with ``POST /auth/switch-organisation``.
         """
-        if self._administered_count() >= MAX_ADMINISTERED_ORGANISATIONS:
+        if self._administered().count() >= MAX_ADMINISTERED_ORGANISATIONS:
             raise ValidationException(
                 detail=(
                     f"You can run at most {MAX_ADMINISTERED_ORGANISATIONS} "

@@ -56,9 +56,8 @@ class DocumentFormat:
             DEFAULT_SECONDARY_COLOUR,
         )
 
-        colours = resolved.colours
-        header = colours.document_header or colours.secondary
-        accent = colours.document_accent or colours.primary
+        header = resolved.colours.printed_header
+        accent = resolved.colours.printed_accent
         return cls(
             date_style=resolved.locale.date_style,
             currency_display=resolved.locale.currency_display,

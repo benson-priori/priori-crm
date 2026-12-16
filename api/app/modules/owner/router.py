@@ -6,6 +6,7 @@ since this is an organisation-wide setting.
 """
 
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile, status
 from fastapi.responses import RedirectResponse, StreamingResponse
@@ -20,16 +21,33 @@ from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import UserRole
 from app.modules.owner.schemas import (
     ModuleSettingsResponse,
+    OrganisationDetails,
     OrganisationSelfCreate,
     OrganisationSummary,
     OwnerProfileResponse,
     OwnerProfileUpdate,
     SalesPricingSettings,
 )
+from app.modules.owner.service import LogoDownload
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
 
 _WRITE_ROLES = (UserRole.MANAGER, UserRole.ADMIN)
+
+_LOGO_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {"content": {"application/octet-stream": {}}},
+    302: {"description": "Redirect to a presigned URL (S3 backend)"},
+    404: {"description": "No logo set"},
+}
+
+
+def _image_response(download: LogoDownload) -> Response:
+    """The image itself, or a redirect to where the storage serves it."""
+    if download.presigned_url is not None:
+        return RedirectResponse(
+            url=download.presigned_url, status_code=status.HTTP_302_FOUND
+        )
+    return StreamingResponse(download.stream, media_type=download.media_type)
 
 
 def _to_response(profile, service) -> OwnerProfileResponse:
@@ -141,6 +159,35 @@ def remove_owner_logo(service: OwnerServiceDep) -> OwnerProfileResponse:
     return _to_response(service.remove_logo(), service)
 
 
+@router.get(
+    "/organisations",
+    response_model=list[OrganisationDetails],
+    summary="List the organisations you run, with their details",
+    description=(
+        "Admins only, and only the organisations the caller is an admin of. "
+        "The ones they belong to with another role are in GET /me/context, "
+        "by name."
+    ),
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
+def list_organisations(
+    service: OrganisationsServiceDep,
+) -> list[OrganisationDetails]:
+    return service.list_administered()
+
+
+@router.get(
+    "/organisations/{organisation_id}/logo",
+    summary="Serve the logo of an organisation you run",
+    responses=_LOGO_RESPONSES,
+    dependencies=[Depends(require_role(UserRole.ADMIN))],
+)
+def serve_organisation_logo(
+    organisation_id: uuid.UUID, service: OrganisationsServiceDep
+):
+    return _image_response(service.serve_logo(organisation_id))
+
+
 @router.post(
     "/organisations",
     response_model=OrganisationSummary,
@@ -178,25 +225,11 @@ def remove_organisation(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get(
-    "/logo",
-    summary="Serve the owner logo",
-    responses={
-        200: {"content": {"application/octet-stream": {}}},
-        302: {"description": "Redirect to a presigned URL (S3 backend)"},
-        404: {"description": "No logo set"},
-    },
-)
+@router.get("/logo", summary="Serve the owner logo", responses=_LOGO_RESPONSES)
 def serve_owner_logo(service: OwnerServiceDep):
     """Stream the logo binary (or redirect to a presigned URL on S3).
 
     All storage access lives behind the service's public ``serve_logo`` API,
     so the router never depends on the storage backend.
     """
-    download = service.serve_logo()
-    if download.presigned_url is not None:
-        return RedirectResponse(
-            url=download.presigned_url, status_code=status.HTTP_302_FOUND
-        )
-
-    return StreamingResponse(download.stream, media_type=download.media_type)
+    return _image_response(service.serve_logo())

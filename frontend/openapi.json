@@ -9389,6 +9389,120 @@
         "title": "OrganisationCreate",
         "type": "object"
       },
+      "OrganisationDetails": {
+        "description": "An organisation the caller runs, as the Settings list shows it.",
+        "properties": {
+          "accentColour": {
+            "description": "Brand accent on documents",
+            "title": "Accentcolour",
+            "type": "string"
+          },
+          "address": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Address"
+          },
+          "city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "City"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "hasLogo": {
+            "default": false,
+            "title": "Haslogo",
+            "type": "boolean"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "primaryColour": {
+            "description": "Brand primary on documents",
+            "title": "Primarycolour",
+            "type": "string"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "taxPin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxpin"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "name",
+          "role",
+          "primaryColour",
+          "accentColour"
+        ],
+        "title": "OrganisationDetails",
+        "type": "object"
+      },
       "OrganisationOptionResponse": {
         "description": "An organisation the person can work in, with their role there.",
         "properties": {
@@ -27911,6 +28025,35 @@
       }
     },
     "/api/v1/owner/organisations": {
+      "get": {
+        "description": "Admins only, and only the organisations the caller is an admin of. The ones they belong to with another role are in GET /me/context, by name.",
+        "operationId": "list_organisations_api_v1_owner_organisations_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/OrganisationDetails"
+                  },
+                  "title": "Response List Organisations Api V1 Owner Organisations Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List the organisations you run, with their details",
+        "tags": [
+          "Owner"
+        ]
+      },
       "post": {
         "description": "Admins only. Creates an empty organisation (own books, branding and document numbers starting at 1) with the caller as its admin. Names are unique, ignoring case. Switch to it with POST /auth/switch-organisation.",
         "operationId": "create_organisation_api_v1_owner_organisations_post",
@@ -27994,6 +28137,59 @@
           }
         ],
         "summary": "Remove an organisation you run",
+        "tags": [
+          "Owner"
+        ]
+      }
+    },
+    "/api/v1/owner/organisations/{organisation_id}/logo": {
+      "get": {
+        "operationId": "serve_organisation_logo_api_v1_owner_organisations__organisation_id__logo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organisation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organisation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/octet-stream": {}
+            },
+            "description": "Successful Response"
+          },
+          "302": {
+            "description": "Redirect to a presigned URL (S3 backend)"
+          },
+          "404": {
+            "description": "No logo set"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Serve the logo of an organisation you run",
         "tags": [
           "Owner"
         ]

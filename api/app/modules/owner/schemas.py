@@ -195,6 +195,27 @@ class OrganisationSummary(BaseModel):
     role: str
 
 
+class OrganisationDetails(OrganisationSummary):
+    """An organisation the caller runs, as the Settings list shows it."""
+
+    address: str | None = None
+    city: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    tax_pin: str | None = Field(None, alias="taxPin")
+    primary_colour: str = Field(
+        alias="primaryColour", description="Brand primary on documents"
+    )
+    accent_colour: str = Field(
+        alias="accentColour", description="Brand accent on documents"
+    )
+    has_logo: bool = Field(False, alias="hasLogo")
+    # Changes whenever the logo changes, so clients can re-fetch it.
+    updated_at: datetime | None = Field(None, alias="updatedAt")
+
+    model_config = {"populate_by_name": True}
+
+
 class PlatformOwnersResponse(BaseModel):
     """Every owner profile (GET /platform/owners)."""
 

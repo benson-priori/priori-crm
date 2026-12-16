@@ -272,6 +272,16 @@ class ColourSettings(SectionModel):
             return None
         return _text_bearing_colour(value)
 
+    @property
+    def printed_header(self) -> str:
+        """The brand primary as documents print it."""
+        return self.document_header or self.secondary
+
+    @property
+    def printed_accent(self) -> str:
+        """The brand accent as documents print it."""
+        return self.document_accent or self.primary
+
 
 _PAYBILL = re.compile(r"^\d{5,7}$")
 _PAYMENT_ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{0,33}$")

@@ -67,6 +67,12 @@ single organisation and do not depend on partitioning the business tables.
   rate stays in Money and tax, where managers keep it. `common/currencies.py`
   checks that anything new is in a currency that is on; one that is off keeps
   its records working and reported, and one in use cannot be removed.
+- API, organisations (December 2026): `GET /owner/organisations` lists the
+  organisations the caller is an admin of, with the details and document
+  colours the Settings list shows, and `/{id}/logo` serves each one's logo.
+  Both read across organisations, so they check the caller's admin membership
+  of each organisation itself, not the role in the current one. An
+  organisation the caller does not run is a 404.
 - API, phase 1b: `common/fx.py` converts with the Money and tax rates; new
   customers' billing profiles start from its USD and KES defaults; the quote
   builder and `/owner/settings/sales-pricing` read the Sales Desk annual

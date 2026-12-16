@@ -333,6 +333,100 @@ class TestAddOrganisation:
         assert resp.status_code == 422
 
 
+# Listing the organisations you run
+
+
+class TestListOrganisations:
+    def test_details_of_each_organisation_the_admin_runs(
+        self, client, db, own_memberships
+    ):
+        admin = _user(db, "admin@mail.com")
+        _member_of(db, admin, FIRST_ORGANISATION_ID)
+        other = create_organisation(db, "AAA Uniforms", "aaa-uniforms")
+        other.city, other.tax_pin = "Nakuru", "P051234567X"
+        db.commit()
+        _member_of(db, admin, other.id)
+        saved = client.put(
+            f"{SETTINGS}/colours",
+            json={"value": {"documentHeader": "#1f3a5f"}},
+            headers=auth_headers(admin, other.id),
+        )
+        assert saved.status_code == 200, saved.text
+
+        resp = client.get(ORGS, headers=auth_headers(admin))
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        # By name, whichever organisation the request acts in.
+        assert [o["id"] for o in body] == [str(other.id), str(FIRST_ORGANISATION_ID)]
+        assert body[0]["city"] == "Nakuru"
+        assert body[0]["taxPin"] == "P051234567X"
+        assert body[0]["primaryColour"] == "#1f3a5f"
+        # Unset document colours are the ones documents fall back to.
+        assert body[0]["accentColour"] == body[1]["accentColour"]
+        assert body[1]["primaryColour"] != "#1f3a5f"
+        assert body[0]["hasLogo"] is False
+
+    def test_leaves_out_every_organisation_the_caller_does_not_run(
+        self, client, db, own_memberships
+    ):
+        admin = _user(db, "admin@mail.com")
+        _member_of(db, admin, FIRST_ORGANISATION_ID)
+        create_organisation(db, "Stranger", "stranger")
+        member_only = create_organisation(db, "Member Only", "member-only")
+        _member_of(db, admin, member_only.id, UserRole.MEMBER)
+        manager_only = create_organisation(db, "Manager Only", "manager-only")
+        _member_of(db, admin, manager_only.id, UserRole.MANAGER)
+        removed = create_organisation(db, "Removed", "removed")
+        _member_of(db, admin, removed.id)
+        removed.status = OwnerStatus.REMOVED.value
+        left = create_organisation(db, "Left", "left")
+        _member_of(db, admin, left.id)
+        db.get(OrganisationMembership, (left.id, admin.id)).status = "deactivated"
+        db.commit()
+
+        body = client.get(ORGS, headers=auth_headers(admin)).json()
+        assert [o["id"] for o in body] == [str(FIRST_ORGANISATION_ID)]
+
+    @pytest.mark.parametrize("role", [UserRole.MANAGER, UserRole.MEMBER])
+    def test_non_admins_are_refused(self, client, db, role):
+        user = _user(db, f"{role.value}@mail.com", role)
+        headers = auth_headers(user)
+        assert client.get(ORGS, headers=headers).status_code == 403
+        logo = client.get(f"{ORGS}/{FIRST_ORGANISATION_ID}/logo", headers=headers)
+        assert logo.status_code == 403
+
+    def test_logo_only_of_organisations_the_caller_runs(
+        self, client, db, own_memberships
+    ):
+        admin = _user(db, "admin@mail.com")
+        _member_of(db, admin, FIRST_ORGANISATION_ID)
+        other = create_organisation(db, "TailorFit Uniforms", "tailorfit")
+        other_admin = _user(db, "other@mail.com")
+        _member_of(db, other_admin, other.id)
+        uploaded = client.put(
+            f"{OWNER}/logo",
+            files={"file": ("logo.png", io.BytesIO(PNG_1PX), "image/png")},
+            headers=auth_headers(other_admin, other.id),
+        )
+        assert uploaded.status_code == 200, uploaded.text
+        url = f"{ORGS}/{other.id}/logo"
+
+        assert client.get(url, headers=auth_headers(admin)).status_code == 404
+        _member_of(db, admin, other.id, UserRole.MEMBER)
+        assert client.get(url, headers=auth_headers(admin)).status_code == 404
+
+        db.get(OrganisationMembership, (other.id, admin.id)).role = "admin"
+        db.commit()
+        resp = client.get(url, headers=auth_headers(admin))
+        assert resp.status_code == 200
+        assert resp.content == PNG_1PX
+        # The caller's own organisation still has none.
+        own = client.get(
+            f"{ORGS}/{FIRST_ORGANISATION_ID}/logo", headers=auth_headers(admin)
+        )
+        assert own.status_code == 404
+
+
 class TestRemoveOrganisation:
     def test_admin_removes_another_organisation_they_run(
         self, client, db, own_memberships
