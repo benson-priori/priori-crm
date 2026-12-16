@@ -25,7 +25,7 @@ Products are a first-class, tenant-scoped module (`app/modules/products`, `/api/
 - `products/service.py`: `ProductService` (vendors-style `StateMachineMixin`, optimistic locking, one audit row per change). Create and reorder are serialised per organisation with an advisory transaction lock.
 - `products/router.py`: reads for any member; writes (create, update, activate, deactivate, order, delete) for admins and managers, gated at the route with `require_privileged()`.
 - `products/catalogue.py`: `active_products`, `list_prices`, `find_active`, `first_active_name`, `require_known_ids`, `attach_product_ids`.
-- Consumers: `owner/service.py::sales_pricing_settings` (price list), `deals/quotes_integration.py` (deal-desk pricing, by id first, then by name, among active products), `nurture/service.py::_default_engage_product`, and quotes/invoices (`product_id` on lines; quote-to-invoice and invoice duplication copy it).
+- Consumers: `owner/service.py::sales_pricing_settings` (price list), `sales_quotes/pricing.py` (Sales Desk quotes, by id; ADR-0019), and quotes/invoices (`product_id` on lines; quote-to-invoice and invoice duplication copy it).
 - Migration `8e9f0a1b2c3d`: creates the table, adds `product_id` to `quote_line_items` and `invoice_line_items`, seeds every existing organisation, and tidies the settings sections.
 
 ## Business logic & rules

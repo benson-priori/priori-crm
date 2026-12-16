@@ -27,6 +27,7 @@ Each ADR follows [`0000-template.md`](0000-template.md): **Status · Context · 
 | [0016](0016-organisation-settings-preferences-and-members.md) | Organisation settings, personal preferences and members | Accepted |
 | [0017](0017-products-are-a-tenant-scoped-module.md) | Products are a tenant-scoped module | Accepted |
 | [0018](0018-sales-desk-companies-and-deals.md) | Sales Desk companies are not customers | Accepted |
+| [0019](0019-sales-desk-quotes.md) | Sales Desk quotes are separate from Business Central quotes | Accepted |
 
 > 0012 is reserved by `duo/feature/67-context-aware-access-control`
 > (context-aware access control / ABAC), not yet merged.

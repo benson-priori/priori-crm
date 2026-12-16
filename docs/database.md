@@ -47,6 +47,8 @@ plus the cross-cutting models in `api/app/common/`.
 | `companies` | Businesses the Sales Desk sells to (ADR-0018) | `name` (unique per organisation, ignoring case), `customer_id` (nullable, unique; the customer it became), `currency`, `owner_id`, `version`; row-level security |
 | `deals` | Sales opportunities | `deal_number` (unique per organisation), `company_id`, `name`, `value` + `currency`, `stage`, `status`, `probability` (nullable override), `expected_close` (nullable on old deals), `follow_up_*`, `version`; row-level security |
 | `deal_activities` | A deal's history, append-only | `type`, `stage_label`, `note`, `activity_date`, `author_id` (null when the system wrote it) |
+| `sales_quotes` | Offers on a deal, before tax (ADR-0019) | `quote_number` (unique per organisation, shared sequence with `quotes`), `deal_id`, `currency`, `status` (`draft|sent|accepted|declined|synced`), `valid_until`, `annual_discount_pct`, `list_total`, `annual_total`, `one_off_total`, `synced_quote_id` (unique; the Business Central quote), `version` |
+| `sales_quote_lines` | Their lines as priced | `product_id`, `product_name`, `kind`, `billing` (`annual|monthly|once`), `quantity`, `discount_pct`, `list_price`, `unit_price`, `line_total` |
 
 ### Purchases (payables)
 
