@@ -14,16 +14,17 @@ Products also had no home of their own: the quote builder, the price list and nu
 Products are a first-class, tenant-scoped module (`app/modules/products`, `/api/v1/products`), not an organisation setting.
 
 - One table, `products`, owned by an organisation (`TenantScoped`, row-level security like every tenant table).
-- The list price is stored once, in US dollars (`usd_per_seat_month`). Other currencies are derived when a price is needed (the deal desk converts at the organisation's rate), so no converted amount is ever stored.
+- The list price is stored in US dollars (`usd_price`). Another currency uses the fixed price the organisation set for it (`product_prices`), or else is converted when a price is needed, at the organisation's rate; no converted amount is ever stored.
+- A product is a `seat` (per user per month) or a `service` (one-off, per unit), and has a free-text `category`. Updated 2026-12-16 for the Sales Desk redesign; until then every product was a seat and no price could be fixed.
 - Quote and invoice lines carry an optional `product_id` and keep their own name, description and price. A product change never alters a document.
 - Other modules read products only through the module's named interface file, `app/modules/products/catalogue.py`; `products` imports none of them.
 - The annual billing discount is a Sales Desk billing policy, not a product property: it stays in `SalesDeskSettings`.
 
 ## What it does today
-- `products/models.py`: `Product` (name, description, USD price, status, 1-based position, version) with the lifecycle and pricing behaviour on the entity (`price_in`, derived year and 10-seat ARR).
+- `products/models.py`: `Product` (name, description, category, kind, USD price, fixed prices, status, 1-based position, version) with the lifecycle and pricing behaviour on the entity (`price_in`, derived year and 10-seat ARR).
 - `products/service.py`: `ProductService` (vendors-style `StateMachineMixin`, optimistic locking, one audit row per change). Create and reorder are serialised per organisation with an advisory transaction lock.
 - `products/router.py`: reads for any member; writes (create, update, activate, deactivate, order, delete) for admins and managers, gated at the route with `require_privileged()`.
-- `products/catalogue.py`: `active_products`, `find_active`, `first_active_name`, `require_known_ids`, `attach_product_ids`.
+- `products/catalogue.py`: `active_products`, `list_prices`, `find_active`, `first_active_name`, `require_known_ids`, `attach_product_ids`.
 - Consumers: `owner/service.py::sales_pricing_settings` (price list), `deals/quotes_integration.py` (deal-desk pricing, by id first, then by name, among active products), `nurture/service.py::_default_engage_product`, and quotes/invoices (`product_id` on lines; quote-to-invoice and invoice duplication copy it).
 - Migration `8e9f0a1b2c3d`: creates the table, adds `product_id` to `quote_line_items` and `invoice_line_items`, seeds every existing organisation, and tidies the settings sections.
 
@@ -33,7 +34,7 @@ Products are a first-class, tenant-scoped module (`app/modules/products`, `/api/
 - Delete is a hard delete. The line foreign keys are `ON DELETE RESTRICT`, so a product some line uses cannot be deleted; the API answers 409 and suggests deactivating.
 - The line foreign keys are composite, `(owner_profile_id, product_id) -> products(owner_profile_id, id)`: a line cannot point at another organisation's product, whatever the application does.
 - An organisation holds at most 100 products; the catalogue order is `position` (1..n), set as a whole through `PUT /products/order`.
-- Money is derived on the server (`usd_per_seat_year`, `usd_ten_seat_arr`); clients never compute it.
+- Money is derived on the server (`usd_per_seat_year`, `usd_ten_seat_arr`, both null for a service, and `price_list`); clients never compute it.
 
 ## Consequences
 - Each organisation owns its catalogue. Existing organisations get one from the migration (a catalogue stored in settings if there was one, else the eight design SKUs). Organisations created afterwards start with an empty catalogue: the design catalogue is Priori's and must not leak into other tenants. The deal desk then has nothing to quote until products are added, and nurture's default product falls back to "Subscription".
@@ -41,11 +42,10 @@ Products are a first-class, tenant-scoped module (`app/modules/products`, `/api/
 - The composite foreign key needs `uq_products_owner_id` and an organisation-matching line row; the price is a tiny partial index per line table.
 - The web document editor carries `productId` on each line: it loads the line's `product_id` and sends it back on save, so editing a quote or invoice keeps the link. Update replaces the lines wholesale, so any client that omits `productId` unlinks the line (a test pins this); the link, and the delete protection it gives, survive only for clients that send it back.
 - Downgrading drops the table: catalogue edits are lost by design, because the previous revision prices the seed constant.
-- A product has no currency of its own. A shilling-priced product is not expressible; KES prices are the dollar list price at the organisation's rate.
+- Every product has a dollar price, even one mostly sold in shillings. A new dollar price moves the converted prices but not the fixed ones.
 - Tests that price quotes seed the design catalogue through a fixture; the constant no longer exists in `app/`.
 
 ## Improvements
-- If non-USD list prices are ever needed, add a `product_prices` table, one row per `(product, currency)` with its own unique key and the same organisation-matching composite key, and change `Product.price_in` to read it. Every reader already goes through `price_in`, so nothing else changes. Do not add a currency column to `products`.
 - A "where used" view, if wanted, is a quotes/invoices filter on `product_id`; there is no reference counting.
 - Catalogue changes could join the Settings History feed; not adopted now.
 

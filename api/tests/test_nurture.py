@@ -492,7 +492,7 @@ def _add_product(db, name, price, position, status="active"):
 
     product = Product(
         name=name,
-        usd_per_seat_month=Decimal(price),
+        usd_price=Decimal(price),
         position=position,
         status=status,
     )

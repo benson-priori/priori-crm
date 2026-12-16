@@ -153,6 +153,10 @@ def bind():
     with engine.connect() as connection:
         transaction = connection.begin()
         connection.execute(sa.text("SELECT set_config('app.rls_bypass', 'on', true)"))
+        # The column's name at this revision; a later one renamed it.
+        connection.execute(
+            sa.text("ALTER TABLE products RENAME usd_price TO usd_per_seat_month")
+        )
         yield connection
         transaction.rollback()
 

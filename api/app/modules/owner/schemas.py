@@ -7,10 +7,12 @@ normaliser) rather than re-implementing them.
 import re
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.common.validators import empty_str_to_none, normalize_phone
+from app.constants.enums import ProductKind
 
 _URL_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 
@@ -257,24 +259,23 @@ class PurchaseOrderSettingsDefaults(BaseModel):
 
 
 class SalesPriceListEntry(BaseModel):
-    """One product row of the Sales Desk price list (issue #44).
-
-    Raw catalogue value plus the two derived display columns of
-    ``Quotes___Pricing.svg`` ("Annual / seat" = monthly x 12 at list,
-    "10-seat ARR" = monthly x 12 x 10), server-derived so the UI renders
-    them verbatim.
-    """
+    """One product row of the Sales Desk price list, worked out on the server."""
 
     id: uuid.UUID = Field(description="Catalogue product id")
     name: str
-    usd_per_seat_month: str = Field(
-        description="List price per seat per month in USD (decimal string)"
+    category: str
+    kind: ProductKind
+    usd_price: Decimal = Field(
+        description="List price in USD, per user per month or per unit"
     )
-    usd_per_seat_year: str = Field(
-        description="Annual / seat column: usd_per_seat_month x 12 (list, decimal string)"
+    usd_per_seat_year: Decimal | None = Field(
+        description="Annual / seat column: monthly price x 12; null for a service"
     )
-    usd_ten_seat_arr: str = Field(
-        description="10-seat ARR column: usd_per_seat_month x 12 x 10 (decimal string)"
+    usd_ten_seat_arr: Decimal | None = Field(
+        description="10-seat ARR column: monthly price x 12 x 10; null for a service"
+    )
+    prices: dict[str, Decimal] = Field(
+        description="List price by currency, for every currency that is on"
     )
 
 

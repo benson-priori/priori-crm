@@ -691,7 +691,7 @@ def test_sales_pricing_settings_read(db, client, actor):
     # Derived columns match Quotes___Pricing.svg: Annual/seat = monthly x 12,
     # 10-seat ARR = monthly x 12 x 10 (raw list-price maths, no discounts).
     basic = catalog[0]
-    assert basic["usd_per_seat_month"] == "6.00"
+    assert basic["usd_price"] == "6.00"
     assert basic["usd_per_seat_year"] == "72.00"
     assert basic["usd_ten_seat_arr"] == "720.00"
     e5 = next(e for e in catalog if e["name"] == "Microsoft 365 E5")

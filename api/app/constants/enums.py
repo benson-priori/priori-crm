@@ -504,6 +504,16 @@ class VendorStatus(StrEnum):
     INACTIVE = "inactive"
 
 
+class ProductKind(StrEnum):
+    """How a product is priced.
+
+    SEAT: per user per month. SERVICE: a one-off amount per unit.
+    """
+
+    SEAT = "seat"
+    SERVICE = "service"
+
+
 class ProductStatus(StrEnum):
     """Catalogue product lifecycle: active products can be quoted, inactive
     ones stay on the documents they already priced but cannot be picked for

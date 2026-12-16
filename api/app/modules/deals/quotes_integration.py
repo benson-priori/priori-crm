@@ -148,7 +148,7 @@ class DealQuoteService(ServiceBase):
                     discounted_price_per_user_month=item[
                         "discounted_price_per_user_month"
                     ],
-                    months=_PERIOD_MONTHS[line.billing_period],
+                    months=item["months"],
                     unit_price=item["unit_price"],
                     line_total=Decimal(str(calculated["line_total"])),
                     period_label=_PERIOD_LABELS[line.billing_period],
@@ -312,23 +312,27 @@ class DealQuoteService(ServiceBase):
                 )
 
             list_per_user_month = product.price_in(profile.currency, fx_rate)
+            # A service is charged once, whatever period the line asks for.
+            annual = product.is_seat and line.billing_period == BillingPeriod.ANNUAL
             multiplier = Decimal("1")
-            if line.billing_period == BillingPeriod.ANNUAL:
+            if annual:
                 multiplier *= Decimal("1") - annual_pct / Decimal("100")
             multiplier *= Decimal("1") - line.extra_discount_pct / Decimal("100")
 
             discounted_per_user_month = quantize_money(list_per_user_month * multiplier)
-            months = _PERIOD_MONTHS[line.billing_period]
+            months = _PERIOD_MONTHS[
+                BillingPeriod.ANNUAL if annual else BillingPeriod.MONTHLY
+            ]
             unit_price = discounted_per_user_month * months
 
-            period = (
-                "Annual" if line.billing_period == BillingPeriod.ANNUAL else "Monthly"
-            )
             description = (
-                f"{period} billing - {line.seats} seats x {profile.currency} "
-                f"{discounted_per_user_month}/user/month"
+                f"{'Annual' if annual else 'Monthly'} billing - {line.seats} seats "
+                f"x {profile.currency} {discounted_per_user_month}/user/month"
                 f" (list {list_per_user_month})"
                 f" x {months} month{'s' if months > 1 else ''}"
+                if product.is_seat
+                else f"One-off service - {line.seats} x {profile.currency} "
+                f"{discounted_per_user_month} (list {list_per_user_month})"
             )
 
             items.append(
@@ -339,6 +343,7 @@ class DealQuoteService(ServiceBase):
                     "quantity": Decimal(line.seats),
                     "unit_price": unit_price,
                     "tax_type": tax_type,
+                    "months": months,
                     # Builder support values (ignored by QuoteCreate /
                     # build_line_items, consumed by the preview projection).
                     "list_price_per_user_month": list_per_user_month,

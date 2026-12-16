@@ -53,6 +53,7 @@ def currencies_in_use(db: Session, codes: set[str]) -> list[str]:
     from app.modules.deals.models import Deal
     from app.modules.expenses.models import Expense
     from app.modules.invoices.models import Invoice
+    from app.modules.products.models import ProductPrice
     from app.modules.purchase_orders.models import PurchaseOrder
     from app.modules.quotes.models import Quote
     from app.modules.vendors.models import Vendor
@@ -65,6 +66,7 @@ def currencies_in_use(db: Session, codes: set[str]) -> list[str]:
         CustomerBillingProfile.currency,
         Vendor.currency,
         Deal.currency,
+        ProductPrice.currency,
         Quote.currency,
         Invoice.currency,
         PurchaseOrder.currency,

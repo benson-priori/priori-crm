@@ -5,69 +5,22 @@ the kind of data the previous revision held: orders paid in full, in part and
 in another currency, with proof of payment, in two organisations.
 """
 
-import os
-import subprocess
-import sys
 import uuid
-from pathlib import Path
 
 import pytest
-import sqlalchemy as sa
-from sqlalchemy.engine import make_url
 
-from tests.conftest import DATABASE_URL, USING_POSTGRES
+from tests.conftest import USING_POSTGRES
+from tests.scratch_database import ORG, OTHER_ORG, Scratch, copy_of, template_at
 
 pytestmark = [
     pytest.mark.no_db,
     pytest.mark.skipif(not USING_POSTGRES, reason="migrations need PostgreSQL"),
 ]
 
-API = Path(__file__).resolve().parents[1]
 BEFORE, AFTER = "a1c2e3f4b5d6", "b2d3f4a5c6e7"
 
-ORG = "00000000-0000-0000-0000-0000000000a1"
-OTHER_ORG = "00000000-0000-0000-0000-0000000000b2"
 
-
-class Scratch:
-    def __init__(self, url):
-        self.url = url.render_as_string(hide_password=False)
-        self.engine = sa.create_engine(url, poolclass=sa.NullPool)
-
-    def alembic(self, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(  # noqa: S603 - fixed arguments, our own interpreter
-            [sys.executable, "-m", "alembic", *args],
-            cwd=API,
-            env={**os.environ, "DATABASE_URL": self.url},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-    def move(self, *args: str) -> str:
-        done = self.alembic(*args)
-        assert done.returncode == 0, done.stderr
-        return done.stderr
-
-    def run(self, sql: str, **values):
-        with self.engine.begin() as connection:
-            connection.execute(sa.text("SET LOCAL app.rls_bypass = 'on'"))
-            result = connection.execute(sa.text(sql), values)
-            return [row._asdict() for row in result] if result.returns_rows else []
-
-    def one(self, sql: str, **values) -> dict:
-        (row,) = self.run(sql, **values)
-        return row
-
-    def add(self, table: str, **values) -> str:
-        values = {"id": str(uuid.uuid4()), "owner_profile_id": ORG, **values}
-        self.run(
-            f"INSERT INTO {table} ({', '.join(values)}) "  # noqa: S608
-            f"VALUES ({', '.join(f':{name}' for name in values)})",
-            **values,
-        )
-        return values["id"]
-
+class Purchases(Scratch):
     def order(self, number: int, vendor: str, total, *, paid=0, **values) -> str:
         org = values.pop("owner_profile_id", ORG)
         items = values.pop("items", [("Laptop", 1, total)])
@@ -120,41 +73,14 @@ class Scratch:
 
 @pytest.fixture(scope="module")
 def migrated_template():
-    """An empty database at the previous revision, copied for each test."""
-    url = make_url(DATABASE_URL)
-    name = f"{url.database}_migration"
-    admin = sa.create_engine(url, isolation_level="AUTOCOMMIT", poolclass=sa.NullPool)
-
-    def sql(statement: str) -> None:
-        with admin.connect() as connection:
-            connection.execute(sa.text(statement))
-
-    sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-    sql(f'CREATE DATABASE "{name}"')
-    try:
-        Scratch(url.set(database=name)).move("upgrade", BEFORE)
-        yield url, name, sql
-    finally:
-        sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
+    with template_at(BEFORE) as name:
+        yield name
 
 
 @pytest.fixture
 def old(migrated_template):
-    url, template, sql = migrated_template
-    name = f"{template}_copy"
-    sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
-    sql(f'CREATE DATABASE "{name}" TEMPLATE "{template}"')
-    database = Scratch(url.set(database=name))
-    for org, slug in ((ORG, "org-a"), (OTHER_ORG, "org-b")):
-        database.run(
-            "INSERT INTO owner_profiles (id, full_name, slug) VALUES (:i, :s, :s)",
-            i=org,
-            s=slug,
-        )
-    try:
+    with copy_of(migrated_template, Purchases) as database:
         yield database
-    finally:
-        sql(f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)')
 
 
 @pytest.fixture

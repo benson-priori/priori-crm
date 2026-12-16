@@ -609,6 +609,9 @@ def register_exception_handlers(app: FastAPI) -> None:
         elif pgcode == "23503":
             detail = "Referenced record does not exist"
             error_code = "INVALID_REFERENCE"
+        elif pgcode == "23001":  # RESTRICT, its own code from PostgreSQL 18
+            detail = "Other records still use this one"
+            error_code = "INVALID_REFERENCE"
         else:
             # Fallback for SQLite in tests
             orig_str = str(exc.orig).lower()

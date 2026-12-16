@@ -37,7 +37,8 @@ plus the cross-cutting models in `api/app/common/`.
 
 | Table | Purpose | Notable columns |
 |-------|---------|-----------------|
-| `products` | Price catalogue, one row per product per organisation (ADR-0017) | `name` (unique per organisation, ignoring case and spaces), `description`, `usd_per_seat_month` (`> 0`, `numeric(12,2)`), `status` (`active|inactive`), `position` (1-based, `> 0`), `version`; row-level security |
+| `products` | Price catalogue, one row per product per organisation (ADR-0017) | `name` (unique per organisation, ignoring case and spaces), `description`, `category`, `kind` (`seat` per user per month, `service` one-off), `usd_price` (`> 0`, `numeric(12,2)`), `status` (`active|inactive`), `position` (1-based, `> 0`), `version`; row-level security |
+| `product_prices` | A product's fixed price in a currency other than USD; without one the USD price is converted | `product_id`, `currency` (unique per product), `price`; composite FK to `products`, `ON DELETE CASCADE`; row-level security |
 
 ### Purchases (payables)
 

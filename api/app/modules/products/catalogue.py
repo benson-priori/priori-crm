@@ -9,7 +9,8 @@ answers for the organisation in scope.
 """
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import func
@@ -61,6 +62,27 @@ def first_active_name(db: Session) -> str | None:
         .limit(1)
         .scalar()
     )
+
+
+def list_prices(
+    db: Session, products: Iterable[Product]
+) -> Iterator[tuple[Product, dict[str, Decimal]]]:
+    """Each product with its list price in every currency that is turned on."""
+    from app.modules.settings import cache
+
+    resolved = cache.load(db)
+    rates = {
+        currency: resolved.units_per_usd(currency)
+        for currency in resolved.currencies.enabled_codes
+    }
+    for product in products:
+        yield (
+            product,
+            {
+                currency: product.price_in(currency, rate)
+                for currency, rate in rates.items()
+            },
+        )
 
 
 def require_known_ids(db: Session, ids: Iterable[uuid.UUID | None]) -> None:

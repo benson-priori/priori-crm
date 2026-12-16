@@ -548,11 +548,16 @@ class OwnerService:
             SalesPriceListEntry(
                 id=product.id,
                 name=product.name,
-                usd_per_seat_month=str(product.usd_per_seat_month),
-                usd_per_seat_year=str(product.usd_per_seat_year),
-                usd_ten_seat_arr=str(product.usd_ten_seat_arr),
+                category=product.category,
+                kind=product.kind,
+                usd_price=product.usd_price,
+                usd_per_seat_year=product.usd_per_seat_year,
+                usd_ten_seat_arr=product.usd_ten_seat_arr,
+                prices=prices,
             )
-            for product in catalogue.active_products(self._db)
+            for product, prices in catalogue.list_prices(
+                self._db, catalogue.active_products(self._db)
+            )
         ]
         return SalesPricingSettings(
             catalog=entries,

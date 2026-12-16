@@ -184,9 +184,7 @@ def seed_design_catalogue(db, organisation_id=FIRST_ORGANISATION_ID) -> list:
     products = []
     with tenancy.organisation_scope(organisation_id, db):
         for position, (name, price) in enumerate(DESIGN_CATALOGUE, start=1):
-            product = Product(
-                name=name, usd_per_seat_month=Decimal(price), position=position
-            )
+            product = Product(name=name, usd_price=Decimal(price), position=position)
             db.add(product)
             products.append(product)
         db.commit()

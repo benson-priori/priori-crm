@@ -97,7 +97,7 @@ def _product(db, name, price="5.00", position=1, status="active", org=None):
     with tenancy.organisation_scope(org or FIRST_ORGANISATION_ID, db):
         product = Product(
             name=name,
-            usd_per_seat_month=Decimal(price),
+            usd_price=Decimal(price),
             position=position,
             status=status,
         )
@@ -220,7 +220,7 @@ class TestQuoteLines:
     def test_a_product_change_never_alters_a_quote(self, db):
         product = _product(db, "Basic plan", "6.00")
         quote = make_quote(db, product.id)
-        product.usd_per_seat_month = Decimal("99.00")
+        product.usd_price = Decimal("99.00")
         product.name = "Renamed"
         db.commit()
         db.refresh(quote)
@@ -409,7 +409,7 @@ class TestDealDesk:
     def test_the_catalogue_price_is_the_organisations_own(self, db):
         owner = _owner(db)
         deal = _deal(db, owner, _customer(db))
-        self.products["Microsoft 365 E3"].usd_per_seat_month = Decimal("40.00")
+        self.products["Microsoft 365 E3"].usd_price = Decimal("40.00")
         db.commit()
         quote = self._quote(
             db, owner, deal, DealQuoteLineInput(product="Microsoft 365 E3", seats=1)
@@ -520,7 +520,7 @@ class TestPriceListAndNurture:
         _product(db, "First", "4.00", position=1)
         _product(db, "Retired", "1.00", position=3, status="inactive")
         payload = client.get("/api/v1/owner/settings/sales-pricing").json()
-        assert [(e["name"], e["usd_per_seat_month"]) for e in payload["catalog"]] == [
+        assert [(e["name"], e["usd_price"]) for e in payload["catalog"]] == [
             ("First", "4.00"),
             ("Second", "8.00"),
         ]

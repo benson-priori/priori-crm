@@ -2,7 +2,7 @@
 
 import secrets
 import uuid
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -29,6 +29,9 @@ from app.constants.enums import (
     UserRole,
 )
 from app.lib.config import settings
+
+if TYPE_CHECKING:
+    from app.modules.products.service import ProductService
 
 # Type alias for database session dependency
 DbSession = Annotated[Session, Depends(get_db)]
@@ -453,7 +456,7 @@ def get_product_service(db: DbSession, current_user: CurrentUser):
     return ProductService(db, current_user=current_user)
 
 
-ProductServiceDep = Annotated["ProductService", Depends(get_product_service)]  # noqa: F821
+ProductServiceDep = Annotated["ProductService", Depends(get_product_service)]
 
 
 def get_owner_service(db: DbSession, current_user: CurrentUser):

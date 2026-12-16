@@ -110,7 +110,7 @@ def reorder_products(
 ) -> list[ProductResponse]:
     """Reorder every product in one transaction."""
     products = service.reorder(body.product_ids)
-    return [ProductResponse.model_validate(product) for product in products]
+    return service.build_responses(products)
 
 
 @router.post(
@@ -132,7 +132,7 @@ def reorder_products(
 )
 def create_product(body: ProductCreate, service: ProductServiceDep) -> ProductResponse:
     """Create a product."""
-    return ProductResponse.model_validate(service.create(body))
+    return service.build_response(service.create(body))
 
 
 @router.get(
@@ -143,7 +143,7 @@ def create_product(body: ProductCreate, service: ProductServiceDep) -> ProductRe
 )
 def get_product(product_id: UUID, service: ProductServiceDep) -> ProductResponse:
     """Get a product by ID."""
-    return ProductResponse.model_validate(service.get_by_id(product_id))
+    return service.build_response(service.get_by_id(product_id))
 
 
 @router.put(
@@ -175,9 +175,7 @@ def update_product(
     ],
 ) -> ProductResponse:
     """Update a product."""
-    return ProductResponse.model_validate(
-        service.update(product_id, body, expected_version)
-    )
+    return service.build_response(service.update(product_id, body, expected_version))
 
 
 @router.post(
@@ -194,7 +192,7 @@ def update_product(
 )
 def activate_product(product_id: UUID, service: ProductServiceDep) -> ProductResponse:
     """Activate a product."""
-    return ProductResponse.model_validate(service.activate(product_id))
+    return service.build_response(service.activate(product_id))
 
 
 @router.post(
@@ -214,7 +212,7 @@ def activate_product(product_id: UUID, service: ProductServiceDep) -> ProductRes
 )
 def deactivate_product(product_id: UUID, service: ProductServiceDep) -> ProductResponse:
     """Deactivate a product."""
-    return ProductResponse.model_validate(service.deactivate(product_id))
+    return service.build_response(service.deactivate(product_id))
 
 
 @router.delete(
