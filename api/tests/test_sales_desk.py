@@ -40,7 +40,7 @@ from app.modules.sales_desk.service import (
     SalesDeskService,
     period_window,
 )
-from tests.conftest import create_organisation
+from tests.conftest import auth_headers, create_organisation
 from tests.desk import (
     company_of,
     join,
@@ -631,7 +631,10 @@ def test_reps_are_this_organisations_members(client, db):
     ben = make_person(db, "Ben", "Baraka")
     db.flush()
 
-    people = {person["id"]: person for person in client.get(f"{API}/reps").json()}
+    assert client.get(f"{API}/reps").status_code == 401
+    reply = client.get(f"{API}/reps", headers=auth_headers(ben))
+    assert reply.status_code == 200
+    people = {person["id"]: person for person in reply.json()}
 
     assert str(ann.id) not in people
     assert people[str(ben.id)] == {

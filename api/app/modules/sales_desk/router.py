@@ -74,7 +74,7 @@ DashboardOptions = Annotated[dict[str, Any], Depends(dashboard_options)]
     summary="List who deals and companies can be assigned to",
     description="Every member of the organisation, by name. Open to every member.",
 )
-def list_reps(db: DbSession) -> list[PersonResponse]:
+def list_reps(db: DbSession, _user: CurrentUser) -> list[PersonResponse]:
     return [PersonResponse.of(user) for user in organisation_members(db)]
 
 
