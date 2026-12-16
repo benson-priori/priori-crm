@@ -12,6 +12,7 @@ import {
   FileText,
   Filter,
   Flag,
+  HandCoins,
   House,
   ListChecks,
   Package,
@@ -61,6 +62,7 @@ export const SECTIONS = {
   customers: section("/customers", "Customers", Users, ["customers"]),
   quotes: section("/quotes", "Quotes", FileText, ["quotes"]),
   invoices: section("/invoices", "Invoices", ReceiptText, ["invoices"]),
+  payments: section("/payments", "Payments", HandCoins, ["invoices"]),
   vendors: section("/vendors", "Vendors", Store, ["vendors"]),
   expenses: section("/expenses", "Expenses", Receipt, ["expenses"]),
   purchaseOrders: section("/purchase-orders", "Purchase Orders", Package, ["purchase_orders"]),
@@ -99,7 +101,7 @@ export interface NavGroup {
 
 export const BUSINESS_CENTRAL_NAV: readonly NavGroup[] = [
   { sections: ["dashboard"] },
-  { label: "Income / Sales", icon: ShoppingBag, sections: ["customers", "quotes", "invoices"] },
+  { label: "Income / Sales", icon: ShoppingBag, sections: ["customers", "quotes", "invoices", "payments"] },
   { label: "Purchases", icon: ShoppingCart, sections: ["vendors", "expenses", "purchaseOrders"] },
   { label: "Statements", icon: ListChecks, sections: ["incomeStatement", "cashflow"] },
   { label: "Reports", icon: ChartNoAxesColumn, sections: ["salesReport", "purchasesReport", "taxReport"] },

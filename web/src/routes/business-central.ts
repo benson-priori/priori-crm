@@ -11,8 +11,21 @@ export const businessCentralRoutes: RouteObject = {
   children: [
     section(SECTIONS.dashboard),
     section(SECTIONS.customers),
-    section(SECTIONS.quotes),
-    section(SECTIONS.invoices),
+    section(SECTIONS.quotes, [
+      { index: true, lazy: page(() => import("@/pages/quotes/QuotesPage")) },
+      { path: "new", lazy: page(() => import("@/pages/quotes/NewQuotePage")) },
+      { path: ":id", lazy: page(() => import("@/pages/quotes/QuotePage")) },
+      { path: ":id/edit", lazy: page(() => import("@/pages/quotes/EditQuotePage")) },
+    ]),
+    section(SECTIONS.invoices, [
+      { index: true, lazy: page(() => import("@/pages/invoices/InvoicesPage")) },
+      { path: "new", lazy: page(() => import("@/pages/invoices/NewInvoicePage")) },
+      { path: ":id", lazy: page(() => import("@/pages/invoices/InvoicePage")) },
+      { path: ":id/edit", lazy: page(() => import("@/pages/invoices/EditInvoicePage")) },
+    ]),
+    section(SECTIONS.payments, [
+      { index: true, lazy: page(() => import("@/pages/payments/PaymentsPage")) },
+    ]),
     section(SECTIONS.vendors),
     section(SECTIONS.expenses),
     section(SECTIONS.purchaseOrders),
