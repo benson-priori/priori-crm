@@ -2551,7 +2551,7 @@
         "type": "object"
       },
       "CustomerPayment": {
-        "description": "A payment in a customer's history, with the invoice it settled.",
+        "description": "A payment in a list, with the invoice it settled and who paid.",
         "properties": {
           "amount": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
@@ -2565,6 +2565,15 @@
           },
           "currency": {
             "title": "Currency",
+            "type": "string"
+          },
+          "customer_id": {
+            "format": "uuid",
+            "title": "Customer Id",
+            "type": "string"
+          },
+          "customer_name": {
+            "title": "Customer Name",
             "type": "string"
           },
           "id": {
@@ -2639,6 +2648,42 @@
               }
             ],
             "title": "Reference"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was voided. A voided payment counts nowhere",
+            "title": "Voided At"
+          },
+          "voided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By"
           }
         },
         "required": [
@@ -2650,7 +2695,9 @@
           "invoice_id",
           "invoice_number",
           "invoice_reference",
-          "currency"
+          "currency",
+          "customer_id",
+          "customer_name"
         ],
         "title": "CustomerPayment",
         "type": "object"
@@ -7711,6 +7758,14 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "voided_payments": {
+            "description": "Payments recorded by mistake. They count nowhere",
+            "items": {
+              "$ref": "#/components/schemas/PaymentResponse"
+            },
+            "title": "Voided Payments",
+            "type": "array"
           }
         },
         "required": [
@@ -10662,6 +10717,42 @@
               }
             ],
             "title": "Reference"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was voided. A voided payment counts nowhere",
+            "title": "Voided At"
+          },
+          "voided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By"
           }
         },
         "required": [
@@ -10672,6 +10763,57 @@
           "created_at"
         ],
         "title": "PaymentResponse",
+        "type": "object"
+      },
+      "PaymentState": {
+        "description": "Which payments a list shows.",
+        "enum": [
+          "recorded",
+          "voided",
+          "all"
+        ],
+        "title": "PaymentState",
+        "type": "string"
+      },
+      "PaymentTotal": {
+        "description": "The payments in one currency. Currencies are never added together.",
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "amount",
+          "count"
+        ],
+        "title": "PaymentTotal",
+        "type": "object"
+      },
+      "PaymentVoid": {
+        "description": "Why a payment is voided. It is kept with the payment.",
+        "properties": {
+          "reason": {
+            "description": "What was wrong with the payment",
+            "maxLength": 500,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "title": "PaymentVoid",
         "type": "object"
       },
       "Performance": {
@@ -14437,6 +14579,12 @@
             ],
             "title": "Invoiced At"
           },
+          "is_draft": {
+            "default": false,
+            "description": "Never sent, so it can be deleted, also once it has expired",
+            "title": "Is Draft",
+            "type": "boolean"
+          },
           "is_editable": {
             "description": "Check if quote can be edited.",
             "readOnly": true,
@@ -14900,6 +15048,12 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "is_draft": {
+            "default": false,
+            "description": "Never sent, so it can be deleted, also once it has expired",
+            "title": "Is Draft",
+            "type": "boolean"
           },
           "is_expired": {
             "description": "Check if quote is expired.",
@@ -25396,6 +25550,366 @@
         ]
       }
     },
+    "/api/v1/invoices/payments": {
+      "get": {
+        "description": "Payments on every invoice, newest first.",
+        "operationId": "list_payments_api_v1_invoices_payments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include total/total_pages",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include total/total_pages",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Recorded payments (default), voided ones, or all",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PaymentState",
+              "default": "recorded",
+              "description": "Recorded payments (default), voided ones, or all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Customerid"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "method",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PaymentMethod"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            }
+          },
+          {
+            "description": "Paid on or after this date",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or after this date",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Paid on or before this date",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or before this date",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Search payment number, reference, invoice or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search payment number, reference, invoice or customer name",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_CustomerPayment_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List payments received",
+        "tags": [
+          "Invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/payments/totals": {
+      "get": {
+        "description": "What the payments in the list add up to, for each currency on its own. For managers and admins: it is the cash that came in.",
+        "operationId": "get_payment_totals_api_v1_invoices_payments_totals_get",
+        "parameters": [
+          {
+            "description": "Recorded payments (default), voided ones, or all",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PaymentState",
+              "default": "recorded",
+              "description": "Recorded payments (default), voided ones, or all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Customerid"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "method",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PaymentMethod"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            }
+          },
+          {
+            "description": "Paid on or after this date",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or after this date",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Paid on or before this date",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or before this date",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Search payment number, reference, invoice or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search payment number, reference, invoice or customer name",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PaymentTotal"
+                  },
+                  "title": "Response Get Payment Totals Api V1 Invoices Payments Totals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Total payments received",
+        "tags": [
+          "Invoices"
+        ]
+      }
+    },
     "/api/v1/invoices/stats/summary": {
       "get": {
         "description": "Get aggregated invoice statistics for dashboard.",
@@ -26020,6 +26534,84 @@
           }
         ],
         "summary": "Record payment",
+        "tags": [
+          "Invoices"
+        ]
+      }
+    },
+    "/api/v1/invoices/{invoice_id}/payments/{payment_id}/void": {
+      "post": {
+        "description": "Take back a payment recorded by mistake. It stays in the history with the reason, counts nowhere, and the invoice owes the amount again.",
+        "operationId": "void_payment_api_v1_invoices__invoice_id__payments__payment_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "payment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Payment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentVoid"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoiceResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The payment is already voided"
+          },
+          "403": {
+            "description": "Insufficient role to void payments"
+          },
+          "404": {
+            "description": "Invoice or payment not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Void payment",
         "tags": [
           "Invoices"
         ]
@@ -31783,7 +32375,7 @@
     },
     "/api/v1/quotes/{quote_id}": {
       "delete": {
-        "description": "Delete a quote (only DRAFT quotes can be deleted).",
+        "description": "Delete a quote that was never sent, also once it has expired.",
         "operationId": "delete_quote_api_v1_quotes__quote_id__delete",
         "parameters": [
           {
@@ -31802,7 +32394,7 @@
             "description": "Quote deleted successfully"
           },
           "400": {
-            "description": "Quote is not in DRAFT status"
+            "description": "The quote was sent"
           },
           "404": {
             "description": "Quote not found"

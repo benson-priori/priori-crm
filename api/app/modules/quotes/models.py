@@ -409,6 +409,11 @@ class Quote(TenantScoped, Base):
 
     # Properties
     @property
+    def is_draft(self) -> bool:
+        """Never sent, so it can be deleted, also once it has expired."""
+        return self.stored_status == QuoteStatus.DRAFT
+
+    @property
     def is_editable(self) -> bool:
         """Check if quote can be edited."""
         return self.status in [QuoteStatus.DRAFT, QuoteStatus.SENT]

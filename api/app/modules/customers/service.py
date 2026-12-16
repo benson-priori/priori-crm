@@ -86,10 +86,11 @@ from app.modules.invoices.models import (
     InvoiceStatus,
     Payment,
 )
+from app.modules.invoices.queries import PaymentQuery
 from app.modules.invoices.schemas import (
     CustomerPayment,
     InvoiceResponse,
-    PaymentResponse,
+    PaymentFilterParams,
 )
 from app.modules.onboarding.models import Onboarding
 from app.modules.quotes.models import Quote, QuoteStatus
@@ -1346,33 +1347,8 @@ class CustomerService(ServiceBase):
     ) -> PaginatedResponse[CustomerPayment]:
         """The customer's payments on all their invoices, newest first."""
         self.get_by_id(customer_id)
-        query = (
-            self._db.query(Payment)
-            .join(Payment.invoice)
-            .options(contains_eager(Payment.invoice).lazyload("*"))
-            .filter(Invoice.customer_id == customer_id)
-        )
-        total = query.count() if params.with_total else None
-        payments = (
-            query.order_by(
-                Payment.payment_date.desc(), Payment.created_at.desc(), Payment.id
-            )
-            .offset(params.offset)
-            .limit(params.fetch_limit)
-            .all()
-        )
-        items = [
-            CustomerPayment(
-                **PaymentResponse.model_validate(payment).model_dump(),
-                invoice_id=payment.invoice_id,
-                invoice_number=payment.invoice.invoice_number,
-                invoice_reference=payment.invoice.invoice_reference,
-                currency=payment.invoice.currency,
-            )
-            for payment in payments
-        ]
-        return PaginatedResponse.create_from_window(
-            rows=items, params=params, total=total
+        return PaymentQuery(self._db).page(
+            params, PaymentFilterParams(customer_id=customer_id)
         )
 
     def generate_statement(
@@ -1456,6 +1432,7 @@ class CustomerService(ServiceBase):
             .options(contains_eager(Payment.invoice).lazyload("*"))
             .filter(
                 *on_statement,
+                Payment.counts,
                 Payment.payment_date.between(period_start, period_end),
             )
             .order_by(Payment.payment_date, Payment.payment_number, Payment.id)
@@ -1584,7 +1561,7 @@ class CustomerService(ServiceBase):
             .scalar(),
             self._db.query(func.min(Payment.payment_date))
             .join(Payment.invoice)
-            .filter(*on_statement)
+            .filter(*on_statement, Payment.counts)
             .scalar(),
         )
         first = min(
@@ -1605,7 +1582,7 @@ class CustomerService(ServiceBase):
         paid = (
             self._db.query(func.sum(Payment.amount))
             .join(Payment.invoice)
-            .filter(*on_statement, Payment.payment_date < as_of)
+            .filter(*on_statement, Payment.counts, Payment.payment_date < as_of)
             .scalar()
         )
         return Decimal(str(invoiced or "0.00")) - Decimal(str(paid or "0.00"))

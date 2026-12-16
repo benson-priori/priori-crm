@@ -365,7 +365,8 @@ class Invoice(HasExchangeRate, TenantScoped, Base):
         lazy="selectin",
     )
 
-    payments = relationship(
+    #: Every payment, the voided ones included: see payments, voided_payments.
+    payment_records = relationship(
         "Payment",
         back_populates="invoice",
         cascade="all, delete-orphan",
@@ -446,7 +447,11 @@ class Invoice(HasExchangeRate, TenantScoped, Base):
             return cls.status, cls.balance_due
         paid = (
             select(func.coalesce(func.sum(Payment.amount), 0))
-            .where(Payment.invoice_id == cls.id, Payment.payment_date <= as_of)
+            .where(
+                Payment.invoice_id == cls.id,
+                Payment.counts,
+                Payment.payment_date <= as_of,
+            )
             .correlate(cls)
             .scalar_subquery()
         )
@@ -458,6 +463,16 @@ class Invoice(HasExchangeRate, TenantScoped, Base):
     def is_editable(self) -> bool:
         """Editable until it is cancelled or has a payment (handoff §4)."""
         return self.stored_status != InvoiceStatus.CANCELED and not self.has_payments
+
+    @property
+    def payments(self) -> "list[Payment]":
+        """The payments that count, newest first."""
+        return [payment for payment in self.payment_records if payment.counts]
+
+    @property
+    def voided_payments(self) -> "list[Payment]":
+        """Payments recorded by mistake. They are only shown, never counted."""
+        return [payment for payment in self.payment_records if not payment.counts]
 
     @property
     def has_payments(self) -> bool:
@@ -670,6 +685,10 @@ class Payment(TenantScoped, Base):
     Payment record against an invoice.
 
     Multiple payments can be applied to a single invoice (partial payments).
+
+    A payment recorded by mistake is voided, not deleted. It stays in the
+    history with the reason and counts nowhere, in any period: whatever adds
+    payments up filters on ``counts``.
     """
 
     __tablename__ = "payments"
@@ -678,6 +697,10 @@ class Payment(TenantScoped, Base):
         CheckConstraint(
             "amount > 0",
             name="ck_payments_amount_positive",
+        ),
+        CheckConstraint(
+            "(voided_at IS NULL) = (void_reason IS NULL)",
+            name="ck_payments_void_has_reason",
         ),
         Index("ix_payments_invoice_id", "invoice_id"),
         Index("ix_payments_payment_date", "payment_date"),
@@ -749,8 +772,36 @@ class Payment(TenantScoped, Base):
         comment="User who recorded this payment",
     )
 
+    voided_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When it was voided. A voided payment counts nowhere",
+    )
+
+    voided_by: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        nullable=True,
+        comment="User who voided this payment",
+    )
+
+    void_reason: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+        comment="Why it was voided",
+    )
+
     # Relationships
-    invoice = relationship("Invoice", back_populates="payments")
+    invoice = relationship("Invoice", back_populates="payment_records")
+
+    @hybrid_property
+    def counts(self) -> bool:
+        """Whether it counts towards the invoice: it has not been voided."""
+        return self.voided_at is None
+
+    @counts.inplace.expression
+    @classmethod
+    def _counts_expression(cls) -> ColumnElement[bool]:
+        return cls.voided_at.is_(None)
 
     def __repr__(self) -> str:
         return (

@@ -515,15 +515,15 @@ def duplicate_quote(quote_id: UUID, service: QuoteServiceDep) -> QuoteResponse:
     "/{quote_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete quote",
-    description="Delete a quote (only DRAFT quotes can be deleted).",
+    description="Delete a quote that was never sent, also once it has expired.",
     responses={
         204: {"description": "Quote deleted successfully"},
-        400: {"description": "Quote is not in DRAFT status"},
+        400: {"description": "The quote was sent"},
         404: {"description": "Quote not found"},
     },
 )
 def delete_quote(quote_id: UUID, service: QuoteServiceDep) -> None:
-    """Delete a quote (only DRAFT quotes can be deleted)."""
+    """Delete a quote that was never sent."""
     service.delete_quote(quote_id)
 
 

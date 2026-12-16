@@ -426,6 +426,10 @@ class QuoteResponse(BaseModel):
     due_date: date
 
     status: str
+    is_draft: bool = Field(
+        default=False,
+        description="Never sent, so it can be deleted, also once it has expired",
+    )
     email_status: EmailStatus | None = Field(
         default=None, description="How its last email did. Null when never emailed"
     )
@@ -533,6 +537,10 @@ class QuoteSummary(BaseModel):
     due_date: date
 
     status: str
+    is_draft: bool = Field(
+        default=False,
+        description="Never sent, so it can be deleted, also once it has expired",
+    )
     email_status: EmailStatus | None = Field(
         default=None, description="How its last email did. Null when never emailed"
     )

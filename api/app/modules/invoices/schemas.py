@@ -2,6 +2,7 @@
 
 from datetime import date, datetime
 from decimal import Decimal
+from enum import StrEnum
 from uuid import UUID
 
 from pydantic import (
@@ -192,17 +193,67 @@ class PaymentResponse(BaseModel):
     notes: str | None = None
     created_at: datetime
     recorded_by: UUID | None = None
+    voided_at: datetime | None = Field(
+        None, description="When it was voided. A voided payment counts nowhere"
+    )
+    voided_by: UUID | None = None
+    void_reason: str | None = None
 
     model_config = {"from_attributes": True}
 
 
 class CustomerPayment(PaymentResponse):
-    """A payment in a customer's history, with the invoice it settled."""
+    """A payment in a list, with the invoice it settled and who paid."""
 
     invoice_id: UUID
     invoice_number: str
     invoice_reference: str
     currency: str
+    customer_id: UUID
+    customer_name: str
+
+
+class PaymentVoid(BaseModel):
+    """Why a payment is voided. It is kept with the payment."""
+
+    reason: str = Field(
+        ..., max_length=500, description="What was wrong with the payment"
+    )
+
+    @field_validator("reason")
+    @classmethod
+    def _required(cls, value: str) -> str:
+        if not (reason := value.strip()):
+            raise ValueError("Say why the payment is voided.")
+        return reason
+
+
+class PaymentState(StrEnum):
+    """Which payments a list shows."""
+
+    RECORDED = "recorded"
+    VOIDED = "voided"
+    ALL = "all"
+
+
+class PaymentFilterParams(BaseModel):
+    """What the payments list can be narrowed by."""
+
+    state: PaymentState = PaymentState.RECORDED
+    customer_id: UUID | None = None
+    currency: CurrencyCode | None = None
+    method: PaymentMethod | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    search: str | None = None
+
+
+class PaymentTotal(BaseModel):
+    """The payments in one currency. Currencies are never added together."""
+
+    currency: str
+    amount: Decimal
+    count: int
 
 
 # INVOICE REQUEST SCHEMAS
@@ -510,6 +561,10 @@ class InvoiceResponse(BaseModel):
     customer: CustomerSummary
     line_items: list[InvoiceLineItemResponse] = Field(default_factory=list)
     payments: list[PaymentResponse] = Field(default_factory=list)
+    voided_payments: list[PaymentResponse] = Field(
+        default_factory=list,
+        description="Payments recorded by mistake. They count nowhere",
+    )
 
     # Computed fields
     @computed_field

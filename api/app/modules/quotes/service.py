@@ -243,6 +243,7 @@ class QuoteService(SalesDocumentService):
                     Quote.transaction_date,
                     Quote.due_date,
                     Quote.status,
+                    Quote.stored_status,
                     Quote.currency,
                     Quote.total_due,
                     Quote.created_at,
@@ -294,6 +295,7 @@ class QuoteService(SalesDocumentService):
                         transaction_date=row.transaction_date,
                         due_date=row.due_date,
                         status=row.status,
+                        is_draft=row.stored_status == QuoteStatus.DRAFT,
                         currency=row.currency,
                         total_due=row.total_due,
                         # Display-only conversion (common/fx.py) — never
@@ -682,11 +684,11 @@ class QuoteService(SalesDocumentService):
 
     def delete_quote(self, quote_id: uuid.UUID) -> None:
         """
-        Delete a quote (soft restriction - only DRAFT quotes can be deleted).
+        Delete a quote that was never sent, also once its date has passed.
         """
         quote = self.get_by_id(quote_id)
 
-        if quote.status != QuoteStatus.DRAFT:
+        if not quote.is_draft:
             raise BadRequestException(
                 detail=f"Can only delete DRAFT quotes. Current status: {quote.status}",
                 field="status",

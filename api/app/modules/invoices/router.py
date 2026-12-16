@@ -21,8 +21,9 @@ from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import InvoiceStatus, ModuleKey
+from app.constants.enums import InvoiceStatus, ModuleKey, PaymentMethod
 from app.modules.invoices.schemas import (
+    CustomerPayment,
     InvoiceCalculationResponse,
     InvoiceCreate,
     InvoiceDuplicateResponse,
@@ -37,7 +38,11 @@ from app.modules.invoices.schemas import (
     InvoiceSummary,
     InvoiceUpdate,
     PaymentCreate,
+    PaymentFilterParams,
     PaymentResponse,
+    PaymentState,
+    PaymentTotal,
+    PaymentVoid,
 )
 from app.modules.invoices.service import InvoiceService
 
@@ -200,6 +205,82 @@ def get_invoice_counts(
     Get invoice counts grouped by status.
     """
     return service.get_status_counts(customer_id, as_of, currency)
+
+
+# PAYMENTS
+
+
+def payment_filters(
+    state: Annotated[
+        PaymentState,
+        Query(description="Recorded payments (default), voided ones, or all"),
+    ] = PaymentState.RECORDED,
+    customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
+    currency: CurrencyFilter = None,
+    method: Annotated[PaymentMethod | None, Query()] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Paid on or after this date")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Paid on or before this date")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description="Search payment number, reference, invoice or customer name",
+        ),
+    ] = None,
+) -> PaymentFilterParams:
+    """What the payments list and its totals are narrowed by."""
+    return PaymentFilterParams(
+        state=state,
+        customer_id=customer_id,
+        currency=currency,
+        method=method,
+        date_from=date_from,
+        date_to=date_to,
+        search=search,
+    )
+
+
+PaymentFilters = Annotated[PaymentFilterParams, Depends(payment_filters)]
+
+
+@router.get(
+    "/payments",
+    summary="List payments received",
+    description="Payments on every invoice, newest first.",
+)
+def list_payments(
+    service: InvoiceServiceDep,
+    filters: PaymentFilters,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 10,
+    with_total: Annotated[
+        bool, Query(alias="withTotal", description="Include total/total_pages")
+    ] = False,
+) -> PaginatedResponse[CustomerPayment]:
+    """List the payments received."""
+    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
+    return service.list_payments(params, filters)
+
+
+@router.get(
+    "/payments/totals",
+    summary="Total payments received",
+    description=(
+        "What the payments in the list add up to, for each currency on its own. "
+        "For managers and admins: it is the cash that came in."
+    ),
+    responses={403: {"description": "Insufficient role"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_payment_totals(
+    service: InvoiceServiceDep, filters: PaymentFilters
+) -> list[PaymentTotal]:
+    """Add up the payments received."""
+    return service.payment_totals(filters)
 
 
 # CALCULATIONS
@@ -594,6 +675,32 @@ def record_payment(
     """
     payment = service.record_payment(invoice_id, body, service.actor_id)
     return PaymentResponse.model_validate(payment)
+
+
+@router.post(
+    "/{invoice_id}/payments/{payment_id}/void",
+    response_model=InvoiceResponse,
+    summary="Void payment",
+    description=(
+        "Take back a payment recorded by mistake. It stays in the history with "
+        "the reason, counts nowhere, and the invoice owes the amount again."
+    ),
+    responses={
+        400: {"description": "The payment is already voided"},
+        403: {"description": "Insufficient role to void payments"},
+        404: {"description": "Invoice or payment not found"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def void_payment(
+    invoice_id: UUID,
+    payment_id: UUID,
+    body: PaymentVoid,
+    service: InvoiceServiceDep,
+) -> InvoiceResponse:
+    """Void a payment."""
+    invoice = service.void_payment(invoice_id, payment_id, body.reason)
+    return InvoiceResponse.model_validate(invoice)
 
 
 @router.put(

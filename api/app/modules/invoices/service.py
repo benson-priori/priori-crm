@@ -29,9 +29,11 @@ from app.modules.invoices.models import Invoice, InvoiceLineItem, Payment
 from app.modules.invoices.queries import (
     InvoiceExportQuery,
     InvoiceStatisticsRepository,
+    PaymentQuery,
     apply_invoice_filters,
 )
 from app.modules.invoices.schemas import (
+    CustomerPayment,
     InvoiceCalculationResponse,
     InvoiceCreate,
     InvoiceDuplicateResponse,
@@ -40,6 +42,8 @@ from app.modules.invoices.schemas import (
     InvoiceSummary,
     InvoiceUpdate,
     PaymentCreate,
+    PaymentFilterParams,
+    PaymentTotal,
 )
 
 logger = logging.getLogger(__name__)
@@ -158,7 +162,7 @@ class InvoiceService(SalesDocumentService):
                 self._db.query(Invoice)
                 .options(
                     joinedload(Invoice.line_items),
-                    joinedload(Invoice.payments),
+                    joinedload(Invoice.payment_records),
                     joinedload(Invoice.customer),
                 )
                 .filter(Invoice.id == invoice_id)
@@ -188,7 +192,7 @@ class InvoiceService(SalesDocumentService):
                 self._db.query(Invoice)
                 .options(
                     joinedload(Invoice.line_items),
-                    joinedload(Invoice.payments),
+                    joinedload(Invoice.payment_records),
                     joinedload(Invoice.customer),
                 )
                 .filter(Invoice.invoice_number == invoice_number)
@@ -534,15 +538,7 @@ class InvoiceService(SalesDocumentService):
 
         self._db.add(payment)
 
-        invoice.amount_paid += data.amount
-        invoice.balance_due = invoice.total_due - invoice.amount_paid
-        if invoice.balance_due <= 0 and invoice.paid_at is None:
-            invoice.paid_at = datetime.now(UTC)
-        invoice.version += 1
-
-        self._db.flush()
-
-        self._update_customer_balance(invoice.customer_id)
+        self._add_to_paid(invoice, data.amount)
 
         # Durable audit trail: commits atomically with the payment.
         record_audit_event(
@@ -573,6 +569,86 @@ class InvoiceService(SalesDocumentService):
         )
 
         return payment
+
+    def _add_to_paid(self, invoice: Invoice, change: Decimal) -> None:
+        """Move what is paid on a locked invoice, and all that follows from it."""
+        invoice.amount_paid += change
+        invoice.balance_due = invoice.total_due - invoice.amount_paid
+        if invoice.balance_due > 0:
+            invoice.paid_at = None
+        elif invoice.paid_at is None:
+            invoice.paid_at = datetime.now(UTC)
+        invoice.version += 1
+        self._db.flush()
+        self._update_customer_balance(invoice.customer_id)
+
+    def void_payment(
+        self, invoice_id: uuid.UUID, payment_id: uuid.UUID, reason: str
+    ) -> Invoice:
+        """Take back a payment that was recorded by mistake.
+
+        It stays in the history with the reason, and the invoice owes the
+        amount again. Without other payments it can be edited or cancelled.
+        """
+        invoice = self._get_locked(invoice_id)
+        # Read after the lock, so a payment is never voided twice.
+        payment = (
+            self._db.query(Payment)
+            .filter(Payment.id == payment_id, Payment.invoice_id == invoice.id)
+            .populate_existing()
+            .first()
+        )
+        if payment is None:
+            raise NotFoundException(
+                detail=f"Payment '{payment_id}' not found on this invoice",
+                resource="payment",
+            )
+        if not payment.counts:
+            raise BadRequestException(
+                detail="This payment is already voided.", field="payment_id"
+            )
+
+        payment.voided_at = datetime.now(UTC)
+        payment.voided_by = self._actor_id
+        payment.void_reason = reason
+        if invoice.is_paid:
+            # If it is now overdue again, that is news again.
+            invoice.overdue_notified_at = None
+        self._add_to_paid(invoice, -payment.amount)
+
+        record_audit_event(
+            self._db,
+            actor_id=self._actor_id,
+            entity_type="invoice",
+            entity_id=invoice.id,
+            action="payment_voided",
+            before={
+                "payment_id": str(payment.id),
+                "payment_number": payment.payment_number,
+                "amount": str(payment.amount),
+            },
+            after={
+                "reason": reason,
+                "new_balance": str(invoice.balance_due),
+                "new_status": status_value(invoice.status),
+            },
+        )
+        logger.warning(
+            "Voided a payment on invoice %s",
+            invoice.invoice_number,
+            extra={"invoice_id": str(invoice.id), "payment_id": str(payment.id)},
+        )
+        return invoice
+
+    def list_payments(
+        self, params: PaginationParams, filters: PaymentFilterParams
+    ) -> PaginatedResponse[CustomerPayment]:
+        """Payments on every invoice, newest first."""
+        return PaymentQuery(self._db).page(params, filters)
+
+    def payment_totals(self, filters: PaymentFilterParams) -> list[PaymentTotal]:
+        """What those payments add up to, for each currency on its own."""
+        return PaymentQuery(self._db).totals(filters)
 
     def duplicate_invoice(
         self,

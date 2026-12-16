@@ -10,7 +10,8 @@ purchases (expenses) are the two books, so every rule below is written once:
   What rounding leaves over goes on the largest line.
 - Paid, balance and status are as of a given date, so a past period reads the
   same whatever is paid later.
-- A payment counts on its own date, whatever became of its document.
+- A payment counts on its own date, whatever became of its document. One that
+  was voided counts nowhere.
 - Every query takes one currency. Amounts are never converted or mixed here.
 
 Read-only: this module never flushes or commits.
@@ -82,6 +83,8 @@ class Book:
     party_name: Any
     #: More columns of a document, for its report's table.
     details: tuple[Any, ...] = ()
+    #: Conditions for a payment to count at all.
+    payment_counts: tuple[Any, ...] = ()
 
     @property
     def net(self) -> Any:
@@ -97,7 +100,7 @@ class Book:
 
     def payments(self, currency: str, party_id: UUID | None = None) -> list[Any]:
         """Conditions: the payments that count, in one currency."""
-        conditions = [self.document.currency == currency]
+        conditions = [*self.payment_counts, self.document.currency == currency]
         if party_id is not None:
             conditions.append(self.party_id == party_id)
         return conditions
@@ -116,6 +119,7 @@ SALES = Book(
     party=Customer,
     party_id=Invoice.customer_id,
     party_name=customer_display_name(),
+    payment_counts=(Payment.counts,),
 )
 
 PURCHASES = Book(
