@@ -14,6 +14,7 @@ from app.common.exceptions import (
     BadRequestException,
     OrganisationUnavailableException,
     RateLimitException,
+    SessionRefreshedException,
     UnauthorizedException,
     ValidationException,
 )
@@ -48,6 +49,11 @@ _GENERIC_AUTH_ERROR = "Invalid email or code."
 _GENERIC_RESET_ERROR = "This password reset link is invalid or has expired."
 
 PASSWORD_RESET_TOKEN_BYTES = 32
+
+# How long after a refresh the same browser may present the spent cookie
+# without it counting as theft (a second tab, or a reload that cut off the
+# response). It is refused either way; nothing is ever issued for it.
+_REFRESH_RACE_SECONDS = 10
 
 
 @lru_cache(maxsize=1)
@@ -211,7 +217,12 @@ class AuthService:
     # Verify OTP (Step 2)
 
     def verify_otp(
-        self, email: str, code: str, organisation_slug: str | None = None
+        self,
+        email: str,
+        code: str,
+        organisation_slug: str | None = None,
+        *,
+        remember: bool = False,
     ) -> SignIn:
         """Verify the emailed code and sign in to an organisation.
 
@@ -272,7 +283,9 @@ class AuthService:
 
         now = datetime.now(UTC)
         if user.role == UserRole.PLATFORM_OPERATOR.value:
-            access_token, refresh_token = self.issue_session(user, None, now)
+            access_token, refresh_token = self.issue_session(
+                user, None, now, remember=remember
+            )
             return SignIn(
                 user=user, access_token=access_token, refresh_token=refresh_token
             )
@@ -297,7 +310,9 @@ class AuthService:
                 choice_token=create_choice_token(str(user.id), now),
                 organisations=options,
             )
-        access_token, refresh_token = self.issue_session(user, chosen.id, now)
+        access_token, refresh_token = self.issue_session(
+            user, chosen.id, now, remember=remember
+        )
         return SignIn(
             user=user,
             access_token=access_token,
@@ -335,7 +350,12 @@ class AuthService:
     # Choosing and switching organisation
 
     def select_organisation(
-        self, choice_token: str, organisation_id: uuid.UUID, make_default: bool = False
+        self,
+        choice_token: str,
+        organisation_id: uuid.UUID,
+        make_default: bool = False,
+        *,
+        remember: bool = False,
     ) -> SignIn:
         """Spend a choice token for tokens in the chosen organisation."""
         payload = decode_choice_token(choice_token)
@@ -355,7 +375,9 @@ class AuthService:
         if make_default:
             self._set_default_organisation(user.id, chosen.id)
         auth_time = datetime.fromtimestamp(int(payload["auth_time"]), UTC)
-        access_token, refresh_token = self.issue_session(user, chosen.id, auth_time)
+        access_token, refresh_token = self.issue_session(
+            user, chosen.id, auth_time, remember=remember
+        )
         return SignIn(
             user=user,
             access_token=access_token,
@@ -365,7 +387,11 @@ class AuthService:
         )
 
     def switch_organisation(
-        self, refresh_token: str, organisation_id: uuid.UUID
+        self,
+        refresh_token: str,
+        organisation_id: uuid.UUID,
+        *,
+        same_browser: bool = False,
     ) -> SignIn:
         """Move the session to another organisation the person belongs to.
 
@@ -379,7 +405,7 @@ class AuthService:
         from app.common.audit import record_audit_event
 
         payload = decode_refresh_token(refresh_token)
-        self._require_live_refresh(payload)
+        self._require_live_refresh(payload, same_browser=same_browser)
         user = self._db.query(User).filter(User.id == payload.get("sub")).first()
         if user is None or not user.is_active:
             raise UnauthorizedException("Invalid or inactive user.")
@@ -397,12 +423,14 @@ class AuthService:
             raise OrganisationUnavailableException(
                 "You are not a member of this organisation."
             )
-        self._spend_refresh(payload)
+        self._spend_refresh(payload, same_browser=same_browser)
 
         auth_time = datetime.fromtimestamp(
             int(payload.get("auth_time") or payload.get("iat")), UTC
         )
-        access_token, new_refresh = self.issue_session(user, target.id, auth_time)
+        access_token, new_refresh = self.issue_session(
+            user, target.id, auth_time, remember=bool(payload.get("remember"))
+        )
         for organisation in {current_organisation_id, target.id} - {None}:
             with tenancy.organisation_scope(organisation, self._db):
                 record_audit_event(
@@ -445,7 +473,12 @@ class AuthService:
     # Tokens
 
     def issue_session(
-        self, user: User, organisation_id: uuid.UUID | None, auth_time: datetime
+        self,
+        user: User,
+        organisation_id: uuid.UUID | None,
+        auth_time: datetime,
+        *,
+        remember: bool = False,
     ) -> tuple[str, str]:
         """A token pair in one organisation, within its session limits.
 
@@ -479,6 +512,7 @@ class AuthService:
             organisation_id=str(organisation_id) if organisation_id else None,
             auth_time=auth_time,
             lifetime=lifetime,
+            remember=remember,
         )
         return access_token, refresh_token
 
@@ -605,7 +639,9 @@ class AuthService:
 
     # Refresh Token
 
-    def refresh_access_token(self, refresh_token: str) -> tuple[str, str]:
+    def refresh_access_token(
+        self, refresh_token: str, *, same_browser: bool = False
+    ) -> tuple[str, str]:
         """Validate a refresh token and rotate it.
 
         Returns ``(access_token, new_refresh_token)``. The presented refresh
@@ -615,7 +651,7 @@ class AuthService:
         """
         payload = decode_refresh_token(refresh_token)
         user_id = payload.get("sub")
-        self._require_live_refresh(payload)
+        self._require_live_refresh(payload, same_browser=same_browser)
 
         user = self._db.query(User).filter(User.id == user_id).first()
         if user is None or not user.is_active:
@@ -635,14 +671,16 @@ class AuthService:
                 raise UnauthorizedException(exc.detail) from exc
             organisation_id = organisation.id
 
-        self._spend_refresh(payload)
+        self._spend_refresh(payload, same_browser=same_browser)
 
         auth_time = datetime.fromtimestamp(
             int(payload.get("auth_time") or payload.get("iat")), UTC
         )
-        return self.issue_session(user, organisation_id, auth_time)
+        return self.issue_session(
+            user, organisation_id, auth_time, remember=bool(payload.get("remember"))
+        )
 
-    def _require_live_refresh(self, payload: dict) -> None:
+    def _require_live_refresh(self, payload: dict, *, same_browser: bool) -> None:
         """Refuse a refresh token that was spent, or issued before a fence.
 
         Every endpoint that accepts a refresh token calls this first, so a
@@ -652,7 +690,7 @@ class AuthService:
         user_id = payload.get("sub")
         jti = payload.get("jti")
         if jti is not None and _refresh_token_denylist().is_revoked(jti):
-            self._refuse_reuse(user_id)
+            self._refuse_reuse(payload, same_browser=same_browser)
 
         # Family fence: reject tokens minted at or before the most recent
         # reuse event, regardless of their individual jti.
@@ -661,25 +699,42 @@ class AuthService:
         if fence is not None and iat is not None and float(iat) <= fence:
             raise UnauthorizedException("Refresh token has been revoked.")
 
-    def _spend_refresh(self, payload: dict) -> None:
+    def _spend_refresh(self, payload: dict, *, same_browser: bool) -> None:
         """Atomically spend a refresh token BEFORE a new pair is minted.
 
         revoke_if_new is a single revoke-and-report operation, so exactly one
         concurrent presenter of a jti can win. Any other presenter passed the
         check above too and lands here: the same theft evidence, so the same
         family fence + 401, and no second descendant chain is minted.
-        """
-        if not self._revoke_refresh_payload(payload):
-            self._refuse_reuse(payload.get("sub"))
 
-    def _refuse_reuse(self, user_id: str | None) -> NoReturn:
+        The moment of spending is recorded first, so a presenter that loses
+        the race always finds it.
+        """
+        _refresh_token_denylist().revoke(self._race_key(payload), _REFRESH_RACE_SECONDS)
+        if not self._revoke_refresh_payload(payload):
+            self._refuse_reuse(payload, same_browser=same_browser)
+
+    @staticmethod
+    def _race_key(payload: dict) -> str:
+        return f"just-spent:{payload.get('jti')}"
+
+    def _refuse_reuse(self, payload: dict, *, same_browser: bool) -> NoReturn:
         """Fence the family of a refresh token presented twice.
 
         The thief and the victim each hold a copy and one of them is
         presenting a token that has already been spent. Fencing kills the
         attacker's descendant chain too; the legitimate user signs in again
         and mints a post-fence token.
+
+        ``same_browser``: the token came from the httpOnly cookie. Spent in
+        the last few seconds, it is two tabs or a reload, so it is refused
+        without ending the session.
         """
+        if same_browser and _refresh_token_denylist().is_revoked(
+            self._race_key(payload)
+        ):
+            raise SessionRefreshedException
+        user_id = payload.get("sub")
         self._revoke_token_family(user_id)
         logger.warning(
             "Refresh-token reuse detected; revoked token family",

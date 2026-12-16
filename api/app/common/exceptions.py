@@ -56,6 +56,8 @@ class AppException(Exception):
         self.detail = detail
         self.error_code = error_code or self.__class__.__name__
         self.extra = extra or {}
+        #: Response headers to send with the error (not part of the body).
+        self.headers: dict[str, str] = {}
         super().__init__(detail)
 
 
@@ -135,6 +137,21 @@ class OrganisationMismatchException(AppException):
                 "in the organisation you are signed in to."
             ),
             error_code="ORGANISATION_MISMATCH",
+        )
+
+
+class SessionRefreshedException(AppException):
+    """The refresh token was spent a moment ago by the same browser (409).
+
+    Another tab refreshed, or a reload cut off the first response. Nothing is
+    issued; the client tries again and presents the cookie it now holds.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your session was just refreshed. Try again.",
+            error_code="SESSION_REFRESHED",
         )
 
 
@@ -490,7 +507,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
         # Surface a Retry-After header for backoff-bearing responses
         # (429 rate limit, 503 export saturation) so clients honour it.
-        headers = _get_cors_headers(request)
+        headers = {**_get_cors_headers(request), **exc.headers}
         retry_after = exc.extra.get("retry_after")
         if retry_after is not None:
             headers["Retry-After"] = str(retry_after)

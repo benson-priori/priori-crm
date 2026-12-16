@@ -31,6 +31,7 @@ Each ADR follows [`0000-template.md`](0000-template.md): **Status · Context · 
 | [0020](0020-onboarding-planned-deals-and-the-sales-desk-dashboard.md) | Onboarding, planned deals and the Sales Desk dashboard | Accepted |
 | [0021](0021-customers-billed-in-several-currencies.md) | A customer can be billed in several currencies | Accepted |
 | [0022](0022-documents-and-email.md) | One look for every document, and one way to email it | Accepted |
+| [0023](0023-session-cookie.md) | The refresh token can live in an httpOnly cookie | Accepted |
 
 > 0012 is reserved by `duo/feature/67-context-aware-access-control`
 > (context-aware access control / ABAC), not yet merged.

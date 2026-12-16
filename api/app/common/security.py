@@ -55,6 +55,7 @@ def create_refresh_token(
     organisation_id: str | None = None,
     auth_time: datetime | None = None,
     lifetime: timedelta | None = None,
+    remember: bool = False,
 ) -> tuple[str, str, datetime]:
     """Create a JWT refresh token.
 
@@ -67,7 +68,8 @@ def create_refresh_token(
     claim), so a refresh stays in it. ``auth_time`` is when the person
     signed in, carried across refreshes so an organisation's maximum
     session length can end the session; ``lifetime`` defaults to the
-    configured refresh lifetime.
+    configured refresh lifetime. ``remember`` records that the person asked to
+    stay signed in, so a rotated token keeps the same kind of cookie.
     """
     now = datetime.now(UTC)
     expire = now + (
@@ -86,6 +88,8 @@ def create_refresh_token(
     }
     if organisation_id:
         payload["org"] = organisation_id
+    if remember:
+        payload["remember"] = True
     token = jwt.encode(
         payload, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM
     )

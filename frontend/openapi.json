@@ -8353,13 +8353,18 @@
         "description": "Logout request: the refresh token to revoke.",
         "properties": {
           "refresh_token": {
-            "title": "Refresh Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The refresh token. Leave out when the session is in a cookie.",
+            "title": "Refresh Token"
           }
         },
-        "required": [
-          "refresh_token"
-        ],
         "title": "LogoutRequest",
         "type": "object"
       },
@@ -15093,15 +15098,22 @@
         "type": "object"
       },
       "RefreshResponse": {
-        "description": "Response for token refresh.\n\nReturns a rotated token pair: the presented refresh token is\nrevoked server-side, so the new refresh token must be persisted by the\nclient and used for the next refresh.",
+        "description": "Response for token refresh.\n\nReturns a rotated token pair: the presented refresh token is\nrevoked server-side, so the new refresh token must be persisted by the\nclient and used for the next refresh. It is null when the session is in a\ncookie, which the response has already replaced.",
         "properties": {
           "access_token": {
             "title": "Access Token",
             "type": "string"
           },
           "refresh_token": {
-            "title": "Refresh Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
           },
           "token_type": {
             "default": "bearer",
@@ -15110,8 +15122,7 @@
           }
         },
         "required": [
-          "access_token",
-          "refresh_token"
+          "access_token"
         ],
         "title": "RefreshResponse",
         "type": "object"
@@ -15120,13 +15131,18 @@
         "description": "Token refresh request.",
         "properties": {
           "refresh_token": {
-            "title": "Refresh Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The refresh token. Leave out when the session is in a cookie.",
+            "title": "Refresh Token"
           }
         },
-        "required": [
-          "refresh_token"
-        ],
         "title": "RefreshTokenRequest",
         "type": "object"
       },
@@ -16751,6 +16767,12 @@
             "format": "uuid",
             "title": "Organisation Id",
             "type": "string"
+          },
+          "remember_me": {
+            "default": false,
+            "description": "Stay signed in after the browser closes. Only for clients that keep the session in a cookie (X-Session-Cookie header).",
+            "title": "Remember Me",
+            "type": "boolean"
           }
         },
         "required": [
@@ -17450,15 +17472,22 @@
             "type": "string"
           },
           "refresh_token": {
-            "maxLength": 4096,
-            "minLength": 1,
-            "title": "Refresh Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The refresh token. Leave out when the session is in a cookie.",
+            "title": "Refresh Token"
           }
         },
         "required": [
-          "organisation_id",
-          "refresh_token"
+          "organisation_id"
         ],
         "title": "SwitchOrganisationRequest",
         "type": "object"
@@ -17818,7 +17847,7 @@
         "type": "string"
       },
       "TokenResponse": {
-        "description": "A token pair for one organisation (none for a platform operator).",
+        "description": "A token pair for one organisation (none for a platform operator).\n\n``refresh_token`` is null when the session is in a cookie.",
         "properties": {
           "access_token": {
             "title": "Access Token",
@@ -17842,8 +17871,15 @@
             "type": "array"
           },
           "refresh_token": {
-            "title": "Refresh Token",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refresh Token"
           },
           "token_type": {
             "default": "bearer",
@@ -17856,7 +17892,6 @@
         },
         "required": [
           "access_token",
-          "refresh_token",
           "user"
         ],
         "title": "TokenResponse",
@@ -19251,6 +19286,12 @@
             ],
             "description": "Slug of the organisation to land in (from a link's ``?org=``); ignored when the person is not a member.",
             "title": "Organisation"
+          },
+          "remember_me": {
+            "default": false,
+            "description": "Stay signed in after the browser closes. Only for clients that keep the session in a cookie (X-Session-Cookie header).",
+            "title": "Remember Me",
+            "type": "boolean"
           }
         },
         "required": [
@@ -19607,7 +19648,7 @@
     },
     "/api/v1/auth/refresh": {
       "post": {
-        "description": "Rotate tokens: issue a new access + refresh pair.\n\nThe presented refresh token is revoked, so the client must store and use\nthe returned refresh token for its next refresh.",
+        "description": "Rotate tokens: issue a new access + refresh pair.\n\nThe presented refresh token is revoked, so the client must store and use\nthe returned refresh token for its next refresh. With ``X-Session-Cookie``\nthe cookie is read and replaced instead.",
         "operationId": "refresh_token_api_v1_auth_refresh_post",
         "requestBody": {
           "content": {
