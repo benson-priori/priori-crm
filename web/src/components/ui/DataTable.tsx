@@ -1,0 +1,172 @@
+import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
+
+import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
+import type { List } from "@/hooks/useList";
+import { cn } from "@/lib/cn";
+import { errorMessage } from "@/lib/errors";
+
+export interface Column<T> {
+  /** Unique in the table. */
+  key: string;
+  header: string;
+  cell: (row: T) => ReactNode;
+  /** Amounts and counts line up on the right. */
+  align?: "end";
+  /** On phones a row is a card: leave this out of it. */
+  hideOnPhone?: boolean;
+}
+
+interface DataTableProps<T> {
+  /** What the table lists, read out to screen readers. */
+  label: string;
+  columns: readonly Column<T>[];
+  rows: readonly T[];
+  rowKey: (row: T) => string;
+  /** Makes the whole row open this address. The first column is the link. */
+  rowLink?: (row: T) => string;
+  /** The `⋯` menu at the end of the row. */
+  actions?: (row: T) => ReactNode;
+  /** Marks rows that need attention, such as overdue ones. */
+  flagged?: (row: T) => boolean;
+  /** Newer rows are on their way. */
+  refreshing?: boolean;
+}
+
+/**
+ * Rows and columns. At 720px and below each row becomes a card: the first
+ * column is its title and the others show their header beside the value.
+ * The roles keep it a table for screen readers when it is drawn as cards.
+ */
+export function DataTable<T>({
+  label,
+  columns,
+  rows,
+  rowKey,
+  rowLink,
+  actions,
+  flagged,
+  refreshing = false,
+}: DataTableProps<T>) {
+  return (
+    <div className="overflow-x-auto rounded-card bg-surface shadow-card">
+      <table
+        role="table"
+        aria-label={label}
+        aria-busy={refreshing}
+        className={cn(
+          "w-full border-collapse text-base transition-opacity max-md:block",
+          refreshing && "opacity-60"
+        )}
+      >
+        <thead role="rowgroup" className="max-md:sr-only">
+          <tr role="row" className="table-head border-b border-line">
+            {columns.map((column) => (
+              <th
+                key={column.key}
+                role="columnheader"
+                scope="col"
+                className={cn(
+                  "px-4 py-2.5 whitespace-nowrap",
+                  column.align === "end" ? "text-end" : "text-start"
+                )}
+              >
+                {column.header}
+              </th>
+            ))}
+            {actions && (
+              <th role="columnheader" scope="col" className="w-0 px-4">
+                <span className="sr-only">Actions</span>
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody role="rowgroup" className="max-md:block">
+          {rows.map((row) => (
+            <tr
+              key={rowKey(row)}
+              role="row"
+              className={cn(
+                "relative border-b border-line last:border-0 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-1 max-md:p-3.5",
+                rowLink && "hover:bg-hover",
+                flagged?.(row) && "shadow-[inset_3px_0_0_var(--color-bad)]"
+              )}
+            >
+              {columns.map((column, index) => (
+                <td
+                  key={column.key}
+                  role="cell"
+                  className={cn(
+                    "px-4 py-3 align-middle compact:py-2 max-md:p-0 compact:max-md:p-0",
+                    column.align === "end" && "figures md:text-end",
+                    column.hideOnPhone && "max-md:hidden",
+                    index === 0
+                      ? "font-medium text-head"
+                      : "max-md:col-span-full max-md:flex max-md:justify-between max-md:gap-3"
+                  )}
+                >
+                  {index > 0 && (
+                    <span aria-hidden className="text-xs text-muted md:hidden">
+                      {column.header}
+                    </span>
+                  )}
+                  {index === 0 && rowLink ? (
+                    // The link covers the row; what sits above it stays usable.
+                    <Link
+                      to={rowLink(row)}
+                      className="after:absolute after:inset-0 hover:text-accent"
+                    >
+                      {column.cell(row)}
+                    </Link>
+                  ) : (
+                    column.cell(row)
+                  )}
+                </td>
+              ))}
+              {actions && (
+                <td
+                  role="cell"
+                  className="relative w-0 px-4 text-end max-md:col-start-2 max-md:row-start-1 max-md:w-auto max-md:p-0"
+                >
+                  {actions(row)}
+                </td>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/** A DataTable for `useList`, with its loading, empty and failed states. */
+export function ListTable<T>({
+  list,
+  empty,
+  ...table
+}: Omit<DataTableProps<T>, "rows" | "refreshing"> & {
+  list: List<T>;
+  /** Shown when there is nothing yet. A search without results says so itself. */
+  empty: { title: string; message?: string; action?: ReactNode };
+}) {
+  const { items, loading, refreshing, error, reload, narrowed } = list;
+  if (items.length > 0 && !error) {
+    return <DataTable {...table} rows={items} refreshing={refreshing} />;
+  }
+  return (
+    <div className="rounded-card bg-surface shadow-card">
+      {error ? (
+        <ErrorState message={errorMessage(error)} onRetry={reload} />
+      ) : loading ? (
+        <LoadingState />
+      ) : narrowed ? (
+        <EmptyState
+          title="Nothing found"
+          message="Nothing matches this search and these filters."
+        />
+      ) : (
+        <EmptyState {...empty} />
+      )}
+    </div>
+  );
+}
