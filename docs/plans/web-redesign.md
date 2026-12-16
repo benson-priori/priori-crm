@@ -21,6 +21,15 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Differences from the prototype:** the faintest grey is only for decoration because it is too hard to read as text, every control has a visible focus outline, and the "New" menu waits until its screens exist.
 - **How to build a screen:** [`web/README.md`](../../web/README.md).
 
+## Decisions (16 Dec 2026, Organisations and Settings)
+
+- **Layout:** Settings has a side list of pages in four groups, each with its own address. On phones it is one picker. The prototype has two cards on one page, which could not hold everything the API can set.
+- **Two document colours:** the primary and accent colour are for documents only. The app's own saved colours stay as they are.
+- **Organisations list:** shows full details of every organisation the person is an admin of, through `GET /owner/organisations`. Where they are not an admin it shows only the name and their role.
+- **Removing an organisation** hides it from everyone and keeps its records. Only the platform operator can bring it back. The name must be typed to confirm.
+- **Branding:** the prototype's light accents were darkened until white text is readable on them, as the API requires. SVG logos are refused.
+- **Document preview:** an example without figures, and the newest real draft invoice as a PDF. The API has no example document.
+
 ## 1. What we keep from `frontend/`
 
 The plumbing is sound and already secure by design:
@@ -88,7 +97,7 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 ## 6. Build order (from handoff §11, adjusted)
 
 1. **Built:** foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
-2. Organisations and Settings, within what the API supports today.
+2. **Built:** Organisations and Settings, with My preferences.
 3. Customers, quotes, invoices and payments.
 4. Statements.
 5. Vendors, expenses and POs, against the current PO model until the backend decision is made.

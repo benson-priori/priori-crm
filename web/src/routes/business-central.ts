@@ -3,6 +3,7 @@ import type { RouteObject } from "react-router-dom";
 import { SECTIONS } from "@/lib/sections";
 import { page } from "@/routes/lazy";
 import { section } from "@/routes/section";
+import { settingsRoutes } from "@/routes/settings";
 
 /** Accounting. Each step of the plan gives its sections their pages here. */
 export const businessCentralRoutes: RouteObject = {
@@ -20,8 +21,12 @@ export const businessCentralRoutes: RouteObject = {
     section(SECTIONS.salesReport),
     section(SECTIONS.purchasesReport),
     section(SECTIONS.taxReport),
-    section(SECTIONS.settings),
-    section(SECTIONS.organisations),
-    section(SECTIONS.preferences),
+    settingsRoutes,
+    section(SECTIONS.preferences, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/preferences/PreferencesPage")),
+      },
+    ]),
   ],
 };

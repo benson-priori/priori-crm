@@ -1,39 +1,18 @@
-import { Building2, ChevronsUpDown } from "lucide-react";
-import { useState } from "react";
-
+import { Building2, ChevronsUpDown, Plus } from "lucide-react";
 import { Avatar } from "@/components/ui/Avatar";
 import { Menu } from "@/components/ui/Menu";
 import { Spinner } from "@/components/ui/Spinner";
-import { DISCARD_CHANGES, hasUnsavedChanges } from "@/hooks/useUnsavedChanges";
-import { errorMessage, isCancelled } from "@/lib/errors";
+import { useSwitchOrganisation } from "@/hooks/useSwitchOrganisation";
 import { ROLE_LABELS, toRole } from "@/lib/roles";
-import { SECTIONS } from "@/lib/sections";
-import { useAuth } from "@/providers/auth-context";
-import { useConfirm, useToast } from "@/providers/feedback-context";
+import { ADD_ORGANISATION, SECTIONS } from "@/lib/sections";
 import { useOrganisation } from "@/providers/organisation-context";
 import { useOwnerProfile } from "@/providers/owner-profile-context";
 
 /** The organisation at the top of the menu, and moving to another one. */
 export function OrganisationMenu({ area }: { area: string }) {
   const { context, can } = useOrganisation();
-  const { switchTo } = useAuth();
-  const confirm = useConfirm();
-  const toast = useToast();
-  const [switching, setSwitching] = useState(false);
+  const { move, switching } = useSwitchOrganisation();
   const { organisation, organisations } = context;
-
-  const move = async (id: string) => {
-    if (id === organisation.id || switching) return;
-    if (hasUnsavedChanges() && !(await confirm(DISCARD_CHANGES))) return;
-    setSwitching(true);
-    try {
-      // Every page is replaced once it has moved, this one included.
-      await switchTo(id);
-    } catch (error) {
-      setSwitching(false);
-      if (!isCancelled(error)) toast.error(errorMessage(error));
-    }
-  };
 
   const brand = (
     <>
@@ -69,6 +48,7 @@ export function OrganisationMenu({ area }: { area: string }) {
           onSelect: () => void move(id),
         })),
         manage && { separator: true },
+        manage && { label: "Add organisation", icon: Plus, to: ADD_ORGANISATION },
         manage && {
           label: "Manage organisations",
           icon: Building2,
