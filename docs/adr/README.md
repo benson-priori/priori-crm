@@ -30,6 +30,7 @@ Each ADR follows [`0000-template.md`](0000-template.md): **Status · Context · 
 | [0019](0019-sales-desk-quotes.md) | Sales Desk quotes are separate from Business Central quotes | Accepted |
 | [0020](0020-onboarding-planned-deals-and-the-sales-desk-dashboard.md) | Onboarding, planned deals and the Sales Desk dashboard | Accepted |
 | [0021](0021-customers-billed-in-several-currencies.md) | A customer can be billed in several currencies | Accepted |
+| [0022](0022-documents-and-email.md) | One look for every document, and one way to email it | Accepted |
 
 > 0012 is reserved by `duo/feature/67-context-aware-access-control`
 > (context-aware access control / ABAC), not yet merged.
