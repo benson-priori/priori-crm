@@ -23,7 +23,7 @@ The Sales Desk used the customer list as its company list. To open a deal, someo
 - Only an open deal changes stage. A closed deal keeps its stage, probability, company and currency until it is reopened. Closed deals cannot be deleted.
 - Losing a deal needs a reason; winning one does not.
 - A deal is stalled when nothing was logged on it for more than 14 days. High-value thresholds are a Sales Desk setting per currency.
-- Winning a deal starts an onboarding, unless the company has one under way or the deal already had one.
+- Winning a deal starts an onboarding, unless the company has one under way (ADR-0020).
 - Totals are in one currency and leave the others out. They are never converted in the pipeline.
 
 ## Consequences

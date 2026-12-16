@@ -49,6 +49,9 @@ plus the cross-cutting models in `api/app/common/`.
 | `deal_activities` | A deal's history, append-only | `type`, `stage_label`, `note`, `activity_date`, `author_id` (null when the system wrote it) |
 | `sales_quotes` | Offers on a deal, before tax (ADR-0019) | `quote_number` (unique per organisation, shared sequence with `quotes`), `deal_id`, `currency`, `status` (`draft|sent|accepted|declined|synced`), `valid_until`, `annual_discount_pct`, `list_total`, `annual_total`, `one_off_total`, `synced_quote_id` (unique; the Business Central quote), `version` |
 | `sales_quote_lines` | Their lines as priced | `product_id`, `product_name`, `kind`, `billing` (`annual|monthly|once`), `quantity`, `discount_pct`, `list_price`, `unit_price`, `line_total` |
+| `planned_deals` | Deals for later, and parked ones (ADR-0020) | `company_id`, `title`, `type` (`nurture|parked`), `engage_on`, `est_value` + `currency`, `deal_id` (nullable, unique; the deal it became or holds), `moved_at`, `version`; row-level security |
+| `onboardings` | Setting up a new customer | `company_id`, `deal_id` (nullable), `owner_id`, `start_on`, `target_on` (null on old ones), `notes`, `completed_at`, `version`; row-level security |
+| `onboarding_tasks` | Its checklist, copied from the settings | `position`, `label`, `done`, `waiting` (on the customer), `note` |
 
 ### Purchases (payables)
 
