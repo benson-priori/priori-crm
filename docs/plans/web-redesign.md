@@ -30,6 +30,19 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Branding:** the prototype's light accents were darkened until white text is readable on them, as the API requires. SVG logos are refused.
 - **Document preview:** an example without figures, and the newest real draft invoice as a PDF. The API has no example document.
 
+## Decisions (16 Dec 2026, customers, quotes, invoices and payments)
+
+- **Payments page:** every payment received, in one searchable list. The prototype only shows payments on an invoice.
+- **Voiding:** a manager or admin can void a wrong payment and must say why. It stays in the history and counts in no total, past periods included. Payments are never edited or deleted.
+- **Draft quotes** can be deleted after their date too.
+- **VAT is set on each line.** New lines follow the customer's tax treatment, or start at 16% in KES and zero-rated in other currencies. Documents made with VAT on the whole document keep it until someone unticks it.
+- **Currencies:** lists show every currency with a filter. Totals are per currency and never added.
+- **Customer credit** is its own line. A customer's balance in a list is the API's figure, which takes off credit in the same currency.
+- **Exchange rate:** set on the invoice's page by managers and admins. Until then the rate in Settings is used and marked as an estimate.
+- **Due dates** follow the customer's terms, and quotes the validity days in Settings, until someone types a date.
+- **Bulk actions** apply only to the ticked rows that allow them, and the button says how many.
+- **Customer statement:** no link until step 4 builds the screen.
+
 ## 1. What we keep from `frontend/`
 
 The plumbing is sound and already secure by design:
@@ -98,7 +111,7 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 
 1. **Built:** foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
 2. **Built:** Organisations and Settings, with My preferences.
-3. Customers, quotes, invoices and payments.
+3. **Built:** Customers, quotes, invoices and payments.
 4. Statements.
 5. Vendors, expenses and POs, against the current PO model until the backend decision is made.
 6. Reports, then the Dashboard.

@@ -5,6 +5,12 @@ import type { RouteHandle } from "@/components/layout/Shell";
 import type { Section } from "@/lib/sections";
 import { NotBuiltPage } from "@/pages/NotBuiltPage";
 
+/** Pages with a guard of their own, such as a tab that needs another module. */
+export const guarded = (by: Section, children: RouteObject[]): RouteObject => ({
+  element: <RequireAccess section={by} />,
+  children,
+});
+
 /**
  * A section of the app: its address, guard and breadcrumb. `children` are
  * its pages, relative to its address. Without them it says it is not ready.

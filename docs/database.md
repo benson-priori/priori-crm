@@ -30,7 +30,7 @@ plus the cross-cutting models in `api/app/common/`.
 | `quote_line_items` | Quote lines | `line_number` (unique per quote), `quantity > 0`, `line_total`, `tax_type`, `tax_amount`, `product_id` (nullable; composite FK `(owner_profile_id, product_id)` to `products`, `ON DELETE RESTRICT`) |
 | `invoices` | Issued invoices | `invoice_number`/`invoice_reference` (unique), `status` (`draft|sent|partial|paid|overdue|canceled`), `total_due`, `amount_paid`, `balance_due` (signed), `owner_snapshot_id`, `version` |
 | `invoice_line_items` | Invoice lines | same shape as quote lines, including `product_id` |
-| `payments` | Payments against an invoice | `amount > 0`, `payment_date`, `payment_method`, `reference` |
+| `payments` | Payments against an invoice | `amount > 0`, `payment_date`, `payment_method`, `reference`, `voided_at`, `voided_by`, `void_reason` (a voided payment stays but counts in no total) |
 
 
 ### Catalogue

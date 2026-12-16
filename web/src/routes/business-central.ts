@@ -2,7 +2,7 @@ import type { RouteObject } from "react-router-dom";
 
 import { SECTIONS } from "@/lib/sections";
 import { page } from "@/routes/lazy";
-import { section } from "@/routes/section";
+import { guarded, section } from "@/routes/section";
 import { settingsRoutes } from "@/routes/settings";
 
 /** Accounting. Each step of the plan gives its sections their pages here. */
@@ -10,7 +10,40 @@ export const businessCentralRoutes: RouteObject = {
   lazy: page(() => import("@/components/layout/BusinessCentralShell")),
   children: [
     section(SECTIONS.dashboard),
-    section(SECTIONS.customers),
+    section(SECTIONS.customers, [
+      { index: true, lazy: page(() => import("@/pages/customers/CustomersPage")) },
+      { path: "new", lazy: page(() => import("@/pages/customers/NewCustomerPage")) },
+      {
+        path: ":id/edit",
+        lazy: page(() => import("@/pages/customers/EditCustomerPage")),
+      },
+      {
+        path: ":id",
+        lazy: page(() => import("@/pages/customers/CustomerPage")),
+        children: [
+          {
+            index: true,
+            lazy: page(() => import("@/pages/customers/CustomerOverview")),
+          },
+          guarded(SECTIONS.quotes, [
+            {
+              path: "quotes",
+              lazy: page(() => import("@/pages/customers/CustomerQuotes")),
+            },
+          ]),
+          guarded(SECTIONS.invoices, [
+            {
+              path: "invoices",
+              lazy: page(() => import("@/pages/customers/CustomerInvoices")),
+            },
+            {
+              path: "payments",
+              lazy: page(() => import("@/pages/customers/CustomerPayments")),
+            },
+          ]),
+        ],
+      },
+    ]),
     section(SECTIONS.quotes, [
       { index: true, lazy: page(() => import("@/pages/quotes/QuotesPage")) },
       { path: "new", lazy: page(() => import("@/pages/quotes/NewQuotePage")) },

@@ -33,9 +33,10 @@ The dev server passes `/api` on to `http://localhost:8000`; set `API_PROXY_TARGE
 |---|---|
 | `src/lib` | Plain TypeScript, no React components. Files that are tested import each other relatively, with `.ts`. |
 | `src/services` | One file per area of the API |
-| `src/hooks` | `useResource`, `useList`, `useEditForm`, `useUnsavedChanges`, `useObjectUrl` and more |
+| `src/hooks` | `useResource`, `useList`, `useSelection`, `useAction`, `useEditForm`, `useUnsavedChanges` and more |
 | `src/providers` | Session, organisation, owner profile, confirmations and toasts |
 | `src/components/ui` | The shared components |
+| `src/components/documents` | Quotes, invoices and purchase orders: editor, view, list, email |
 | `src/components/layout`, `guards` | The two shells and who may open what |
 | `src/pages` | One default export per page, loaded when opened |
 | `src/routes` | The routes, per area |
@@ -54,6 +55,12 @@ section(SECTIONS.customers, [
   { path: ":id", lazy: page(() => import("@/pages/customers/DetailPage")) },
 ]),
 ```
+
+**Lists** keep their search, filters and page in the address. Use `ListToolbar` with `CurrencyFilter`, `FilterSelect` and `DateFilter`. For bulk actions, pass a `useSelection` to the table and show a `BulkBar`.
+
+**Buttons that call the API** go through `useAction`: it blocks a second click, and shows the API's message if it refuses.
+
+**Documents** share `DocumentEditor`, `DocumentView`, `DocumentList` and `EmailDialog`. They know nothing about customers: the page passes in who the document is for. The API works out every total, through `useDocumentTotals` while someone types.
 
 ## Add a form
 
