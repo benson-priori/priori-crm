@@ -1,104 +1,195 @@
-"""Onboarding API endpoints (Sales Desk delivery checklists).
+"""Sales Desk onboarding endpoints.
 
-Checklists are never created through this API — creation happens
-automatically, inside the same transaction, when a deal is closed WON
-(see ``DealService.close``). Every mutation returns the full updated
-record with server-recomputed percent + counts so the UI's optimistic
-update (#48) can reconcile.
+Winning a deal starts an onboarding; one can also be started by hand.
 """
 
-import logging
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Path, Query
+from fastapi import APIRouter, Query, status
 
 from app.common.dependencies import OnboardingServiceDep
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.routing import CommitOnSuccessRoute
-from app.modules.onboarding.schemas import OnboardingResponse
-
-logger = logging.getLogger(__name__)
+from app.constants.enums import OnboardingTab
+from app.modules.onboarding.schemas import (
+    OnboardingResponse,
+    OnboardingStart,
+    OnboardingSummary,
+    OnboardingTaskCreate,
+    OnboardingTaskUpdate,
+    OnboardingUpdate,
+)
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
+
+_NOT_FOUND: dict[int | str, dict[str, Any]] = {
+    404: {"description": "Onboarding not found"}
+}
+_DONE: dict[int | str, dict[str, Any]] = {
+    400: {"description": "The onboarding is complete; reopen it first"}
+}
+
+OwnerFilter = Annotated[UUID | None, Query(alias="ownerId")]
+CompanyFilter = Annotated[UUID | None, Query(alias="companyId")]
+SearchFilter = Annotated[
+    str | None, Query(max_length=200, description="Company or deal name")
+]
 
 
 @router.get(
     "",
     response_model=PaginatedResponse[OnboardingResponse],
-    summary="List onboarding checklists",
-    description=(
-        "Paginated onboarding list (newest first) with optional search on "
-        "company name, contact or plan label. Percent complete and the "
-        "'N of 7 tasks complete' counts are server-computed."
-    ),
-    responses={
-        200: {"description": "List of onboarding checklists"},
-        400: {"description": "Invalid query parameters"},
-    },
+    summary="List onboardings",
+    description="Active ones by go-live date, then completed ones, latest first.",
 )
 def list_onboardings(
     service: OnboardingServiceDep,
-    page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
-    per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    search: Annotated[
-        str | None,
-        Query(description="Search company name, contact or plan label"),
-    ] = None,
-    with_total: Annotated[
-        bool,
-        Query(
-            alias="withTotal",
-            description="Include total/total_pages (runs a COUNT(*); off by default)",
-        ),
-    ] = False,
+    tab: OnboardingTab = OnboardingTab.ALL,
+    owner_id: OwnerFilter = None,
+    company_id: CompanyFilter = None,
+    search: SearchFilter = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 10,
+    with_total: Annotated[bool, Query(alias="withTotal")] = False,
 ) -> PaginatedResponse[OnboardingResponse]:
-    """List onboarding checklists with pagination and search."""
-    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    return service.list_onboardings(params, search=search)
+    return service.list_onboardings(
+        PaginationParams(page=page, per_page=per_page, with_total=with_total),
+        tab=tab,
+        owner_id=owner_id,
+        company_id=company_id,
+        search=search,
+    )
+
+
+@router.get(
+    "/summary", response_model=OnboardingSummary, summary="Onboarding header figures"
+)
+def get_summary(
+    service: OnboardingServiceDep,
+    owner_id: OwnerFilter = None,
+    company_id: CompanyFilter = None,
+    search: SearchFilter = None,
+) -> OnboardingSummary:
+    return service.summary(owner_id=owner_id, company_id=company_id, search=search)
 
 
 @router.post(
-    "/{onboarding_id}/tasks/{position}/toggle",
+    "",
     response_model=OnboardingResponse,
-    summary="Toggle one checklist task",
+    status_code=status.HTTP_201_CREATED,
+    summary="Start an onboarding",
     description=(
-        "Flip the done flag of the step at the given 1-based position. "
-        "Returns the updated record with server-recomputed percent and "
-        "'N of 7' counts so an optimistic UI update can reconcile."
+        "Copies the checklist in Settings and links the company's latest won deal. "
+        "A company has one active onboarding at a time."
     ),
     responses={
-        200: {"description": "Task toggled; updated record returned"},
-        404: {"description": "Onboarding or task position not found"},
+        400: {"description": "One is under way, or the go-live is before the start"},
+        404: {"description": "Company or owner not found"},
     },
 )
-def toggle_onboarding_task(
-    onboarding_id: UUID,
-    position: Annotated[int, Path(ge=1, description="1-based step position")],
-    service: OnboardingServiceDep,
+def start_onboarding(
+    body: OnboardingStart, service: OnboardingServiceDep
 ) -> OnboardingResponse:
-    """Toggle a task's completion (done flag + completion timestamp)."""
-    onboarding = service.toggle_task(onboarding_id, position)
-    return service.build_response(onboarding)
+    return service.build_response(service.start(body))
+
+
+@router.get(
+    "/{onboarding_id}",
+    response_model=OnboardingResponse,
+    summary="Get an onboarding",
+    responses=_NOT_FOUND,
+)
+def get_onboarding(
+    onboarding_id: UUID, service: OnboardingServiceDep
+) -> OnboardingResponse:
+    return service.build_response(service.get_by_id(onboarding_id))
+
+
+@router.patch(
+    "/{onboarding_id}",
+    response_model=OnboardingResponse,
+    summary="Change the owner, dates or notes",
+    responses={
+        **_NOT_FOUND,
+        400: {"description": "The go-live is before the start"},
+        409: {"description": "Someone else changed it first"},
+    },
+)
+def update_onboarding(
+    onboarding_id: UUID,
+    body: OnboardingUpdate,
+    service: OnboardingServiceDep,
+    expected_version: Annotated[int, Query(alias="expectedVersion", ge=1)],
+) -> OnboardingResponse:
+    return service.build_response(service.update(onboarding_id, body, expected_version))
 
 
 @router.post(
     "/{onboarding_id}/complete",
     response_model=OnboardingResponse,
     summary="Mark an onboarding complete",
-    description=(
-        "Mark every remaining step done and stamp the checklist complete. "
-        "Returns the updated record with server-recomputed percent + counts."
-    ),
-    responses={
-        200: {"description": "Onboarding marked complete"},
-        400: {"description": "Onboarding is already complete"},
-        404: {"description": "Onboarding not found"},
-    },
+    responses={**_NOT_FOUND, 400: {"description": "Already complete, or open tasks"}},
 )
 def complete_onboarding(
     onboarding_id: UUID, service: OnboardingServiceDep
 ) -> OnboardingResponse:
-    """Mark an onboarding checklist complete."""
-    onboarding = service.mark_complete(onboarding_id)
-    return service.build_response(onboarding)
+    return service.build_response(service.complete(onboarding_id))
+
+
+@router.post(
+    "/{onboarding_id}/reopen",
+    response_model=OnboardingResponse,
+    summary="Reopen a completed onboarding",
+    responses={
+        **_NOT_FOUND,
+        400: {"description": "Not complete, or the company has another under way"},
+    },
+)
+def reopen_onboarding(
+    onboarding_id: UUID, service: OnboardingServiceDep
+) -> OnboardingResponse:
+    return service.build_response(service.reopen(onboarding_id))
+
+
+@router.post(
+    "/{onboarding_id}/tasks",
+    response_model=OnboardingResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a task at the end",
+    responses={**_NOT_FOUND, **_DONE},
+)
+def add_task(
+    onboarding_id: UUID, body: OnboardingTaskCreate, service: OnboardingServiceDep
+) -> OnboardingResponse:
+    return service.build_response(service.add_task(onboarding_id, body.label))
+
+
+@router.patch(
+    "/{onboarding_id}/tasks/{task_id}",
+    response_model=OnboardingResponse,
+    summary="Tick a task off, mark it waiting, rename it or add a note",
+    responses={404: {"description": "Onboarding or task not found"}, **_DONE},
+)
+def update_task(
+    onboarding_id: UUID,
+    task_id: UUID,
+    body: OnboardingTaskUpdate,
+    service: OnboardingServiceDep,
+) -> OnboardingResponse:
+    return service.build_response(service.update_task(onboarding_id, task_id, body))
+
+
+@router.delete(
+    "/{onboarding_id}/tasks/{task_id}",
+    response_model=OnboardingResponse,
+    summary="Remove a task; the last one stays",
+    responses={
+        404: {"description": "Onboarding or task not found"},
+        400: {"description": "Complete, or it is the only task"},
+    },
+)
+def remove_task(
+    onboarding_id: UUID, task_id: UUID, service: OnboardingServiceDep
+) -> OnboardingResponse:
+    return service.build_response(service.remove_task(onboarding_id, task_id))

@@ -304,7 +304,7 @@ class TestSalesDeskHistory:
             manager,
             "sales_desk",
             {
-                "repTargets": {},
+                "repQuotas": {},
                 "stageProbabilities": {
                     "activation": "0.10",
                     "qualification": "0.25",
@@ -322,7 +322,7 @@ class TestSalesDeskHistory:
             manager,
             "sales_desk",
             {
-                "repTargets": {},
+                "repQuotas": {},
                 "stageProbabilities": {
                     "activation": "0.1",
                     "qualification": "0.25",
@@ -333,3 +333,25 @@ class TestSalesDeskHistory:
         )
         assert resp.status_code == 200
         assert db.query(OrganisationSettingsHistory).count() == before
+
+    def test_quotas_are_per_person_and_currency(self, client, db):
+        manager = _seed_user(db, UserRole.MANAGER)
+        rep = str(manager.id)
+        saved = _save(
+            client,
+            manager,
+            "sales_desk",
+            {
+                "defaultRepQuota": {"USD": "1000", "KES": "5000"},
+                "repQuotas": {rep: {"USD": "2000.005"}},
+            },
+        ).json()["value"]
+        assert saved["defaultRepQuota"] == {"KES": "5000.00", "USD": "1000.00"}
+        assert saved["repQuotas"] == {rep: {"USD": "2000.00"}}
+        for wrong in (
+            {"defaultRepQuota": {"USD": "-1"}},
+            {"defaultRepQuota": {"dollars": "1"}},
+            {"repQuotas": {"someone": {"USD": "1"}}},
+            {"repQuotas": {rep: {"USD": "1000000000000"}}},
+        ):
+            assert _save(client, manager, "sales_desk", wrong).status_code == 422

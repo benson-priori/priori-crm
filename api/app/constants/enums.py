@@ -253,11 +253,7 @@ _DEAL_STAGE_LABELS: dict["DealStage", str] = {
     DealStage.NEGOTIATION: "Negotiation",
 }
 
-# Built-in default probabilities, derived from the org-settings seed values
-# (issue #45: probabilities are configurable via the owner settings; this
-# enum property only ever expresses the built-in default so the two layers
-# cannot drift). Org-resolved values live in
-# ``app.modules.owner.service.resolve_deal_stage_probabilities``.
+# The built-in defaults; an organisation's own are in its Sales Desk settings.
 _DEAL_STAGE_PROBABILITIES: dict["DealStage", Decimal] = {
     DealStage(stage): Decimal(probability)
     for stage, probability in DEFAULT_DEAL_STAGE_PROBABILITIES.items()
@@ -351,6 +347,49 @@ class DealFocus(StrEnum):
     FOLLOW_UP_OVERDUE = "follow_up_overdue"
     CLOSING_SOON = "closing_soon"
     STALLED = "stalled"
+
+
+class OnboardingStatus(StrEnum):
+    """Where an onboarding stands. Worked out from its tasks, never stored."""
+
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    WAITING = "waiting"
+    DONE = "done"
+
+
+class OnboardingTab(StrEnum):
+    """Onboarding list tabs. Waiting ones are active too."""
+
+    ACTIVE = "active"
+    WAITING = "waiting"
+    DONE = "done"
+    ALL = "all"
+
+
+class PlannedDealType(StrEnum):
+    """Why a planned deal is in the future pipeline."""
+
+    NURTURE = "nurture"
+    PARKED = "parked"
+
+
+class PlannedDealTab(StrEnum):
+    """Future pipeline tabs. Only ``moved`` shows those in the pipeline."""
+
+    ALL = "all"
+    PARKED = "parked"
+    NURTURE = "nurture"
+    MOVED = "moved"
+
+
+class DashboardPeriod(StrEnum):
+    """Sales Desk dashboard periods."""
+
+    MONTH = "month"
+    QUARTER = "quarter"
+    YEAR = "year"
+    LAST_12_MONTHS = "last_12_months"
 
 
 class CompanyStatus(StrEnum):

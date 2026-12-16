@@ -1,26 +1,4 @@
-"""Sales Desk future pipeline module (issue #40).
-
-Covers:
-- due_state date-boundary behaviour: overdue (< today) / today (== today)
-  / in_days: N (> today) with the chip labels rendered verbatim, all
-  against the org-local accounting date boundary (the UI never does date
-  math), including a boundary flip driven purely by the reporting date;
-- create: engage_on defaults to +90 days server-side, owner validated,
-  audit row written;
-- list: soonest-due ordering, search and owner filters, screen-contract
-  payload (company, contact, note, engage_on, est_arr, owner, due_state,
-  dot_state);
-- summary: header aggregates (count, total est. ARR, due-now) over the
-  same filtered set as the list;
-- notification counts (#45): due nurture (engage_on <= today), upcoming
-  (within 14 days, exclusive of today) and due parked deals — with both
-  window boundaries pinned;
-- the transactional engage flow: customer + open deal at Activation +
-  prospect removal succeed or fail as one unit (no orphan customer when
-  deal creation fails), duplicate-email 409 carrying the existing
-  customer's id (re-submit-linking option), the customer_id link path,
-  and the owner/value fallbacks.
-"""
+"""The future pipeline: planned deals, parked deals, moving and isolation."""
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -29,10 +7,12 @@ from uuid import uuid4
 
 import pytest
 
+from app.common import tenancy
 from app.common.audit import AuditEvent
-from app.common.dependencies import get_current_user
+from app.common.dependencies import get_current_user, token_organisation_id
 from app.common.exceptions import (
     BadRequestException,
+    ForbiddenException,
     NotFoundException,
 )
 from app.common.pagination import PaginationParams
@@ -40,427 +20,322 @@ from app.common.reporting_time import reporting_date
 from app.constants.enums import (
     DealStage,
     DealStatus,
+    ModuleKey,
+    PlannedDealType,
     UserRole,
 )
 from app.main import app
-from app.modules.auth.models import User
-from app.modules.customers.models import Customer
+from app.modules.deals.models import Deal
+from app.modules.deals.schemas import DealUpdate
 from app.modules.deals.service import DealService
-from app.modules.nurture.models import NurtureProspect
-from app.modules.nurture.schemas import (
-    NurtureEngageRequest,
-    NurtureProspectCreate,
-)
-from app.modules.nurture.service import (
-    DEFAULT_ENGAGE_IN_DAYS,
-    UPCOMING_WINDOW_DAYS,
-    NurtureService,
-)
+from app.modules.nurture.models import PlannedDeal
+from app.modules.nurture.schemas import PlannedDealInput
+from app.modules.nurture.service import NurtureService, due_state
+from app.modules.owner.models import OwnerModuleSetting
+from tests.conftest import FIRST_ORGANISATION_ID, create_organisation
 from tests.desk import make_company, make_deal, make_person
 
 API = "/api/v1/nurture"
 
 
-# --------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------
-
-
-def _svc(db, user) -> NurtureService:
-    return NurtureService(db, current_user=user)
-
-
-def _make_prospect(db, owner, **overrides) -> NurtureProspect:
-    data = dict(
-        company="Rift Valley Tea Co.",
-        contact="Daniel Kiprop",
-        owner_id=owner.id if owner else None,
-        engage_on=reporting_date() + timedelta(days=45),
-        est_arr=Decimal("21120.00"),
-        note="Budget opens new FY. Wants Business Premium for 80 users.",
-    )
-    data.update(overrides)
-    return _svc(db, owner).create(
-        NurtureProspectCreate(**data), user_id=owner.id if owner else None
-    )
-
-
-def _audit_rows(db, entity_id, action):
-    return (
-        db.query(AuditEvent)
-        .filter(
-            AuditEvent.entity_type == "nurture_prospect",
-            AuditEvent.entity_id == entity_id,
-            AuditEvent.action == action,
-        )
-        .all()
-    )
-
-
-def _install_actor(user: User):
-    actor = SimpleNamespace(id=user.id, role=UserRole.ADMIN)
-    app.dependency_overrides[get_current_user] = lambda: actor
-    return actor
-
-
-def _remove_actor():
+@pytest.fixture
+def rep(db):
+    person = make_person(db)
+    identity = SimpleNamespace(id=person.id, role=UserRole.MEMBER)
+    app.dependency_overrides[get_current_user] = lambda: identity
+    app.dependency_overrides[token_organisation_id] = lambda: FIRST_ORGANISATION_ID
+    yield person
     app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(token_organisation_id, None)
 
 
-@pytest.fixture(autouse=True)
-def _cleanup_actor():
-    yield
-    _remove_actor()
+@pytest.fixture
+def future(db, rep):
+    return NurtureService(db, current_user=rep)
 
 
-# --------------------------------------------------------------------------
-# due_state date-boundary behaviour (org-local boundary, UI never does math)
-# --------------------------------------------------------------------------
+def _in(days: int) -> date:
+    return reporting_date() + timedelta(days=days)
+
+
+def _input(company, rep, **values) -> PlannedDealInput:
+    return PlannedDealInput(
+        **{
+            "company_id": company.id,
+            "title": "Intune device management",
+            "owner_id": rep.id,
+            "engage_on": _in(30),
+            "est_value": Decimal("4200.00"),
+            "why": "Budget opens in July",
+            **values,
+        }
+    )
+
+
+def _list(future, **filters):
+    page = future.list_planned(PaginationParams(page=1, per_page=20), **filters)
+    return [item.title for item in page.items]
 
 
 @pytest.mark.no_db
-def test_due_state_boundaries():
-    today = date(2026, 8, 12)
-    overdue = NurtureService.compute_due_state(today - timedelta(days=1), today)
-    assert (overdue.state, overdue.in_days) == ("overdue", None)
-    assert overdue.label == "Overdue"
-
-    due_today = NurtureService.compute_due_state(today, today)
-    assert (due_today.state, due_today.in_days) == ("today", None)
-    assert due_today.label == "Today"
-
-    tomorrow = NurtureService.compute_due_state(today + timedelta(days=1), today)
-    assert (tomorrow.state, tomorrow.in_days, tomorrow.label) == ("in_days", 1, "1d")
-
-    chip_45 = NurtureService.compute_due_state(today + timedelta(days=45), today)
-    assert (chip_45.state, chip_45.in_days, chip_45.label) == ("in_days", 45, "45d")
-
-
-def test_due_state_flips_with_the_org_local_reporting_date(db, monkeypatch):
-    """The same stored engage_on renders as planned/today/overdue purely as
-
-    the org-local reporting date moves across it — proving the badge is
-    computed server-side against the accounting boundary, not stored.
-    """
-    import app.modules.nurture.service as nurture_service_module
-
-    owner = make_person(db)
-    engage_on = date(2026, 8, 12)
-    prospect = _make_prospect(db, owner, engage_on=engage_on)
-    svc = _svc(db, owner)
-
-    monkeypatch.setattr(
-        nurture_service_module, "reporting_date", lambda: date(2026, 8, 11)
-    )
-    resp = svc.build_response(prospect)
-    assert resp.due_state.state == "in_days"
-    assert resp.due_state.in_days == 1
-    assert resp.dot_state == "planned"
-
-    monkeypatch.setattr(
-        nurture_service_module, "reporting_date", lambda: date(2026, 8, 12)
-    )
-    resp = svc.build_response(prospect)
-    assert resp.due_state.state == "today"
-    assert resp.dot_state == "due"
-
-    monkeypatch.setattr(
-        nurture_service_module, "reporting_date", lambda: date(2026, 8, 13)
-    )
-    resp = svc.build_response(prospect)
-    assert resp.due_state.state == "overdue"
-    assert resp.due_state.label == "Overdue"
-    assert resp.dot_state == "due"
-
-
-# --------------------------------------------------------------------------
-# Create
-# --------------------------------------------------------------------------
-
-
-def test_create_prospect_persists_fields_and_audit(db):
-    owner = make_person(db)
-    prospect = _make_prospect(db, owner)
-
-    assert prospect.company_name == "Rift Valley Tea Co."
-    assert prospect.contact == "Daniel Kiprop"
-    assert prospect.est_annual_value == Decimal("21120.00")
-    assert prospect.owner_id == owner.id
-    assert prospect.created_by == owner.id
-    assert len(_audit_rows(db, prospect.id, "created")) == 1
-
-
-def test_create_prospect_defaults_engage_on_to_plus_90_days(db):
-    owner = make_person(db)
-    prospect = _make_prospect(db, owner, engage_on=None)
-    assert prospect.engage_on == reporting_date() + timedelta(
-        days=DEFAULT_ENGAGE_IN_DAYS
-    )
-
-
-def test_create_prospect_rejects_unknown_owner(db):
-    owner = make_person(db)
-    with pytest.raises(NotFoundException):
-        _svc(db, owner).create(
-            NurtureProspectCreate(company="Uhuru Academy", owner_id=uuid4())
-        )
-
-
-def test_create_prospect_endpoint_returns_screen_contract(db, client):
-    owner = make_person(db)
-    _install_actor(owner)
-
-    resp = client.post(
-        API,
-        json={
-            "company": "Lakeside Hospital",
-            "contact": "Dr. Rose Adhiambo",
-            "ownerId": str(owner.id),
-            "engageOn": (reporting_date() + timedelta(days=83)).isoformat(),
-            "estArr": "30000.00",
-            "note": "New CIO joining in ~3 months. Warm intro promised.",
-        },
-    )
-    assert resp.status_code == 201
-    body = resp.json()
-    assert body["company"] == "Lakeside Hospital"
-    assert body["contact"] == "Dr. Rose Adhiambo"
-    assert Decimal(str(body["est_arr"])) == Decimal("30000.00")
-    assert body["engage_on"] == (reporting_date() + timedelta(days=83)).isoformat()
-    assert body["owner"]["id"] == str(owner.id)
-    assert body["owner"]["initials"] == "TK"
-    assert body["due_state"] == {"state": "in_days", "in_days": 83, "label": "83d"}
-    assert body["dot_state"] == "planned"
-
-    # Company is required.
-    assert client.post(API, json={"contact": "Nobody"}).status_code == 422
-
-
-# --------------------------------------------------------------------------
-# List / summary (screen contract)
-# --------------------------------------------------------------------------
-
-
-def test_list_orders_soonest_due_first_and_filters(db):
-    owner_a = make_person(db)
-    owner_b = make_person(db, first="Joy", last="Nduta")
-    today = reporting_date()
-    in_45 = today + timedelta(days=45)
-    in_85 = today + timedelta(days=85)
-    _make_prospect(db, owner_a, company="Uhuru Academy", engage_on=in_45)
-    _make_prospect(db, owner_b, company="Coast Freight Ltd.", engage_on=today)
-    _make_prospect(db, owner_a, company="Lakeside Hospital", engage_on=in_85)
-
-    svc = _svc(db, owner_a)
-    page = svc.list_prospects(PaginationParams(page=1, per_page=10))
-    assert [i.company for i in page.items] == [
-        "Coast Freight Ltd.",
-        "Uhuru Academy",
-        "Lakeside Hospital",
+def test_due_states():
+    today = date(2026, 5, 10)
+    states = [
+        due_state(today + timedelta(days=n), today).model_dump() for n in (-2, 0, 45)
+    ]
+    assert states == [
+        {"state": "overdue", "days": -2, "label": "Overdue"},
+        {"state": "today", "days": 0, "label": "Today"},
+        {"state": "in_days", "days": 45, "label": "45d"},
     ]
 
-    searched = svc.list_prospects(PaginationParams(), search="coast")
-    assert [i.company for i in searched.items] == ["Coast Freight Ltd."]
 
-    owned = svc.list_prospects(PaginationParams(), owner_id=owner_b.id)
-    assert [i.company for i in owned.items] == ["Coast Freight Ltd."]
-    assert owned.items[0].owner.initials == "JN"
+def test_a_planned_deal_is_in_its_companys_currency(db, rep, future):
+    company = make_company(db, currency="KES")
+    planned = future.create(_input(company, rep, next_step=" Call Asha "))
+    seen = future.build_response(planned)
+    assert (seen.currency, seen.type) == ("KES", PlannedDealType.NURTURE)
+    assert (seen.next_step, seen.is_moved, seen.deal) == ("Call Asha", False, None)
 
-
-def test_summary_counts_and_total_est_arr(db):
-    owner = make_person(db)
-    today = reporting_date()
-    rows = [
-        ("Rift Valley Tea Co.", today - timedelta(days=2), "21120.00"),
-        ("Coast Freight Ltd.", today, "9600.00"),
-        ("Uhuru Academy", today + timedelta(days=45), "6300.00"),
-        ("Lakeside Hospital", today + timedelta(days=85), "30000.00"),
-    ]
-    for company, engage_on, est in rows:
-        _make_prospect(
-            db, owner, company=company, engage_on=engage_on, est_arr=Decimal(est)
-        )
-
-    summary = _svc(db, owner).get_summary()
-    # "Nurture list — 4 companies · est. $67,020 potential ARR"
-    assert summary.count == 4
-    assert summary.total_est_arr == Decimal("67020.00")
-    assert summary.due_now == 2  # overdue + today
-
-    filtered = _svc(db, owner).get_summary(search="uhuru")
-    assert filtered.count == 1
-    assert filtered.total_est_arr == Decimal("6300.00")
-    assert filtered.due_now == 0
+    dollars = make_company(db, "Acacia", currency="USD")
+    future.update(planned.id, _input(dollars, rep), planned.version)
+    seen = future.build_response(planned)
+    assert (seen.company.name, seen.currency, seen.version) == ("Acacia", "USD", 2)
 
 
-def test_summary_treats_missing_est_arr_as_zero(db):
-    owner = make_person(db)
-    _make_prospect(db, owner, est_arr=None)
-    summary = _svc(db, owner).get_summary()
-    assert summary.count == 1
-    assert summary.total_est_arr == Decimal("0")
+def test_moving_opens_a_deal_once(db, rep, future):
+    company = make_company(db, currency="KES")
+    planned = future.create(_input(company, rep))
+    deal = future.move(planned.id)
 
-
-# --------------------------------------------------------------------------
-# Notification counts (#45): due / upcoming / due parked
-# --------------------------------------------------------------------------
-
-
-def _make_parked_deal(db, owner, parked_until):
-    """Create a parked deal and pin parked_until (park() requires future)."""
-    deal = make_deal(db, owner, make_company(db, f"Parked until {parked_until}"))
-    DealService(db, current_user=owner).park(
-        deal.id, reporting_date() + timedelta(days=30), "Wait for budget."
+    assert (deal.name, deal.value, deal.currency) == (
+        "Intune device management",
+        Decimal("4200.00"),
+        "KES",
     )
-    deal.parked_until = parked_until
+    assert (deal.stage, deal.owner_id) == (DealStage.ACTIVATION, rep.id)
+    assert deal.expected_close == _in(60)
+    assert [a.note for a in deal.activities] == [
+        "Moved from future pipeline — Budget opens in July"
+    ]
+    seen = future.build_response(planned)
+    assert seen.is_moved
+    assert seen.deal.id == deal.id
+    for again in (
+        lambda: future.move(planned.id),
+        lambda: future.delete(planned.id),
+        lambda: future.update(planned.id, _input(company, rep), planned.version),
+    ):
+        with pytest.raises(BadRequestException, match="in the pipeline already"):
+            again()
+    assert db.query(Deal).count() == 1
+
+
+def test_a_moved_one_waits_again_when_its_deal_is_deleted(db, rep, future):
+    planned = future.create(_input(make_company(db), rep))
+    deal = future.move(planned.id)
+    DealService(db, current_user=rep).delete(deal.id)
+    assert (planned.deal_id, planned.moved_at) == (None, None)
+    assert _list(future) == ["Intune device management"]
+
+
+def test_moving_needs_an_owner_and_a_currency_that_is_on(db, rep, future):
+    planned = future.create(_input(make_company(db, currency="USD"), rep))
+    planned.owner_id = None
     db.flush()
-    return deal
+    with pytest.raises(BadRequestException, match="who owns it"):
+        future.move(planned.id)
+    planned.owner_id = rep.id
+    planned.currency = "EUR"
+    db.flush()
+    with pytest.raises(BadRequestException):
+        future.move(planned.id)
+    assert planned.moved_at is None
 
 
-def test_notification_counts_pin_both_window_boundaries(db):
-    owner = make_person(db)
-    today = reporting_date()
-
-    _make_prospect(db, owner, engage_on=today - timedelta(days=3))  # due
-    _make_prospect(db, owner, engage_on=today)  # due (boundary)
-    _make_prospect(db, owner, engage_on=today + timedelta(days=1))  # upcoming
-    _make_prospect(
-        db, owner, engage_on=today + timedelta(days=UPCOMING_WINDOW_DAYS)
-    )  # upcoming (boundary: exactly 14 days out)
-    _make_prospect(
-        db, owner, engage_on=today + timedelta(days=UPCOMING_WINDOW_DAYS + 1)
-    )  # beyond the window
-
-    _make_parked_deal(db, owner, parked_until=today)  # due parked
-    _make_parked_deal(db, owner, parked_until=today + timedelta(days=5))  # not due
-
-    counts = _svc(db, owner).get_notification_counts()
-    assert counts.due_nurture == 2
-    assert counts.upcoming_nurture == 2
-    assert counts.due_parked == 1
+# Parked deals
 
 
-def test_counts_endpoint(db, client):
-    owner = make_person(db)
-    _install_actor(owner)
-    _make_prospect(db, owner, engage_on=reporting_date())
+def test_a_parked_deal_waits_here_and_comes_back_as_itself(db, rep, future):
+    deals = DealService(db, current_user=rep)
+    deal = make_deal(db, rep, make_company(db), stage=DealStage.NEGOTIATION)
+    deals.park(deal.id, _in(20), "Budget frozen")
+    planned = db.query(PlannedDeal).one()
+    seen = future.build_response(planned)
+    assert (seen.type, seen.why, seen.engage_on) == (
+        PlannedDealType.PARKED,
+        "Budget frozen",
+        _in(20),
+    )
+    assert (seen.title, seen.est_value) == (deal.name, deal.value)
+    assert (seen.is_moved, seen.deal.id) == (False, deal.id)
 
-    resp = client.get(f"{API}/counts")
-    assert resp.status_code == 200
-    assert resp.json() == {
-        "due_nurture": 1,
-        "upcoming_nurture": 0,
-        "due_parked": 0,
+    assert future.move(planned.id).id == deal.id
+    assert (deal.status, deal.stage) == (DealStatus.OPEN, DealStage.NEGOTIATION)
+    assert planned.moved_at is not None
+
+    deals.park(deal.id, _in(40), "Frozen again")
+    assert db.query(PlannedDeal).one().why == "Frozen again"
+    assert planned.moved_at is None
+    deals.resume(deal.id)
+    assert planned.moved_at is not None
+
+
+def test_a_parked_deal_and_its_planned_deal_stay_alike(db, rep, future):
+    deals = DealService(db, current_user=rep)
+    company = make_company(db)
+    deal = make_deal(db, rep, company)
+    deals.park(deal.id, _in(20), "Budget frozen")
+    planned = db.query(PlannedDeal).one()
+
+    change = _input(
+        company,
+        rep,
+        type="parked",
+        title="Renamed",
+        est_value=Decimal("99.00"),
+        engage_on=_in(50),
+    )
+    future.update(planned.id, change, planned.version)
+    assert (deal.name, deal.value, deal.parked_until) == (
+        "Renamed",
+        Decimal("99.00"),
+        _in(50),
+    )
+    deals.update(deal.id, DealUpdate(value=Decimal("120.00")), deal.version)
+    assert (planned.est_value, planned.why) == (
+        Decimal("120.00"),
+        "Budget opens in July",
+    )
+
+    with pytest.raises(BadRequestException, match="type and company stay"):
+        future.update(planned.id, _input(company, rep), planned.version)
+    with pytest.raises(BadRequestException, match="keeps a value"):
+        future.update(
+            planned.id,
+            _input(company, rep, type="parked", est_value=None),
+            planned.version,
+        )
+    with pytest.raises(BadRequestException, match="parked deal"):
+        future.delete(planned.id)
+    deals.delete(deal.id)
+    assert db.query(PlannedDeal).count() == 0
+
+
+# Lists
+
+
+def test_tabs_order_search_and_summary(db, rep, future):
+    tours = make_company(db, "Savanna Tours", currency="USD")
+    shop = make_company(db, "Duka", currency="KES")
+    future.create(_input(tours, rep, title="Later", engage_on=_in(15), why=None))
+    future.create(_input(shop, rep, title="Soon", engage_on=_in(14), type="parked"))
+    future.create(_input(tours, rep, title="Past", engage_on=_in(-3), est_value=None))
+    moved = future.create(_input(shop, rep, title="Gone", engage_on=_in(-9)))
+    future.move(moved.id)
+
+    assert _list(future) == ["Past", "Soon", "Later"]
+    assert _list(future, tab="parked") == ["Soon"]
+    assert _list(future, tab="nurture") == ["Past", "Later"]
+    assert _list(future, tab="moved") == ["Gone"]
+    assert _list(future, search="duka") == ["Soon"]
+    assert _list(future, search="JULY") == ["Past", "Soon"]
+    assert _list(future, company_id=tours.id) == ["Past", "Later"]
+    assert _list(future, owner_id=uuid4()) == []
+
+    summary = future.summary()
+    assert summary.model_dump(exclude={"values"}) == {
+        "all": 3,
+        "parked": 1,
+        "nurture": 2,
+        "moved": 1,
+        "due": 1,
+        "due_soon": 2,
     }
+    assert [(v.currency, v.count, v.est_value) for v in summary.values] == [
+        ("KES", 1, Decimal("4200.00")),
+        ("USD", 2, Decimal("4200.00")),
+    ]
 
 
-# --------------------------------------------------------------------------
-# Engage: a deal with the prospect's company, and no customer
-# --------------------------------------------------------------------------
+# The API
 
 
-def test_engage_opens_a_deal_with_a_new_company(db):
-    owner = make_person(db)
-    prospect = _make_prospect(db, owner)
-    prospect_id = prospect.id
-    deal = _svc(db, owner).engage(prospect_id, NurtureEngageRequest())
-
-    assert (deal.stage, deal.status) == (DealStage.ACTIVATION, DealStatus.OPEN)
-    assert (deal.company.name, deal.company.contact) == (
-        "Rift Valley Tea Co.",
-        "Daniel Kiprop",
+def test_the_whole_run_over_http(db, client, rep):
+    company = make_company(db)
+    body = {
+        "companyId": str(company.id),
+        "title": "Teams Phone",
+        "ownerId": str(rep.id),
+        "engageOn": _in(10).isoformat(),
+    }
+    created = client.post(API, json=body)
+    assert created.status_code == 201, created.text
+    url = f"{API}/{created.json()['id']}"
+    assert created.json()["est_value"] is None
+    changed = client.put(
+        url, params={"expectedVersion": 1}, json={**body, "nextStep": "Call"}
     )
-    assert deal.company.customer_id is None
-    assert db.query(Customer).count() == 0
-    assert deal.owner_id == owner.id
-    # The estimate is in dollars, and so is the deal.
-    assert (deal.value, deal.currency) == (Decimal("21120.00"), "USD")
-    assert deal.expected_close == reporting_date() + timedelta(days=60)
-    assert deal.activities[0].note == (
-        "Moved from future pipeline — Budget opens new FY. "
-        "Wants Business Premium for 80 users."
-    )
+    assert changed.json()["next_step"] == "Call"
+    assert client.put(url, params={"expectedVersion": 1}, json=body).status_code == 409
+    for missing in ("companyId", "title", "ownerId", "engageOn"):
+        partial = {key: value for key, value in body.items() if key != missing}
+        assert client.post(API, json=partial).status_code == 422
+    for unknown in ("companyId", "ownerId"):
+        wrong = {**body, unknown: str(uuid4())}
+        assert client.post(API, json=wrong).status_code == 404
 
-    assert db.query(NurtureProspect).filter_by(id=prospect_id).first() is None
-    (row,) = _audit_rows(db, prospect_id, "engaged")
-    assert row.after["deal_id"] == str(deal.id)
-
-
-def test_engage_uses_the_company_that_already_has_the_name(db):
-    owner = make_person(db)
-    company = make_company(db, "rift valley tea CO.")
-    deal = _svc(db, owner).engage(
-        _make_prospect(db, owner).id, NurtureEngageRequest(name="Premium for 80")
-    )
-    assert (deal.company_id, deal.name) == (company.id, "Premium for 80")
-
-
-def test_engage_never_relabels_a_dollar_estimate(db):
-    owner = make_person(db)
-    company = make_company(db, "Rift Valley Tea Co.", currency="KES")
-    prospect = _make_prospect(db, owner)
-    with pytest.raises(BadRequestException, match="estimate is in USD"):
-        _svc(db, owner).engage(prospect.id, NurtureEngageRequest())
-    deal = _svc(db, owner).engage(
-        prospect.id, NurtureEngageRequest(company_id=company.id, value=Decimal("5"))
-    )
-    assert (deal.value, deal.currency) == (Decimal("5.00"), "KES")
+    moved = client.post(f"{url}/move")
+    assert moved.status_code == 201
+    assert moved.json()["name"] == "Teams Phone"
+    assert client.post(f"{url}/move").status_code == 400
+    assert client.get(url).json()["deal"]["id"] == moved.json()["id"]
+    other = client.post(API, json=body).json()
+    assert client.delete(f"{API}/{other['id']}").status_code == 204
+    assert client.get(f"{API}/summary").json()["moved"] == 1
+    actions = {
+        row.action
+        for row in db.query(AuditEvent).filter(AuditEvent.entity_type == "planned_deal")
+    }
+    assert actions == {"created", "updated", "moved", "hard_deleted"}
 
 
-def test_engage_requires_an_owner(db):
-    owner = make_person(db)
-    prospect = _make_prospect(db, owner, owner_id=None)
-    with pytest.raises(BadRequestException, match="owner"):
-        _svc(db, owner).engage(prospect.id, NurtureEngageRequest())
+def test_modules_are_checked(db, client, rep, future):
+    planned = future.create(_input(make_company(db), rep))
+
+    def switch_off(module):
+        db.add(
+            OwnerModuleSetting(
+                owner_profile_id=FIRST_ORGANISATION_ID,
+                module_key=module.value,
+                enabled=False,
+            )
+        )
+        db.flush()
+
+    switch_off(ModuleKey.DEALS)
+    with pytest.raises(ForbiddenException):
+        future.move(planned.id)
+    assert client.get(API).status_code == 200
+    switch_off(ModuleKey.NURTURE)
+    assert client.get(API).status_code == 403
 
 
-def test_engage_endpoint_keeps_the_prospect_when_it_fails(db, client):
-    owner = make_person(db)
-    _install_actor(owner)
-    prospect = _make_prospect(db, owner)
-    prospect_id = prospect.id
-    db.commit()
-    missing = client.post(
-        f"{API}/{prospect_id}/engage", json={"companyId": str(uuid4())}
-    )
-    assert missing.status_code == 404
-    assert client.get(f"{API}/{prospect_id}").status_code == 200
-
-    engaged = client.post(f"{API}/{prospect_id}/engage", json={})
-    assert engaged.status_code == 201
-    assert engaged.json()["company"]["name"] == "Rift Valley Tea Co."
-    assert client.get(f"{API}/{prospect_id}").status_code == 404
-
-
-# --------------------------------------------------------------------------
-# Delete
-# --------------------------------------------------------------------------
-
-
-def test_delete_prospect_removes_row_and_audits(db):
-    owner = make_person(db)
-    prospect = _make_prospect(db, owner)
-    prospect_id = prospect.id
-
-    _svc(db, owner).delete(prospect_id)
-    assert db.query(NurtureProspect).filter_by(id=prospect_id).first() is None
-    assert len(_audit_rows(db, prospect_id, "hard_deleted")) == 1
-
-
-# --------------------------------------------------------------------------
-# Park/resume interplay (fields live on Deal from #39)
-# --------------------------------------------------------------------------
-
-
-def test_parked_deal_resume_clears_due_parked_count(db):
-    owner = make_person(db)
-    today = reporting_date()
-    deal = _make_parked_deal(db, owner, parked_until=today)
-
-    svc = _svc(db, owner)
-    assert svc.get_notification_counts().due_parked == 1
-
-    resumed = DealService(db, current_user=owner).resume(deal.id)
-    assert resumed.status == DealStatus.OPEN
-    assert resumed.parked_until is None
-    assert svc.get_notification_counts().due_parked == 0
+def test_another_organisation_cannot_reach_it(db, rep, future):
+    planned_id = future.create(_input(make_company(db), rep)).id
+    beta = create_organisation(db, "Beta", "beta")
+    with tenancy.organisation_scope(beta.id, db):
+        db.expire_all()
+        theirs = make_company(db, "Theirs")
+        for reach in (
+            lambda: future.get_by_id(planned_id),
+            lambda: future.move(planned_id),
+            lambda: future.delete(planned_id),
+        ):
+            with pytest.raises(NotFoundException):
+                reach()
+        assert future.summary().all == 0
+        data = {"id": theirs.id}
+    db.expire_all()
+    with pytest.raises(NotFoundException):
+        future.create(_input(SimpleNamespace(**data), rep))

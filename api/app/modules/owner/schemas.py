@@ -232,19 +232,6 @@ class OwnerInfo(BaseModel):
     model_config = {"populate_by_name": True, "from_attributes": True}
 
 
-class OnboardingTemplate(BaseModel):
-    """Resolved onboarding task template + its version (issue #41).
-
-    Built by the owner service from the live profile, with the built-in
-    ``DEFAULT_ONBOARDING_TASKS`` substituted when the org never configured
-    its own. Consumed by ``OnboardingService.start_for_won_deal``, which
-    copies the labels (and snapshots the version) at create time only.
-    """
-
-    tasks: list[str]
-    version: int
-
-
 class PurchaseOrderSettingsDefaults(BaseModel):
     """Resolved org-scoped defaults applied when creating a Purchase Order.
 

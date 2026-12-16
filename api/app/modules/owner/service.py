@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.common import tenancy
 from app.common.uploads import validate_upload
 from app.common.validators import validate_tax_pin
-from app.constants.enums import DealStage, ModuleKey, OwnerStatus
+from app.constants.enums import ModuleKey, OwnerStatus
 from app.lib.config import settings
 from app.lib.storage import StorageService, storage_service
 from app.modules.owner.models import (
@@ -26,7 +26,6 @@ from app.modules.owner.models import (
 )
 from app.modules.owner.schemas import (
     ModuleSettingState,
-    OnboardingTemplate,
     OwnerInfo,
     OwnerProfileUpdate,
     PurchaseOrderSettingsDefaults,
@@ -255,20 +254,6 @@ class OwnerService:
                 )
         SettingsService(self._db, current_user=self._current_user).record_changes(
             changes
-        )
-
-    def onboarding_template(self) -> OnboardingTemplate:
-        """The onboarding tasks and their version (Settings > Sales Desk).
-
-        Defaults to the design's 7 seeded tasks. The onboarding service
-        copies these labels at create time only.
-        """
-        from app.modules.settings import cache
-
-        sales_desk = cache.load(self._db).sales_desk
-        return OnboardingTemplate(
-            tasks=list(sales_desk.onboarding_tasks),
-            version=sales_desk.onboarding_template_version,
         )
 
     # Per-owner module entitlements (feature toggles)
@@ -791,33 +776,3 @@ class OwnerService:
         if presigned:
             return LogoDownload(presigned_url=presigned)
         return LogoDownload(stream=self._storage.download_stream(key))
-
-
-# Sales Desk analytics settings resolution (issue #45)
-#
-# Module-level, read-only resolvers so read-side consumers (deal responses,
-# the Sales Desk dashboard under its READ ONLY snapshot transaction) can
-# resolve the organisation's settings without writing anything.
-
-
-def resolve_deal_stage_probabilities(db: Session) -> dict[DealStage, Decimal]:
-    """Per-stage win probabilities (Settings > Sales Desk)."""
-    from app.modules.settings import cache
-
-    sales_desk = cache.load(db).sales_desk
-    return {stage: sales_desk.probability(stage.value) for stage in DealStage}
-
-
-def resolve_rep_quarterly_targets(
-    db: Session,
-) -> tuple[dict[uuid.UUID, Decimal], Decimal]:
-    """Per-rep quarterly won-value targets (USD) + the default for the rest.
-
-    Returns ``(targets, default)`` from Settings > Sales Desk: reps without
-    an entry use ``default``.
-    """
-    from app.modules.settings import cache
-
-    sales_desk = cache.load(db).sales_desk
-    targets = {uuid.UUID(key): value for key, value in sales_desk.rep_targets.items()}
-    return targets, sales_desk.default_rep_target

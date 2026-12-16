@@ -26,7 +26,7 @@ _SALES_DESK_AUDIT_NAMESPACE = uuid.UUID("7f0c8a2e-5d31-4b7a-9c46-2f8e1a6b0d94")
 _FILTER_KEYS = (
     "tab",
     "ownerId",
-    "owner",
+    "period",
     "companyId",
     "stage",
     "currency",

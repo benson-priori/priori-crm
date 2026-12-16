@@ -1,162 +1,111 @@
-"""Pydantic schemas for the Sales Desk future pipeline API (issue #40).
+"""Request and response bodies of the future pipeline.
 
-Response field names are the frontend's screen contract
-(``Future_Pipeline.svg`` / ``App__2_.svg``): items carry ``company``,
-``contact``, ``note``, ``engage_on`` (ISO), ``est_arr``, ``owner``
-(id/name/initials) and the server-computed ``due_state`` / ``dot_state``.
-The UI renders these verbatim and never does date math.
+Requests use camelCase names, responses snake_case.
 """
 
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic.alias_generators import to_camel
 
-from app.common.currencies import CurrencyCode
+from app.constants.enums import DealStatus, PlannedDealType
 from app.modules.members.schemas import PersonResponse
 
-# REQUEST SCHEMAS
 
+class PlannedDealInput(BaseModel):
+    """A planned deal, whole: saving replaces every field.
 
-class NurtureProspectCreate(BaseModel):
-    """Request body for the '+ Add planned deal' form (``App__2_.svg``)."""
-
-    company: str = Field(
-        ...,
-        min_length=1,
-        max_length=255,
-        description="Company we plan to engage (required)",
-    )
-    contact: str | None = Field(
-        None, max_length=255, description="Contact person at the company"
-    )
-    owner_id: UUID | None = Field(
-        None, description="Sales rep who owns this prospect", alias="ownerId"
-    )
-    engage_on: date | None = Field(
-        None,
-        description=(
-            "Engage-by date; the UI defaults it to +90 days and the server "
-            "applies the same org-local default when omitted"
-        ),
-        alias="engageOn",
-    )
-    est_arr: Decimal | None = Field(
-        None,
-        ge=0,
-        decimal_places=2,
-        description="Estimated annual value (est. ARR) if we win the company",
-        alias="estArr",
-    )
-    note: str | None = Field(None, max_length=5000, description="Why/when to engage")
-
-    model_config = {"populate_by_name": True}
-
-
-class NurtureEngageRequest(BaseModel):
-    """Request body for the 'Start engaging' action. Everything is optional.
-
-    Opens a deal with the company and removes the prospect. The company is the
-    one sent, else the one with the prospect's name, else a new one.
+    It is in its company's currency. One that holds a parked deal shares the
+    title, owner and value with that deal.
     """
 
-    company_id: UUID | None = Field(None, alias="companyId")
-    owner_id: UUID | None = Field(
-        None,
-        description="Deal owner; defaults to the prospect's owner",
-        alias="ownerId",
-    )
-    name: str | None = Field(
-        None, min_length=1, max_length=255, description="What is being sold"
-    )
-    value: Decimal | None = Field(
+    company_id: UUID
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ] = Field(description="What we would sell them")
+    type: PlannedDealType = PlannedDealType.NURTURE
+    owner_id: UUID
+    engage_on: date = Field(description="When to pick it up")
+    est_value: Decimal | None = Field(
         None,
         ge=0,
         max_digits=15,
         decimal_places=2,
-        description=(
-            "Annual value in the deal's currency; needed when that is not USD, "
-            "the currency of the prospect's estimate"
-        ),
+        description="Estimated annual value",
     )
-    currency: CurrencyCode | None = Field(
-        None, description="Must be turned on; defaults to the company's"
-    )
-    expected_close: date | None = Field(
-        None, alias="expectedClose", description="Defaults to 60 days from today"
-    )
-    note: str | None = Field(
-        None,
-        max_length=5000,
-        description="First line of the deal's history; defaults to the prospect's note",
+    why: str | None = Field(None, max_length=5_000, description="Why we are waiting")
+    next_step: str | None = Field(None, max_length=500)
+
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
     )
 
-    model_config = {"populate_by_name": True}
 
-
-# RESPONSE SCHEMAS
-
-
-class NurtureDueState(BaseModel):
-    """Server-computed due badge, rendered directly by the UI.
-
-    ``state`` is ``overdue`` / ``today`` / ``in_days`` (with ``in_days``
-    carrying N), computed against the org-local accounting date boundary.
-    ``label`` is the chip text verbatim: "Overdue", "Today", "45d".
-    """
+class DueState(BaseModel):
+    """How far off the engage date is, in the organisation's time zone."""
 
     state: Literal["overdue", "today", "in_days"]
-    in_days: int | None = Field(
-        None, description="Days until engage_on when state == 'in_days'"
-    )
-    label: str = Field(description="Chip text: 'Overdue' | 'Today' | 'Nd'")
+    days: int = Field(description="Days until the date; negative once it has passed")
+    label: str = Field(description="'Overdue', 'Today' or '45d'")
 
 
-class NurtureProspectResponse(BaseModel):
-    """One nurture-list / planned-prospects row, exactly as rendered."""
-
+class PlannedDealCompany(BaseModel):
     id: UUID
-    company: str
+    name: str
     contact: str | None
-    note: str | None
-    engage_on: date = Field(description="Engage-by date (ISO)")
-    est_arr: Decimal | None = Field(
-        description="Estimated annual value (est. ARR); null if unknown"
-    )
+
+
+class LinkedDeal(BaseModel):
+    id: UUID
+    deal_number: str
+    name: str
+    status: DealStatus
+
+
+class PlannedDealResponse(BaseModel):
+    id: UUID
+    company: PlannedDealCompany
+    title: str
+    type: PlannedDealType
     owner: PersonResponse | None = Field(
-        description="Owner (id/name/initials); null if unassigned"
+        description="Null only on ones added before an owner was asked"
     )
-    due_state: NurtureDueState = Field(
-        description="Server-computed badge — the UI never does date math"
-    )
-    dot_state: Literal["due", "planned"] = Field(
-        description="Status dot: due=amber / planned=green (prospects table)"
+    engage_on: date
+    due: DueState
+    est_value: Decimal | None
+    currency: str
+    why: str | None
+    next_step: str | None
+    is_moved: bool = Field(description="Moved to the pipeline")
+    moved_at: datetime | None
+    deal: LinkedDeal | None = Field(
+        description=(
+            "Once moved, the deal it became. Before that, the parked deal it holds."
+        )
     )
     created_at: datetime
     updated_at: datetime
+    version: int
 
 
-class NurtureSummary(BaseModel):
-    """Header aggregates for the nurture list / planned-prospects table.
-
-    Renders "Nurture list — 4 companies · est. $67,020 potential ARR" and
-    the "3" / "1 due now" header counts.
-    """
-
-    count: int = Field(description="Number of prospects (companies)")
-    total_est_arr: Decimal = Field(description="Sum of est. ARR across the prospects")
-    due_now: int = Field(description="Prospects due now (engage_on <= org-local today)")
+class PlannedValue(BaseModel):
+    currency: str
+    count: int
+    est_value: Decimal
 
 
-class NurtureNotificationCounts(BaseModel):
-    """Due counts feeding the sidebar badge / notification bell (#45)."""
+class PlannedDealSummary(BaseModel):
+    """Tab counts and header figures, for the same filters as the list."""
 
-    due_nurture: int = Field(description="Prospects with engage_on <= org-local today")
-    upcoming_nurture: int = Field(
-        description="Prospects due within the next 14 days (exclusive of today)"
-    )
-    due_parked: int = Field(
-        description="Parked deals with parked_until <= org-local today"
+    all: int = Field(description="Not moved yet")
+    parked: int
+    nurture: int
+    moved: int
+    due: int = Field(description="Engage date is today or has passed")
+    due_soon: int = Field(description="Engage date is within 14 days, or has passed")
+    values: list[PlannedValue] = Field(
+        description="Estimates of the ones not moved yet, per currency; never added up"
     )

@@ -11,7 +11,7 @@ import uuid
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import Query
@@ -66,6 +66,9 @@ from app.modules.members.service import require_member
 from app.modules.quotes.models import Quote
 from app.modules.sales_quotes.models import SalesQuote
 from app.modules.settings import cache
+
+if TYPE_CHECKING:
+    from app.modules.nurture.service import NurtureService
 
 logger = logging.getLogger(__name__)
 
@@ -217,6 +220,8 @@ class DealService(StateMachineMixin, ServiceBase):
         if "value" in changes:
             self._record_value(deal)
         self._audit(deal, "updated", before=before)
+        if deal.status == DealStatus.PARKED:
+            self._future_pipeline().hold(deal)
         if new_owner is not None:
             self._notify_assigned(deal, new_owner, deal.company.name, self.actor_id)
         return deal
@@ -266,6 +271,7 @@ class DealService(StateMachineMixin, ServiceBase):
                 detail="This deal has a quote that is no longer a draft.",
                 field="quotes",
             )
+        self._future_pipeline().deal_deleted(deal)
         self._audit(deal, "hard_deleted")
         self._db.delete(deal)
         self._db.flush()
@@ -365,6 +371,7 @@ class DealService(StateMachineMixin, ServiceBase):
             f"Moved to the future pipeline until {parked_until.isoformat()} — {note}",
         )
         self._audit(deal, "parked", before=before)
+        self._future_pipeline().hold(deal, why=note)
         return deal
 
     def resume(self, deal_id: uuid.UUID) -> Deal:
@@ -383,7 +390,14 @@ class DealService(StateMachineMixin, ServiceBase):
             deal, DealActivityType.STAGE, "Moved back from the future pipeline"
         )
         self._audit(deal, "resumed", before=before)
+        self._future_pipeline().resumed(deal)
         return deal
+
+    def _future_pipeline(self) -> "NurtureService":
+        """Parked deals wait there, beside the planned ones."""
+        from app.modules.nurture.service import NurtureService
+
+        return NurtureService(self._db, current_user=self._current_user)
 
     # History and follow-ups
 

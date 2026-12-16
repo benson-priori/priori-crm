@@ -58,7 +58,7 @@ from app.constants.settings_defaults import (
     DEFAULT_ONBOARDING_TASKS,
     DEFAULT_ORG_JURISDICTION,
     DEFAULT_PURCHASE_ORDER_TERMS,
-    DEFAULT_REP_QUARTERLY_TARGET_USD,
+    DEFAULT_REP_QUOTAS,
     MAX_DEFAULT_SEND_MESSAGE_LENGTH,
     MAX_DEFAULT_TERMS_LENGTH,
     MAX_ONBOARDING_TASK_LABEL_LENGTH,
@@ -683,8 +683,12 @@ def _seed_probabilities() -> dict[str, Decimal]:
     }
 
 
+#: Highest yearly quota that can be entered.
+MAX_REP_QUOTA = Decimal("999999999999.99")
+
+
 class SalesDeskSettings(SectionModel):
-    """Pipeline weighting, rep targets, the annual discount and the onboarding
+    """Pipeline weighting, rep quotas, the annual discount and the onboarding
     checklist.
 
     The onboarding tasks are copied onto each new checklist; the version
@@ -706,16 +710,21 @@ class SalesDeskSettings(SectionModel):
             "a currency left out has no such deals"
         ),
     )
-    default_rep_target: Decimal = Field(
-        default_factory=lambda: Decimal(DEFAULT_REP_QUARTERLY_TARGET_USD),
-        ge=0,
-        max_digits=14,
-        decimal_places=2,
-        description="Quarterly won-value target in USD for reps without their own",
+    default_rep_quota: dict[CurrencyCode, Decimal] = Field(
+        default_factory=lambda: {
+            currency: Decimal(quota) for currency, quota in DEFAULT_REP_QUOTAS.items()
+        },
+        description=(
+            "Value a rep without a quota of their own should win in a year, per "
+            "currency; a currency left out has no quota"
+        ),
     )
-    rep_targets: dict[str, Decimal] = Field(
+    rep_quotas: dict[str, dict[CurrencyCode, Decimal]] = Field(
         default_factory=dict,
-        description="Quarterly won-value target in USD per rep (user id)",
+        description=(
+            "Yearly quotas per rep (user id) and currency; a currency left out "
+            "takes the default"
+        ),
     )
     annual_billing_discount_pct: Decimal = Field(
         default_factory=lambda: Decimal(DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT),
@@ -732,7 +741,7 @@ class SalesDeskSettings(SectionModel):
         description="Tasks every new onboarding checklist starts with, in order",
     )
     onboarding_template_version: int = Field(
-        1,
+        2,
         ge=1,
         description="Moves when the tasks change; set by the server",
     )
@@ -759,18 +768,24 @@ class SalesDeskSettings(SectionModel):
             for currency in sorted(value)
         }
 
-    @field_validator("rep_targets")
+    @field_validator("default_rep_quota")
     @classmethod
-    def _check_targets(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
-        cleaned: dict[str, Decimal] = {}
-        for key, target in value.items():
+    def _check_default_quota(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
+        return _checked_quotas(value)
+
+    @field_validator("rep_quotas")
+    @classmethod
+    def _check_quotas(
+        cls, value: dict[str, dict[str, Decimal]]
+    ) -> dict[str, dict[str, Decimal]]:
+        cleaned: dict[str, dict[str, Decimal]] = {}
+        for key, quotas in value.items():
             try:
                 rep = str(uuid.UUID(str(key)))
             except ValueError as exc:
-                raise ValueError("Each target must belong to a person") from exc
-            if target < 0:
-                raise ValueError("Targets cannot be negative")
-            cleaned[rep] = target.quantize(Decimal("0.01"))
+                raise ValueError("Each quota must belong to a person") from exc
+            if quotas:
+                cleaned[rep] = _checked_quotas(quotas)
         return cleaned
 
     @field_validator("onboarding_tasks")
@@ -792,6 +807,20 @@ class SalesDeskSettings(SectionModel):
         return self.stage_probabilities.get(
             str(stage), Decimal(DEFAULT_DEAL_STAGE_PROBABILITIES[str(stage)])
         )
+
+    def yearly_quota(self, rep_id: uuid.UUID, currency: str) -> Decimal | None:
+        """The rep's own quota in the currency, else the default, else none."""
+        own = self.rep_quotas.get(str(rep_id), {})
+        return own.get(currency, self.default_rep_quota.get(currency))
+
+
+def _checked_quotas(value: dict[str, Decimal]) -> dict[str, Decimal]:
+    if any(quota < 0 or quota > MAX_REP_QUOTA for quota in value.values()):
+        raise ValueError("Quotas must be zero or more, and below a trillion")
+    return {
+        currency: value[currency].quantize(Decimal("0.01"))
+        for currency in sorted(value)
+    }
 
 
 def _no_starting_cash() -> dict[str, Decimal]:

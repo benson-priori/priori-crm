@@ -12,6 +12,7 @@ from app.modules.customers.service import CustomerService
 from app.modules.deals.schemas import DealCloseRequest
 from app.modules.deals.service import DealService
 from app.modules.onboarding.models import Onboarding
+from app.modules.onboarding.schemas import OnboardingTaskUpdate
 from app.modules.onboarding.service import OnboardingService
 from tests.conftest import USING_POSTGRES, auth_headers, create_organisation
 from tests.desk import (
@@ -231,7 +232,10 @@ def test_status_follows_deals_onboardings_and_the_link(db, rep, call):
     win(db, rep, deal)
     assert status() == "onboarding"
     onboarding = db.query(Onboarding).one()
-    OnboardingService(db, current_user=rep).mark_complete(onboarding.id)
+    onboardings = OnboardingService(db, current_user=rep)
+    for task in onboarding.tasks:
+        onboardings.update_task(onboarding.id, task.id, OnboardingTaskUpdate(done=True))
+    onboardings.complete(onboarding.id)
     assert status() == "customer"
     # The deal is no longer won, and the company was never linked.
     DealService(db, current_user=rep).reopen(deal.id)

@@ -33,7 +33,10 @@ from app.lib.config import settings
 if TYPE_CHECKING:
     from app.modules.companies.service import CompanyService
     from app.modules.deals.service import DealService
+    from app.modules.nurture.service import NurtureService
+    from app.modules.onboarding.service import OnboardingService
     from app.modules.products.service import ProductService
+    from app.modules.sales_desk.service import SalesDeskService
     from app.modules.sales_quotes.service import SalesQuoteService
 
 # Type alias for database session dependency
@@ -411,26 +414,26 @@ def get_sales_quote_service(
 SalesQuoteServiceDep = Annotated["SalesQuoteService", Depends(get_sales_quote_service)]
 
 
-def get_nurture_service(db: DbSession, current_user: CurrentUser):
+def get_nurture_service(db: DbSession, current_user: CurrentUser) -> "NurtureService":
     """Provide a NurtureService scoped to the current request and acting user."""
     from app.modules.nurture.service import NurtureService
 
     return NurtureService(db, current_user=current_user)
 
 
-NurtureServiceDep = Annotated["NurtureService", Depends(get_nurture_service)]  # noqa: F821
+NurtureServiceDep = Annotated["NurtureService", Depends(get_nurture_service)]
 
 
-def get_onboarding_service(db: DbSession, current_user: CurrentUser):
+def get_onboarding_service(
+    db: DbSession, current_user: CurrentUser
+) -> "OnboardingService":
     """Provide an OnboardingService scoped to the current request and acting user."""
     from app.modules.onboarding.service import OnboardingService
 
     return OnboardingService(db, current_user=current_user)
 
 
-OnboardingServiceDep = Annotated[
-    "OnboardingService", Depends(get_onboarding_service)  # noqa: F821
-]
+OnboardingServiceDep = Annotated["OnboardingService", Depends(get_onboarding_service)]
 
 
 def get_expense_service(db: DbSession, current_user: CurrentUser) -> "ExpenseService":  # noqa: F821
@@ -591,7 +594,9 @@ StatementsServiceDep = Annotated[
 ]
 
 
-def get_sales_desk_service(db: DbSession, current_user: CurrentUser):
+def get_sales_desk_service(
+    db: DbSession, current_user: CurrentUser
+) -> "SalesDeskService":
     """Provide the Sales Desk analytics service on one read snapshot.
 
     Same contract as :func:`get_reports_service` (issue #45 mirrors the
@@ -605,6 +610,4 @@ def get_sales_desk_service(db: DbSession, current_user: CurrentUser):
     return SalesDeskService(db, current_user=current_user)
 
 
-SalesDeskServiceDep = Annotated[
-    "SalesDeskService", Depends(get_sales_desk_service)  # noqa: F821
-]
+SalesDeskServiceDep = Annotated["SalesDeskService", Depends(get_sales_desk_service)]

@@ -1,26 +1,15 @@
-"""Sales Desk analytics API endpoints (issue #45).
+"""Sales Desk dashboard, notification counts, reps and CSV exports.
 
-Read-only aggregates backing the Sales Desk dashboard (Dashboard.svg), the
-notification bell / sidebar badges and the two CSV exports. Every endpoint resolves its service through
-``SalesDeskServiceDep``, which (on PostgreSQL) opens ONE read-only
-REPEATABLE READ transaction — mirroring the reports module — so each
-response is internally consistent under a single snapshot.
-
-Export safety (mirrors the reports export endpoints):
-- exact preflight row-count limit, re-checked while streaming;
-- generation runs off-thread under the export concurrency cap
-  (``common/export_limiter``);
-- temp-file-backed FileResponse with background cleanup, and explicit
-  cleanup on EVERY failure path;
-- append-only, fail-closed, same-session access auditing
-  (``modules/sales_desk/audit.py``).
+Every figure of a response comes from one read-only snapshot. An export is
+checked against the row limit, built in a temporary file that is always
+removed, and audited; when the audit fails the file is not served.
 """
 
 import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -32,7 +21,7 @@ from app.common.dependencies import CurrentUser, DbSession, SalesDeskServiceDep
 from app.common.export_limiter import run_export
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import DealTab
+from app.constants.enums import DashboardPeriod, DealTab
 from app.lib.config import settings
 from app.modules.deals.router import DealFilters
 from app.modules.members.schemas import PersonResponse
@@ -43,7 +32,6 @@ from app.modules.sales_desk.schemas import (
     SalesDeskNotificationsResponse,
 )
 from app.modules.sales_desk.service import (
-    DESK_CURRENCY,
     PIPELINE_EXPORT_COLUMNS,
     write_csv_rows,
 )
@@ -55,25 +43,29 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
 _CSV_MEDIA_TYPE = "text/csv"
 
 OwnerParam = Annotated[
-    UUID | None,
-    Query(alias="owner", description="Filter to one sales rep (deal/company owner)"),
+    UUID | None, Query(alias="ownerId", description="One sales rep's deals")
 ]
 
 
-def desk_currency(
+def dashboard_options(
     _user: CurrentUser,
     currency: Annotated[
-        CurrencyCode,
-        Query(
-            description=(
-                "Reporting currency: every monetary value in the response is "
-                "converted into it server-side (#57)"
-            )
-        ),
-    ] = DESK_CURRENCY,
-) -> str:
-    """The currency to show the desk in: any the organisation has set up."""
-    return require_configured(currency)
+        CurrencyCode | None,
+        Query(description="One currency; defaults to the organisation's"),
+    ] = None,
+    period: DashboardPeriod = DashboardPeriod.QUARTER,
+    owner_id: OwnerParam = None,
+    company_id: Annotated[UUID | None, Query(alias="companyId")] = None,
+) -> dict[str, Any]:
+    return {
+        "currency": require_configured(currency) if currency else None,
+        "period": period,
+        "owner_id": owner_id,
+        "company_id": company_id,
+    }
+
+
+DashboardOptions = Annotated[dict[str, Any], Depends(dashboard_options)]
 
 
 @router.get(
@@ -84,9 +76,6 @@ def desk_currency(
 )
 def list_reps(db: DbSession) -> list[PersonResponse]:
     return [PersonResponse.of(user) for user in organisation_members(db)]
-
-
-DeskCurrency = Annotated[str, Depends(desk_currency)]
 
 
 def _temporary_csv_path() -> str:
@@ -118,48 +107,28 @@ def _file_response(path: str, filename: str) -> FileResponse:
 @router.get(
     "/dashboard",
     response_model=SalesDeskDashboardResponse,
-    summary="Sales Desk dashboard aggregates",
+    summary="Sales Desk dashboard",
     description=(
-        "Everything the Sales Desk dashboard renders, computed server-side "
-        "under one read snapshot: the four KPI cards (weighted pipeline, "
-        "total ARR pipeline, won/lost this period — current org-local "
-        "quarter), the rolling 12-month bookings chart (real close dates, "
-        "org-local month boundaries), the active pipeline by stage (open "
-        "stages only; parked deals excluded), the close-reason bars "
-        "(all-time lost-deal counts per enumerated reason, #57), each rep's "
-        "won value against their quarterly target (owner settings), and the "
-        "most recently added companies. All values are expressed in the "
-        "requested reporting currency (USD by default)."
+        "Pipeline, results, reps and activity of the deals in one currency. Deals "
+        "in other currencies are left out and counted. Quarters and years follow "
+        "the financial year."
     ),
-    responses={200: {"description": "Dashboard payload"}},
 )
 def get_dashboard(
-    service: SalesDeskServiceDep,
-    currency: DeskCurrency,
-    owner: OwnerParam = None,
+    service: SalesDeskServiceDep, options: DashboardOptions
 ) -> SalesDeskDashboardResponse:
-    return service.get_dashboard(owner, currency)
+    return service.get_dashboard(**options)
 
 
 @router.get(
     "/notifications",
     response_model=SalesDeskNotificationsResponse,
-    summary="Notification bell + sidebar badge counts",
-    description=(
-        "The bell badge total and the grouped counts feeding the sidebar "
-        "badges: companies with unsynced billing profiles, due future-"
-        "pipeline items (due nurture prospects + due parked deals), items "
-        "due within the next 14 days, and open deals idle for more than 14 "
-        "days. The total always equals the sum of the four groups — the "
-        "single source of truth for the shared-chrome badges."
-    ),
-    responses={200: {"description": "Notification counts"}},
+    summary="Counts for the bell and the sidebar badges",
 )
 def get_notifications(
-    service: SalesDeskServiceDep,
-    owner: OwnerParam = None,
+    service: SalesDeskServiceDep, owner_id: OwnerParam = None
 ) -> SalesDeskNotificationsResponse:
-    return service.get_notifications(owner)
+    return service.get_notifications(owner_id)
 
 
 @router.get(
@@ -216,12 +185,8 @@ async def export_pipeline(
 
 @router.get(
     "/exports/dashboard",
-    summary="Export the dashboard aggregates to CSV",
-    description=(
-        "Download the dashboard payload (KPIs, 12-month bookings, pipeline "
-        "by stage, rep vs. quota, recently added companies) as a sectioned "
-        "CSV, honouring the owner filter. Computed under one read snapshot."
-    ),
+    summary="Export the dashboard to CSV",
+    description="The same figures and filters as `GET /sales-desk/dashboard`.",
     response_class=FileResponse,
     dependencies=[Depends(audit_sales_desk_export, scope="function")],
     responses={
@@ -233,12 +198,12 @@ async def export_pipeline(
 async def export_dashboard(
     service: SalesDeskServiceDep,
     request: Request,
-    owner: OwnerParam = None,
+    options: DashboardOptions,
 ) -> FileResponse:
     path = _temporary_csv_path()
 
     def build_export() -> int:
-        rows = service.dashboard_export_rows(owner)
+        rows = service.dashboard_export_rows(**options)
         service.validate_export_size(len(rows), "Dashboard")
         return write_csv_rows(rows, path)
 

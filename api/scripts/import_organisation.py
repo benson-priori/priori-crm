@@ -196,18 +196,18 @@ def _merge_people(
 
 
 def _remap_settings(value: Any, people: dict[uuid.UUID, uuid.UUID | None]) -> Any:
-    """Sales Desk targets are keyed by person; re-key them."""
-    if not isinstance(value, dict) or "rep_targets" not in value:
+    """Sales Desk quotas are keyed by person; re-key them."""
+    if not isinstance(value, dict) or "rep_quotas" not in value:
         return value
-    targets = {}
-    for key, amount in (value.get("rep_targets") or {}).items():
+    quotas = {}
+    for key, own in (value.get("rep_quotas") or {}).items():
         try:
             person = people.get(uuid.UUID(str(key)))
         except ValueError:
             continue
         if person is not None:
-            targets[str(person)] = amount
-    return {**value, "rep_targets": targets}
+            quotas[str(person)] = own
+    return {**value, "rep_quotas": quotas}
 
 
 def import_organisation(

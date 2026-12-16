@@ -1,67 +1,129 @@
-"""Pydantic schemas for the Sales Desk onboarding API.
+"""Request and response bodies of Sales Desk onboardings.
 
-Response field names are the frontend's screen contract (issue #41 /
-Onboarding.svg): the UI renders ``plan_label``, the server-computed ``percent_complete`` and the
-``tasks_completed`` / ``tasks_total`` ("N of 7 tasks complete") counts
-verbatim and never computes them. Every mutation returns the full updated
-record so the UI's optimistic update (#48) can reconcile.
+Requests use camelCase names, responses snake_case. Counts, progress and status
+are worked out on the server.
 """
 
-from datetime import datetime
+from datetime import date, datetime
+from typing import Annotated
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic.alias_generators import to_camel
+
+from app.constants.enums import OnboardingStatus
+from app.constants.settings_defaults import MAX_ONBOARDING_TASK_LABEL_LENGTH
+from app.modules.members.schemas import PersonResponse
+
+TaskLabel = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True,
+        min_length=1,
+        max_length=MAX_ONBOARDING_TASK_LABEL_LENGTH,
+    ),
+]
+
+
+class _Request(BaseModel):
+    model_config = ConfigDict(
+        alias_generator=to_camel, populate_by_name=True, extra="forbid"
+    )
+
+
+class OnboardingStart(_Request):
+    """Start one by hand. Winning a deal starts one by itself."""
+
+    company_id: UUID
+    owner_id: UUID = Field(description="Who delivers it")
+    start_on: date | None = Field(None, description="Defaults to today")
+    target_on: date | None = Field(
+        None, description="Go-live date; defaults to 30 days after the start"
+    )
+
+
+class OnboardingUpdate(_Request):
+    """Change the fields sent."""
+
+    owner_id: UUID | None = None
+    start_on: date | None = None
+    target_on: date | None = None
+    notes: str | None = Field(None, max_length=10_000)
+
+
+class OnboardingTaskCreate(_Request):
+    label: TaskLabel
+
+
+class OnboardingTaskUpdate(_Request):
+    """Change the fields sent. Ticking a task off ends its waiting."""
+
+    label: TaskLabel | None = None
+    done: bool | None = None
+    waiting: bool | None = Field(None, description="Waiting on the customer")
+    note: str | None = Field(None, max_length=2_000)
 
 
 class OnboardingTaskResponse(BaseModel):
-    """One ordered checklist step exactly as the screen renders it."""
-
-    position: int = Field(description="1-based step order ('Step N')")
+    id: UUID
+    position: int
     label: str
     done: bool
+    waiting: bool = Field(description="Waiting on the customer")
+    note: str | None
     completed_at: datetime | None
 
     model_config = {"from_attributes": True}
 
 
-class OnboardingResponse(BaseModel):
-    """An onboarding checklist exactly as the Onboarding screen consumes it.
-
-    ``percent_complete`` and the ``tasks_completed`` / ``tasks_total``
-    counts are server-computed on every read AND every mutation — the UI
-    never derives them.
-    """
-
+class OnboardingCompany(BaseModel):
     id: UUID
-    deal_id: UUID
-    company_id: UUID
-    company_name: str
-    plan_label: str = Field(
-        description="What is being delivered: the name of the deal when it was won"
-    )
+    name: str
+    contact: str | None
 
-    percent_complete: int = Field(
-        description="Server-computed completion percent (e.g. 43, 86)"
-    )
-    tasks_completed: int = Field(
-        description="Number of done steps (the N in 'N of 7 tasks complete')"
-    )
-    tasks_total: int = Field(
-        description="Total steps on this checklist (the 7 in 'N of 7')"
-    )
 
-    steps: list[OnboardingTaskResponse] = Field(
-        description="Ordered steps: {position, label, done, completed_at}"
-    )
+class OnboardingDeal(BaseModel):
+    id: UUID
+    deal_number: str
+    name: str
 
+
+class OnboardingResponse(BaseModel):
+    id: UUID
+    company: OnboardingCompany
+    deal: OnboardingDeal | None = Field(
+        description="The won deal it delivers; null when the company has none"
+    )
+    owner: PersonResponse
+    status: OnboardingStatus
+    start_on: date
+    target_on: date | None = Field(
+        description="Go-live date; null only on onboardings from before it was asked"
+    )
+    is_late: bool = Field(description="Not done, and past the go-live date")
+    tasks: list[OnboardingTaskResponse]
+    tasks_total: int
+    tasks_done: int
+    tasks_waiting: int = Field(description="Open tasks waiting on the customer")
+    percent_done: int
+    can_complete: bool = Field(description="Not done, and no task is open")
+    notes: str | None
     template_version: int = Field(
-        description=(
-            "Owner template version this checklist was created from "
-            "(template versioning: later template edits never mutate it)"
-        )
+        description="Version of the settings checklist its tasks were copied from"
     )
-    is_complete: bool
     completed_at: datetime | None
-
     created_at: datetime
     updated_at: datetime
+    version: int
+
+
+class OnboardingSummary(BaseModel):
+    """Header figures and tab counts, for the same filters as the list."""
+
+    active: int
+    waiting: int = Field(description="Active ones with a task waiting on the customer")
+    done: int
+    all: int
+    open_tasks: int = Field(description="Open tasks of the active ones")
+    waiting_tasks: int
+    late: int = Field(description="Active ones past their go-live date")

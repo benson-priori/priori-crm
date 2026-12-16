@@ -1,487 +1,359 @@
-"""Sales Desk onboarding module (issue #41).
+"""Sales Desk onboardings: starting, tasks, completing, filters and isolation."""
 
-Covers:
-- auto-creation: closing a deal WON creates its onboarding checklist in
-  the SAME transaction (flush-only, visible pre-commit), with the FK pair
-  (deal + company), the deal's name as the plan label,
-  the design's 7 seeded tasks in exact order, and an audit row; closing
-  LOST creates nothing; guards reject non-won deals and duplicates;
-- task toggling: done flag + completion timestamps flip both ways, the
-  updated record returns server-recomputed percent (43 / 86 per
-  Onboarding.svg) and "N of 7" counts, checklist-level completed_at is
-  set on the last task and cleared on re-open, unknown positions 404;
-- mark complete: remaining steps stamped done, already-complete rejected;
-- template versioning: editing the owner-settings template bumps the
-  version and never mutates existing checklists; new checklists copy the
-  new template; unchanged re-saves do not bump; blank labels rejected.
-"""
-
+from datetime import timedelta
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 
+from app.common import tenancy
 from app.common.audit import AuditEvent
-from app.common.dependencies import get_current_user
-from app.common.exceptions import NotFoundException
-from app.common.pagination import PaginationParams
-from app.constants.enums import (
-    DealStatus,
-    UserRole,
-)
-from app.constants.settings_defaults import DEFAULT_ONBOARDING_TASKS
+from app.common.dependencies import get_current_user, token_organisation_id
+from app.common.exceptions import BadRequestException, NotFoundException
+from app.common.reporting_time import reporting_date
+from app.constants.enums import ModuleKey, OnboardingStatus, UserRole
 from app.main import app
-from app.modules.auth.models import User
+from app.modules.companies.service import CompanyService
 from app.modules.deals.schemas import DealCloseRequest
 from app.modules.deals.service import DealService
 from app.modules.onboarding.models import Onboarding
+from app.modules.onboarding.schemas import (
+    OnboardingStart,
+    OnboardingTaskUpdate,
+    OnboardingUpdate,
+)
 from app.modules.onboarding.service import OnboardingService
-from app.modules.owner.service import OwnerService
-from app.modules.settings.service import SettingsService
-from tests.desk import make_customer, make_deal, make_person
+from app.modules.owner.models import OwnerModuleSetting
+from tests.conftest import FIRST_ORGANISATION_ID, create_organisation
+from tests.desk import make_company, make_deal, make_person, save_settings
 
 API = "/api/v1/onboardings"
 
-#: The design's 7 tasks — exact labels, exact order (Onboarding.svg).
-DESIGN_TASKS = [
-    "Kick-off meeting",
-    "Tenant & domain setup",
-    "Licenses assigned",
-    "Data migration",
-    "Security baseline",
-    "User training",
-    "Handover to support",
+#: The prototype's checklist.
+TASKS = [
+    "Kick-off call held",
+    "Admin access (GDAP) granted",
+    "Domain verified",
+    "Licences assigned",
+    "Mailboxes migrated",
+    "Security baseline applied",
+    "Users trained",
+    "Handover signed off",
 ]
 
 
-# --------------------------------------------------------------------------
-# Helpers
-# --------------------------------------------------------------------------
+@pytest.fixture
+def rep(db):
+    person = make_person(db)
+    identity = SimpleNamespace(id=person.id, role=UserRole.MEMBER)
+    app.dependency_overrides[get_current_user] = lambda: identity
+    app.dependency_overrides[token_organisation_id] = lambda: FIRST_ORGANISATION_ID
+    yield person
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(token_organisation_id, None)
 
 
-def _make_deal(db, owner, customer, **overrides):
-    return make_deal(db, owner, customer, **{"name": PLAN, **overrides})
+@pytest.fixture
+def desk(db, rep):
+    return OnboardingService(db, current_user=rep)
 
 
-def _acacia(db):
-    return make_customer(db, "Acacia Insurance")
+def _win(db, rep, deal):
+    DealService(db, current_user=rep).close(deal.id, DealCloseRequest(result="won"))
 
 
-PLAN = "Microsoft 365 E5 for 200"
-
-
-def _win(db, owner, deal):
-    """Close a deal WON (which auto-creates its onboarding)."""
-    DealService(db, current_user=owner).close(
-        deal.id, DealCloseRequest(result="won", note="Great fit.")
-    )
-    return db.query(Onboarding).filter(Onboarding.deal_id == deal.id).one()
-
-
-def _svc(db, owner) -> OnboardingService:
-    return OnboardingService(db, current_user=owner)
-
-
-def _audit_rows(db, onboarding_id, action):
+def _of(db, company):
     return (
-        db.query(AuditEvent)
-        .filter(
-            AuditEvent.entity_type == "onboarding",
-            AuditEvent.entity_id == onboarding_id,
-            AuditEvent.action == action,
-        )
+        db.query(Onboarding)
+        .filter(Onboarding.company_id == company.id)
+        .order_by(Onboarding.created_at)
         .all()
     )
 
 
-def _install_actor(user: User):
-    actor = SimpleNamespace(id=user.id, role=UserRole.ADMIN)
-    app.dependency_overrides[get_current_user] = lambda: actor
-    return actor
+def _start(desk, company, rep, **values):
+    return desk.start(OnboardingStart(company_id=company.id, owner_id=rep.id, **values))
 
 
-def _remove_actor():
-    app.dependency_overrides.pop(get_current_user, None)
+def _tick_all(desk, onboarding):
+    for task in list(onboarding.tasks):
+        desk.update_task(onboarding.id, task.id, OnboardingTaskUpdate(done=True))
 
 
-@pytest.fixture(autouse=True)
-def _cleanup_actor():
-    yield
-    _remove_actor()
+# Starting
 
 
-# --------------------------------------------------------------------------
-# Seeded default template (settings defaults)
-# --------------------------------------------------------------------------
+def test_a_win_starts_the_standard_checklist(db, rep, desk):
+    company = make_company(db)
+    deal = make_deal(db, rep, company)
+    _win(db, rep, deal)
+
+    (onboarding,) = _of(db, company)
+    seen = desk.build_response(onboarding)
+    today = reporting_date()
+    assert [task.label for task in seen.tasks] == TASKS
+    assert (seen.owner.id, seen.deal.id) == (rep.id, deal.id)
+    assert (seen.start_on, seen.target_on) == (today, today + timedelta(days=30))
+    assert seen.status == OnboardingStatus.NOT_STARTED
+    assert not seen.can_complete
+    assert company_status(db, company) == "onboarding"
 
 
-@pytest.mark.no_db
-def test_default_template_is_the_designs_7_tasks_verbatim_in_order():
-    assert list(DEFAULT_ONBOARDING_TASKS) == DESIGN_TASKS
+def company_status(db, company):
+    return CompanyService(db).build_responses([company])[0].status
 
 
-@pytest.mark.no_db
-def test_percent_is_half_up_and_matches_design_values():
-    # Onboarding.svg: 3 of 7 → 43%, 6 of 7 → 86%.
-    assert OnboardingService._percent(3, 7) == 43
-    assert OnboardingService._percent(6, 7) == 86
-    assert OnboardingService._percent(0, 7) == 0
-    assert OnboardingService._percent(7, 7) == 100
-    # Half-up on exact halves; degenerate zero-total guards to 0.
-    assert OnboardingService._percent(1, 8) == 13
-    assert OnboardingService._percent(0, 0) == 0
+def test_a_company_has_one_active_onboarding(db, rep, desk):
+    company = make_company(db)
+    _win(db, rep, make_deal(db, rep, company))
+    _win(db, rep, make_deal(db, rep, company, name="More seats"))
+    (first,) = _of(db, company)
+    with pytest.raises(BadRequestException, match="under way"):
+        _start(desk, company, rep)
+
+    _tick_all(desk, first)
+    desk.complete(first.id)
+    second = _start(desk, company, rep)
+    assert second.id != first.id
+    with pytest.raises(BadRequestException, match="under way"):
+        desk.reopen(first.id)
 
 
-# --------------------------------------------------------------------------
-# Auto-creation on won deals
-# --------------------------------------------------------------------------
+def test_winning_a_reopened_deal_starts_one_only_if_none_is_active(db, rep, desk):
+    company = make_company(db)
+    deal = make_deal(db, rep, company)
+    deals = DealService(db, current_user=rep)
+    _win(db, rep, deal)
+    deals.reopen(deal.id)
+    _win(db, rep, deal)
+    (first,) = _of(db, company)
+
+    _tick_all(desk, first)
+    desk.complete(first.id)
+    deals.reopen(deal.id)
+    _win(db, rep, deal)
+    assert len(_of(db, company)) == 2
 
 
-def test_won_deal_creates_onboarding_in_same_transaction(db):
-    owner = make_person(db)
-    customer = _acacia(db)
-    deal = _make_deal(db, owner, customer)
+def test_a_manual_start_links_the_latest_won_deal(db, rep, desk):
+    company = make_company(db)
+    assert _start(desk, company, rep).deal_id is None
 
-    DealService(db, current_user=owner).close(
-        deal.id, DealCloseRequest(result="won", note="Great fit.")
-    )
-
-    # Visible pre-commit: the checklist was flushed inside the SAME open
-    # transaction as the close — commit/rollback governs the pair.
-    onboarding = db.query(Onboarding).filter(Onboarding.deal_id == deal.id).one()
-    assert deal.status == DealStatus.WON
-    assert onboarding.company.customer_id == customer.id
-    assert onboarding.plan_label == PLAN
-    assert onboarding.completed_at is None
-    assert onboarding.template_version == 1
-
-    # The design's 7 tasks, verbatim, in exact order, all undone.
-    assert [t.position for t in onboarding.tasks] == [1, 2, 3, 4, 5, 6, 7]
-    assert [t.label for t in onboarding.tasks] == DESIGN_TASKS
-    assert all(not t.done and t.completed_at is None for t in onboarding.tasks)
-
-    # Audited in the same transaction (common/audit.py contract).
-    rows = _audit_rows(db, onboarding.id, "created")
-    assert len(rows) == 1
-    assert rows[0].after["plan_label"] == PLAN
-    assert rows[0].after["tasks_total"] == 7
+    other = make_company(db, "Acacia")
+    deal = make_deal(db, rep, other)
+    _win(db, rep, deal)
+    (first,) = _of(db, other)
+    _tick_all(desk, first)
+    desk.complete(first.id)
+    start = reporting_date() + timedelta(days=5)
+    second = _start(desk, other, rep, start_on=start)
+    assert second.deal_id == deal.id
+    assert second.target_on == start + timedelta(days=30)
 
 
-def test_lost_deal_creates_no_onboarding(db):
-    owner = make_person(db)
-    customer = _acacia(db)
-    deal = _make_deal(db, owner, customer)
-
-    DealService(db, current_user=owner).close(
-        deal.id,
-        DealCloseRequest(result="lost", reason="Price too high", note="Too dear."),
-    )
-    assert db.query(Onboarding).count() == 0
-
-
-def test_a_company_has_one_onboarding_under_way(db):
-    owner = make_person(db)
-    customer = _acacia(db)
-    first = _win(db, owner, _make_deal(db, owner, customer))
-    second = _make_deal(db, owner, customer)
-    deals = DealService(db, current_user=owner)
-    deals.close(second.id, DealCloseRequest(result="won"))
-    assert db.query(Onboarding).count() == 1
-
-    # Once that one is done, the next win starts another.
-    _svc(db, owner).mark_complete(first.id)
-    third = _win(db, owner, _make_deal(db, owner, customer))
-    assert third.id != first.id
+def test_the_go_live_is_not_before_the_start(db, rep, desk):
+    today = reporting_date()
+    company = make_company(db)
+    with pytest.raises(BadRequestException, match="on or after the start"):
+        _start(desk, company, rep, target_on=today - timedelta(days=1))
+    onboarding = _start(desk, company, rep)
+    for change in ({"target_on": today - timedelta(days=1)}, {"target_on": None}):
+        with pytest.raises(BadRequestException):
+            desk.update(onboarding.id, OnboardingUpdate(**change), onboarding.version)
 
 
-def test_winning_a_reopened_deal_again_keeps_its_onboarding(db):
-    owner = make_person(db)
-    deal = _make_deal(db, owner, _acacia(db))
-    onboarding = _win(db, owner, deal)
-    _svc(db, owner).mark_complete(onboarding.id)
-    DealService(db, current_user=owner).reopen(deal.id)
-    assert _win(db, owner, deal).id == onboarding.id
+def test_the_checklist_is_copied_from_the_settings(db, rep, desk):
+    first = _start(desk, make_company(db), rep)
+    save_settings(db, "sales_desk", onboardingTasks=["Call them", "Send the bill"])
+    second = _start(desk, make_company(db, "Acacia"), rep)
+    assert [task.label for task in first.tasks] == TASKS
+    assert [task.label for task in second.tasks] == ["Call them", "Send the bill"]
+    assert second.template_version == first.template_version + 1
 
 
-def test_close_won_endpoint_returns_deal_and_creates_checklist(db, client):
-    owner = make_person(db)
-    customer = _acacia(db)
-    deal = _make_deal(db, owner, customer)
-    _install_actor(owner)
-
-    resp = client.post(
-        f"/api/v1/deals/{deal.id}/close",
-        json={"result": "won", "note": "Great fit."},
-    )
-    assert resp.status_code == 200
-    onboarding = db.query(Onboarding).filter(Onboarding.deal_id == deal.id).one()
-    assert onboarding.plan_label == PLAN
+# Tasks
 
 
-# --------------------------------------------------------------------------
-# List endpoint (screen contract)
-# --------------------------------------------------------------------------
+def test_status_follows_the_tasks(db, rep, desk):
+    onboarding = _start(desk, make_company(db), rep)
+    first, second, *_ = onboarding.tasks
+
+    def change(task, **values):
+        desk.update_task(onboarding.id, task.id, OnboardingTaskUpdate(**values))
+        return desk.build_response(onboarding)
+
+    seen = change(first, waiting=True, note=" They are on leave ")
+    assert (seen.status, seen.tasks_waiting) == (OnboardingStatus.WAITING, 1)
+    assert seen.tasks[0].note == "They are on leave"
+    seen = change(first, done=True)
+    assert (seen.status, seen.tasks_waiting) == (OnboardingStatus.IN_PROGRESS, 0)
+    assert (seen.tasks_done, seen.percent_done) == (1, 13)
+    assert seen.tasks[0].completed_at is not None
+    assert not change(first, waiting=True).tasks[0].waiting
+    assert change(second, waiting=True).status == OnboardingStatus.WAITING
+    change(second, waiting=False)
+    seen = change(first, done=False)
+    assert seen.status == OnboardingStatus.NOT_STARTED
+    assert seen.tasks[0].completed_at is None
 
 
-def test_list_returns_screen_contract_fields(db, client):
-    owner = make_person(db)
-    customer = _acacia(db)
-    deal = _make_deal(db, owner, customer)
-    onboarding = _win(db, owner, deal)
-    svc = _svc(db, owner)
-    svc.toggle_task(onboarding.id, 1)
-    svc.toggle_task(onboarding.id, 2)
-    svc.toggle_task(onboarding.id, 3)
-    _install_actor(owner)
-
-    resp = client.get(API)
-    assert resp.status_code == 200
-    items = resp.json()["items"]
-    assert len(items) == 1
-    item = items[0]
-    assert item["company_name"] == "Acacia Insurance"
-    assert item["plan_label"] == PLAN
-    assert item["percent_complete"] == 43
-    assert item["tasks_completed"] == 3
-    assert item["tasks_total"] == 7
-    # Steps expose exactly {position, label, done, completed_at}.
-    assert [s["position"] for s in item["steps"]] == [1, 2, 3, 4, 5, 6, 7]
-    assert [s["label"] for s in item["steps"]] == DESIGN_TASKS
-    assert item["steps"][0]["done"] is True
-    assert item["steps"][0]["completed_at"] is not None
-    assert item["steps"][6]["done"] is False
-    assert item["steps"][6]["completed_at"] is None
-
-
-def test_list_search_matches_company_and_plan_label(db, client):
-    owner = make_person(db)
-    acacia = make_customer(db, name="Acacia Insurance")
-    highlands = make_customer(db, name="Highlands Coffee Exporters")
-    _win(db, owner, _make_deal(db, owner, acacia))
-    _win(
-        db,
-        owner,
-        _make_deal(db, owner, highlands, name="Business Standard"),
-    )
-    _install_actor(owner)
-
-    resp = client.get(API, params={"search": "Highlands"})
-    assert [i["company_name"] for i in resp.json()["items"]] == [
-        "Highlands Coffee Exporters"
-    ]
-    resp = client.get(API, params={"search": "Business Standard"})
-    assert [i["plan_label"] for i in resp.json()["items"]] == ["Business Standard"]
-
-
-# --------------------------------------------------------------------------
-# Task toggling
-# --------------------------------------------------------------------------
-
-
-def test_toggle_flips_done_and_completion_timestamps_both_ways(db):
-    owner = make_person(db)
-    customer = _acacia(db)
-    onboarding = _win(db, owner, _make_deal(db, owner, customer))
-    svc = _svc(db, owner)
-
-    svc.toggle_task(onboarding.id, 4)
-    task = next(t for t in onboarding.tasks if t.position == 4)
-    assert task.done is True
-    assert task.completed_at is not None
-    assert len(_audit_rows(db, onboarding.id, "task_toggled")) == 1
-
-    svc.toggle_task(onboarding.id, 4)
-    assert task.done is False
-    assert task.completed_at is None
-    assert len(_audit_rows(db, onboarding.id, "task_toggled")) == 2
-
-
-def test_toggle_endpoint_returns_reconciliation_payload(db, client):
-    """The optimistic UI reconciles against the server-recomputed record."""
-    owner = make_person(db)
-    customer = _acacia(db)
-    onboarding = _win(db, owner, _make_deal(db, owner, customer))
-    _install_actor(owner)
-
-    for position in (1, 2, 3):
-        resp = client.post(f"{API}/{onboarding.id}/tasks/{position}/toggle")
-        assert resp.status_code == 200
-    body = resp.json()
-    assert body["percent_complete"] == 43
-    assert body["tasks_completed"] == 3
-    assert body["tasks_total"] == 7
-    assert body["is_complete"] is False
-
-    for position in (4, 5, 6):
-        body = client.post(f"{API}/{onboarding.id}/tasks/{position}/toggle").json()
-    assert body["percent_complete"] == 86
-    assert body["tasks_completed"] == 6
-
-    # Un-toggling reconciles downwards too.
-    body = client.post(f"{API}/{onboarding.id}/tasks/1/toggle").json()
-    assert body["percent_complete"] == 71
-    assert body["tasks_completed"] == 5
-    assert body["steps"][0]["done"] is False
-    assert body["steps"][0]["completed_at"] is None
-
-
-def test_last_task_completes_checklist_and_reopen_clears_it(db):
-    owner = make_person(db)
-    customer = _acacia(db)
-    onboarding = _win(db, owner, _make_deal(db, owner, customer))
-    svc = _svc(db, owner)
-
-    for position in range(1, 8):
-        svc.toggle_task(onboarding.id, position)
-    assert onboarding.is_complete
-    assert onboarding.completed_at is not None
-
-    svc.toggle_task(onboarding.id, 7)
-    assert not onboarding.is_complete
-    assert onboarding.completed_at is None
-
-
-def test_toggle_unknown_position_or_onboarding_is_404(db, client):
-    owner = make_person(db)
-    customer = _acacia(db)
-    onboarding = _win(db, owner, _make_deal(db, owner, customer))
-    svc = _svc(db, owner)
-
+def test_tasks_can_be_added_and_removed_but_one_stays(db, rep, desk):
+    save_settings(db, "sales_desk", onboardingTasks=["Only one"])
+    onboarding = _start(desk, make_company(db), rep)
+    with pytest.raises(BadRequestException, match="at least one"):
+        desk.remove_task(onboarding.id, onboarding.tasks[0].id)
+    desk.add_task(onboarding.id, "Second")
+    desk.remove_task(onboarding.id, onboarding.tasks[0].id)
+    desk.add_task(onboarding.id, "Third")
+    db.expire_all()
+    tasks = desk.build_response(desk.get_by_id(onboarding.id)).tasks
+    assert [task.label for task in tasks] == ["Second", "Third"]
     with pytest.raises(NotFoundException):
-        svc.toggle_task(onboarding.id, 8)
-    with pytest.raises(NotFoundException):
-        svc.toggle_task(uuid4(), 1)
-
-    _install_actor(owner)
-    assert client.post(f"{API}/{onboarding.id}/tasks/99/toggle").status_code == 404
-    assert client.post(f"{API}/{uuid4()}/tasks/1/toggle").status_code == 404
+        desk.remove_task(onboarding.id, uuid4())
 
 
-# --------------------------------------------------------------------------
-# Mark complete
-# --------------------------------------------------------------------------
+def test_completing_needs_every_task_done_and_then_it_is_fixed(db, rep, desk):
+    company = make_company(db)
+    onboarding = _start(desk, company, rep)
+    with pytest.raises(BadRequestException, match="8 left"):
+        desk.complete(onboarding.id)
+    _tick_all(desk, onboarding)
+    ready = desk.build_response(onboarding)
+    assert ready.can_complete
+    assert ready.status == OnboardingStatus.IN_PROGRESS
+
+    desk.complete(onboarding.id)
+    assert desk.build_response(onboarding).status == OnboardingStatus.DONE
+    assert company_status(db, company) == "prospect"
+    task = onboarding.tasks[0]
+    for change in (
+        lambda: desk.update_task(
+            onboarding.id, task.id, OnboardingTaskUpdate(done=False)
+        ),
+        lambda: desk.add_task(onboarding.id, "Late idea"),
+        lambda: desk.remove_task(onboarding.id, task.id),
+        lambda: desk.complete(onboarding.id),
+    ):
+        with pytest.raises(BadRequestException, match="complete"):
+            change()
+
+    desk.reopen(onboarding.id)
+    assert onboarding.completed_at is None
+    with pytest.raises(BadRequestException, match="not complete"):
+        desk.reopen(onboarding.id)
 
 
-def test_mark_complete_stamps_all_remaining_tasks(db, client):
-    owner = make_person(db)
-    customer = _acacia(db)
-    onboarding = _win(db, owner, _make_deal(db, owner, customer))
-    svc = _svc(db, owner)
-    svc.toggle_task(onboarding.id, 1)
-    _install_actor(owner)
-
-    resp = client.post(f"{API}/{onboarding.id}/complete")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["percent_complete"] == 100
-    assert body["tasks_completed"] == 7
-    assert body["is_complete"] is True
-    assert body["completed_at"] is not None
-    assert all(s["done"] and s["completed_at"] for s in body["steps"])
-    assert len(_audit_rows(db, onboarding.id, "completed")) == 1
-
-    # Already complete → 400.
-    assert client.post(f"{API}/{onboarding.id}/complete").status_code == 400
+# Lists
 
 
-# --------------------------------------------------------------------------
-# Template versioning (Settings > Sales Desk)
-# --------------------------------------------------------------------------
-
-NEW_TEMPLATE = ["Kick-off meeting", "Provisioning", "Go-live review"]
-
-
-def _set_template(db, tasks) -> None:
-    """Save the Sales Desk onboarding tasks (None: the built-in default)."""
-    admin = SimpleNamespace(id=uuid4(), role=UserRole.ADMIN)
-    SettingsService(db, current_user=admin).save_section(
-        "sales_desk",
-        {
-            "onboardingTasks": list(
-                tasks if tasks is not None else DEFAULT_ONBOARDING_TASKS
-            )
-        },
+def test_tabs_summary_and_order(db, rep, desk):
+    today = reporting_date()
+    late = _start(desk, make_company(db, "Late"), rep)
+    late.target_on = late.start_on = today - timedelta(days=1)
+    waiting = _start(desk, make_company(db, "Waiting"), rep)
+    desk.update_task(
+        waiting.id, waiting.tasks[0].id, OnboardingTaskUpdate(waiting=True)
     )
+    done = _start(desk, make_company(db, "Done"), rep)
+    _tick_all(desk, done)
+    desk.complete(done.id)
     db.flush()
 
+    from app.common.pagination import PaginationParams
 
-def test_changing_template_never_mutates_existing_checklists(db):
-    owner = make_person(db)
-    customer = _acacia(db)
-    existing = _win(db, owner, _make_deal(db, owner, customer))
-    assert existing.template_version == 1
+    def names(**filters):
+        page = desk.list_onboardings(PaginationParams(page=1, per_page=10), **filters)
+        return [item.company.name for item in page.items]
 
-    _set_template(db, NEW_TEMPLATE)
-    assert OwnerService(db).onboarding_template().version == 2
-
-    # The existing checklist copied its tasks at create time — untouched.
-    db.expire_all()
-    assert [t.label for t in existing.tasks] == DESIGN_TASKS
-    assert existing.template_version == 1
-
-    # A new win copies the NEW template and snapshots the new version.
-    other = make_customer(db, "Highlands Coffee")
-    fresh = _win(db, owner, _make_deal(db, owner, other))
-    assert [t.label for t in fresh.tasks] == NEW_TEMPLATE
-    assert [t.position for t in fresh.tasks] == [1, 2, 3]
-    assert fresh.template_version == 2
-
-    # Counts follow the checklist's own template, not the global default.
-    response = _svc(db, owner).build_response(fresh)
-    assert response.tasks_total == 3
-    assert response.percent_complete == 0
+    assert names() == ["Late", "Waiting", "Done"]
+    assert names(tab="active") == ["Late", "Waiting"]
+    assert names(tab="waiting") == ["Waiting"]
+    assert names(tab="done") == ["Done"]
+    assert names(search="wait") == ["Waiting"]
+    assert names(owner_id=uuid4()) == []
+    summary = desk.summary()
+    assert summary.model_dump() == {
+        "active": 2,
+        "waiting": 1,
+        "done": 1,
+        "all": 3,
+        "open_tasks": 16,
+        "waiting_tasks": 1,
+        "late": 1,
+    }
+    assert desk.build_response(late).is_late
 
 
-def test_unchanged_template_resave_does_not_bump_version(db):
-    _set_template(db, list(DEFAULT_ONBOARDING_TASKS))  # equals the default
-    assert OwnerService(db).onboarding_template().version == 1
-
-    _set_template(db, NEW_TEMPLATE)
-    assert OwnerService(db).onboarding_template().version == 2
-    _set_template(db, NEW_TEMPLATE)  # identical re-save
-    assert OwnerService(db).onboarding_template().version == 2
-
-    # Resetting to the built-in default is a real change again.
-    _set_template(db, None)
-    template = OwnerService(db).onboarding_template()
-    assert template.version == 3
-    assert template.tasks == DESIGN_TASKS
+# The API
 
 
-def test_settings_expose_resolved_template_and_validate(db, client):
-    owner = make_person(db)
-    _install_actor(owner)
-
-    resp = client.get("/api/v1/settings")
-    assert resp.status_code == 200
-    section = next(s for s in resp.json()["sections"] if s["key"] == "sales_desk")
-    assert section["value"]["onboardingTasks"] == DESIGN_TASKS
-    assert section["value"]["onboardingTemplateVersion"] == 1
-
-    resp = client.put(
-        "/api/v1/settings/sales_desk", json={"value": {"onboardingTasks": NEW_TEMPLATE}}
+def test_the_whole_run_over_http(db, client, rep):
+    company = make_company(db)
+    started = client.post(
+        API, json={"companyId": str(company.id), "ownerId": str(rep.id)}
     )
-    assert resp.status_code == 200
-    assert resp.json()["value"]["onboardingTasks"] == NEW_TEMPLATE
-    assert resp.json()["value"]["onboardingTemplateVersion"] == 2
+    assert started.status_code == 201, started.text
+    body = started.json()
+    url = f"{API}/{body['id']}"
 
-    # Blank labels and empty templates are rejected.
-    for tasks in (["ok", "  "], []):
-        resp = client.put(
-            "/api/v1/settings/sales_desk", json={"value": {"onboardingTasks": tasks}}
+    changed = client.patch(
+        url, params={"expectedVersion": body["version"]}, json={"notes": "Ask Asha"}
+    )
+    assert changed.json()["notes"] == "Ask Asha"
+    stale = client.patch(
+        url, params={"expectedVersion": body["version"]}, json={"notes": "Too late"}
+    )
+    assert stale.status_code == 409
+    added = client.post(f"{url}/tasks", json={"label": "Send the bill"})
+    assert added.status_code == 201
+    assert client.post(f"{url}/tasks", json={"label": "  "}).status_code == 422
+    for task in added.json()["tasks"]:
+        client.patch(f"{url}/tasks/{task['id']}", json={"done": True})
+    assert client.post(f"{url}/complete").json()["status"] == "done"
+    assert client.post(f"{url}/reopen").json()["status"] == "in_progress"
+    assert client.get(f"{API}/summary").json()["active"] == 1
+    assert (
+        client.get(API, params={"tab": "active"}).json()["items"][0]["id"]
+        == (body["id"])
+    )
+    actions = {
+        row.action
+        for row in db.query(AuditEvent).filter(AuditEvent.entity_type == "onboarding")
+    }
+    assert {"created", "updated", "task_added", "task_changed", "completed"} <= actions
+
+
+def test_it_needs_its_module(db, client, rep):
+    db.add(
+        OwnerModuleSetting(
+            owner_profile_id=FIRST_ORGANISATION_ID,
+            module_key=ModuleKey.ONBOARDING.value,
+            enabled=False,
         )
-        assert resp.status_code == 422
+    )
+    db.flush()
+    assert client.get(API).status_code == 403
 
 
-def test_list_pagination_window(db):
-    owner = make_person(db)
-    for name in ("Acacia", "Baobab", "Cedar"):
-        _win(db, owner, _make_deal(db, owner, make_customer(db, name)))
-
-    svc = _svc(db, owner)
-    page = svc.list_onboardings(PaginationParams(page=1, per_page=2))
-    assert len(page.items) == 2
-    assert page.metadata.has_next is True
-    page2 = svc.list_onboardings(PaginationParams(page=2, per_page=2))
-    assert len(page2.items) == 1
-    assert page2.metadata.has_next is False
+def test_another_organisation_cannot_reach_it(db, rep, desk):
+    onboarding = _start(desk, make_company(db), rep)
+    onboarding_id, task_id = onboarding.id, onboarding.tasks[0].id
+    beta = create_organisation(db, "Beta", "beta")
+    with tenancy.organisation_scope(beta.id, db):
+        db.expire_all()
+        theirs = make_company(db, "Theirs")
+        for reach in (
+            lambda: desk.get_by_id(onboarding_id),
+            lambda: desk.complete(onboarding_id),
+            lambda: desk.add_task(onboarding_id, "Hello"),
+            lambda: desk.update_task(
+                onboarding_id, task_id, OnboardingTaskUpdate(done=True)
+            ),
+        ):
+            with pytest.raises(NotFoundException):
+                reach()
+        assert desk.summary().all == 0
+        their_id = theirs.id
+    db.expire_all()
+    with pytest.raises(NotFoundException):
+        desk.start(OnboardingStart(company_id=their_id, owner_id=rep.id))

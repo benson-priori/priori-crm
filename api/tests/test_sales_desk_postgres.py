@@ -35,9 +35,9 @@ def test_dashboard_and_export_share_one_repeatable_read_snapshot(db):
     writer_session = TestingSessionLocal()
     try:
         service = get_sales_desk_service(analytics_session, SimpleNamespace())
-        first = service.get_dashboard()
-        assert first.kpis.total_arr_pipeline.value == Decimal("1000.00")
-        assert first.kpis.pipeline_weighted.open_deal_count == 1
+        first = service.get_dashboard(currency="USD")
+        assert first.pipeline.value == Decimal("1000.00")
+        assert first.pipeline.deal_count == 1
 
         # Another session commits a new open deal mid-request.
         writer_owner = make_person(writer_session, first="Joy", last="Nduta")
@@ -49,13 +49,13 @@ def test_dashboard_and_export_share_one_repeatable_read_snapshot(db):
 
         # The service's snapshot must not see the concurrent commit: the
         # dashboard and notifications stay mutually consistent.
-        second = service.get_dashboard()
+        second = service.get_dashboard(currency="USD")
         assert second == first
 
         # A fresh snapshot (new transaction) DOES see the new deal.
         analytics_session.commit()
         fresh = get_sales_desk_service(analytics_session, SimpleNamespace())
-        assert fresh.get_dashboard().kpis.total_arr_pipeline.value == Decimal(
+        assert fresh.get_dashboard(currency="USD").pipeline.value == Decimal(
             "10000.00"
         )
     finally:
