@@ -22,6 +22,7 @@ import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
     formatDeskMoney,
+    formatEstimate,
     getParkedDeals,
     getProspects,
     resumeDeal,
@@ -217,10 +218,9 @@ export default function SalesDeskFuturePipelinePage() {
                 className: "w-[130px]",
                 render: (row) => (
                     <span className="font-medium text-sd-ink">
-                        {formatDeskMoney(
-                            row.kind === "parked" ? row.item.value : row.item.estimated_arr,
-                            row.kind === "parked" ? row.item.billing_currency : undefined
-                        )}
+                        {row.kind === "parked"
+                            ? formatDeskMoney(row.item.value, row.item.billing_currency)
+                            : formatEstimate(row.item)}
                     </span>
                 ),
             },

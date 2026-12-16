@@ -1,6 +1,6 @@
 /** Opens a deal with a company, at the first stage. */
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Dialog } from "@/components/ui/Dialog";
 import { InlineSelect } from "@/components/ui/InlineSelect";
@@ -10,11 +10,10 @@ import { useSalesReps } from "@/hooks/useSalesReps";
 import {
     BILLING_CURRENCIES,
     createDeal,
-    getCompanyList,
     type BillingCurrency,
     type CompanyRow,
 } from "@/services/salesDeskApi";
-import { NewCompanyDialog } from "../../companies/components/NewCompanyDialog";
+import { CompanyPicker } from "../../components/CompanyPicker";
 
 interface AddDealDialogProps {
     isOpen: boolean;
@@ -33,34 +32,15 @@ const EMPTY_FORM = {
 
 export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDialogProps>) {
     const { reps } = useSalesReps();
-    const [companies, setCompanies] = useState<CompanyRow[]>([]);
     const [form, setForm] = useState(EMPTY_FORM);
     const [error, setError] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
-    const [isCreatingCompany, setIsCreatingCompany] = useState(false);
 
     const set = <K extends keyof typeof EMPTY_FORM>(key: K, value: (typeof EMPTY_FORM)[K]) =>
         setForm((previous) => ({ ...previous, [key]: value }));
 
-    // Re-read on each open, so a company added elsewhere can be picked.
-    useEffect(() => {
-        if (!isOpen) return;
-        let active = true;
-        getCompanyList()
-            .then((rows) => {
-                if (active) setCompanies(rows);
-            })
-            .catch(() => {
-                if (active) setError("Could not load the companies list.");
-            });
-        return () => {
-            active = false;
-        };
-    }, [isOpen]);
-
     /** The deal starts with the company's owner and currency; both can change. */
-    const pickCompany = (company: CompanyRow | undefined) => {
-        if (!company) return;
+    const pickCompany = (company: CompanyRow) => {
         setForm((previous) => ({
             ...previous,
             companyId: company.id,
@@ -116,19 +96,13 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
         >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                    <InlineSelect
-                        id="deal-company"
-                        label="Company"
-                        placeholder="Pick a company"
-                        searchable
-                        value={form.companyId}
-                        onChange={(value) =>
-                            pickCompany(companies.find((row) => row.id === value))
-                        }
-                        onAddNew={() => setIsCreatingCompany(true)}
-                        addNewLabel="Add New Company"
-                        options={companies.map((row) => ({ value: row.id, label: row.name }))}
-                    />
+                    {isOpen && (
+                        <CompanyPicker
+                            id="deal-company"
+                            value={form.companyId}
+                            onPick={pickCompany}
+                        />
+                    )}
                 </div>
 
                 <div className="sm:col-span-2">
@@ -193,16 +167,6 @@ export function AddDealDialog({ isOpen, onClose, onCreated }: Readonly<AddDealDi
                     </p>
                 )}
             </div>
-
-            <NewCompanyDialog
-                isOpen={isCreatingCompany}
-                onClose={() => setIsCreatingCompany(false)}
-                onCreated={(created) => {
-                    setCompanies((previous) => [created, ...previous]);
-                    pickCompany(created);
-                    setIsCreatingCompany(false);
-                }}
-            />
         </Dialog>
     );
 }

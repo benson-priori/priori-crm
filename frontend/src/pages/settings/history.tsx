@@ -28,6 +28,8 @@ const FIELD_LABELS: Record<string, string> = {
   onboarding_task_template: "Onboarding tasks",
   deal_stage_probabilities: "Stage probabilities",
   rep_quarterly_targets: "Rep targets",
+  defaultRepQuota: "Default yearly quota",
+  repQuotas: "Yearly quotas",
   documentHeader: "Document table headers",
   documentAccent: "Document summary panels",
   kesPerUsd: "KES per USD",

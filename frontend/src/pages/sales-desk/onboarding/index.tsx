@@ -1,17 +1,18 @@
 /**
  * Onboarding, post-sale delivery checklists.
  *
- * One card per won deal, tracking the same seven steps every time. The fixed
- * list is what lets one delivery be compared against another. Ordered least
+ * One card per customer being set up, each with its own tasks. Ordered least
  * complete first, so whatever needs pushing leads the page.
  */
 
 import { useCallback, useEffect, useState } from "react";
 
+import { Button } from "@/components/ui/Button";
 import { ChecklistRow } from "@/components/ui/ChecklistRow";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
 import {
+    completeOnboarding,
     getOnboardingList,
     setOnboardingTask,
     type OnboardingRow,
@@ -19,10 +20,11 @@ import {
 
 interface ChecklistCardProps {
     onboarding: OnboardingRow;
-    onToggle: (position: number, completed: boolean) => void;
+    onToggle: (taskId: string, completed: boolean) => void;
+    onComplete: () => void;
 }
 
-function ChecklistCard({ onboarding, onToggle }: Readonly<ChecklistCardProps>) {
+function ChecklistCard({ onboarding, onToggle, onComplete }: Readonly<ChecklistCardProps>) {
     const percent = Math.round(onboarding.progress * 100);
     const headingId = `onboarding-${onboarding.id}`;
 
@@ -53,17 +55,28 @@ function ChecklistCard({ onboarding, onToggle }: Readonly<ChecklistCardProps>) {
                 <p className="pt-2 text-dense-md text-sd-muted">
                     {onboarding.completed_count} of {onboarding.total_count} tasks complete
                 </p>
+                {onboarding.is_completed && (
+                    <p className="pt-1 text-dense-md font-semibold text-sd-success">
+                        Onboarding completed
+                    </p>
+                )}
+                {onboarding.can_complete && (
+                    <Button variant="primary" size="sm" className="mt-3" onClick={onComplete}>
+                        Complete onboarding
+                    </Button>
+                )}
             </div>
 
             <ul className="border-t border-sd-border">
                 {onboarding.tasks.map((task) => (
                     <ChecklistRow
-                        key={task.position}
+                        key={task.id}
                         id={`${headingId}-task-${task.position}`}
                         label={task.label}
                         done={task.completed}
                         step={task.position}
-                        onToggle={(done) => onToggle(task.position, done)}
+                        disabled={onboarding.is_completed}
+                        onToggle={(done) => onToggle(task.id, done)}
                     />
                 ))}
             </ul>
@@ -78,17 +91,19 @@ function ChecklistCard({ onboarding, onToggle }: Readonly<ChecklistCardProps>) {
  */
 function withTaskCompleted(
     row: OnboardingRow,
-    position: number,
+    taskId: string,
     completed: boolean
 ): OnboardingRow {
     const tasks = row.tasks.map((task) =>
-        task.position === position ? { ...task, completed } : task
+        task.id === taskId ? { ...task, completed } : task
     );
     const done = tasks.filter((task) => task.completed).length;
 
     return {
         ...row,
         tasks,
+        // The server says so once the tick is saved.
+        can_complete: false,
         completed_count: done,
         progress: tasks.length ? done / tasks.length : 0,
     };
@@ -137,16 +152,16 @@ export default function SalesDeskOnboardingPage() {
      * same card untouched.
      */
     const toggle = useCallback(
-        async (onboardingId: string, position: number, completed: boolean) => {
+        async (onboardingId: string, taskId: string, completed: boolean) => {
             setOnboardings((previous) =>
                 previous.map((row) =>
                     row.id === onboardingId
-                        ? withTaskCompleted(row, position, completed)
+                        ? withTaskCompleted(row, taskId, completed)
                         : row
                 )
             );
             try {
-                const updated = await setOnboardingTask(onboardingId, position);
+                const updated = await setOnboardingTask(onboardingId, taskId, completed);
                 setOnboardings((previous) =>
                     previous.map((row) => (row.id === updated.id ? updated : row))
                 );
@@ -155,7 +170,7 @@ export default function SalesDeskOnboardingPage() {
                 setOnboardings((previous) =>
                     previous.map((row) =>
                         row.id === onboardingId
-                            ? withTaskCompleted(row, position, !completed)
+                            ? withTaskCompleted(row, taskId, !completed)
                             : row
                     )
                 );
@@ -164,6 +179,18 @@ export default function SalesDeskOnboardingPage() {
         },
         []
     );
+
+    const complete = async (onboardingId: string) => {
+        try {
+            const updated = await completeOnboarding(onboardingId);
+            setOnboardings((previous) =>
+                previous.map((row) => (row.id === updated.id ? updated : row))
+            );
+            setError(null);
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not complete that onboarding.");
+        }
+    };
 
     return (
         <div className="flex flex-col gap-5">
@@ -188,9 +215,10 @@ export default function SalesDeskOnboardingPage() {
                         <ChecklistCard
                             key={onboarding.id}
                             onboarding={onboarding}
-                            onToggle={(position, completed) =>
-                                void toggle(onboarding.id, position, completed)
+                            onToggle={(taskId, completed) =>
+                                void toggle(onboarding.id, taskId, completed)
                             }
+                            onComplete={() => void complete(onboarding.id)}
                         />
                     ))}
                 </div>

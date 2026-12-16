@@ -1,6 +1,33 @@
 {
   "components": {
     "schemas": {
+      "ActivityCounts": {
+        "description": "What people logged in the last 30 days.",
+        "properties": {
+          "call": {
+            "default": 0,
+            "title": "Call",
+            "type": "integer"
+          },
+          "email": {
+            "default": 0,
+            "title": "Email",
+            "type": "integer"
+          },
+          "meeting": {
+            "default": 0,
+            "title": "Meeting",
+            "type": "integer"
+          },
+          "note": {
+            "default": 0,
+            "title": "Note",
+            "type": "integer"
+          }
+        },
+        "title": "ActivityCounts",
+        "type": "object"
+      },
       "AgedPayableDetailRow": {
         "description": "One expense row in the aged AP detail table.",
         "properties": {
@@ -754,30 +781,28 @@
         "type": "object"
       },
       "BookingsMonth": {
-        "description": "One month of the Bookings \u2014 12 months chart (rolling window).",
         "properties": {
-          "label": {
-            "description": "Month label as rendered (e.g. 'Sep')",
-            "title": "Label",
+          "lost": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Lost",
             "type": "string"
           },
-          "lost_value": {
-            "description": "Lost value closed this month, reporting currency",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Lost Value",
+          "month": {
+            "description": "First day of the month",
+            "format": "date",
+            "title": "Month",
             "type": "string"
           },
-          "won_value": {
-            "description": "Won value closed this month, reporting currency",
+          "won": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Won Value",
+            "title": "Won",
             "type": "string"
           }
         },
         "required": [
-          "label",
-          "won_value",
-          "lost_value"
+          "month",
+          "won",
+          "lost"
         ],
         "title": "BookingsMonth",
         "type": "object"
@@ -977,53 +1002,6 @@
           "buckets"
         ],
         "title": "CashflowResponse",
-        "type": "object"
-      },
-      "CloseReasonLine": {
-        "description": "One bar of the close-reason breakdown over LOST deals (#57).\n\nEvery ``DealLostReason`` member is always present (zero-count bars\nincluded), in enum order, so the bars keep a stable layout.",
-        "properties": {
-          "count": {
-            "description": "Lost deals closed with this reason",
-            "title": "Count",
-            "type": "integer"
-          },
-          "reason": {
-            "$ref": "#/components/schemas/DealLostReason"
-          },
-          "share": {
-            "description": "Share of all lost deals in scope, 0..1 (drives bar width)",
-            "title": "Share",
-            "type": "number"
-          }
-        },
-        "required": [
-          "reason",
-          "count",
-          "share"
-        ],
-        "title": "CloseReasonLine",
-        "type": "object"
-      },
-      "ClosedPeriodKpi": {
-        "description": "WON/LOST THIS PERIOD: closed value + count for the current quarter.",
-        "properties": {
-          "deal_count": {
-            "description": "Deals closed this period",
-            "title": "Deal Count",
-            "type": "integer"
-          },
-          "value": {
-            "description": "Closed value this period, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Value",
-            "type": "string"
-          }
-        },
-        "required": [
-          "value",
-          "deal_count"
-        ],
-        "title": "ClosedPeriodKpi",
         "type": "object"
       },
       "CompanyCounts": {
@@ -3348,30 +3326,16 @@
         "title": "DashboardFinancials",
         "type": "object"
       },
-      "DashboardKpis": {
-        "description": "The four KPI cards across the top of the dashboard.",
-        "properties": {
-          "lost_this_period": {
-            "$ref": "#/components/schemas/ClosedPeriodKpi"
-          },
-          "pipeline_weighted": {
-            "$ref": "#/components/schemas/PipelineWeightedKpi"
-          },
-          "total_arr_pipeline": {
-            "$ref": "#/components/schemas/TotalArrPipelineKpi"
-          },
-          "won_this_period": {
-            "$ref": "#/components/schemas/ClosedPeriodKpi"
-          }
-        },
-        "required": [
-          "pipeline_weighted",
-          "total_arr_pipeline",
-          "won_this_period",
-          "lost_this_period"
+      "DashboardPeriod": {
+        "description": "Sales Desk dashboard periods.",
+        "enum": [
+          "month",
+          "quarter",
+          "year",
+          "last_12_months"
         ],
-        "title": "DashboardKpis",
-        "type": "object"
+        "title": "DashboardPeriod",
+        "type": "string"
       },
       "DashboardResponse": {
         "properties": {
@@ -3807,6 +3771,26 @@
           "expectedClose"
         ],
         "title": "DealCreate",
+        "type": "object"
+      },
+      "DealFigure": {
+        "description": "A number of deals and what they are worth together.",
+        "properties": {
+          "deal_count": {
+            "title": "Deal Count",
+            "type": "integer"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deal_count",
+          "value"
+        ],
+        "title": "DealFigure",
         "type": "object"
       },
       "DealFocus": {
@@ -4851,6 +4835,37 @@
         ],
         "title": "DocumentType",
         "type": "string"
+      },
+      "DueState": {
+        "description": "How far off the engage date is, in the organisation's time zone.",
+        "properties": {
+          "days": {
+            "description": "Days until the date; negative once it has passed",
+            "title": "Days",
+            "type": "integer"
+          },
+          "label": {
+            "description": "'Overdue', 'Today' or '45d'",
+            "title": "Label",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "overdue",
+              "today",
+              "in_days"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "days",
+          "label"
+        ],
+        "title": "DueState",
+        "type": "object"
       },
       "ExchangeRateUpdate": {
         "description": "Set the rate of a document, or clear it with null.",
@@ -7951,6 +7966,34 @@
         "title": "KeyFigure",
         "type": "object"
       },
+      "LinkedDeal": {
+        "properties": {
+          "deal_number": {
+            "title": "Deal Number",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DealStatus"
+          }
+        },
+        "required": [
+          "id",
+          "deal_number",
+          "name",
+          "status"
+        ],
+        "title": "LinkedDeal",
+        "type": "object"
+      },
       "LoggedActivityType": {
         "description": "The activities a person can log on a deal.",
         "enum": [
@@ -7996,6 +8039,29 @@
           "refresh_token"
         ],
         "title": "LogoutRequest",
+        "type": "object"
+      },
+      "LostReasonLine": {
+        "properties": {
+          "deal_count": {
+            "title": "Deal Count",
+            "type": "integer"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/DealLostReason"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deal_count",
+          "value",
+          "reason"
+        ],
+        "title": "LostReasonLine",
         "type": "object"
       },
       "Margin": {
@@ -8360,265 +8426,8 @@
         "title": "NeedsAttention",
         "type": "object"
       },
-      "NurtureDueState": {
-        "description": "Server-computed due badge, rendered directly by the UI.\n\n``state`` is ``overdue`` / ``today`` / ``in_days`` (with ``in_days``\ncarrying N), computed against the org-local accounting date boundary.\n``label`` is the chip text verbatim: \"Overdue\", \"Today\", \"45d\".",
+      "OnboardingCompany": {
         "properties": {
-          "in_days": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Days until engage_on when state == 'in_days'",
-            "title": "In Days"
-          },
-          "label": {
-            "description": "Chip text: 'Overdue' | 'Today' | 'Nd'",
-            "title": "Label",
-            "type": "string"
-          },
-          "state": {
-            "enum": [
-              "overdue",
-              "today",
-              "in_days"
-            ],
-            "title": "State",
-            "type": "string"
-          }
-        },
-        "required": [
-          "state",
-          "label"
-        ],
-        "title": "NurtureDueState",
-        "type": "object"
-      },
-      "NurtureEngageRequest": {
-        "description": "Request body for the 'Start engaging' action. Everything is optional.\n\nOpens a deal with the company and removes the prospect. The company is the\none sent, else the one with the prospect's name, else a new one.",
-        "properties": {
-          "companyId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Companyid"
-          },
-          "currency": {
-            "anyOf": [
-              {
-                "pattern": "^[A-Z]{3}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Must be turned on; defaults to the company's",
-            "title": "Currency"
-          },
-          "expectedClose": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Defaults to 60 days from today",
-            "title": "Expectedclose"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "What is being sold",
-            "title": "Name"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "maxLength": 5000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "First line of the deal's history; defaults to the prospect's note",
-            "title": "Note"
-          },
-          "ownerId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Deal owner; defaults to the prospect's owner",
-            "title": "Ownerid"
-          },
-          "value": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Annual value in the deal's currency; needed when that is not USD, the currency of the prospect's estimate",
-            "title": "Value"
-          }
-        },
-        "title": "NurtureEngageRequest",
-        "type": "object"
-      },
-      "NurtureNotificationCounts": {
-        "description": "Due counts feeding the sidebar badge / notification bell (#45).",
-        "properties": {
-          "due_nurture": {
-            "description": "Prospects with engage_on <= org-local today",
-            "title": "Due Nurture",
-            "type": "integer"
-          },
-          "due_parked": {
-            "description": "Parked deals with parked_until <= org-local today",
-            "title": "Due Parked",
-            "type": "integer"
-          },
-          "upcoming_nurture": {
-            "description": "Prospects due within the next 14 days (exclusive of today)",
-            "title": "Upcoming Nurture",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "due_nurture",
-          "upcoming_nurture",
-          "due_parked"
-        ],
-        "title": "NurtureNotificationCounts",
-        "type": "object"
-      },
-      "NurtureProspectCreate": {
-        "description": "Request body for the '+ Add planned deal' form (``App__2_.svg``).",
-        "properties": {
-          "company": {
-            "description": "Company we plan to engage (required)",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Company",
-            "type": "string"
-          },
-          "contact": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Contact person at the company",
-            "title": "Contact"
-          },
-          "engageOn": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Engage-by date; the UI defaults it to +90 days and the server applies the same org-local default when omitted",
-            "title": "Engageon"
-          },
-          "estArr": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Estimated annual value (est. ARR) if we win the company",
-            "title": "Estarr"
-          },
-          "note": {
-            "anyOf": [
-              {
-                "maxLength": 5000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Why/when to engage",
-            "title": "Note"
-          },
-          "ownerId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Sales rep who owns this prospect",
-            "title": "Ownerid"
-          }
-        },
-        "required": [
-          "company"
-        ],
-        "title": "NurtureProspectCreate",
-        "type": "object"
-      },
-      "NurtureProspectResponse": {
-        "description": "One nurture-list / planned-prospects row, exactly as rendered.",
-        "properties": {
-          "company": {
-            "title": "Company",
-            "type": "string"
-          },
           "contact": {
             "anyOf": [
               {
@@ -8629,132 +8438,58 @@
               }
             ],
             "title": "Contact"
-          },
-          "created_at": {
-            "format": "date-time",
-            "title": "Created At",
-            "type": "string"
-          },
-          "dot_state": {
-            "description": "Status dot: due=amber / planned=green (prospects table)",
-            "enum": [
-              "due",
-              "planned"
-            ],
-            "title": "Dot State",
-            "type": "string"
-          },
-          "due_state": {
-            "$ref": "#/components/schemas/NurtureDueState",
-            "description": "Server-computed badge \u2014 the UI never does date math"
-          },
-          "engage_on": {
-            "description": "Engage-by date (ISO)",
-            "format": "date",
-            "title": "Engage On",
-            "type": "string"
-          },
-          "est_arr": {
-            "anyOf": [
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Estimated annual value (est. ARR); null if unknown",
-            "title": "Est Arr"
           },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
-          "note": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Note"
-          },
-          "owner": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/PersonResponse"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Owner (id/name/initials); null if unassigned"
-          },
-          "updated_at": {
-            "format": "date-time",
-            "title": "Updated At",
+          "name": {
+            "title": "Name",
             "type": "string"
           }
         },
         "required": [
           "id",
-          "company",
-          "contact",
-          "note",
-          "engage_on",
-          "est_arr",
-          "owner",
-          "due_state",
-          "dot_state",
-          "created_at",
-          "updated_at"
+          "name",
+          "contact"
         ],
-        "title": "NurtureProspectResponse",
+        "title": "OnboardingCompany",
         "type": "object"
       },
-      "NurtureSummary": {
-        "description": "Header aggregates for the nurture list / planned-prospects table.\n\nRenders \"Nurture list \u2014 4 companies \u00b7 est. $67,020 potential ARR\" and\nthe \"3\" / \"1 due now\" header counts.",
+      "OnboardingDeal": {
         "properties": {
-          "count": {
-            "description": "Number of prospects (companies)",
-            "title": "Count",
-            "type": "integer"
+          "deal_number": {
+            "title": "Deal Number",
+            "type": "string"
           },
-          "due_now": {
-            "description": "Prospects due now (engage_on <= org-local today)",
-            "title": "Due Now",
-            "type": "integer"
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
           },
-          "total_est_arr": {
-            "description": "Sum of est. ARR across the prospects",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Total Est Arr",
+          "name": {
+            "title": "Name",
             "type": "string"
           }
         },
         "required": [
-          "count",
-          "total_est_arr",
-          "due_now"
+          "id",
+          "deal_number",
+          "name"
         ],
-        "title": "NurtureSummary",
+        "title": "OnboardingDeal",
         "type": "object"
       },
       "OnboardingResponse": {
-        "description": "An onboarding checklist exactly as the Onboarding screen consumes it.\n\n``percent_complete`` and the ``tasks_completed`` / ``tasks_total``\ncounts are server-computed on every read AND every mutation \u2014 the UI\nnever derives them.",
         "properties": {
-          "company_id": {
-            "format": "uuid",
-            "title": "Company Id",
-            "type": "string"
+          "can_complete": {
+            "description": "Not done, and no task is open",
+            "title": "Can Complete",
+            "type": "boolean"
           },
-          "company_name": {
-            "title": "Company Name",
-            "type": "string"
+          "company": {
+            "$ref": "#/components/schemas/OnboardingCompany"
           },
           "completed_at": {
             "anyOf": [
@@ -8773,50 +8508,88 @@
             "title": "Created At",
             "type": "string"
           },
-          "deal_id": {
-            "format": "uuid",
-            "title": "Deal Id",
-            "type": "string"
+          "deal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OnboardingDeal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The won deal it delivers; null when the company has none"
           },
           "id": {
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
-          "is_complete": {
-            "title": "Is Complete",
+          "is_late": {
+            "description": "Not done, and past the go-live date",
+            "title": "Is Late",
             "type": "boolean"
           },
-          "percent_complete": {
-            "description": "Server-computed completion percent (e.g. 43, 86)",
-            "title": "Percent Complete",
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PersonResponse"
+          },
+          "percent_done": {
+            "title": "Percent Done",
             "type": "integer"
           },
-          "plan_label": {
-            "description": "What is being delivered: the name of the deal when it was won",
-            "title": "Plan Label",
+          "start_on": {
+            "format": "date",
+            "title": "Start On",
             "type": "string"
           },
-          "steps": {
-            "description": "Ordered steps: {position, label, done, completed_at}",
+          "status": {
+            "$ref": "#/components/schemas/OnboardingStatus"
+          },
+          "target_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Go-live date; null only on onboardings from before it was asked",
+            "title": "Target On"
+          },
+          "tasks": {
             "items": {
               "$ref": "#/components/schemas/OnboardingTaskResponse"
             },
-            "title": "Steps",
+            "title": "Tasks",
             "type": "array"
           },
-          "tasks_completed": {
-            "description": "Number of done steps (the N in 'N of 7 tasks complete')",
-            "title": "Tasks Completed",
+          "tasks_done": {
+            "title": "Tasks Done",
             "type": "integer"
           },
           "tasks_total": {
-            "description": "Total steps on this checklist (the 7 in 'N of 7')",
             "title": "Tasks Total",
             "type": "integer"
           },
+          "tasks_waiting": {
+            "description": "Open tasks waiting on the customer",
+            "title": "Tasks Waiting",
+            "type": "integer"
+          },
           "template_version": {
-            "description": "Owner template version this checklist was created from (template versioning: later template edits never mutate it)",
+            "description": "Version of the settings checklist its tasks were copied from",
             "title": "Template Version",
             "type": "integer"
           },
@@ -8824,29 +8597,172 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
           }
         },
         "required": [
           "id",
-          "deal_id",
-          "company_id",
-          "company_name",
-          "plan_label",
-          "percent_complete",
-          "tasks_completed",
+          "company",
+          "deal",
+          "owner",
+          "status",
+          "start_on",
+          "target_on",
+          "is_late",
+          "tasks",
           "tasks_total",
-          "steps",
+          "tasks_done",
+          "tasks_waiting",
+          "percent_done",
+          "can_complete",
+          "notes",
           "template_version",
-          "is_complete",
           "completed_at",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "version"
         ],
         "title": "OnboardingResponse",
         "type": "object"
       },
+      "OnboardingStart": {
+        "additionalProperties": false,
+        "description": "Start one by hand. Winning a deal starts one by itself.",
+        "properties": {
+          "companyId": {
+            "format": "uuid",
+            "title": "Companyid",
+            "type": "string"
+          },
+          "ownerId": {
+            "description": "Who delivers it",
+            "format": "uuid",
+            "title": "Ownerid",
+            "type": "string"
+          },
+          "startOn": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to today",
+            "title": "Starton"
+          },
+          "targetOn": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Go-live date; defaults to 30 days after the start",
+            "title": "Targeton"
+          }
+        },
+        "required": [
+          "companyId",
+          "ownerId"
+        ],
+        "title": "OnboardingStart",
+        "type": "object"
+      },
+      "OnboardingStatus": {
+        "description": "Where an onboarding stands. Worked out from its tasks, never stored.",
+        "enum": [
+          "not_started",
+          "in_progress",
+          "waiting",
+          "done"
+        ],
+        "title": "OnboardingStatus",
+        "type": "string"
+      },
+      "OnboardingSummary": {
+        "description": "Header figures and tab counts, for the same filters as the list.",
+        "properties": {
+          "active": {
+            "title": "Active",
+            "type": "integer"
+          },
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "done": {
+            "title": "Done",
+            "type": "integer"
+          },
+          "late": {
+            "description": "Active ones past their go-live date",
+            "title": "Late",
+            "type": "integer"
+          },
+          "open_tasks": {
+            "description": "Open tasks of the active ones",
+            "title": "Open Tasks",
+            "type": "integer"
+          },
+          "waiting": {
+            "description": "Active ones with a task waiting on the customer",
+            "title": "Waiting",
+            "type": "integer"
+          },
+          "waiting_tasks": {
+            "title": "Waiting Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "active",
+          "waiting",
+          "done",
+          "all",
+          "open_tasks",
+          "waiting_tasks",
+          "late"
+        ],
+        "title": "OnboardingSummary",
+        "type": "object"
+      },
+      "OnboardingTab": {
+        "description": "Onboarding list tabs. Waiting ones are active too.",
+        "enum": [
+          "active",
+          "waiting",
+          "done",
+          "all"
+        ],
+        "title": "OnboardingTab",
+        "type": "string"
+      },
+      "OnboardingTaskCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label"
+        ],
+        "title": "OnboardingTaskCreate",
+        "type": "object"
+      },
       "OnboardingTaskResponse": {
-        "description": "One ordered checklist step exactly as the screen renders it.",
         "properties": {
           "completed_at": {
             "anyOf": [
@@ -8864,23 +8780,158 @@
             "title": "Done",
             "type": "boolean"
           },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
           "label": {
             "title": "Label",
             "type": "string"
           },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
           "position": {
-            "description": "1-based step order ('Step N')",
             "title": "Position",
             "type": "integer"
+          },
+          "waiting": {
+            "description": "Waiting on the customer",
+            "title": "Waiting",
+            "type": "boolean"
           }
         },
         "required": [
+          "id",
           "position",
           "label",
           "done",
+          "waiting",
+          "note",
           "completed_at"
         ],
         "title": "OnboardingTaskResponse",
+        "type": "object"
+      },
+      "OnboardingTaskUpdate": {
+        "additionalProperties": false,
+        "description": "Change the fields sent. Ticking a task off ends its waiting.",
+        "properties": {
+          "done": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Done"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "maxLength": 2000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "waiting": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Waiting on the customer",
+            "title": "Waiting"
+          }
+        },
+        "title": "OnboardingTaskUpdate",
+        "type": "object"
+      },
+      "OnboardingUpdate": {
+        "additionalProperties": false,
+        "description": "Change the fields sent.",
+        "properties": {
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 10000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "ownerId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ownerid"
+          },
+          "startOn": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Starton"
+          },
+          "targetOn": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Targeton"
+          }
+        },
+        "title": "OnboardingUpdate",
         "type": "object"
       },
       "OpenBalance": {
@@ -8939,6 +8990,32 @@
           "open_count"
         ],
         "title": "OpenBalance",
+        "type": "object"
+      },
+      "OpenPipeline": {
+        "properties": {
+          "deal_count": {
+            "title": "Deal Count",
+            "type": "integer"
+          },
+          "value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Value",
+            "type": "string"
+          },
+          "weighted_value": {
+            "description": "Each value times its chance of winning",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Weighted Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deal_count",
+          "value",
+          "weighted_value"
+        ],
+        "title": "OpenPipeline",
         "type": "object"
       },
       "OrganisationCreate": {
@@ -9700,26 +9777,6 @@
         "title": "PaginatedResponse[InvoiceSummary]",
         "type": "object"
       },
-      "PaginatedResponse_NurtureProspectResponse_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/NurtureProspectResponse"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "metadata": {
-            "$ref": "#/components/schemas/PaginationMetadata"
-          }
-        },
-        "required": [
-          "items",
-          "metadata"
-        ],
-        "title": "PaginatedResponse[NurtureProspectResponse]",
-        "type": "object"
-      },
       "PaginatedResponse_OnboardingResponse_": {
         "properties": {
           "items": {
@@ -9738,6 +9795,26 @@
           "metadata"
         ],
         "title": "PaginatedResponse[OnboardingResponse]",
+        "type": "object"
+      },
+      "PaginatedResponse_PlannedDealResponse_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedDealResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[PlannedDealResponse]",
         "type": "object"
       },
       "PaginatedResponse_ProductResponse_": {
@@ -10222,26 +10299,352 @@
         "title": "PersonResponse",
         "type": "object"
       },
-      "PipelineWeightedKpi": {
-        "description": "PIPELINE (WEIGHTED): sum of open value x stage probability + open count.",
+      "PlannedDealCompany": {
         "properties": {
-          "open_deal_count": {
-            "description": "Open deals (parked excluded)",
-            "title": "Open Deal Count",
-            "type": "integer"
+          "contact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contact"
           },
-          "value": {
-            "description": "Weighted open pipeline, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Value",
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
             "type": "string"
           }
         },
         "required": [
-          "value",
-          "open_deal_count"
+          "id",
+          "name",
+          "contact"
         ],
-        "title": "PipelineWeightedKpi",
+        "title": "PlannedDealCompany",
+        "type": "object"
+      },
+      "PlannedDealInput": {
+        "additionalProperties": false,
+        "description": "A planned deal, whole: saving replaces every field.\n\nIt is in its company's currency. One that holds a parked deal shares the\ntitle, owner and value with that deal.",
+        "properties": {
+          "companyId": {
+            "format": "uuid",
+            "title": "Companyid",
+            "type": "string"
+          },
+          "engageOn": {
+            "description": "When to pick it up",
+            "format": "date",
+            "title": "Engageon",
+            "type": "string"
+          },
+          "estValue": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,13}|(?=[\\d.]{1,16}0*$)\\d{0,13}\\.\\d{0,2}0*$)",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Estimated annual value",
+            "title": "Estvalue"
+          },
+          "nextStep": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextstep"
+          },
+          "ownerId": {
+            "format": "uuid",
+            "title": "Ownerid",
+            "type": "string"
+          },
+          "title": {
+            "description": "What we would sell them",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PlannedDealType",
+            "default": "nurture"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why we are waiting",
+            "title": "Why"
+          }
+        },
+        "required": [
+          "companyId",
+          "title",
+          "ownerId",
+          "engageOn"
+        ],
+        "title": "PlannedDealInput",
+        "type": "object"
+      },
+      "PlannedDealResponse": {
+        "properties": {
+          "company": {
+            "$ref": "#/components/schemas/PlannedDealCompany"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "deal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LinkedDeal"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Once moved, the deal it became. Before that, the parked deal it holds."
+          },
+          "due": {
+            "$ref": "#/components/schemas/DueState"
+          },
+          "engage_on": {
+            "format": "date",
+            "title": "Engage On",
+            "type": "string"
+          },
+          "est_value": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Est Value"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_moved": {
+            "description": "Moved to the pipeline",
+            "title": "Is Moved",
+            "type": "boolean"
+          },
+          "moved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Moved At"
+          },
+          "next_step": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Step"
+          },
+          "owner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PersonResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null only on ones added before an owner was asked"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/PlannedDealType"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "why": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Why"
+          }
+        },
+        "required": [
+          "id",
+          "company",
+          "title",
+          "type",
+          "owner",
+          "engage_on",
+          "due",
+          "est_value",
+          "currency",
+          "why",
+          "next_step",
+          "is_moved",
+          "moved_at",
+          "deal",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "title": "PlannedDealResponse",
+        "type": "object"
+      },
+      "PlannedDealSummary": {
+        "description": "Tab counts and header figures, for the same filters as the list.",
+        "properties": {
+          "all": {
+            "description": "Not moved yet",
+            "title": "All",
+            "type": "integer"
+          },
+          "due": {
+            "description": "Engage date is today or has passed",
+            "title": "Due",
+            "type": "integer"
+          },
+          "due_soon": {
+            "description": "Engage date is within 14 days, or has passed",
+            "title": "Due Soon",
+            "type": "integer"
+          },
+          "moved": {
+            "title": "Moved",
+            "type": "integer"
+          },
+          "nurture": {
+            "title": "Nurture",
+            "type": "integer"
+          },
+          "parked": {
+            "title": "Parked",
+            "type": "integer"
+          },
+          "values": {
+            "description": "Estimates of the ones not moved yet, per currency; never added up",
+            "items": {
+              "$ref": "#/components/schemas/PlannedValue"
+            },
+            "title": "Values",
+            "type": "array"
+          }
+        },
+        "required": [
+          "all",
+          "parked",
+          "nurture",
+          "moved",
+          "due",
+          "due_soon",
+          "values"
+        ],
+        "title": "PlannedDealSummary",
+        "type": "object"
+      },
+      "PlannedDealTab": {
+        "description": "Future pipeline tabs. Only ``moved`` shows those in the pipeline.",
+        "enum": [
+          "all",
+          "parked",
+          "nurture",
+          "moved"
+        ],
+        "title": "PlannedDealTab",
+        "type": "string"
+      },
+      "PlannedDealType": {
+        "description": "Why a planned deal is in the future pipeline.",
+        "enum": [
+          "nurture",
+          "parked"
+        ],
+        "title": "PlannedDealType",
+        "type": "string"
+      },
+      "PlannedValue": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "est_value": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Est Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "count",
+          "est_value"
+        ],
+        "title": "PlannedValue",
         "type": "object"
       },
       "PlatformAuditActor": {
@@ -14266,55 +14669,60 @@
         "title": "RangePreset",
         "type": "string"
       },
-      "RecentCompany": {
-        "description": "One row of Recently added companies (newest first).",
+      "RecentUpdate": {
+        "description": "A line of a deal's history.",
         "properties": {
-          "contact": {
-            "description": "Contact person full name",
-            "title": "Contact",
-            "type": "string"
-          },
-          "created_date": {
-            "description": "Org-local date the company was added",
+          "activity_date": {
             "format": "date",
-            "title": "Created Date",
+            "title": "Activity Date",
             "type": "string"
           },
-          "currency": {
-            "description": "The company's primary billing currency",
-            "title": "Currency",
-            "type": "string"
-          },
-          "id": {
-            "description": "Company id",
-            "title": "Id",
-            "type": "string"
-          },
-          "industry": {
+          "author": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/PersonResponse"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Industry"
+            ]
           },
-          "name": {
-            "title": "Name",
+          "company_name": {
+            "title": "Company Name",
             "type": "string"
+          },
+          "deal_id": {
+            "format": "uuid",
+            "title": "Deal Id",
+            "type": "string"
+          },
+          "deal_name": {
+            "title": "Deal Name",
+            "type": "string"
+          },
+          "deal_number": {
+            "title": "Deal Number",
+            "type": "string"
+          },
+          "note": {
+            "title": "Note",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/DealActivityType"
           }
         },
         "required": [
-          "id",
-          "name",
-          "industry",
-          "contact",
-          "currency",
-          "created_date"
+          "deal_id",
+          "deal_number",
+          "deal_name",
+          "company_name",
+          "type",
+          "note",
+          "activity_date",
+          "author"
         ],
-        "title": "RecentCompany",
+        "title": "RecentUpdate",
         "type": "object"
       },
       "RefreshResponse": {
@@ -14355,37 +14763,58 @@
         "title": "RefreshTokenRequest",
         "type": "object"
       },
-      "RepQuotaLine": {
-        "description": "One row of Rep pipeline vs. quota: won value against quarterly target.",
+      "RepLine": {
         "properties": {
-          "percent": {
-            "description": "won_value as a share of quota, 0..1 (drives bar width; may exceed 1). 0 when the quota is 0.",
-            "title": "Percent",
-            "type": "number"
+          "attainment": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Won value in percent of the quota; null without a quota",
+            "title": "Attainment"
+          },
+          "lost_count": {
+            "description": "Lost in the period",
+            "title": "Lost Count",
+            "type": "integer"
+          },
+          "open": {
+            "$ref": "#/components/schemas/OpenPipeline"
           },
           "quota": {
-            "description": "Quarterly won-value target (owner setting), reporting currency",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Quota",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Share of the yearly quota for the period; null without one",
+            "title": "Quota"
           },
-          "user": {
+          "rep": {
             "$ref": "#/components/schemas/PersonResponse"
           },
-          "won_value": {
-            "description": "Value won by this rep in the current quarter, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Won Value",
-            "type": "string"
+          "won": {
+            "$ref": "#/components/schemas/DealFigure",
+            "description": "Won in the period"
           }
         },
         "required": [
-          "user",
-          "won_value",
+          "rep",
+          "open",
+          "won",
+          "lost_count",
           "quota",
-          "percent"
+          "attainment"
         ],
-        "title": "RepQuotaLine",
+        "title": "RepLine",
         "type": "object"
       },
       "ReportPeriod": {
@@ -14583,76 +15012,136 @@
         "type": "object"
       },
       "SalesDeskDashboardResponse": {
-        "description": "Everything Dashboard.svg renders, computed under ONE read snapshot.",
         "properties": {
-          "bookings_12_months": {
-            "description": "Rolling 12 org-local months ending with the current month",
+          "activity": {
+            "$ref": "#/components/schemas/ActivityCounts"
+          },
+          "bookings": {
+            "description": "By close date, the last 12 months, whatever the period",
             "items": {
               "$ref": "#/components/schemas/BookingsMonth"
             },
-            "title": "Bookings 12 Months",
-            "type": "array"
-          },
-          "close_reasons": {
-            "description": "All-time lost-deal counts per close reason (owner-scoped), one line per DealLostReason member in enum order",
-            "items": {
-              "$ref": "#/components/schemas/CloseReasonLine"
-            },
-            "title": "Close Reasons",
+            "title": "Bookings",
             "type": "array"
           },
           "currency": {
-            "description": "Reporting currency every monetary value is converted into",
             "title": "Currency",
             "type": "string"
           },
-          "kpis": {
-            "$ref": "#/components/schemas/DashboardKpis"
-          },
-          "pipeline_by_stage": {
+          "follow_ups": {
+            "description": "Planned for the next 14 days or overdue, soonest first; at most 6",
             "items": {
-              "$ref": "#/components/schemas/StagePipelineLine"
+              "$ref": "#/components/schemas/DealSummaryRow"
             },
-            "title": "Pipeline By Stage",
+            "title": "Follow Ups",
             "type": "array"
           },
-          "recent_companies": {
+          "lost": {
+            "$ref": "#/components/schemas/DealFigure",
+            "description": "Lost in the period"
+          },
+          "lost_by_reason": {
+            "description": "Lost in the period; reasons nobody gave are left out",
             "items": {
-              "$ref": "#/components/schemas/RecentCompany"
+              "$ref": "#/components/schemas/LostReasonLine"
             },
-            "title": "Recent Companies",
+            "title": "Lost By Reason",
             "type": "array"
           },
-          "rep_quota": {
-            "items": {
-              "$ref": "#/components/schemas/RepQuotaLine"
+          "other_currencies": {
+            "additionalProperties": {
+              "type": "integer"
             },
-            "title": "Rep Quota",
+            "description": "Open deals left out because they are in another currency",
+            "title": "Other Currencies",
+            "type": "object"
+          },
+          "period": {
+            "$ref": "#/components/schemas/DashboardPeriod"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/OpenPipeline"
+          },
+          "recent_updates": {
+            "description": "The latest 6",
+            "items": {
+              "$ref": "#/components/schemas/RecentUpdate"
+            },
+            "title": "Recent Updates",
             "type": "array"
+          },
+          "reps": {
+            "items": {
+              "$ref": "#/components/schemas/RepLine"
+            },
+            "title": "Reps",
+            "type": "array"
+          },
+          "stages": {
+            "items": {
+              "$ref": "#/components/schemas/DealStageTotal"
+            },
+            "title": "Stages",
+            "type": "array"
+          },
+          "win_rate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Won deals in percent of those closed; null when none closed",
+            "title": "Win Rate"
+          },
+          "won": {
+            "$ref": "#/components/schemas/DealFigure",
+            "description": "Won in the period"
           }
         },
         "required": [
           "currency",
-          "kpis",
-          "bookings_12_months",
-          "pipeline_by_stage",
-          "close_reasons",
-          "rep_quota",
-          "recent_companies"
+          "period",
+          "period_start",
+          "period_end",
+          "pipeline",
+          "won",
+          "lost",
+          "win_rate",
+          "stages",
+          "bookings",
+          "follow_ups",
+          "recent_updates",
+          "reps",
+          "activity",
+          "lost_by_reason",
+          "other_currencies"
         ],
         "title": "SalesDeskDashboardResponse",
         "type": "object"
       },
       "SalesDeskNotificationsResponse": {
-        "description": "Bell badge total + the grouped counts feeding the sidebar badges.\n\n``total`` is ALWAYS the sum of the four groups \u2014 the single source of\ntruth for the shared-chrome badges.",
+        "description": "Bell badge total and the groups behind the sidebar badges.",
         "properties": {
           "companies_unsynced": {
-            "description": "Companies with at least one unsynced billing profile (#43)",
+            "description": "Companies whose customer has an unsynced billing profile",
             "title": "Companies Unsynced",
             "type": "integer"
           },
           "future_pipeline_due": {
-            "description": "Due nurture prospects + due parked deals (#40)",
+            "description": "Planned deals whose engage date is today or has passed",
             "title": "Future Pipeline Due",
             "type": "integer"
           },
@@ -14662,12 +15151,12 @@
             "type": "integer"
           },
           "total": {
-            "description": "Bell badge: sum of the four groups below",
+            "description": "Sum of the four groups below",
             "title": "Total",
             "type": "integer"
           },
           "upcoming": {
-            "description": "Nurture prospects and parked deals due within the next 14 days (exclusive of today \u2014 those are already due)",
+            "description": "Planned deals to engage in the next 14 days, from tomorrow",
             "title": "Upcoming",
             "type": "integer"
           }
@@ -16265,43 +16754,6 @@
         "title": "SignInResponse",
         "type": "object"
       },
-      "StagePipelineLine": {
-        "description": "One row of Active pipeline by stage (open stages only).",
-        "properties": {
-          "deal_count": {
-            "title": "Deal Count",
-            "type": "integer"
-          },
-          "share": {
-            "description": "Share of the total open pipeline, 0..1 (drives bar width)",
-            "title": "Share",
-            "type": "number"
-          },
-          "stage": {
-            "$ref": "#/components/schemas/DealStage"
-          },
-          "stage_label": {
-            "description": "Display label (design vocabulary)",
-            "title": "Stage Label",
-            "type": "string"
-          },
-          "value": {
-            "description": "Open value at this stage, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Value",
-            "type": "string"
-          }
-        },
-        "required": [
-          "stage",
-          "stage_label",
-          "value",
-          "deal_count",
-          "share"
-        ],
-        "title": "StagePipelineLine",
-        "type": "object"
-      },
       "StatementAgeing": {
         "description": "What is still owed, by days past the due date (credit not deducted).",
         "properties": {
@@ -17017,22 +17469,6 @@
           "user"
         ],
         "title": "TokenResponse",
-        "type": "object"
-      },
-      "TotalArrPipelineKpi": {
-        "description": "TOTAL ARR PIPELINE: unweighted sum of open deal values.",
-        "properties": {
-          "value": {
-            "description": "Unweighted open pipeline, reporting-currency equivalent",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Value",
-            "type": "string"
-          }
-        },
-        "required": [
-          "value"
-        ],
-        "title": "TotalArrPipelineKpi",
         "type": "object"
       },
       "UserResponse": {
@@ -25073,38 +25509,19 @@
     },
     "/api/v1/nurture": {
       "get": {
-        "description": "Paginated nurture list, soonest-due first, with search (company, contact) and owner filters. Every due badge (due_state: overdue / today / in_days: N) and status dot (dot_state) is computed server-side against the org-local date boundary \u2014 the UI never does date math.",
-        "operationId": "list_prospects_api_v1_nurture_get",
+        "description": "Soonest engage date first. `all`, `parked` and `nurture` leave out the ones moved to the pipeline.",
+        "operationId": "list_planned_deals_api_v1_nurture_get",
         "parameters": [
           {
-            "description": "Page number (1-indexed)",
             "in": "query",
-            "name": "page",
+            "name": "tab",
             "required": false,
             "schema": {
-              "default": 1,
-              "description": "Page number (1-indexed)",
-              "minimum": 1,
-              "title": "Page",
-              "type": "integer"
+              "$ref": "#/components/schemas/PlannedDealTab",
+              "default": "all"
             }
           },
           {
-            "description": "Items per page",
-            "in": "query",
-            "name": "per_page",
-            "required": false,
-            "schema": {
-              "default": 10,
-              "description": "Items per page",
-              "maximum": 100,
-              "minimum": 1,
-              "title": "Per Page",
-              "type": "integer"
-            }
-          },
-          {
-            "description": "Filter by prospect owner (sales rep)",
             "in": "query",
             "name": "ownerId",
             "required": false,
@@ -25118,36 +25535,74 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by prospect owner (sales rep)",
               "title": "Ownerid"
             }
           },
           {
-            "description": "Search company or contact",
             "in": "query",
-            "name": "search",
+            "name": "companyId",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "format": "uuid",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Search company or contact",
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Title, company or reason",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Title, company or reason",
               "title": "Search"
             }
           },
           {
-            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
             "in": "query",
             "name": "withTotal",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
               "title": "Withtotal",
               "type": "boolean"
             }
@@ -25158,11 +25613,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaginatedResponse_NurtureProspectResponse_"
+                  "$ref": "#/components/schemas/PaginatedResponse_PlannedDealResponse_"
                 }
               }
             },
-            "description": "List of nurture prospects"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -25180,19 +25635,18 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "List nurture prospects",
+        "summary": "List planned deals",
         "tags": [
           "Nurture"
         ]
       },
       "post": {
-        "description": "Add a company to the future pipeline nurture list ('+ Add planned deal'): company (required), contact, owner, engage-by date (defaults to +90 days server-side when omitted), est. annual value and note.",
-        "operationId": "create_prospect_api_v1_nurture_post",
+        "operationId": "create_planned_deal_api_v1_nurture_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NurtureProspectCreate"
+                "$ref": "#/components/schemas/PlannedDealInput"
               }
             }
           },
@@ -25203,14 +25657,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NurtureProspectResponse"
+                  "$ref": "#/components/schemas/PlannedDealResponse"
                 }
               }
             },
-            "description": "Prospect created successfully"
+            "description": "Successful Response"
           },
           "404": {
-            "description": "Owner not found"
+            "description": "Company or owner not found"
           },
           "422": {
             "content": {
@@ -25228,34 +25682,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Create a planned prospect",
-        "tags": [
-          "Nurture"
-        ]
-      }
-    },
-    "/api/v1/nurture/counts": {
-      "get": {
-        "description": "Notification counts for the sidebar badge / bell (#45): due nurture (engage_on <= today), upcoming nurture (due within 14 days) and due parked deals (parked_until <= today), all against the org-local date boundary.",
-        "operationId": "get_nurture_counts_api_v1_nurture_counts_get",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NurtureNotificationCounts"
-                }
-              }
-            },
-            "description": "Due counts"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Get future pipeline due counts",
+        "summary": "Add a planned deal",
         "tags": [
           "Nurture"
         ]
@@ -25263,11 +25690,9 @@
     },
     "/api/v1/nurture/summary": {
       "get": {
-        "description": "Count, total est. ARR and due-now count over the same filtered set as the list ('Nurture list \u2014 4 companies \u00b7 est. $67,020 potential ARR', '1 due now').",
-        "operationId": "get_nurture_summary_api_v1_nurture_summary_get",
+        "operationId": "get_summary_api_v1_nurture_summary_get",
         "parameters": [
           {
-            "description": "Restrict aggregates to one owner",
             "in": "query",
             "name": "ownerId",
             "required": false,
@@ -25281,25 +25706,42 @@
                   "type": "null"
                 }
               ],
-              "description": "Restrict aggregates to one owner",
               "title": "Ownerid"
             }
           },
           {
-            "description": "Search company or contact",
             "in": "query",
-            "name": "search",
+            "name": "companyId",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "format": "uuid",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "Search company or contact",
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Title, company or reason",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Title, company or reason",
               "title": "Search"
             }
           }
@@ -25309,11 +25751,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NurtureSummary"
+                  "$ref": "#/components/schemas/PlannedDealSummary"
                 }
               }
             },
-            "description": "Nurture list aggregates"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -25331,34 +25773,36 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Get nurture list header aggregates",
+        "summary": "Future pipeline counts and estimates",
         "tags": [
           "Nurture"
         ]
       }
     },
-    "/api/v1/nurture/{prospect_id}": {
+    "/api/v1/nurture/{planned_id}": {
       "delete": {
-        "description": "Remove a prospect from the nurture list without engaging it.",
-        "operationId": "delete_prospect_api_v1_nurture__prospect_id__delete",
+        "operationId": "delete_planned_deal_api_v1_nurture__planned_id__delete",
         "parameters": [
           {
             "in": "path",
-            "name": "prospect_id",
+            "name": "planned_id",
             "required": true,
             "schema": {
               "format": "uuid",
-              "title": "Prospect Id",
+              "title": "Planned Id",
               "type": "string"
             }
           }
         ],
         "responses": {
           "204": {
-            "description": "Prospect deleted successfully"
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Moved, or holds a parked deal"
           },
           "404": {
-            "description": "Prospect not found"
+            "description": "Planned deal not found"
           },
           "422": {
             "content": {
@@ -25376,22 +25820,21 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Delete nurture prospect",
+        "summary": "Delete a planned deal",
         "tags": [
           "Nurture"
         ]
       },
       "get": {
-        "description": "Get a nurture prospect by ID.",
-        "operationId": "get_prospect_api_v1_nurture__prospect_id__get",
+        "operationId": "get_planned_deal_api_v1_nurture__planned_id__get",
         "parameters": [
           {
             "in": "path",
-            "name": "prospect_id",
+            "name": "planned_id",
             "required": true,
             "schema": {
               "format": "uuid",
-              "title": "Prospect Id",
+              "title": "Planned Id",
               "type": "string"
             }
           }
@@ -25401,14 +25844,14 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NurtureProspectResponse"
+                  "$ref": "#/components/schemas/PlannedDealResponse"
                 }
               }
             },
-            "description": "Prospect details"
+            "description": "Successful Response"
           },
           "404": {
-            "description": "Prospect not found"
+            "description": "Planned deal not found"
           },
           "422": {
             "content": {
@@ -25426,25 +25869,33 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Get nurture prospect details",
+        "summary": "Get a planned deal",
         "tags": [
           "Nurture"
         ]
-      }
-    },
-    "/api/v1/nurture/{prospect_id}/engage": {
-      "post": {
-        "description": "Opens a deal at Activation with the prospect's company, adding the company if it is new, and removes the prospect. No customer is created.",
-        "operationId": "engage_prospect_api_v1_nurture__prospect_id__engage_post",
+      },
+      "put": {
+        "description": "On one that holds a parked deal, the deal changes with it.",
+        "operationId": "update_planned_deal_api_v1_nurture__planned_id__put",
         "parameters": [
           {
             "in": "path",
-            "name": "prospect_id",
+            "name": "planned_id",
             "required": true,
             "schema": {
               "format": "uuid",
-              "title": "Prospect Id",
+              "title": "Planned Id",
               "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Expectedversion",
+              "type": "integer"
             }
           }
         ],
@@ -25452,12 +25903,70 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NurtureEngageRequest"
+                "$ref": "#/components/schemas/PlannedDealInput"
               }
             }
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlannedDealResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Moved already, or fixed by the parked deal"
+          },
+          "404": {
+            "description": "Planned deal not found"
+          },
+          "409": {
+            "description": "Someone else changed it first"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change a planned deal",
+        "tags": [
+          "Nurture"
+        ]
+      }
+    },
+    "/api/v1/nurture/{planned_id}/move": {
+      "post": {
+        "description": "Opens a deal at Activation, expected to close in 60 days, and returns it. A parked deal returns to the stage it left instead.",
+        "operationId": "move_planned_deal_api_v1_nurture__planned_id__move_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "planned_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Planned Id",
+              "type": "string"
+            }
+          }
+        ],
         "responses": {
           "201": {
             "content": {
@@ -25467,13 +25976,13 @@
                 }
               }
             },
-            "description": "Deal opened, prospect removed"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "No owner, or no value in the deal's currency"
+            "description": "Moved already, no owner, or the currency is off"
           },
           "404": {
-            "description": "Prospect, company or owner not found"
+            "description": "Planned deal not found"
           },
           "422": {
             "content": {
@@ -25491,7 +26000,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Engage a prospect ('Start engaging \u2192')",
+        "summary": "Move it to the pipeline",
         "tags": [
           "Nurture"
         ]
@@ -25499,30 +26008,88 @@
     },
     "/api/v1/onboardings": {
       "get": {
-        "description": "Paginated onboarding list (newest first) with optional search on company name, contact or plan label. Percent complete and the 'N of 7 tasks complete' counts are server-computed.",
+        "description": "Active ones by go-live date, then completed ones, latest first.",
         "operationId": "list_onboardings_api_v1_onboardings_get",
         "parameters": [
           {
-            "description": "Page number (1-indexed)",
+            "in": "query",
+            "name": "tab",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/OnboardingTab",
+              "default": "all"
+            }
+          },
+          {
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ownerid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Company or deal name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Company or deal name",
+              "title": "Search"
+            }
+          },
+          {
             "in": "query",
             "name": "page",
             "required": false,
             "schema": {
               "default": 1,
-              "description": "Page number (1-indexed)",
               "minimum": 1,
               "title": "Page",
               "type": "integer"
             }
           },
           {
-            "description": "Items per page",
             "in": "query",
             "name": "per_page",
             "required": false,
             "schema": {
               "default": 10,
-              "description": "Items per page",
               "maximum": 100,
               "minimum": 1,
               "title": "Per Page",
@@ -25530,31 +26097,11 @@
             }
           },
           {
-            "description": "Search company name, contact or plan label",
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Search company name, contact or plan label",
-              "title": "Search"
-            }
-          },
-          {
-            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
             "in": "query",
             "name": "withTotal",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
               "title": "Withtotal",
               "type": "boolean"
             }
@@ -25569,10 +26116,7 @@
                 }
               }
             },
-            "description": "List of onboarding checklists"
-          },
-          "400": {
-            "description": "Invalid query parameters"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -25590,7 +26134,275 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "List onboarding checklists",
+        "summary": "List onboardings",
+        "tags": [
+          "Onboarding"
+        ]
+      },
+      "post": {
+        "description": "Copies the checklist in Settings and links the company's latest won deal. A company has one active onboarding at a time.",
+        "operationId": "start_onboarding_api_v1_onboardings_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "One is under way, or the go-live is before the start"
+          },
+          "404": {
+            "description": "Company or owner not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Start an onboarding",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboardings/summary": {
+      "get": {
+        "operationId": "get_summary_api_v1_onboardings_summary_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Ownerid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Company or deal name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Company or deal name",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Onboarding header figures",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboardings/{onboarding_id}": {
+      "get": {
+        "operationId": "get_onboarding_api_v1_onboardings__onboarding_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "onboarding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Onboarding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Onboarding not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get an onboarding",
+        "tags": [
+          "Onboarding"
+        ]
+      },
+      "patch": {
+        "operationId": "update_onboarding_api_v1_onboardings__onboarding_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "onboarding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Onboarding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "title": "Expectedversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The go-live is before the start"
+          },
+          "404": {
+            "description": "Onboarding not found"
+          },
+          "409": {
+            "description": "Someone else changed it first"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Change the owner, dates or notes",
         "tags": [
           "Onboarding"
         ]
@@ -25598,7 +26410,6 @@
     },
     "/api/v1/onboardings/{onboarding_id}/complete": {
       "post": {
-        "description": "Mark every remaining step done and stamp the checklist complete. Returns the updated record with server-recomputed percent + counts.",
         "operationId": "complete_onboarding_api_v1_onboardings__onboarding_id__complete_post",
         "parameters": [
           {
@@ -25621,10 +26432,10 @@
                 }
               }
             },
-            "description": "Onboarding marked complete"
+            "description": "Successful Response"
           },
           "400": {
-            "description": "Onboarding is already complete"
+            "description": "Already complete, or open tasks"
           },
           "404": {
             "description": "Onboarding not found"
@@ -25651,10 +26462,9 @@
         ]
       }
     },
-    "/api/v1/onboardings/{onboarding_id}/tasks/{position}/toggle": {
+    "/api/v1/onboardings/{onboarding_id}/reopen": {
       "post": {
-        "description": "Flip the done flag of the step at the given 1-based position. Returns the updated record with server-recomputed percent and 'N of 7' counts so an optimistic UI update can reconcile.",
-        "operationId": "toggle_onboarding_task_api_v1_onboardings__onboarding_id__tasks__position__toggle_post",
+        "operationId": "reopen_onboarding_api_v1_onboardings__onboarding_id__reopen_post",
         "parameters": [
           {
             "in": "path",
@@ -25664,18 +26474,6 @@
               "format": "uuid",
               "title": "Onboarding Id",
               "type": "string"
-            }
-          },
-          {
-            "description": "1-based step position",
-            "in": "path",
-            "name": "position",
-            "required": true,
-            "schema": {
-              "description": "1-based step position",
-              "minimum": 1,
-              "title": "Position",
-              "type": "integer"
             }
           }
         ],
@@ -25688,10 +26486,13 @@
                 }
               }
             },
-            "description": "Task toggled; updated record returned"
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Not complete, or the company has another under way"
           },
           "404": {
-            "description": "Onboarding or task position not found"
+            "description": "Onboarding not found"
           },
           "422": {
             "content": {
@@ -25709,7 +26510,207 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Toggle one checklist task",
+        "summary": "Reopen a completed onboarding",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboardings/{onboarding_id}/tasks": {
+      "post": {
+        "operationId": "add_task_api_v1_onboardings__onboarding_id__tasks_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "onboarding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Onboarding Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingTaskCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The onboarding is complete; reopen it first"
+          },
+          "404": {
+            "description": "Onboarding not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Add a task at the end",
+        "tags": [
+          "Onboarding"
+        ]
+      }
+    },
+    "/api/v1/onboardings/{onboarding_id}/tasks/{task_id}": {
+      "delete": {
+        "operationId": "remove_task_api_v1_onboardings__onboarding_id__tasks__task_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "onboarding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Onboarding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Complete, or it is the only task"
+          },
+          "404": {
+            "description": "Onboarding or task not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Remove a task; the last one stays",
+        "tags": [
+          "Onboarding"
+        ]
+      },
+      "patch": {
+        "operationId": "update_task_api_v1_onboardings__onboarding_id__tasks__task_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "onboarding_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Onboarding Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "task_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Task Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OnboardingTaskUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The onboarding is complete; reopen it first"
+          },
+          "404": {
+            "description": "Onboarding or task not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Tick a task off, mark it waiting, rename it or add a note",
         "tags": [
           "Onboarding"
         ]
@@ -33324,13 +34325,41 @@
     },
     "/api/v1/sales-desk/dashboard": {
       "get": {
-        "description": "Everything the Sales Desk dashboard renders, computed server-side under one read snapshot: the four KPI cards (weighted pipeline, total ARR pipeline, won/lost this period \u2014 current org-local quarter), the rolling 12-month bookings chart (real close dates, org-local month boundaries), the active pipeline by stage (open stages only; parked deals excluded), the close-reason bars (all-time lost-deal counts per enumerated reason, #57), each rep's won value against their quarterly target (owner settings), and the most recently added companies. All values are expressed in the requested reporting currency (USD by default).",
+        "description": "Pipeline, results, reps and activity of the deals in one currency. Deals in other currencies are left out and counted. Quarters and years follow the financial year.",
         "operationId": "get_dashboard_api_v1_sales_desk_dashboard_get",
         "parameters": [
           {
-            "description": "Filter to one sales rep (deal/company owner)",
+            "description": "One currency; defaults to the organisation's",
             "in": "query",
-            "name": "owner",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One currency; defaults to the organisation's",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardPeriod",
+              "default": "quarter"
+            }
+          },
+          {
+            "description": "One sales rep's deals",
+            "in": "query",
+            "name": "ownerId",
             "required": false,
             "schema": {
               "anyOf": [
@@ -33342,21 +34371,25 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to one sales rep (deal/company owner)",
-              "title": "Owner"
+              "description": "One sales rep's deals",
+              "title": "Ownerid"
             }
           },
           {
-            "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)",
             "in": "query",
-            "name": "currency",
+            "name": "companyId",
             "required": false,
             "schema": {
-              "default": "USD",
-              "description": "Reporting currency: every monetary value in the response is converted into it server-side (#57)",
-              "pattern": "^[A-Z]{3}$",
-              "title": "Currency",
-              "type": "string"
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
             }
           }
         ],
@@ -33369,7 +34402,7 @@
                 }
               }
             },
-            "description": "Dashboard payload"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -33387,7 +34420,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Sales Desk dashboard aggregates",
+        "summary": "Sales Desk dashboard",
         "tags": [
           "Sales Desk"
         ]
@@ -33395,13 +34428,41 @@
     },
     "/api/v1/sales-desk/exports/dashboard": {
       "get": {
-        "description": "Download the dashboard payload (KPIs, 12-month bookings, pipeline by stage, rep vs. quota, recently added companies) as a sectioned CSV, honouring the owner filter. Computed under one read snapshot.",
+        "description": "The same figures and filters as `GET /sales-desk/dashboard`.",
         "operationId": "export_dashboard_api_v1_sales_desk_exports_dashboard_get",
         "parameters": [
           {
-            "description": "Filter to one sales rep (deal/company owner)",
+            "description": "One currency; defaults to the organisation's",
             "in": "query",
-            "name": "owner",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "One currency; defaults to the organisation's",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "period",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/DashboardPeriod",
+              "default": "quarter"
+            }
+          },
+          {
+            "description": "One sales rep's deals",
+            "in": "query",
+            "name": "ownerId",
             "required": false,
             "schema": {
               "anyOf": [
@@ -33413,8 +34474,25 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to one sales rep (deal/company owner)",
-              "title": "Owner"
+              "description": "One sales rep's deals",
+              "title": "Ownerid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
             }
           }
         ],
@@ -33444,7 +34522,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Export the dashboard aggregates to CSV",
+        "summary": "Export the dashboard to CSV",
         "tags": [
           "Sales Desk"
         ]
@@ -33622,13 +34700,12 @@
     },
     "/api/v1/sales-desk/notifications": {
       "get": {
-        "description": "The bell badge total and the grouped counts feeding the sidebar badges: companies with unsynced billing profiles, due future-pipeline items (due nurture prospects + due parked deals), items due within the next 14 days, and open deals idle for more than 14 days. The total always equals the sum of the four groups \u2014 the single source of truth for the shared-chrome badges.",
         "operationId": "get_notifications_api_v1_sales_desk_notifications_get",
         "parameters": [
           {
-            "description": "Filter to one sales rep (deal/company owner)",
+            "description": "One sales rep's deals",
             "in": "query",
-            "name": "owner",
+            "name": "ownerId",
             "required": false,
             "schema": {
               "anyOf": [
@@ -33640,8 +34717,8 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter to one sales rep (deal/company owner)",
-              "title": "Owner"
+              "description": "One sales rep's deals",
+              "title": "Ownerid"
             }
           }
         ],
@@ -33654,7 +34731,7 @@
                 }
               }
             },
-            "description": "Notification counts"
+            "description": "Successful Response"
           },
           "422": {
             "content": {
@@ -33672,7 +34749,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Notification bell + sidebar badge counts",
+        "summary": "Counts for the bell and the sidebar badges",
         "tags": [
           "Sales Desk"
         ]

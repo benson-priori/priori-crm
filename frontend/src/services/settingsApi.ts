@@ -99,10 +99,10 @@ export type DealStageKey = "activation" | "qualification" | "proposal_quote" | "
 export interface SalesDeskSettings {
   /** Stage -> chance of winning, a decimal string from 0 to 1. */
   stageProbabilities: Record<DealStageKey, string>;
-  /** USD, decimal string: the target of reps without their own. */
-  defaultRepTarget: string;
-  /** Rep (user id) -> quarterly target in USD, decimal string. */
-  repTargets: Record<string, string>;
+  /** Currency -> yearly quota of reps without their own, decimal string. */
+  defaultRepQuota: Record<string, string>;
+  /** Rep (user id) -> currency -> yearly quota, decimal string. */
+  repQuotas: Record<string, Record<string, string>>;
   /** Decimal string, percentage points off the monthly price when billed annually. */
   annualBillingDiscountPct: string;
   onboardingTasks: string[];

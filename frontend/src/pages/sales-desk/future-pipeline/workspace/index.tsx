@@ -2,9 +2,8 @@
  * Future pipeline, prospect table.
  *
  * The same nurture list as the cards, arranged for working through rather than
- * reading. Engaging opens a deal with the company at Activation carrying the
- * nurture note, and drops the prospect, so the row leaves this screen and
- * lands in the pipeline.
+ * reading. Engaging opens a deal with the company at Activation, so the row
+ * leaves this screen and lands in the pipeline.
  */
 
 import { ArrowRight, Plus } from "lucide-react";
@@ -20,10 +19,8 @@ import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
     engageProspect,
-    formatDeskMoney,
-    getFuturePipelineSummary,
+    formatEstimate,
     getProspects,
-    type FuturePipelineSummary,
     type ProspectRow,
 } from "@/services/salesDeskApi";
 import { AddProspectDialog } from "../components/AddProspectDialog";
@@ -46,7 +43,6 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
     const repFilter = searchParams.get("rep") ?? undefined;
 
     const [prospects, setProspects] = useState<ProspectRow[]>([]);
-    const [summary, setSummary] = useState<FuturePipelineSummary | null>(null);
     const [search, setSearch] = useState("");
     const debouncedSearch = useDebounce(search, 250);
     const [isCreating, setIsCreating] = useState(false);
@@ -55,19 +51,17 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
     const [notice, setNotice] = useState<string | null>(null);
     const [revision, setRevision] = useState(0);
 
+    const dueCount = prospects.filter((row) => row.urgency !== "scheduled").length;
+
     const dismissNotice = useCallback(() => setNotice(null), []);
 
     useEffect(() => {
         let active = true;
 
-        Promise.all([
-            getProspects(debouncedSearch, repFilter),
-            getFuturePipelineSummary(repFilter, debouncedSearch),
-        ])
-            .then(([rows, next]) => {
+        getProspects(debouncedSearch, repFilter)
+            .then((rows) => {
                 if (!active) return;
                 setProspects(rows);
-                setSummary(next);
                 setError(null);
             })
             .catch((err) => {
@@ -155,7 +149,7 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
                 className: `${CELL_CLASS} w-[120px]`,
                 render: (prospect) => (
                     <span className="font-bold text-sd-ink">
-                        {formatDeskMoney(prospect.estimated_arr)}
+                        {formatEstimate(prospect)}
                     </span>
                 ),
             },
@@ -210,11 +204,11 @@ export default function SalesDeskFuturePipelineWorkspacePage() {
             <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
                 <h2 className="text-dense-md font-semibold text-sd-ink">Planned prospects</h2>
                 <span className="rounded-full bg-sd-brand-bg px-2 py-0.5 text-xs font-bold text-sd-brand">
-                    {summary?.prospect_count ?? 0}
+                    {prospects.length}
                 </span>
-                {(summary?.due_count ?? 0) > 0 && (
+                {dueCount > 0 && (
                     <span className="rounded-full bg-sd-danger-bg px-2.5 py-0.5 text-xs font-semibold text-sd-danger">
-                        {summary?.due_count} due now
+                        {dueCount} due now
                     </span>
                 )}
 

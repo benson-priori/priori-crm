@@ -89,7 +89,7 @@ async function apiGetAll<T>(
 
 // Response contracts. These mirror the shapes the future endpoints return.
 
-/** KPI row: weighted forecast, unweighted pipeline, and closed-deal totals. */
+/** KPI row: the open pipeline, and what closed this quarter. */
 export interface SalesDeskSummary {
     weighted_pipeline: number;
     total_pipeline: number;
@@ -99,6 +99,8 @@ export interface SalesDeskSummary {
     lost_amount: number;
     lost_deal_count: number;
     currency: BillingCurrency;
+    /** Open deals left out, per currency: nothing is converted. */
+    other_currencies: Record<string, number>;
 }
 
 /** One row of the "Active pipeline by stage" breakdown. */
@@ -126,28 +128,17 @@ export interface CloseReasonSlice {
     share: number;
 }
 
-/** One rep's closed-won total measured against their quarter quota. */
+/** What one rep won this quarter, against their quota for it. */
 export interface RepQuotaLine {
     id: string;
     name: string;
     initials: string;
     color: string;
-    /** Closed-won in the period. Attainment is measured on won, not forecast. */
     won_value: number;
-    quarter_target: number;
-    /** Won as a share of quota, 0 to 1. May exceed 1 when a rep beats quota. */
-    attainment: number;
-}
-
-/** A recently registered company, newest first. */
-export interface RecentCompany {
-    id: string;
-    name: string;
-    industry: string;
-    contact: string;
-    billing_currency: BillingCurrency;
-    /** ISO date (yyyy-mm-dd). */
-    registered_on: string;
+    /** Null when they have no quota in this currency. */
+    quota: number | null;
+    /** Won in percent of the quota, over 100 when a rep beats it. */
+    attainment: number | null;
 }
 
 /** A line in a deal's history. */
@@ -269,75 +260,65 @@ export interface SalesDeskDashboard {
     bookings: BookingsPoint[];
     close_reasons: CloseReasonSlice[];
     rep_quota: RepQuotaLine[];
-    recent_companies: RecentCompany[];
 }
 
 /** Money crosses the wire as a decimal string; the views want numbers. */
 const money = (value: string | number | null | undefined): number => Number(value ?? 0);
 
-/**
- * The Sales Desk dashboard, optionally scoped to one owner and expressed in
- * one reporting currency.
- *
- * Amounts arrive already converted server-side into the requested currency
- * (USD when omitted), which the payload names. There is no client-side FX
- * conversion here.
- */
+/** `part` of `whole`, 0 to 1, for the width of a bar. */
+const shareOf = (part: number, whole: number) => (whole ? part / whole : 0);
+
+/** "2026-03-01" as "Mar". */
+const monthLabel = (month: string) =>
+    new Date(`${month}T00:00:00`).toLocaleDateString("en-GB", { month: "short" });
+
+/** This quarter's dashboard in one currency. Other currencies are left out. */
 export async function getSalesDeskDashboard(
     ownerId?: string,
     currency?: BillingCurrency
 ): Promise<SalesDeskDashboard> {
     const data = await apiGet<Schema<"SalesDeskDashboardResponse">>(
         "/sales-desk/dashboard",
-        { owner: ownerId, currency }
+        { ownerId, currency }
     );
-    const kpis = data.kpis;
+    const total = money(data.pipeline.value);
 
     return {
         summary: {
-            weighted_pipeline: money(kpis.pipeline_weighted.value),
-            total_pipeline: money(kpis.total_arr_pipeline.value),
-            open_deal_count: kpis.pipeline_weighted.open_deal_count,
-            won_amount: money(kpis.won_this_period.value),
-            won_deal_count: kpis.won_this_period.deal_count,
-            lost_amount: money(kpis.lost_this_period.value),
-            lost_deal_count: kpis.lost_this_period.deal_count,
+            weighted_pipeline: money(data.pipeline.weighted_value),
+            total_pipeline: total,
+            open_deal_count: data.pipeline.deal_count,
+            won_amount: money(data.won.value),
+            won_deal_count: data.won.deal_count,
+            lost_amount: money(data.lost.value),
+            lost_deal_count: data.lost.deal_count,
             currency: data.currency as BillingCurrency,
+            other_currencies: data.other_currencies,
         },
-        by_stage: data.pipeline_by_stage.map((line) => ({
-            // `stage` is the wire enum ("proposal_quote"); the desk labels
-            // stages the way the server spells them for display.
+        by_stage: data.stages.map((line) => ({
             stage: line.stage_label as DealStage,
             amount: money(line.value),
             deal_count: line.deal_count,
-            share: line.share,
+            share: shareOf(money(line.value), total),
         })),
-        bookings: data.bookings_12_months.map((point) => ({
-            month: point.label,
-            won: money(point.won_value),
-            lost: money(point.lost_value),
+        bookings: data.bookings.map((point) => ({
+            month: monthLabel(point.month),
+            won: money(point.won),
+            lost: money(point.lost),
         })),
-        close_reasons: data.close_reasons.map((line) => ({
+        close_reasons: data.lost_by_reason.map((line) => ({
             reason: line.reason,
-            count: line.count,
-            share: line.share,
+            count: line.deal_count,
+            share: shareOf(line.deal_count, data.lost.deal_count),
         })),
-        rep_quota: data.rep_quota.map((line) => ({
-            id: line.user.id,
-            name: line.user.name,
-            initials: line.user.initials,
-            color: avatarColor(line.user.id),
-            won_value: money(line.won_value),
-            quarter_target: money(line.quota),
-            attainment: line.percent,
-        })),
-        recent_companies: data.recent_companies.map((company) => ({
-            id: String(company.id),
-            name: company.name,
-            industry: company.industry ?? "",
-            contact: company.contact,
-            billing_currency: company.currency as BillingCurrency,
-            registered_on: company.created_date,
+        rep_quota: data.reps.map((line) => ({
+            id: line.rep.id,
+            name: line.rep.name,
+            initials: line.rep.initials,
+            color: avatarColor(line.rep.id),
+            won_value: money(line.won.value),
+            quota: line.quota === null ? null : money(line.quota),
+            attainment: line.attainment,
         })),
     };
 }
@@ -795,39 +776,34 @@ export interface ProspectRow {
     urgency: ProspectUrgency;
     /** Chip text exactly as the server computed it: "Overdue", "Today", "45d". */
     due_label: string;
-    estimated_arr: number;
+    /** In `currency`, the company's. Null when nobody estimated it. */
+    estimated_arr: number | null;
+    currency: BillingCurrency;
     owner_id: string;
     owner_name: string;
     owner_initials: string;
     owner_color: string;
 }
 
-export interface FuturePipelineSummary {
-    prospect_count: number;
-    /** Prospects whose engage-by date has arrived or passed. */
-    due_count: number;
-    total_estimated_arr: number;
-    currency: BillingCurrency;
-}
-
 /** Server due-state to the urgency the chips and dots key on. */
 const urgencyOf = (state: string): ProspectUrgency =>
     state === "overdue" ? "overdue" : state === "today" ? "today" : "scheduled";
 
-function toProspectRow(record: Schema<"NurtureProspectResponse">): ProspectRow {
+function toProspectRow(record: Schema<"PlannedDealResponse">): ProspectRow {
     const owner = record.owner;
     return {
         id: record.id,
-        company: record.company,
-        contact: record.contact ?? "",
-        note: record.note ?? "",
+        company: record.company.name,
+        contact: record.company.contact ?? "",
+        note: [record.title, record.why].filter(Boolean).join(" · "),
         engage_on: record.engage_on,
         // The server counts against the org-local accounting boundary; a
         // client-side date subtraction would disagree either side of midnight.
-        days_until: record.due_state.in_days ?? 0,
-        urgency: urgencyOf(record.due_state.state),
-        due_label: record.due_state.label,
-        estimated_arr: money(record.est_arr),
+        days_until: record.due.days,
+        urgency: urgencyOf(record.due.state),
+        due_label: record.due.label,
+        estimated_arr: record.est_value === null ? null : money(record.est_value),
+        currency: record.currency as BillingCurrency,
         owner_id: owner?.id ?? "",
         owner_name: owner?.name ?? "—",
         owner_initials: owner?.initials ?? "—",
@@ -835,33 +811,19 @@ function toProspectRow(record: Schema<"NurtureProspectResponse">): ProspectRow {
     };
 }
 
-/** Nurtured prospects, soonest engage-by date first. */
+/**
+ * Planned deals, soonest engage-by date first. The ones that hold a parked
+ * deal are left out: {@link getParkedDeals} lists those.
+ */
 export async function getProspects(
     search?: string,
     ownerId?: string
 ): Promise<ProspectRow[]> {
-    const rows = await apiGetAll<Schema<"NurtureProspectResponse">>("/nurture", {
+    const rows = await apiGetAll<Schema<"PlannedDealResponse">>("/nurture", {
         search: search?.trim() || undefined,
         ownerId,
     });
-    return rows.map(toProspectRow);
-}
-
-/** Headline counts for the future pipeline. */
-export async function getFuturePipelineSummary(
-    ownerId?: string,
-    search?: string
-): Promise<FuturePipelineSummary> {
-    const summary = await apiGet<Schema<"NurtureSummary">>("/nurture/summary", {
-        ownerId,
-        search: search?.trim() || undefined,
-    });
-    return {
-        prospect_count: summary.count,
-        due_count: summary.due_now,
-        total_estimated_arr: money(summary.total_est_arr),
-        currency: DEFAULT_DESK_CURRENCY,
-    };
+    return rows.filter((record) => record.deal === null).map(toProspectRow);
 }
 
 /**
@@ -882,45 +844,37 @@ export async function getSalesDeskNotifications(
     ownerId?: string
 ): Promise<SalesDeskNotifications> {
     return apiGet<Schema<"SalesDeskNotificationsResponse">>("/sales-desk/notifications", {
-        owner: ownerId,
+        ownerId,
     });
 }
 
-/** Fields collected when planning a prospect. */
+/** Fields collected when planning a deal. */
 export interface NewProspectInput {
-    company: string;
-    contact: string;
-    note: string;
-    /** ISO date (yyyy-mm-dd). Omitted lets the server default to +90 days. */
+    companyId: string;
+    /** What we would sell them. */
+    title: string;
+    why: string;
+    /** ISO date (yyyy-mm-dd). */
     engageOn: string;
-    estimatedArr: number;
+    /** In the company's currency; null when unknown. */
+    estValue: number | null;
     ownerId: string;
 }
 
 export async function addProspect(input: NewProspectInput): Promise<ProspectRow> {
-    const created = await apiPost<Schema<"NurtureProspectResponse">>("/nurture", {
-        company: input.company.trim(),
-        contact: input.contact.trim() || null,
-        note: input.note.trim() || null,
-        engageOn: input.engageOn || null,
-        estArr: input.estimatedArr,
-        ownerId: input.ownerId || null,
+    const created = await apiPost<Schema<"PlannedDealResponse">>("/nurture", {
+        ...input,
+        title: input.title.trim(),
+        why: input.why.trim() || null,
     });
     // A prospect planned for today lands straight in the due queue.
     announceDeskChange();
     return toProspectRow(created);
 }
 
-/**
- * Open a deal with a prospect's company and drop the prospect.
- *
- * The server finds the company by name, or adds it. The estimate carries over
- * as the deal's value only in US dollars, which is what it was made in.
- */
+/** Open a deal for a planned one, which then leaves this list. */
 export async function engageProspect(prospectId: string): Promise<{ dealId: string }> {
-    const deal = await apiPost<Schema<"DealResponse">>(`/nurture/${prospectId}/engage`, {
-        currency: DEFAULT_DESK_CURRENCY,
-    });
+    const deal = await apiPost<Schema<"DealResponse">>(`/nurture/${prospectId}/move`, {});
     // The prospect leaves the due queue behind the nav badge.
     announceDeskChange();
     return { dealId: deal.id };
@@ -929,11 +883,8 @@ export async function engageProspect(prospectId: string): Promise<{ dealId: stri
 // Onboarding endpoints
 
 export interface OnboardingTask {
-    /**
-     * The server's 1-based step number, which is both what the card counts off
-     * and the path segment the toggle endpoint takes. Named for what it is so
-     * neither use has to guess at the base.
-     */
+    id: string;
+    /** The number the card counts off. */
     position: number;
     label: string;
     completed: boolean;
@@ -949,30 +900,30 @@ export interface OnboardingRow {
     total_count: number;
     /** Completed share, 0 to 1. */
     progress: number;
+    /** Closed: the tasks are read-only. */
+    is_completed: boolean;
+    /** Every task is done, so it can be closed. */
+    can_complete: boolean;
 }
 
-/**
- * Server checklist to view row.
- *
- * Steps carry their own `position`, which is what the toggle endpoint keys on,
- * so it is preserved rather than re-derived from array order.
- */
+/** Server checklist to view row. */
 function toOnboardingRow(record: Schema<"OnboardingResponse">): OnboardingRow {
-    const tasks: OnboardingTask[] = record.steps.map((step) => ({
-        position: step.position,
-        label: step.label,
-        completed: step.done,
-    }));
-
     return {
         id: record.id,
-        company_id: record.company_id,
-        company_name: record.company_name,
-        plan: record.plan_label,
-        tasks,
-        completed_count: record.tasks_completed,
+        company_id: record.company.id,
+        company_name: record.company.name,
+        plan: record.deal?.name ?? "",
+        tasks: record.tasks.map((task) => ({
+            id: task.id,
+            position: task.position,
+            label: task.label,
+            completed: task.done,
+        })),
+        completed_count: record.tasks_done,
         total_count: record.tasks_total,
-        progress: record.tasks_total ? record.tasks_completed / record.tasks_total : 0,
+        progress: shareOf(record.tasks_done, record.tasks_total),
+        is_completed: record.status === "done",
+        can_complete: record.can_complete,
     };
 }
 
@@ -989,14 +940,27 @@ export async function getOnboardingList(search?: string): Promise<OnboardingRow[
 /** Tick or untick one delivery step. */
 export async function setOnboardingTask(
     onboardingId: string,
-    taskPosition: number
+    taskId: string,
+    done: boolean
 ): Promise<OnboardingRow> {
     return toOnboardingRow(
+        await apiPatch<Schema<"OnboardingResponse">>(
+            `/onboardings/${onboardingId}/tasks/${taskId}`,
+            { done }
+        )
+    );
+}
+
+/** Close a checklist whose tasks are all done. The company is a customer then. */
+export async function completeOnboarding(onboardingId: string): Promise<OnboardingRow> {
+    const row = toOnboardingRow(
         await apiPost<Schema<"OnboardingResponse">>(
-            `/onboardings/${onboardingId}/tasks/${taskPosition}/toggle`,
+            `/onboardings/${onboardingId}/complete`,
             {}
         )
     );
+    announceDeskChange();
+    return row;
 }
 
 /**
@@ -1197,6 +1161,13 @@ export function formatDeskMoney(
     currency: QuoteCurrency = DEFAULT_DESK_CURRENCY
 ): string {
     return `${symbolOf(currency)}${Math.round(amount).toLocaleString("en-US")}`;
+}
+
+/** What a planned deal may be worth, in its own currency. */
+export function formatEstimate(prospect: ProspectRow): string {
+    return prospect.estimated_arr === null
+        ? "—"
+        : formatDeskMoney(prospect.estimated_arr, prospect.currency);
 }
 
 /**

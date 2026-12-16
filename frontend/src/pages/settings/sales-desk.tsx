@@ -1,6 +1,6 @@
 /**
  * Settings › Sales Desk — the pipeline's stage probabilities and rep
- * targets, and the onboarding checklist.
+ * quotas, and the onboarding checklist.
  *
  * Two forms, each saving part of the Sales Desk settings section; every save
  * is in Settings › History. New checklists use the saved tasks; existing ones
@@ -9,7 +9,7 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useFieldArray, useForm } from "react-hook-form";
 
 import {
@@ -25,6 +25,7 @@ import { useSalesReps } from "@/hooks/useSalesReps";
 import { applyFieldErrors, useSettingsSection } from "@/hooks/useSettingsSection";
 import { DEAL_STAGES } from "@/lib/sales-desk-stages";
 import { useUnsavedChanges } from "@/lib/unsaved-changes";
+import { BILLING_CURRENCIES } from "@/services/salesDeskApi";
 import type { DealStageKey } from "@/services/settingsApi";
 import {
   onboardingTemplateSchema,
@@ -49,6 +50,26 @@ function percentToFraction(percent: string): string {
   return String(Number((Number(percent) / 100).toFixed(4)));
 }
 
+/** The currencies this form shows; quotas in another are kept as they are. */
+const QUOTA_CURRENCIES = BILLING_CURRENCIES;
+
+type Quotas = Record<string, string>;
+
+/** Stored quotas as form fields, empty where there is none. */
+const quotaFields = (stored: Quotas): Quotas =>
+  Object.fromEntries(QUOTA_CURRENCIES.map((currency) => [currency, stored[currency] ?? ""]));
+
+/** The stored quotas with those of the form put in; an empty field removes one. */
+function mergeQuotas(stored: Quotas = {}, entered: Quotas = {}): Quotas {
+  const merged = { ...stored };
+  for (const currency of QUOTA_CURRENCIES) {
+    const value = entered[currency]?.trim();
+    if (value) merged[currency] = value;
+    else delete merged[currency];
+  }
+  return merged;
+}
+
 export default function SalesDeskSettingsPage() {
   const salesDesk = useSettingsSection("sales_desk");
   return (
@@ -61,7 +82,7 @@ export default function SalesDeskSettingsPage() {
 
 type SalesDeskSection = ReturnType<typeof useSettingsSection<"sales_desk">>;
 
-// Pipeline: stage probabilities and rep targets
+// Pipeline: stage probabilities and rep quotas
 
 function PipelineForm({ section, loading, loadError, save }: SalesDeskSection) {
   const { reps, isLoading: repsLoading } = useSalesReps();
@@ -83,7 +104,10 @@ function PipelineForm({ section, loading, loadError, save }: SalesDeskSection) {
     probabilities: Object.fromEntries(
       STAGE_KEYS.map((key) => [key, fractionToPercent(value.stageProbabilities[key] ?? "0")])
     ) as PipelineFormData["probabilities"],
-    targets: { ...value.repTargets },
+    defaultQuota: quotaFields(value.defaultRepQuota),
+    quotas: Object.fromEntries(
+      Object.entries(value.repQuotas).map(([id, quotas]) => [id, quotaFields(quotas)])
+    ),
   });
 
   useEffect(() => {
@@ -101,23 +125,22 @@ function PipelineForm({ section, loading, loadError, save }: SalesDeskSection) {
   }
   const canEdit = section.canEdit;
   const current = section.value;
-  const defaultTarget = Number(current.defaultRepTarget).toLocaleString("en-US");
 
   const onSubmit = async (data: PipelineFormData) => {
     setError(null);
-    // Reps not listed (no longer on the desk) keep their stored targets.
-    const shown = new Set(reps.map((rep) => rep.id));
-    const kept = Object.entries(current.repTargets).filter(([id]) => !shown.has(id));
-    const entered = Object.entries(data.targets)
-      .filter(([id, value]) => shown.has(id) && value.trim() !== "")
-      .map(([id, value]) => [id, value.trim()] as const);
+    // Reps no longer on the desk keep their quotas.
+    const repQuotas = { ...current.repQuotas };
+    for (const rep of reps) {
+      repQuotas[rep.id] = mergeQuotas(current.repQuotas[rep.id], data.quotas[rep.id]);
+    }
     try {
       const next = await save(
         {
           stageProbabilities: Object.fromEntries(
             STAGE_KEYS.map((key) => [key, percentToFraction(data.probabilities[key])])
           ) as Record<DealStageKey, string>,
-          repTargets: Object.fromEntries([...kept, ...entered]),
+          defaultRepQuota: mergeQuotas(current.defaultRepQuota, data.defaultQuota),
+          repQuotas,
         },
         note
       );
@@ -138,7 +161,7 @@ function PipelineForm({ section, loading, loadError, save }: SalesDeskSection) {
     >
       <SettingsSection
         title="Pipeline"
-        description="The chance a deal at each stage is won, used for the weighted pipeline value, and each rep's quarterly target in US dollars. Quarters follow the financial year under Locale and formats."
+        description="The chance a deal at each stage is won, used for the weighted pipeline value, and what each rep should win in a year, per currency. The dashboard measures a quarter against a quarter of it."
       >
         <div className="grid grid-cols-2 gap-5 md:grid-cols-4">
           {STAGE_KEYS.map((key, index) => (
@@ -154,27 +177,49 @@ function PipelineForm({ section, loading, loadError, save }: SalesDeskSection) {
           ))}
         </div>
         <div className="flex flex-col gap-3">
-          <h3 className="text-sm font-semibold text-gray-900">Quarterly targets</h3>
+          <h3 className="text-sm font-semibold text-gray-900">Yearly quotas</h3>
+          <div className="grid grid-cols-[minmax(0,1fr)_10rem_10rem] items-center gap-3">
+            <span />
+            {QUOTA_CURRENCIES.map((currency) => (
+              <span key={currency} className="text-xs font-semibold text-gray-500">
+                {currency}
+              </span>
+            ))}
+            <span className="text-sm font-medium text-gray-800">Default</span>
+            {QUOTA_CURRENCIES.map((currency) => (
+              <Input
+                key={currency}
+                {...register(`defaultQuota.${currency}`)}
+                aria-label={`Default yearly quota in ${currency}`}
+                inputMode="decimal"
+                placeholder="No quota"
+                disabled={!canEdit}
+                error={errors.defaultQuota?.[currency]?.message}
+              />
+            ))}
+            {reps.map((rep) => (
+              <Fragment key={rep.id}>
+                <span className="text-sm text-gray-800">{rep.name}</span>
+                {QUOTA_CURRENCIES.map((currency) => (
+                  <Input
+                    key={currency}
+                    {...register(`quotas.${rep.id}.${currency}`)}
+                    aria-label={`Yearly quota for ${rep.name} in ${currency}`}
+                    inputMode="decimal"
+                    placeholder="Default"
+                    disabled={!canEdit}
+                    error={errors.quotas?.[rep.id]?.[currency]?.message}
+                  />
+                ))}
+              </Fragment>
+            ))}
+          </div>
           {repsLoading && <p className="text-sm text-gray-500">Loading the team...</p>}
           {!repsLoading && reps.length === 0 && (
             <p className="text-sm text-gray-500">No one is on the Sales Desk yet.</p>
           )}
-          {reps.map((rep) => (
-            <div key={rep.id} className="grid grid-cols-[minmax(0,1fr)_11rem] items-center gap-3">
-              <span className="text-sm text-gray-800">{rep.name}</span>
-              <Input
-                {...register(`targets.${rep.id}`)}
-                aria-label={`Quarterly target for ${rep.name}`}
-                inputMode="decimal"
-                prefix="$"
-                placeholder={defaultTarget}
-                disabled={!canEdit}
-                error={errors.targets?.[rep.id]?.message}
-              />
-            </div>
-          ))}
           <p className="text-xs text-gray-500">
-            Leave a target empty to use the default of ${defaultTarget}.
+            Leave a rep&apos;s quota empty to use the default.
           </p>
         </div>
       </SettingsSection>
