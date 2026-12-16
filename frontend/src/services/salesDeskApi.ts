@@ -10,8 +10,8 @@
  *
  * The pipeline is `/deals`, companies are `/sales-desk/companies` (each may be
  * linked to a Business Central customer, whose billing profiles the company
- * drawer edits), the future pipeline is `/nurture`, and quotes are the quotes
- * module reached through `/deals/{id}/quotes`.
+ * drawer edits), the future pipeline is `/nurture`, and quotes are
+ * `/sales-desk/quotes`.
  *
  * Server ids are UUID strings, so every id in the view types below is a
  * `string`.
@@ -29,7 +29,6 @@ import { apiDownload, apiGet, apiPatch, apiPost } from "@/lib/api";
 import type { Schema } from "@/lib/apiTypes";
 import type { PaginatedApiResponse } from "@/lib/types";
 import {
-    BILLING_CURRENCIES,
     CURRENCY_SYMBOLS,
     type BillingCurrency,
     type DealStage,
@@ -1030,322 +1029,156 @@ function announceDeskChange(): void {
 
 // Quotes & pricing endpoints
 
-/** A row on the partner price list. All amounts in USD. */
-export interface PriceListRow {
+/** A product as the quote builder offers it. */
+export interface QuotableProduct {
+    id: string;
     name: string;
-    monthly_per_seat: number;
-    annual_per_seat: number;
-    /** Annual contract value for ten seats, the usual sanity-check column. */
-    ten_seat_arr: number;
+    /** A service is charged once; a seat is priced per user per month. */
+    isService: boolean;
 }
 
-/** The org's sales pricing: what it sells, and on what annual terms. */
+/** What can be quoted, and the discount for annual billing. */
 export interface SalesPricing {
-    catalog: PriceListRow[];
-    /**
-     * Percentage points off the per-seat monthly price for annual billing.
-     * The builder names it on its billing control and the server applies it,
-     * so reading it here keeps the label honest if an org changes it.
-     */
+    products: QuotableProduct[];
+    /** Percentage points off the monthly price when seats are billed annually. */
     annual_discount_percent: number;
-    /** When the organisation last checked its exchange rates (ISO date), if it said. */
-    rates_as_of: string | null;
 }
 
-/**
- * The org's price list and annual terms.
- *
- * The annual and ten-seat figures are computed server-side so the table and
- * the quote builder can never disagree about what list price means.
- */
 export async function getSalesPricing(): Promise<SalesPricing> {
     const settings = await apiGet<Schema<"SalesPricingSettings">>(
         "/owner/settings/sales-pricing"
     );
     return {
         annual_discount_percent: money(settings.annual_billing_discount_pct),
-        rates_as_of: settings.rates_as_of ?? null,
-        catalog: settings.catalog.map((entry) => ({
+        products: settings.catalog.map((entry) => ({
+            id: entry.id,
             name: entry.name,
-            monthly_per_seat: money(entry.usd_price),
-            annual_per_seat: money(entry.usd_per_seat_year),
-            ten_seat_arr: money(entry.usd_ten_seat_arr),
+            isService: entry.kind === "service",
         })),
     };
 }
 
-/** Just the price table, for the screen that only renders it. */
-export async function getPriceList(): Promise<PriceListRow[]> {
-    return (await getSalesPricing()).catalog;
-}
-
 export interface QuoteRow {
     id: string;
-    /** User-facing reference ("Q-2031"), which is what every screen labels. */
     quote_number: string;
-    company_id: string;
     company_name: string;
-    profile_code: string;
-    currency: BillingCurrency;
-    /** Gross total converted to USD, which is how the list compares quotes. */
-    total_usd: number;
+    deal_name: string;
+    currency: QuoteCurrency;
+    /** First year, without tax, in the quote's own currency. */
+    total: number;
     status: QuoteStatus;
-    /** ISO date (yyyy-mm-dd). */
+    /** ISO dates (yyyy-mm-dd). */
     issued_on: string;
-    /** Deal the quote was raised from (deal drawer, #47), or null. */
-    deal_id: string | null;
+    valid_until: string;
+    /** The Business Central quote made from it, once it is synced. */
+    synced_reference: string | null;
 }
 
-function toQuoteRow(quote: Schema<"QuoteSummary">): QuoteRow {
+function toQuoteRow(quote: Schema<"SalesQuoteSummary">): QuoteRow {
     return {
         id: quote.id,
         quote_number: quote.quote_number,
-        company_id: quote.customer_id,
-        company_name: quote.customer_name,
-        profile_code: quote.billing_profile_code ?? "",
-        currency: quote.currency as BillingCurrency,
-        total_usd: money(quote.total_usd_equivalent ?? quote.total_due),
-        status: quote.display_status as QuoteStatus,
-        issued_on: quote.transaction_date,
-        deal_id: quote.deal_id ?? null,
+        company_name: quote.company.name,
+        deal_name: quote.deal.name,
+        currency: quote.currency as QuoteCurrency,
+        total: money(quote.total),
+        status: quote.status,
+        issued_on: quote.quote_date,
+        valid_until: quote.valid_until,
+        synced_reference: quote.synced_quote?.quote_reference ?? null,
     };
 }
 
-/** Saved quotes, newest first. */
+/** Sales Desk quotes, newest first. */
 export async function getQuoteList(): Promise<QuoteRow[]> {
-    const rows = await apiGetAll<Schema<"QuoteSummary">>("/quotes");
+    const rows = await apiGetAll<Schema<"SalesQuoteSummary">>("/sales-desk/quotes");
     return rows.map(toQuoteRow);
 }
 
-/** How a quote line is billed. Annual trades a 15% discount for a year's commitment. */
+export type QuoteAction = "mark-sent" | "accept" | "decline" | "sync";
+
+/** Move a quote along. Syncing makes the draft quote in Business Central. */
+export async function moveQuote(quoteId: string, action: QuoteAction): Promise<QuoteRow> {
+    return toQuoteRow(
+        await apiPost<Schema<"SalesQuoteResponse">>(
+            `/sales-desk/quotes/${quoteId}/${action}`,
+            {}
+        )
+    );
+}
+
+/** How seats are billed. A service is always billed once. */
 export type BillingPeriod = "monthly" | "annual";
 
 /** One line as the builder holds it, before pricing. */
 export interface QuoteLineInput {
-    product: string;
-    seats: number;
+    productId: string;
+    quantity: number;
     billing: BillingPeriod;
-    /** Extra partner discount, 0 to 100. */
+    /** Extra discount, 0 to 100. */
     discountPercent: number;
 }
 
-/** One priced line, in the currency the quote is written in. */
-export interface PricedQuoteLine {
-    /** Undiscounted list price per seat per month. */
-    list_per_seat_month: number;
-    /** What the customer actually pays per seat per month. */
-    per_seat_month: number;
-    /** True when any discount applies, so the UI can strike the list price. */
-    is_discounted: boolean;
-    /** Per month for monthly lines, per year for annual ones. */
-    line_total: number;
-    /** "per month" or "per year", as the server labels the period. */
-    period_label: string;
-}
-
+/** What the server says the lines cost, without tax. */
 export interface PricedQuote {
-    lines: PricedQuoteLine[];
-    subtotal: number;
-    /** The profile's tax treatment, e.g. "VAT 16%" or "Zero-rated (export)". */
-    tax_label: string;
-    tax_amount: number;
+    lines: Array<{
+        list_price: number;
+        unit_price: number;
+        line_total: number;
+        isService: boolean;
+    }>;
+    annual_total: number;
+    one_off_total: number;
     total: number;
-    /** The billing currency the server actually priced in. */
-    currency: BillingCurrency;
-    /** The profile the quote posts against. Always present when priced. */
-    profile: BillingProfile;
-    /**
-     * The total in supported quote currencies (USD and KES). Drives the "≈" line.
-     */
-    conversions: Partial<Record<QuoteCurrency, number>>;
+    currency: QuoteCurrency;
 }
-
-/** A quote-builder line as the server's prefill contract expects it. */
-const toLineInput = (line: QuoteLineInput) => ({
-    product: line.product,
-    seats: Math.max(0, Math.trunc(line.seats)),
-    billingPeriod: line.billing,
-    extraDiscountPct: String(clampPercent(line.discountPercent)),
-});
-
-/**
- * Price a set of lines against a deal.
- *
- * Every figure here is the server's: catalogue list price, the annual
- * billing discount, the extra discount, the VAT line and the currency
- * conversions all come back from `/deals/{id}/quotes/preview`, which shares
- * `calculate_totals` with the create path, so a preview can never disagree
- * with what saving would persist.
- *
- * Tax follows the *profile*, not the currency: a KES profile carries VAT at
- * 16%, a USD profile is a zero-rated export. `currency` may be left null to
- * take the deal's own billing currency.
- */
-export async function priceQuote(
-    dealId: string,
-    lines: QuoteLineInput[],
-    currency: BillingCurrency | null
-): Promise<PricedQuote> {
-    const preview = await apiPost<Schema<"DealQuotePreviewResponse">>(
-        `/deals/${dealId}/quotes/preview`,
-        {
-            lines: lines.map(toLineInput),
-            ...(currency === null ? {} : { currency }),
-        }
-    );
-
-    const total = money(preview.total_due);
-    return {
-        lines: preview.lines.map((line) => {
-            const list = money(line.list_price_per_user_month);
-            const discounted = money(line.discounted_price_per_user_month);
-            return {
-                list_per_seat_month: list,
-                per_seat_month: discounted,
-                is_discounted: discounted < list,
-                line_total: money(line.line_total),
-                period_label: line.period_label,
-            };
-        }),
-        subtotal: money(preview.subtotal),
-        tax_label: preview.tax_label,
-        tax_amount: money(preview.tax_total),
-        total,
-        currency: preview.currency as BillingCurrency,
-        profile: {
-            code: preview.billing_profile.code,
-            terms: preview.billing_profile.payment_terms,
-            tax: preview.billing_profile.tax_treatment,
-            synced: preview.billing_profile.synced,
-        },
-        conversions: {
-            USD: money(preview.conversions.usd),
-            [preview.currency as BillingCurrency]: total,
-        },
-    };
-}
-
-/**
- * A line with no seats contributes nothing, so a quote made only of such
- * lines totals zero. Saving that produces a document nobody can act on.
- */
-export const MIN_SEATS = 1;
 
 const clampPercent = (value: number) =>
-    Number.isFinite(value) ? Math.min(Math.max(value, 0), 99) : 0;
+    Number.isFinite(value) ? Math.min(Math.max(value, 0), 100) : 0;
 
-export const isBillingCurrency = (currency: QuoteCurrency): currency is BillingCurrency =>
-    BILLING_CURRENCIES.includes(currency as BillingCurrency);
+const toLineInput = (line: QuoteLineInput) => ({
+    productId: line.productId,
+    quantity: Math.trunc(line.quantity),
+    billing: line.billing,
+    discountPct: String(clampPercent(line.discountPercent)),
+});
 
-export interface SaveQuoteInput {
-    /**
-     * The deal the quote is raised from. Quotes belong to deals server-side:
-     * the customer, the reference sequence and the billing profile are all
-     * derived from it, so there is no company-only save.
-     */
+/** Price the lines. The server uses the same sums when the quote is saved. */
+export async function priceQuote(
+    lines: QuoteLineInput[],
+    currency: QuoteCurrency
+): Promise<PricedQuote> {
+    const preview = await apiPost<Schema<"SalesQuotePreview">>(
+        "/sales-desk/quotes/preview",
+        { lines: lines.map(toLineInput), currency }
+    );
+    return {
+        lines: preview.lines.map((line) => ({
+            list_price: money(line.list_price),
+            unit_price: money(line.unit_price),
+            line_total: money(line.line_total),
+            isService: line.kind === "service",
+        })),
+        annual_total: money(preview.annual_total),
+        one_off_total: money(preview.one_off_total),
+        total: money(preview.total),
+        currency: preview.currency as QuoteCurrency,
+    };
+}
+
+/** Save the lines as a draft quote on an open deal. */
+export async function saveQuote(input: {
     dealId: string;
-    /** Null takes the deal's own billing currency. */
-    currency: BillingCurrency | null;
+    currency: QuoteCurrency;
     lines: QuoteLineInput[];
-}
-
-/**
- * A newly created quote, as much of it as the create response carries.
- *
- * Narrower than `QuoteRow` on purpose: the quotes module's create response
- * has no company name, profile code or USD equivalent on it, and inventing
- * them client-side is exactly the drift the preview/create split avoids. The
- * builder already holds the profile from its preview, and the list refreshes
- * from `getQuoteList` straight after.
- */
-export interface SavedQuote {
-    id: string;
-    quote_number: string;
-    currency: BillingCurrency;
-    /** In the quote's own currency. */
-    total_due: number;
-    status: QuoteStatus;
-}
-
-/**
- * Save a quote against the deal's profile for the chosen currency.
- *
- * Saves as Draft; pushing it through to accounting is a separate step, which
- * is what the Synced status on the list records.
- */
-export async function saveQuote(input: SaveQuoteInput): Promise<SavedQuote> {
-    if (input.lines.length === 0) throw new Error("Add at least one line.");
-    if (input.lines.some((line) => !(line.seats >= MIN_SEATS))) {
-        throw new Error(`Every line needs at least ${MIN_SEATS} seat.`);
-    }
-
-    const quote = await apiPost<Schema<"QuoteResponse">>(
-        `/deals/${input.dealId}/quotes`,
-        {
+}): Promise<QuoteRow> {
+    return toQuoteRow(
+        await apiPost<Schema<"SalesQuoteResponse">>("/sales-desk/quotes", {
+            dealId: input.dealId,
+            currency: input.currency,
             lines: input.lines.map(toLineInput),
-            ...(input.currency === null ? {} : { currency: input.currency }),
-        }
+        })
     );
-
-    return {
-        id: quote.id,
-        quote_number: quote.quote_number,
-        currency: quote.currency as BillingCurrency,
-        total_due: money(quote.total_due),
-        status: quote.display_status as QuoteStatus,
-    };
-}
-
-/** Push a saved quote to the quotations module. */
-export async function syncQuote(quoteId: string): Promise<void> {
-    // "Posts to {profile}" on the desk is the quotes module's conversion to an
-    // invoice: QuoteDisplayStatus maps Synced <- invoiced, i.e. pushed through
-    // to accounting. There is no separate sync route, and adding one would
-    // give the same state two owners.
-    await apiPost<Schema<"QuoteConvertToInvoiceResponse">>(
-        `/quotes/${quoteId}/convert-to-invoice`,
-        {}
-    );
-}
-
-/**
- * Thrown when a quote cannot be issued because the billing profile it posts
- * against has never been pushed to accounting. Carries the company id so the
- * UI can deep-link straight into the company drawer's sync flow (#46).
- *
- * The guard is raised on the desk rather than by the quotes module: the
- * module's mark-sent transition only cares about the quote's own status, and
- * the sync state lives on the customer's billing profile, which the desk
- * already has from the companies list.
- */
-export class UnsyncedProfileError extends Error {
-    readonly companyId: string;
-    readonly profileCode: string;
-
-    constructor(companyId: string, profileCode: string) {
-        super(
-            `Profile ${profileCode} has not been synced to accounting yet. ` +
-            "Push the profile first, then issue the quote."
-        );
-        this.name = "UnsyncedProfileError";
-        this.companyId = companyId;
-        this.profileCode = profileCode;
-    }
-}
-
-/**
- * Issue a Draft quote. The mark-sent transition is what moves a quote from
- * Draft to Pending on the desk.
- */
-export async function pushQuoteToAccounting(quoteId: string): Promise<SavedQuote> {
-    const sent = await apiPost<Schema<"QuoteResponse">>(`/quotes/${quoteId}/mark-sent`, {});
-    return {
-        id: sent.id,
-        quote_number: sent.quote_number,
-        currency: sent.currency as BillingCurrency,
-        total_due: money(sent.total_due),
-        status: sent.display_status as QuoteStatus,
-    };
 }
 
 // Formatting

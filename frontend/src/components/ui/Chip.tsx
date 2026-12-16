@@ -58,16 +58,19 @@ export function Chip({ tone, children, className }: Readonly<ChipProps>) {
 }
 
 /* ---------------------------------------------------------------- */
-/* Status: Synced means accounting holds the record; Draft and       */
-/* Pending are both "not there yet", which is why neither is green.  */
+/* Status of a Sales Desk quote. Synced means Business Central has   */
+/* it.                                                              */
 /* ---------------------------------------------------------------- */
 
-export type ChipStatus = "Draft" | "Pending" | "Synced";
+export type ChipStatus = "draft" | "sent" | "expired" | "accepted" | "declined" | "synced";
 
 const STATUS_TONES: Record<ChipStatus, ChipTone> = {
-    Draft: "neutral",
-    Pending: "warn",
-    Synced: "success",
+    draft: "neutral",
+    sent: "info",
+    expired: "warn",
+    accepted: "brand",
+    declined: "danger",
+    synced: "success",
 };
 
 export function StatusChip({
@@ -75,7 +78,7 @@ export function StatusChip({
     className,
 }: Readonly<{ status: ChipStatus; className?: string }>) {
     return (
-        <Chip tone={STATUS_TONES[status]} className={className}>
+        <Chip tone={STATUS_TONES[status]} className={cn("capitalize", className)}>
             {status}
         </Chip>
     );

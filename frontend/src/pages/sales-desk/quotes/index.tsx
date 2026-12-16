@@ -1,13 +1,11 @@
 /**
- * Quotes and pricing.
- *
- * Two tables on one screen: what has been quoted, and what the catalogue says
- * it should cost. Quote totals are shown in USD equivalent regardless of the
- * currency each was written in, so the column compares like with like.
+ * Sales Desk quotes. Amounts are for the first year, without tax, in the
+ * currency each quote is written in. An accepted quote can be synced, which
+ * makes a draft quote in Business Central.
  */
 
 import { Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
@@ -22,6 +20,8 @@ import { formatDate } from "@/lib/utils";
 import {
     formatQuoteMoney,
     getQuoteList,
+    moveQuote,
+    type QuoteAction,
     type QuoteRow,
     type QuoteStatus,
 } from "@/services/salesDeskApi";
@@ -30,10 +30,24 @@ const CELL_CLASS = "";
 const PER_PAGE_DEFAULT = 10;
 const QUOTE_STATUS_TABS: Array<{ key: "all" | QuoteStatus; label: string }> = [
     { key: "all", label: "All" },
-    { key: "Draft", label: "Draft" },
-    { key: "Pending", label: "Pending" },
-    { key: "Synced", label: "Synced" },
+    { key: "draft", label: "Draft" },
+    { key: "sent", label: "Sent" },
+    { key: "expired", label: "Expired" },
+    { key: "accepted", label: "Accepted" },
+    { key: "declined", label: "Declined" },
+    { key: "synced", label: "Synced" },
 ];
+
+/** What can be done next with a quote. An expired one was either of two. */
+const NEXT_STEPS: Partial<Record<QuoteStatus, Array<{ action: QuoteAction; label: string }>>> = {
+    draft: [{ action: "mark-sent", label: "Mark as sent" }],
+    sent: [
+        { action: "accept", label: "Accepted" },
+        { action: "decline", label: "Declined" },
+    ],
+    accepted: [{ action: "sync", label: "Sync" }],
+};
+
 export default function SalesDeskQuotesPage() {
     const navigate = useNavigate();
 
@@ -41,6 +55,7 @@ export default function SalesDeskQuotesPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [activeTab, setActiveTab] = useState<"all" | QuoteStatus>("all");
+    const [movingId, setMovingId] = useState<string | null>(null);
     const [search, setSearch] = useState("");
     const [currentPage, setCurrentPage] = useState(1);
     const [perPage, setPerPage] = useState(PER_PAGE_DEFAULT);
@@ -67,6 +82,19 @@ export default function SalesDeskQuotesPage() {
         };
     }, []);
 
+    const move = useCallback(async (quoteId: string, action: QuoteAction) => {
+        setMovingId(quoteId);
+        setError(null);
+        try {
+            const moved = await moveQuote(quoteId, action);
+            setQuotes((rows) => rows.map((row) => (row.id === moved.id ? moved : row)));
+        } catch (err) {
+            setError(err instanceof Error ? err.message : "Could not update that quote.");
+        } finally {
+            setMovingId(null);
+        }
+    }, []);
+
     const tabs = useMemo(
         () =>
             QUOTE_STATUS_TABS.map((tab) => ({
@@ -84,7 +112,7 @@ export default function SalesDeskQuotesPage() {
         return quotes.filter((quote) => {
             if (activeTab !== "all" && quote.status !== activeTab) return false;
             if (!query) return true;
-            return [quote.quote_number, quote.company_name, quote.profile_code]
+            return [quote.quote_number, quote.company_name, quote.deal_name]
                 .join(" ")
                 .toLowerCase()
                 .includes(query);
@@ -126,13 +154,11 @@ export default function SalesDeskQuotesPage() {
                 ),
             },
             {
-                key: "profile",
-                header: "Profile",
+                key: "deal",
+                header: "Deal",
                 className: CELL_CLASS,
                 render: (quote) => (
-                    <span className="font-mono text-xs text-sd-muted">
-                        {quote.profile_code}
-                    </span>
+                    <span className="text-gray-500 truncate block">{quote.deal_name}</span>
                 ),
             },
             {
@@ -143,11 +169,11 @@ export default function SalesDeskQuotesPage() {
             },
             {
                 key: "total",
-                header: "Total (USD eq.)",
+                header: "First year, excl. VAT",
                 className: CELL_CLASS,
                 render: (quote) => (
                     <span className="text-gray-600 tabular-nums">
-                        {formatQuoteMoney(quote.total_usd, "USD")}
+                        {formatQuoteMoney(quote.total, quote.currency)}
                     </span>
                 ),
             },
@@ -155,10 +181,37 @@ export default function SalesDeskQuotesPage() {
                 key: "status",
                 header: "Status",
                 className: CELL_CLASS,
-                render: (quote) => <StatusChip status={quote.status} />,
+                render: (quote) => (
+                    <span className="flex items-center gap-2">
+                        <StatusChip status={quote.status} />
+                        {quote.synced_reference && (
+                            <span className="text-xs text-sd-muted">{quote.synced_reference}</span>
+                        )}
+                    </span>
+                ),
+            },
+            {
+                key: "next",
+                header: "",
+                className: CELL_CLASS,
+                render: (quote) => (
+                    <span className="flex gap-3">
+                        {(NEXT_STEPS[quote.status] ?? []).map(({ action, label }) => (
+                            <Button
+                                key={action}
+                                variant="link"
+                                className="px-0"
+                                disabled={movingId !== null}
+                                onClick={() => void move(quote.id, action)}
+                            >
+                                {label}
+                            </Button>
+                        ))}
+                    </span>
+                ),
             },
         ],
-        []
+        [move, movingId]
     );
 
     return (
@@ -194,13 +247,6 @@ export default function SalesDeskQuotesPage() {
                             }}
                             className="w-full sm:w-70"
                         />
-                        {/* <Button
-                                        variant="outline-secondary"
-                                        onClick={() => void handleExport()}
-                                        disabled={isExporting}
-                                    >
-                                        <Download  className={ICON} /> {isExporting ? "Exporting..." : "Export Excel"}
-                                    </Button> */}
                         <Button variant="primary" onClick={() => navigate("/sales-desk/quotes/new")}>
                             <Plus className={ICON} /> Create Quote
                         </Button>
@@ -209,13 +255,12 @@ export default function SalesDeskQuotesPage() {
 
                 <div className="overflow-x-auto rounded-b-lg border border-white">
                     {isLoading ? (
-                        <LoadingState message="Loading invoices..." />
+                        <LoadingState message="Loading quotes..." />
                     ) : (
                         <Table
                             columns={quoteColumns}
                                 data={paginatedQuotes}
                                 rowKey={(quote) => quote.id}
-                            onRowClick={() => navigate("/sales-desk/quotes/new")}
                                 emptyMessage="No quotes raised yet."
                             />
                     )}

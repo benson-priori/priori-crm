@@ -47,8 +47,8 @@ export const CURRENCY_SYMBOLS: Record<QuoteCurrency, string> = {
     KES: "KSh ",
 };
 
-/** How the desk labels a quote's lifecycle. Mirrors the API's QuoteDisplayStatus. */
-export type QuoteStatus = "Draft" | "Pending" | "Synced";
+/** Where a Sales Desk quote is. Expired is worked out by the server. */
+export type QuoteStatus = Schema<"SalesQuoteSummary">["status"];
 
 /** Payment terms offered on a billing profile. */
 export const PAYMENT_TERMS = [

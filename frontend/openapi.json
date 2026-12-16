@@ -531,15 +531,6 @@
         "title": "BillingPaymentTerms",
         "type": "string"
       },
-      "BillingPeriod": {
-        "description": "Billing period of a quote-builder line (Sales Desk, issue #44).\n\n``annual`` applies the org's annual billing discount\n(``annual_billing_discount_pct``, default 15) to the per-user/month\nprice and bills 12 months per seat; ``monthly`` bills 1 month at list.",
-        "enum": [
-          "monthly",
-          "annual"
-        ],
-        "title": "BillingPeriod",
-        "type": "string"
-      },
       "BillingProfileResponse": {
         "description": "One per-currency billing profile of a customer.",
         "properties": {
@@ -1366,6 +1357,16 @@
             ],
             "title": "Phone"
           },
+          "quote_count": {
+            "description": "Sales Desk quotes on its deals",
+            "title": "Quote Count",
+            "type": "integer"
+          },
+          "quotes_awaiting_reply": {
+            "description": "Those sent and not answered yet",
+            "title": "Quotes Awaiting Reply",
+            "type": "integer"
+          },
           "status": {
             "$ref": "#/components/schemas/CompanyStatus",
             "description": "onboarding while any onboarding is open, else customer when linked or with a won deal, else prospect"
@@ -1417,7 +1418,9 @@
           "updated_at",
           "version",
           "won",
-          "currency_locked"
+          "currency_locked",
+          "quote_count",
+          "quotes_awaiting_reply"
         ],
         "title": "CompanyDetailResponse",
         "type": "object"
@@ -3927,287 +3930,8 @@
         "title": "DealPipelineSummary",
         "type": "object"
       },
-      "DealQuoteConversionsRow": {
-        "description": "The total in both currencies, for the totals block.\n\nDisplay-only FX convention; nothing here is persisted\n(design: \"~= $1,489.44\").",
-        "properties": {
-          "kes": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Kes",
-            "type": "string"
-          },
-          "usd": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Usd",
-            "type": "string"
-          }
-        },
-        "required": [
-          "usd",
-          "kes"
-        ],
-        "title": "DealQuoteConversionsRow",
-        "type": "object"
-      },
-      "DealQuoteCreateRequest": {
-        "description": "Request body for POST /deals/{id}/quotes (prefill flow).\n\nCustomer, reference and totals are server-derived; the currency\ndefaults to the deal currency and picks the customer's matching\nbilling profile.",
-        "properties": {
-          "currency": {
-            "anyOf": [
-              {
-                "pattern": "^[A-Z]{3}$",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Billing currency; defaults to the deal currency.",
-            "title": "Currency"
-          },
-          "dueDate": {
-            "anyOf": [
-              {
-                "format": "date",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Quote expiry date; defaults to 30 days from today",
-            "title": "Duedate"
-          },
-          "lines": {
-            "description": "Quote-builder lines (at least one)",
-            "items": {
-              "$ref": "#/components/schemas/DealQuoteLineInput"
-            },
-            "minItems": 1,
-            "title": "Lines",
-            "type": "array"
-          },
-          "notes": {
-            "anyOf": [
-              {
-                "maxLength": 5000,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Customer-facing notes/terms",
-            "title": "Notes"
-          }
-        },
-        "required": [
-          "lines"
-        ],
-        "title": "DealQuoteCreateRequest",
-        "type": "object"
-      },
-      "DealQuoteLineInput": {
-        "description": "One quote-builder line: product + seats + billing period + discount.\n\nThe server derives all prices (catalog list price, FX conversion,\nannual/extra discounts); the client never sends an amount.",
-        "properties": {
-          "billingPeriod": {
-            "$ref": "#/components/schemas/BillingPeriod",
-            "default": "monthly",
-            "description": "monthly (list price x 1 month) or annual (-15%, x 12 months)"
-          },
-          "extraDiscountPct": {
-            "anyOf": [
-              {
-                "exclusiveMaximum": 100.0,
-                "minimum": 0.0,
-                "type": "number"
-              },
-              {
-                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
-                "type": "string"
-              }
-            ],
-            "default": "0",
-            "description": "Extra discount % applied on top of the billing-period price",
-            "title": "Extradiscountpct"
-          },
-          "product": {
-            "description": "Product name (must match an active product in the organisation's products catalogue)",
-            "maxLength": 255,
-            "minLength": 1,
-            "title": "Product",
-            "type": "string"
-          },
-          "productId": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Catalog product id. When sent it wins over the name, so a product renamed since the builder loaded still resolves.",
-            "title": "Productid"
-          },
-          "seats": {
-            "description": "Number of seats/licences",
-            "exclusiveMinimum": 0.0,
-            "title": "Seats",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "product",
-          "seats"
-        ],
-        "title": "DealQuoteLineInput",
-        "type": "object"
-      },
-      "DealQuoteLinePreview": {
-        "description": "Builder support fields for one line (all server-computed).",
-        "properties": {
-          "billing_period": {
-            "$ref": "#/components/schemas/BillingPeriod"
-          },
-          "discounted_price_per_user_month": {
-            "description": "Per user/month after the annual billing discount (annual lines) and the extra discount",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Discounted Price Per User Month",
-            "type": "string"
-          },
-          "extra_discount_pct": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Extra Discount Pct",
-            "type": "string"
-          },
-          "line_total": {
-            "description": "seats x unit_price, computed by the quotes service",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Line Total",
-            "type": "string"
-          },
-          "list_price_per_user_month": {
-            "description": "Catalog list price per user/month in the quote currency",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "List Price Per User Month",
-            "type": "string"
-          },
-          "months": {
-            "description": "Months billed: 1 (monthly) or 12 (annual)",
-            "title": "Months",
-            "type": "integer"
-          },
-          "period_label": {
-            "description": "\"per month\" or \"per year\"",
-            "title": "Period Label",
-            "type": "string"
-          },
-          "product": {
-            "title": "Product",
-            "type": "string"
-          },
-          "product_id": {
-            "anyOf": [
-              {
-                "format": "uuid",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Product Id"
-          },
-          "seats": {
-            "title": "Seats",
-            "type": "integer"
-          },
-          "tax_type": {
-            "description": "Line tax treatment derived from the billing profile",
-            "title": "Tax Type",
-            "type": "string"
-          },
-          "unit_price": {
-            "description": "Per-seat price for the billing period (discounted x months)",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Unit Price",
-            "type": "string"
-          }
-        },
-        "required": [
-          "product",
-          "seats",
-          "billing_period",
-          "extra_discount_pct",
-          "list_price_per_user_month",
-          "discounted_price_per_user_month",
-          "months",
-          "unit_price",
-          "line_total",
-          "period_label",
-          "tax_type"
-        ],
-        "title": "DealQuoteLinePreview",
-        "type": "object"
-      },
-      "DealQuotePreviewResponse": {
-        "description": "Builder support payload: per-line prices + totals + profile banner.\n\nTotals are produced exclusively by the existing\nBaseDocumentService.calculate_totals delegation \u2014 this response only\nprojects them for the screen.",
-        "properties": {
-          "billing_profile": {
-            "$ref": "#/components/schemas/DealBillingProfileResponse",
-            "description": "Profile banner data (\"Posts to {code} * {terms} * {tax} * synced\")"
-          },
-          "conversions": {
-            "$ref": "#/components/schemas/DealQuoteConversionsRow"
-          },
-          "currency": {
-            "title": "Currency",
-            "type": "string"
-          },
-          "lines": {
-            "items": {
-              "$ref": "#/components/schemas/DealQuoteLinePreview"
-            },
-            "title": "Lines",
-            "type": "array"
-          },
-          "subtotal": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Subtotal",
-            "type": "string"
-          },
-          "tax_label": {
-            "description": "VAT line label from the billing profile (e.g. \"VAT 16%\")",
-            "title": "Tax Label",
-            "type": "string"
-          },
-          "tax_total": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Tax Total",
-            "type": "string"
-          },
-          "total_due": {
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Total Due",
-            "type": "string"
-          }
-        },
-        "required": [
-          "currency",
-          "lines",
-          "subtotal",
-          "tax_label",
-          "tax_total",
-          "total_due",
-          "conversions",
-          "billing_profile"
-        ],
-        "title": "DealQuotePreviewResponse",
-        "type": "object"
-      },
       "DealQuoteSummary": {
-        "description": "A linked quote as the deal detail / quotes rail renders it.\n\nProjection of an EXISTING quote row: reference, company,\nbilling-profile code, currency chip, total in the quote currency AND\nits server-computed USD equivalent, date and status.",
+        "description": "A Business Central quote of the deal.",
         "properties": {
           "billing_profile_code": {
             "anyOf": [
@@ -10136,6 +9860,26 @@
         "title": "PaginatedResponse[SalesLedgerEntry]",
         "type": "object"
       },
+      "PaginatedResponse_SalesQuoteSummary_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SalesQuoteSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[SalesQuoteSummary]",
+        "type": "object"
+      },
       "PaginatedResponse_TaxTransaction_": {
         "properties": {
           "items": {
@@ -15161,6 +14905,758 @@
         "title": "SalesPricingSettings",
         "type": "object"
       },
+      "SalesQuoteBilling": {
+        "description": "How a Sales Desk quote line is billed.\n\nSeats are billed annually, with the organisation's discount, or monthly. A\nservice is billed once.",
+        "enum": [
+          "annual",
+          "monthly",
+          "once"
+        ],
+        "title": "SalesQuoteBilling",
+        "type": "string"
+      },
+      "SalesQuoteCompany": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "SalesQuoteCompany",
+        "type": "object"
+      },
+      "SalesQuoteCounts": {
+        "description": "Quotes by status, over the filters sent.",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "integer"
+          },
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "declined": {
+            "title": "Declined",
+            "type": "integer"
+          },
+          "draft": {
+            "title": "Draft",
+            "type": "integer"
+          },
+          "expired": {
+            "title": "Expired",
+            "type": "integer"
+          },
+          "sent": {
+            "title": "Sent",
+            "type": "integer"
+          },
+          "synced": {
+            "title": "Synced",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "all",
+          "draft",
+          "sent",
+          "expired",
+          "accepted",
+          "declined",
+          "synced"
+        ],
+        "title": "SalesQuoteCounts",
+        "type": "object"
+      },
+      "SalesQuoteCreate": {
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must be turned on; defaults to the deal's",
+            "title": "Currency"
+          },
+          "dealId": {
+            "format": "uuid",
+            "title": "Dealid",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesQuoteLineInput"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "updateDealValue": {
+            "default": true,
+            "description": "Make the deal's value the quote's annual total. Has no effect when the quote is in another currency, or has no annual cost",
+            "title": "Updatedealvalue",
+            "type": "boolean"
+          },
+          "validUntil": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to the organisation's usual quote validity",
+            "title": "Validuntil"
+          }
+        },
+        "required": [
+          "lines",
+          "dealId"
+        ],
+        "title": "SalesQuoteCreate",
+        "type": "object"
+      },
+      "SalesQuoteDeal": {
+        "properties": {
+          "deal_number": {
+            "title": "Deal Number",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "deal_number",
+          "name"
+        ],
+        "title": "SalesQuoteDeal",
+        "type": "object"
+      },
+      "SalesQuoteDisplayStatus": {
+        "description": ":class:`SalesQuoteStatus` plus expired, which is worked out from the\nvalid-until date and never stored.",
+        "enum": [
+          "draft",
+          "sent",
+          "expired",
+          "accepted",
+          "declined",
+          "synced"
+        ],
+        "title": "SalesQuoteDisplayStatus",
+        "type": "string"
+      },
+      "SalesQuoteLineInput": {
+        "description": "A product and how much of it. The server works out every price.",
+        "properties": {
+          "billing": {
+            "$ref": "#/components/schemas/SalesQuoteBilling",
+            "default": "annual",
+            "description": "How seats are billed; a service is always billed once"
+          },
+          "discountPct": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d{0,2}0*$",
+                "type": "string"
+              }
+            ],
+            "default": "0",
+            "description": "Extra discount",
+            "title": "Discountpct"
+          },
+          "productId": {
+            "format": "uuid",
+            "title": "Productid",
+            "type": "string"
+          },
+          "quantity": {
+            "description": "Seats, or units of a service",
+            "exclusiveMinimum": 0.0,
+            "maximum": 1000000.0,
+            "title": "Quantity",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "productId",
+          "quantity"
+        ],
+        "title": "SalesQuoteLineInput",
+        "type": "object"
+      },
+      "SalesQuoteLineResponse": {
+        "properties": {
+          "billing": {
+            "$ref": "#/components/schemas/SalesQuoteBilling"
+          },
+          "discount_pct": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Pct",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ProductKind"
+          },
+          "line_total": {
+            "description": "For a year, or once for a service",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Line Total",
+            "type": "string"
+          },
+          "list_price": {
+            "description": "Per user per month, or per unit",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "List Price",
+            "type": "string"
+          },
+          "list_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "List Total",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "product_name": {
+            "title": "Product Name",
+            "type": "string"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "unit_price": {
+            "description": "List price after the discounts",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Unit Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "product_id",
+          "product_name",
+          "kind",
+          "billing",
+          "quantity",
+          "discount_pct",
+          "list_price",
+          "unit_price",
+          "list_total",
+          "line_total"
+        ],
+        "title": "SalesQuoteLineResponse",
+        "type": "object"
+      },
+      "SalesQuotePreview": {
+        "properties": {
+          "annual_discount_pct": {
+            "description": "Taken off for annual billing",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Annual Discount Pct",
+            "type": "string"
+          },
+          "annual_total": {
+            "description": "Seats for a year (ARR)",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Annual Total",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "discount_total": {
+            "description": "List total less the total",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Total",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesQuoteLineResponse"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "list_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "List Total",
+            "type": "string"
+          },
+          "one_off_total": {
+            "description": "Services, charged once",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "One Off Total",
+            "type": "string"
+          },
+          "total": {
+            "description": "First year: annual and one-off",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "annual_discount_pct",
+          "list_total",
+          "discount_total",
+          "annual_total",
+          "one_off_total",
+          "total",
+          "lines"
+        ],
+        "title": "SalesQuotePreview",
+        "type": "object"
+      },
+      "SalesQuotePreviewRequest": {
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesQuoteLineInput"
+            },
+            "maxItems": 50,
+            "title": "Lines",
+            "type": "array"
+          }
+        },
+        "required": [
+          "currency",
+          "lines"
+        ],
+        "title": "SalesQuotePreviewRequest",
+        "type": "object"
+      },
+      "SalesQuoteResponse": {
+        "properties": {
+          "annual_discount_pct": {
+            "description": "Taken off for annual billing",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Annual Discount Pct",
+            "type": "string"
+          },
+          "annual_total": {
+            "description": "Seats for a year (ARR)",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Annual Total",
+            "type": "string"
+          },
+          "answered_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When accepted or declined",
+            "title": "Answered At"
+          },
+          "can_duplicate": {
+            "description": "Its deal is still open",
+            "title": "Can Duplicate",
+            "type": "boolean"
+          },
+          "can_edit": {
+            "title": "Can Edit",
+            "type": "boolean"
+          },
+          "company": {
+            "$ref": "#/components/schemas/SalesQuoteCompany"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "deal": {
+            "$ref": "#/components/schemas/SalesQuoteDeal"
+          },
+          "discount_total": {
+            "description": "List total less the total",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Total",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesQuoteLineResponse"
+            },
+            "title": "Lines",
+            "type": "array"
+          },
+          "list_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "List Total",
+            "type": "string"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "one_off_total": {
+            "description": "Services, charged once",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "One Off Total",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PersonResponse",
+            "description": "The deal's sales rep"
+          },
+          "quote_date": {
+            "format": "date",
+            "title": "Quote Date",
+            "type": "string"
+          },
+          "quote_number": {
+            "title": "Quote Number",
+            "type": "string"
+          },
+          "sent_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sent At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SalesQuoteDisplayStatus",
+            "description": "Expired: a draft or sent quote past its valid-until date"
+          },
+          "synced_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Synced At"
+          },
+          "synced_quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncedQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "First year: annual and one-off",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "valid_until": {
+            "format": "date",
+            "title": "Valid Until",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "annual_discount_pct",
+          "list_total",
+          "discount_total",
+          "annual_total",
+          "one_off_total",
+          "total",
+          "id",
+          "quote_number",
+          "deal",
+          "company",
+          "owner",
+          "status",
+          "quote_date",
+          "valid_until",
+          "synced_quote",
+          "created_at",
+          "updated_at",
+          "version",
+          "lines",
+          "notes",
+          "sent_at",
+          "answered_at",
+          "synced_at",
+          "can_edit",
+          "can_duplicate"
+        ],
+        "title": "SalesQuoteResponse",
+        "type": "object"
+      },
+      "SalesQuoteSave": {
+        "description": "A draft as a whole: its lines replace the ones it had.",
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Must be turned on; defaults to the deal's",
+            "title": "Currency"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesQuoteLineInput"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Lines",
+            "type": "array"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "updateDealValue": {
+            "default": true,
+            "description": "Make the deal's value the quote's annual total. Has no effect when the quote is in another currency, or has no annual cost",
+            "title": "Updatedealvalue",
+            "type": "boolean"
+          },
+          "validUntil": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Defaults to the organisation's usual quote validity",
+            "title": "Validuntil"
+          }
+        },
+        "required": [
+          "lines"
+        ],
+        "title": "SalesQuoteSave",
+        "type": "object"
+      },
+      "SalesQuoteSummary": {
+        "properties": {
+          "annual_discount_pct": {
+            "description": "Taken off for annual billing",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Annual Discount Pct",
+            "type": "string"
+          },
+          "annual_total": {
+            "description": "Seats for a year (ARR)",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Annual Total",
+            "type": "string"
+          },
+          "company": {
+            "$ref": "#/components/schemas/SalesQuoteCompany"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "deal": {
+            "$ref": "#/components/schemas/SalesQuoteDeal"
+          },
+          "discount_total": {
+            "description": "List total less the total",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Discount Total",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "list_total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "List Total",
+            "type": "string"
+          },
+          "one_off_total": {
+            "description": "Services, charged once",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "One Off Total",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/PersonResponse",
+            "description": "The deal's sales rep"
+          },
+          "quote_date": {
+            "format": "date",
+            "title": "Quote Date",
+            "type": "string"
+          },
+          "quote_number": {
+            "title": "Quote Number",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SalesQuoteDisplayStatus",
+            "description": "Expired: a draft or sent quote past its valid-until date"
+          },
+          "synced_quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncedQuote"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "total": {
+            "description": "First year: annual and one-off",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "valid_until": {
+            "format": "date",
+            "title": "Valid Until",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "annual_discount_pct",
+          "list_total",
+          "discount_total",
+          "annual_total",
+          "one_off_total",
+          "total",
+          "id",
+          "quote_number",
+          "deal",
+          "company",
+          "owner",
+          "status",
+          "quote_date",
+          "valid_until",
+          "synced_quote",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "title": "SalesQuoteSummary",
+        "type": "object"
+      },
       "SalesReportSummaryResponse": {
         "description": "Sales report: totals, then by customer and by item.",
         "properties": {
@@ -16122,6 +16618,31 @@
           "refresh_token"
         ],
         "title": "SwitchOrganisationRequest",
+        "type": "object"
+      },
+      "SyncedQuote": {
+        "description": "The Business Central quote made from this one.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "quote_number": {
+            "title": "Quote Number",
+            "type": "string"
+          },
+          "quote_reference": {
+            "title": "Quote Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "quote_number",
+          "quote_reference"
+        ],
+        "title": "SyncedQuote",
         "type": "object"
       },
       "TaxByTypeRow": {
@@ -20861,136 +21382,6 @@
           }
         ],
         "summary": "Move a deal to the future pipeline",
-        "tags": [
-          "Deals"
-        ]
-      }
-    },
-    "/api/v1/deals/{deal_id}/quotes": {
-      "post": {
-        "description": "Create a quote in the EXISTING quotes module, prefilled from the deal: customer from the deal, currency from the matching customer billing profile (defaulting to the deal currency), line prices derived server-side from the organisation's products catalogue (annual billing -15%, extra discount %), line tax treatment from the billing profile, reference from the existing reference sequence, and all totals/VAT computed by the existing document services. The created quote is linked via deal_id and survives deal closure unchanged.",
-        "operationId": "create_deal_quote_api_v1_deals__deal_id__quotes_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deal_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Deal Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DealQuoteCreateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/QuoteResponse"
-                }
-              }
-            },
-            "description": "Quote created and linked to the deal"
-          },
-          "400": {
-            "description": "Unknown catalog product, closed deal, or invalid dates"
-          },
-          "404": {
-            "description": "Deal or billing profile not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Create a quote from a deal (prefill flow)",
-        "tags": [
-          "Deals"
-        ]
-      }
-    },
-    "/api/v1/deals/{deal_id}/quotes/preview": {
-      "post": {
-        "description": "Builder support (nothing persisted): per-line server-computed discounted per-user/month + list price, line totals with billing period, the totals block (subtotal, VAT line per the billing profile's tax treatment, grand total), the conversions row (the total in USD and KES) and the profile banner data. Totals are produced exclusively by the existing BaseDocumentService.calculate_totals delegation.",
-        "operationId": "preview_deal_quote_api_v1_deals__deal_id__quotes_preview_post",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "deal_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Deal Id",
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/DealQuoteCreateRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/DealQuotePreviewResponse"
-                }
-              }
-            },
-            "description": "Server-computed builder pricing"
-          },
-          "400": {
-            "description": "Unknown catalog product"
-          },
-          "404": {
-            "description": "Deal or billing profile not found"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ],
-        "summary": "Preview quote-builder pricing for a deal",
         "tags": [
           "Deals"
         ]
@@ -33284,6 +33675,894 @@
         "summary": "Notification bell + sidebar badge counts",
         "tags": [
           "Sales Desk"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes": {
+      "get": {
+        "operationId": "list_sales_quotes_api_v1_sales_desk_quotes_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SalesQuoteDisplayStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Include the total count",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the total count",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "dealId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dealid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Sales rep of the deal",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sales rep of the deal",
+              "title": "Ownerid"
+            }
+          },
+          {
+            "description": "Quotes with this product",
+            "in": "query",
+            "name": "productId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quotes with this product",
+              "title": "Productid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Quote number, deal or company",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quote number, deal or company",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_SalesQuoteSummary_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Sales Desk quotes, newest first",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      },
+      "post": {
+        "description": "Saves a draft for an open deal, priced from the catalogue. A deal in Activation or Qualification moves to Proposal & Quote.",
+        "operationId": "create_sales_quote_api_v1_sales_desk_quotes_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesQuoteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Deal not open, product not for sale or currency off"
+          },
+          "404": {
+            "description": "Deal not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Quote a deal",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/counts": {
+      "get": {
+        "operationId": "count_sales_quotes_api_v1_sales_desk_quotes_counts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dealId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dealid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Companyid"
+            }
+          },
+          {
+            "description": "Sales rep of the deal",
+            "in": "query",
+            "name": "ownerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Sales rep of the deal",
+              "title": "Ownerid"
+            }
+          },
+          {
+            "description": "Quotes with this product",
+            "in": "query",
+            "name": "productId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quotes with this product",
+              "title": "Productid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Quote number, deal or company",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Quote number, deal or company",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteCounts"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Count quotes by status",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/preview": {
+      "post": {
+        "operationId": "preview_sales_quote_api_v1_sales_desk_quotes_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesQuotePreviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuotePreview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Price lines without saving them",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}": {
+      "delete": {
+        "operationId": "delete_sales_quote_api_v1_sales_desk_quotes__quote_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Delete a draft",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      },
+      "get": {
+        "operationId": "get_sales_quote_api_v1_sales_desk_quotes__quote_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get a Sales Desk quote",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      },
+      "put": {
+        "description": "Replaces the draft's lines and prices them again.",
+        "operationId": "update_sales_quote_api_v1_sales_desk_quotes__quote_id__put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "expectedVersion",
+            "required": true,
+            "schema": {
+              "title": "Expectedversion",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SalesQuoteSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "409": {
+            "description": "Someone else changed it"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Save a draft",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/accept": {
+      "post": {
+        "description": "Moves an open deal to Negotiation.",
+        "operationId": "accept_sales_quote_api_v1_sales_desk_quotes__quote_id__accept_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark a sent quote as accepted",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/decline": {
+      "post": {
+        "operationId": "decline_sales_quote_api_v1_sales_desk_quotes__quote_id__decline_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark a sent quote as declined",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/duplicate": {
+      "post": {
+        "description": "Any quote of an open deal, at today's prices.",
+        "operationId": "duplicate_sales_quote_api_v1_sales_desk_quotes__quote_id__duplicate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Copy a quote into a new draft",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/mark-sent": {
+      "post": {
+        "operationId": "mark_sales_quote_sent_api_v1_sales_desk_quotes__quote_id__mark_sent_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Mark a draft as sent",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/sync": {
+      "post": {
+        "description": "Makes a draft quote there, and a customer of a company that is not one yet. Repeating it changes nothing and returns the same quote.",
+        "operationId": "sync_sales_quote_api_v1_sales_desk_quotes__quote_id__sync_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesQuoteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "403": {
+            "description": "The customers or quotes module is off"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "409": {
+            "description": "The company is already a customer: link it first"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sync an accepted quote to Business Central",
+        "tags": [
+          "Sales Desk quotes"
         ]
       }
     },
