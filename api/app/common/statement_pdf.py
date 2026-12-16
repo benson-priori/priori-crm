@@ -23,6 +23,7 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import (
+    CondPageBreak,
     Flowable,
     KeepTogether,
     Paragraph,
@@ -57,6 +58,8 @@ _OVERDUE = (colors.HexColor("#FDECEA"), colors.HexColor("#B42318"))
 _NOT_DUE = (colors.HexColor("#E7EEFB"), colors.HexColor("#2453A6"))
 _RADII = [6, 6, 6, 6]
 _WIDTH = A4[0] - _PAGE_MARGIN_LEFT - _PAGE_MARGIN_RIGHT
+#: A heading starts a new page unless this much is left for it and two rows.
+_HEADING_ROOM = 40 * mm
 #: An address longer than this is cut, so a panel can never outgrow the page.
 _ADDRESS_LIMIT = 240
 
@@ -86,26 +89,11 @@ class StatementOpenRow:
 
 
 @dataclass(frozen=True, slots=True)
-class StatementDocument:
-    """Everything the layout prints, for a customer or a vendor."""
+class StatementSection:
+    """The account in one currency."""
 
-    title: str
-    number: str
-    period_start: date
-    period_end: date
     currency: str
-    party_label: str
-    party_name: str
-    party_lines: Sequence[str]
-    account: str
     terms_days: int | None
-    charge_label: str
-    charge_noun: str
-    balance_label: str
-    open_title: str
-    open_noun: str
-    credit_label: str
-    footer_label: str
     opening: Decimal
     charged: Decimal
     paid: Decimal
@@ -114,6 +102,28 @@ class StatementDocument:
     credit: Decimal
     rows: Sequence[StatementRow]
     open_rows: Sequence[StatementOpenRow]
+
+
+@dataclass(frozen=True, slots=True)
+class StatementDocument:
+    """Everything the layout prints, for a customer or a vendor."""
+
+    title: str
+    number: str
+    period_start: date
+    period_end: date
+    party_label: str
+    party_name: str
+    party_lines: Sequence[str]
+    account: str
+    charge_label: str
+    charge_noun: str
+    balance_label: str
+    open_title: str
+    open_noun: str
+    credit_label: str
+    footer_label: str
+    sections: Sequence[StatementSection]
     #: How to pay the organisation: only for those who owe it.
     show_payment_details: bool = True
 
@@ -135,12 +145,10 @@ def customer_statement_pdf(
         number=statement.statement_number,
         period_start=statement.period_start,
         period_end=statement.period_end,
-        currency=customer.currency,
         party_label="Statement for",
         party_name=statement.customer_name,
         party_lines=[line for line in party_lines if line],
         account=customer.customer_code or "",
-        terms_days=customer.payment_terms_days,
         charge_label="Invoiced",
         charge_noun="invoice",
         balance_label="Balance due",
@@ -148,38 +156,45 @@ def customer_statement_pdf(
         open_noun="Invoice",
         credit_label="Less customer credit",
         footer_label="Payment & queries",
-        opening=statement.summary.opening_balance,
-        charged=statement.summary.invoiced_amount,
-        paid=statement.summary.amount_paid,
-        closing=statement.summary.balance_due,
-        overdue=statement.overdue_amount,
-        credit=statement.customer_credit,
-        rows=[
-            StatementRow(
-                date=entry.date,
-                reference=entry.reference or "Payment",
-                note=(
-                    f"for {entry.invoice_number}"
-                    if entry.source_type == "payment"
-                    else entry.detail or ""
-                ),
-                charge=entry.amount if entry.source_type == "invoice" else None,
-                paid=entry.payment if entry.source_type == "payment" else None,
-                balance=entry.balance,
+        sections=[
+            StatementSection(
+                currency=section.currency,
+                terms_days=section.payment_terms_days,
+                opening=section.summary.opening_balance,
+                charged=section.summary.invoiced_amount,
+                paid=section.summary.amount_paid,
+                closing=section.summary.balance_due,
+                overdue=section.overdue_amount,
+                credit=section.customer_credit,
+                rows=[
+                    StatementRow(
+                        date=entry.date,
+                        reference=entry.reference or "Payment",
+                        note=(
+                            f"for {entry.invoice_number}"
+                            if entry.source_type == "payment"
+                            else entry.detail or ""
+                        ),
+                        charge=entry.amount if entry.source_type == "invoice" else None,
+                        paid=entry.payment if entry.source_type == "payment" else None,
+                        balance=entry.balance,
+                    )
+                    for entry in section.transactions
+                    if entry.source_type != "opening_balance"
+                ],
+                open_rows=[
+                    StatementOpenRow(
+                        reference=invoice.invoice_number,
+                        issued=invoice.invoice_date,
+                        due_date=invoice.due_date,
+                        total=invoice.total,
+                        balance=invoice.balance,
+                        overdue=invoice.days_overdue > 0,
+                    )
+                    for invoice in section.outstanding_invoices
+                ],
             )
-            for entry in statement.transactions
-            if entry.source_type != "opening_balance"
-        ],
-        open_rows=[
-            StatementOpenRow(
-                reference=invoice.invoice_number,
-                issued=invoice.invoice_date,
-                due_date=invoice.due_date,
-                total=invoice.total,
-                balance=invoice.balance,
-                overdue=invoice.days_overdue > 0,
-            )
-            for invoice in statement.outstanding_invoices
+            for section in statement.sections
         ],
     )
     return build_statement_pdf(document, owner=owner, logo_bytes=logo_bytes)
@@ -199,12 +214,10 @@ def vendor_statement_pdf(
         number=statement.statement_number,
         period_start=statement.period_start,
         period_end=statement.period_end,
-        currency=vendor.currency,
         party_label="Vendor",
         party_name=vendor.vendor_name,
         party_lines=[line for line in party_lines if line],
         account=vendor.vendor_code or "",
-        terms_days=vendor.payment_terms_days,
         charge_label="Billed",
         charge_noun="bill",
         balance_label="Balance owed",
@@ -213,38 +226,46 @@ def vendor_statement_pdf(
         credit_label="Less vendor credit",
         footer_label="Queries",
         show_payment_details=False,
-        opening=statement.summary.opening_balance,
-        charged=statement.summary.invoiced_amount,
-        paid=statement.summary.amount_paid,
-        closing=statement.summary.balance_due,
-        overdue=statement.overdue_amount,
-        credit=statement.vendor_credit,
-        rows=[
-            StatementRow(
-                date=entry.transaction_date,
-                reference=entry.reference or "Payment",
-                note=(
-                    f"for {entry.expense_reference}"
-                    if entry.source_type == "expense_payment"
-                    else entry.detail or ""
-                ),
-                charge=entry.amount if entry.source_type == "expense" else None,
-                paid=entry.payment if entry.source_type == "expense_payment" else None,
-                balance=entry.balance,
+        sections=[
+            StatementSection(
+                currency=vendor.currency,
+                terms_days=vendor.payment_terms_days,
+                opening=statement.summary.opening_balance,
+                charged=statement.summary.invoiced_amount,
+                paid=statement.summary.amount_paid,
+                closing=statement.summary.balance_due,
+                overdue=statement.overdue_amount,
+                credit=statement.vendor_credit,
+                rows=[
+                    StatementRow(
+                        date=entry.transaction_date,
+                        reference=entry.reference or "Payment",
+                        note=(
+                            f"for {entry.expense_reference}"
+                            if entry.source_type == "expense_payment"
+                            else entry.detail or ""
+                        ),
+                        charge=entry.amount if entry.source_type == "expense" else None,
+                        paid=entry.payment
+                        if entry.source_type == "expense_payment"
+                        else None,
+                        balance=entry.balance,
+                    )
+                    for entry in statement.transactions
+                    if entry.source_type != "opening_balance"
+                ],
+                open_rows=[
+                    StatementOpenRow(
+                        reference=expense.expense_reference,
+                        issued=expense.expense_date,
+                        due_date=expense.due_date,
+                        total=expense.total,
+                        balance=expense.balance,
+                        overdue=expense.days_overdue > 0,
+                    )
+                    for expense in statement.outstanding_expenses
+                ],
             )
-            for entry in statement.transactions
-            if entry.source_type != "opening_balance"
-        ],
-        open_rows=[
-            StatementOpenRow(
-                reference=expense.expense_reference,
-                issued=expense.expense_date,
-                due_date=expense.due_date,
-                total=expense.total,
-                balance=expense.balance,
-                overdue=expense.days_overdue > 0,
-            )
-            for expense in statement.outstanding_expenses
         ],
     )
     return build_statement_pdf(document, owner=owner, logo_bytes=logo_bytes)
@@ -270,25 +291,45 @@ def build_statement_pdf(
             document.title, "Statement date", document.period_end, owner, logo_bytes
         ),
         _panels(document, owner),
-        Spacer(1, 6 * mm),
-        _summary_boxes(document),
-        Spacer(1, 8 * mm),
-        _heading("Account activity", f"All amounts in {document.currency}"),
-        Spacer(1, 2 * mm),
-        _activity_table(document),
     ]
-    if document.open_rows:
-        story += [
-            Spacer(1, 8 * mm),
-            _heading(document.open_title, _due_note(document)),
-            Spacer(1, 2 * mm),
-            _open_table(document),
-        ]
+    for section in document.sections:
+        story += _section(document, section)
     story += [Spacer(1, 12 * mm), KeepTogether(_footer(document, owner))]
     template.build(story)
     pdf_bytes = buffer.getvalue()
     logger.info("Generated statement PDF (%d bytes)", len(pdf_bytes))
     return pdf_bytes
+
+
+def _section(document: StatementDocument, section: StatementSection) -> list[Flowable]:
+    """The figures, the activity and the open documents in one currency.
+
+    Its currency is named above it when the statement has more than one.
+    """
+    several = len(document.sections) > 1
+    flow: list[Flowable] = [
+        Spacer(1, (10 if several else 6) * mm),
+        KeepTogether(
+            [
+                *([_band(f"Account in {section.currency}")] if several else []),
+                _summary_boxes(document, section),
+            ]
+        ),
+        CondPageBreak(_HEADING_ROOM),
+        Spacer(1, 8 * mm),
+        _heading("Account activity", f"All amounts in {section.currency}"),
+        Spacer(1, 2 * mm),
+        _activity_table(document, section),
+    ]
+    if section.open_rows:
+        flow += [
+            CondPageBreak(_HEADING_ROOM),
+            Spacer(1, 8 * mm),
+            _heading(document.open_title, _due_note(document, section)),
+            Spacer(1, 2 * mm),
+            _open_table(document, section),
+        ]
+    return flow
 
 
 # Text
@@ -345,13 +386,13 @@ def _terms(days: int) -> str:
     return _count(days, "day") if days else "On receipt"
 
 
-def _due_note(document: StatementDocument) -> str:
+def _due_note(document: StatementDocument, section: StatementSection) -> str:
     """When the open documents fall due, for an account with payment terms."""
-    if document.terms_days is None:
+    if section.terms_days is None:
         return ""
-    if document.terms_days == 0:
+    if section.terms_days == 0:
         return "Due on receipt"
-    return f"Due {_terms(document.terms_days)} from {document.open_noun.lower()} date"
+    return f"Due {_terms(section.terms_days)} from {document.open_noun.lower()} date"
 
 
 def _one_line(*parts: str | None) -> str:
@@ -470,10 +511,15 @@ def _panels(document: StatementDocument, owner: Any) -> Table:
         ("Statement no.", document.number),
         ("Account", document.account),
         ("Period", f"{_day(document.period_start)} - {_day(document.period_end)}"),
-        ("Currency", document.currency),
+        (
+            "Currency" if len(document.sections) == 1 else "Currencies",
+            ", ".join(section.currency for section in document.sections),
+        ),
     ]
-    if document.terms_days is not None:
-        details.append(("Payment terms", _terms(document.terms_days)))
+    # Terms that differ by currency are above each list of open documents.
+    terms = {section.terms_days for section in document.sections}
+    if len(terms) == 1 and (days := terms.pop()) is not None:
+        details.append(("Payment terms", _terms(days)))
     side, middle = _WIDTH * 0.31, _WIDTH * 0.31
     last = _WIDTH - side - middle
     inner = last - 20
@@ -514,24 +560,24 @@ def _panels(document: StatementDocument, owner: Any) -> Table:
     )
 
 
-def _summary_boxes(document: StatementDocument) -> Table:
-    charges = sum(1 for row in document.rows if row.charge is not None)
-    payments = len(document.rows) - charges
+def _summary_boxes(document: StatementDocument, section: StatementSection) -> Table:
+    charges = sum(1 for row in section.rows if row.charge is not None)
+    payments = len(section.rows) - charges
     opening_day, closing_day = _day(document.period_start), _day(document.period_end)
 
     def money(amount: Decimal) -> str:
-        return f"{document.currency} {_money(amount)}"
+        return f"{section.currency} {_money(amount)}"
 
     return _boxes(
         [
-            ("Opening balance", money(document.opening), f"as at {opening_day}"),
+            ("Opening balance", money(section.opening), f"as at {opening_day}"),
             (
                 document.charge_label,
-                money(document.charged),
+                money(section.charged),
                 _count(charges, document.charge_noun),
             ),
-            ("Paid", money(document.paid), _count(payments, "payment")),
-            (document.balance_label, money(document.closing), f"as at {closing_day}"),
+            ("Paid", money(section.paid), _count(payments, "payment")),
+            (document.balance_label, money(section.closing), f"as at {closing_day}"),
         ]
     )
 
@@ -595,6 +641,17 @@ def _boxes(boxes: Sequence[tuple[str, str, str]]) -> Table:
     return _grid([cells[:-1]], [width, gap] * (len(boxes) - 1) + [width])
 
 
+def _band(title: str) -> Table:
+    """What starts the part of the statement in one currency."""
+    return _grid(
+        [[Paragraph(title, _style("Band", 11, bold=True, colour=_brand_dark()))]],
+        [_WIDTH],
+        ("LINEBELOW", (0, 0), (-1, -1), 1, _brand_dark()),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+        spaceAfter=3 * mm,
+    )
+
+
 def _heading(title: str, note: str) -> Table:
     return _grid(
         [
@@ -646,7 +703,7 @@ def _closing_cell(amount: Decimal) -> Paragraph:
     )
 
 
-def _activity_table(document: StatementDocument) -> Table:
+def _activity_table(document: StatementDocument, section: StatementSection) -> Table:
     widths = [_WIDTH * share for share in (0.15, 0.37, 0.16, 0.16, 0.16)]
     dash = Paragraph("—", _CELL_SUB_RIGHT)
 
@@ -676,7 +733,7 @@ def _activity_table(document: StatementDocument) -> Table:
             Paragraph("Opening balance", _CELL_SUB),
             dash,
             dash,
-            Paragraph(_money(document.opening), _CELL_SUB_RIGHT),
+            Paragraph(_money(section.opening), _CELL_SUB_RIGHT),
         ],
         *(
             [
@@ -686,10 +743,10 @@ def _activity_table(document: StatementDocument) -> Table:
                 amount(row.paid, _CELL_PAID_RIGHT),
                 Paragraph(_money(row.balance), _CELL_RIGHT),
             ]
-            for row in document.rows
+            for row in section.rows
         ),
     ]
-    if not document.rows:
+    if not section.rows:
         data.append(
             [
                 "",
@@ -703,9 +760,9 @@ def _activity_table(document: StatementDocument) -> Table:
         [
             Paragraph("Totals for the period", _CELL_BOLD),
             "",
-            Paragraph(_money(document.charged), _CELL_BOLD_RIGHT),
-            Paragraph(_money(document.paid), _CELL_BOLD_RIGHT),
-            _closing_cell(document.closing),
+            Paragraph(_money(section.charged), _CELL_BOLD_RIGHT),
+            Paragraph(_money(section.paid), _CELL_BOLD_RIGHT),
+            _closing_cell(section.closing),
         ]
     )
     return _rows_table(data, widths, ("SPAN", (0, -1), (1, -1)), _total_rule())
@@ -737,7 +794,7 @@ class _Status(Flowable):
         self.canv.drawString(pill + 6, 3.2, self._of)
 
 
-def _open_table(document: StatementDocument) -> Table:
+def _open_table(document: StatementDocument, section: StatementSection) -> Table:
     noun = document.open_noun
     data = [
         _headings(
@@ -751,18 +808,18 @@ def _open_table(document: StatementDocument) -> Table:
                 _Status(row),
                 Paragraph(_money(row.balance), _CELL_RIGHT),
             ]
-            for row in document.open_rows
+            for row in section.open_rows
         ),
     ]
     commands: list[tuple[Any, ...]] = []
-    if document.credit:
+    if section.credit:
         data.append(
             [
                 Paragraph(document.credit_label, _CELL),
                 "",
                 "",
                 "",
-                Paragraph(_money(-document.credit), _CELL_PAID_RIGHT),
+                Paragraph(_money(-section.credit), _CELL_PAID_RIGHT),
             ]
         )
         data.append(
@@ -771,7 +828,7 @@ def _open_table(document: StatementDocument) -> Table:
                 "",
                 "",
                 "",
-                _closing_cell(document.closing),
+                _closing_cell(section.closing),
             ]
         )
         commands = [
@@ -781,6 +838,12 @@ def _open_table(document: StatementDocument) -> Table:
         ]
     widths = [_WIDTH * share for share in (0.21, 0.16, 0.16, 0.31, 0.16)]
     return _rows_table(data, widths, *commands)
+
+
+def _balance_note(section: StatementSection) -> str:
+    if section.overdue > 0:
+        return f"of which {section.currency} {_money(section.overdue)} is overdue"
+    return "in credit, nothing to pay" if section.closing < 0 else ""
 
 
 def _footer(document: StatementDocument, owner: Any) -> Table:
@@ -793,11 +856,17 @@ def _footer(document: StatementDocument, owner: Any) -> Table:
         )
         if value
     ] or [getattr(owner, "email", None) or ""]
-    note = ""
-    if document.overdue > 0:
-        note = f"of which {document.currency} {_money(document.overdue)} is overdue"
-    elif document.closing < 0:
-        note = "in credit, nothing to pay"
+    size = 14 if len(document.sections) == 1 else 11
+    value = _style("FooterValue", size, bold=True, colour=_brand_dark(), right=True)
+    # One figure for each currency: they are never added up.
+    figures = [
+        Paragraph(text, style)
+        for section in document.sections
+        for text, style in (
+            (f"{section.currency} {_money(section.closing)}", value),
+            (_balance_note(section), _BODY_RIGHT),
+        )
+    ]
     return _grid(
         [
             [
@@ -807,17 +876,7 @@ def _footer(document: StatementDocument, owner: Any) -> Table:
                 ],
                 [
                     Paragraph(document.balance_label.upper(), _LABEL_RIGHT),
-                    Paragraph(
-                        f"{document.currency} {_money(document.closing)}",
-                        _style(
-                            "FooterValue",
-                            14,
-                            bold=True,
-                            colour=_brand_dark(),
-                            right=True,
-                        ),
-                    ),
-                    Paragraph(note, _BODY_RIGHT),
+                    *figures,
                 ],
             ]
         ],

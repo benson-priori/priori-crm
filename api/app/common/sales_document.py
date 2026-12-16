@@ -58,35 +58,39 @@ class SalesDocumentService(PricedDocumentService):
 
     # Customer and currency
 
-    def _document_currency(
-        self, customer: Customer, requested: str | None, *, deal_id: Any = None
-    ) -> str:
-        """The currency to bill in: the customer's own (handoff §3).
+    @staticmethod
+    def _document_currency(customer: Customer, requested: str | None) -> str:
+        """The currency to bill in: the customer's own unless one is asked for.
 
-        Only a Sales Desk quote may use the customer's other billing profile.
-        Asking for anything else is refused rather than silently changed.
+        It must be one they have a billing profile in, which holds the terms
+        and tax treatment for it. Anything else is refused, not changed.
         """
         if requested is None or requested == customer.currency:
             return customer.currency
-        if deal_id is not None and requested in {
-            profile.currency for profile in customer.billing_profiles
-        }:
+        if customer.profile_in(requested):
             return requested
+        known = {profile.currency for profile in customer.billing_profiles}
+        usable = billing.own_first(customer, {customer.currency, *known})
         raise BadRequestException(
             detail=(
-                f"{self._document_noun.capitalize()} currency '{requested}' does "
-                f"not match the customer's currency '{customer.currency}'. A "
-                "customer can only transact in a single currency."
+                f"{customer.display_name} has no billing profile in {requested}. "
+                f"Bill them in {' or '.join(usable)}."
             ),
             field="currency",
         )
 
-    def _terms_due_date(self, customer_id: uuid.UUID, start: date) -> date:
-        """When an invoice dated ``start`` falls due on the customer's terms."""
+    def _terms_due_date(
+        self, customer_id: uuid.UUID, currency: str, start: date
+    ) -> date:
+        """When an invoice dated ``start`` falls due on the customer's terms
+        for that currency."""
         customer = self._db.get(Customer, customer_id)
-        days = customer.payment_terms_days if customer else None
-        if days is None:
-            days = document_settings(self._db).invoice_due_days
+        profile = customer.profile_in(currency) if customer else None
+        days = (
+            profile.payment_terms_days
+            if profile
+            else document_settings(self._db).invoice_due_days
+        )
         return start + timedelta(days=days)
 
     # Lines
@@ -103,7 +107,7 @@ class SalesDocumentService(PricedDocumentService):
     # Creating
 
     def _new_document(
-        self, data: Any, user_id: uuid.UUID | None, deal_id: Any = None
+        self, data: Any, user_id: uuid.UUID | None
     ) -> tuple[dict[str, Any], list[dict]]:
         """Column values and line rows of a new draft.
 
@@ -115,7 +119,7 @@ class SalesDocumentService(PricedDocumentService):
             self._db, data.customer_id, self._document_noun
         )
         currency = self._document_currency(
-            customer, data.currency if "currency" in sent else None, deal_id=deal_id
+            customer, data.currency if "currency" in sent else None
         )
         require_enabled(self._db, currency)
         vat_enabled, vat_rate = self._resolve_vat(
@@ -193,10 +197,10 @@ class SalesDocumentService(PricedDocumentService):
             changes.setdefault("discount_percentage", None)
 
     def _resolve_customer_change(self, document: Any, changes: dict[str, Any]) -> None:
-        """Check a new customer and keep the currency in step with them.
+        """Check a new customer, and which currency the document is in with them.
 
-        A currency the document already has is left alone, so older documents
-        in another currency can still be edited.
+        With the same customer the currency is fixed: its prices were entered
+        in it. Only a Sales Desk quote can move to another billing profile.
         """
         deal_id = getattr(document, "deal_id", None)
         customer_id = changes.get("customer_id", document.customer_id)
@@ -212,9 +216,17 @@ class SalesDocumentService(PricedDocumentService):
             )
         elif requested is None or requested == document.currency:
             return
+        elif deal_id is None:
+            raise BadRequestException(
+                detail=(
+                    f"This {self._document_noun} is in {document.currency}, which "
+                    "cannot be changed. Make a new one to bill in another currency."
+                ),
+                field="currency",
+            )
         else:
             (customer,) = billing.lock_customers(self._db, customer_id)
-        currency = self._document_currency(customer, requested, deal_id=deal_id)
+        currency = self._document_currency(customer, requested)
         if currency != document.currency:
             require_enabled(self._db, currency)
         changes["currency"] = currency

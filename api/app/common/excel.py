@@ -417,15 +417,10 @@ class ExcelExporter:
     ) -> bytes:
         """Export a ``CustomerStatement`` to .xlsx bytes (handoff §6).
 
-        One sheet: who and which period, the summary, the activity, the unpaid
-        invoices and their ageing.
+        One sheet: who and which period, then for each currency the summary,
+        the activity, the unpaid invoices and their ageing.
         """
         customer = statement.customer
-        summary = statement.summary
-        opening, *entries = statement.transactions
-        end = format_document_date(statement.period_end, "%d %b %Y")
-        credit = -statement.customer_credit
-
         wb, write = self._statement_sheet((20, 16, 52, *[16] * 5))
         write(organisation_name, bold=True)
         write("Statement of account", bold=True)
@@ -435,7 +430,23 @@ class ExcelExporter:
         write("Statement no.", statement.statement_number)
         write("Period start", statement.period_start)
         write("Period end", statement.period_end)
-        write("Currency", customer.currency)
+        for position, section in enumerate(statement.sections):
+            if position:
+                write()
+            self._write_statement_section(write, section, statement.period_end)
+        return self._to_bytes(wb)
+
+    @staticmethod
+    def _write_statement_section(
+        write: Callable[..., None], section: Any, period_end: date
+    ) -> None:
+        """The account in one currency, below what is on the sheet."""
+        summary = section.summary
+        opening, *entries = section.transactions
+        end = format_document_date(period_end, "%d %b %Y")
+        credit = -section.customer_credit
+
+        write("Currency", section.currency)
         write()
         write("Opening balance", summary.opening_balance)
         write("Invoices", summary.invoiced_amount)
@@ -469,7 +480,7 @@ class ExcelExporter:
                 entry.balance,
             )
         write(
-            statement.period_end,
+            period_end,
             None,
             "Closing balance",
             summary.invoiced_amount,
@@ -490,7 +501,7 @@ class ExcelExporter:
             "Days overdue",
             header=True,
         )
-        for invoice in statement.outstanding_invoices:
+        for invoice in section.outstanding_invoices:
             write(
                 invoice.invoice_number,
                 invoice.invoice_date,
@@ -504,7 +515,7 @@ class ExcelExporter:
             write("Less customer credit", None, None, None, None, credit)
         write()
 
-        ageing = statement.ageing
+        ageing = section.ageing
         columns = [
             ("Current", ageing.current),
             ("1-30 days", ageing.days_1_30),
@@ -514,11 +525,9 @@ class ExcelExporter:
         ]
         if credit:
             columns.append(("Credit", credit))
-        columns.append(("Total due", statement.outstanding_total + credit))
+        columns.append(("Total due", section.outstanding_total + credit))
         write("Ageing", *(label for label, _ in columns), header=True)
         write(None, *(amount for _, amount in columns))
-
-        return self._to_bytes(wb)
 
     def export_vendor_statement(self, statement: Any, organisation_name: str) -> bytes:
         """Export a ``VendorStatement`` to .xlsx bytes (handoff §6).

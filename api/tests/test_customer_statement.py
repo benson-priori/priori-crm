@@ -32,8 +32,13 @@ ZERO = Decimal("0.00")
 
 
 def statement(db, customer, start: int = -365, end: int = 0):
-    """The statement from ``start`` to ``end`` days from today."""
-    return CustomerService(db).generate_statement(customer.id, day(start), day(end))
+    """The one section of the statement from ``start`` to ``end`` days from today."""
+    (section,) = (
+        CustomerService(db)
+        .generate_statement(customer.id, day(start), day(end))
+        .sections
+    )
+    return section
 
 
 def rows(result) -> list[tuple]:
@@ -272,20 +277,6 @@ def test_drafts_and_cancelled_invoices_never_count(db):
     assert statement(db, customer, 0, 0).summary.opening_balance == Decimal("100.00")
 
 
-def test_only_the_customers_currency_counts(db):
-    customer = make_customer(db)
-    make_invoice(db, customer, sent=True, dated=-3)
-    other = past_invoice(db, customer, "INV-USD", day(-3), day(3), "900.00")
-    other.currency = "USD"
-    past_payment(db, other, "PMT-USD", day(-2), "100.00")
-
-    result = statement(db, customer)
-
-    assert result.summary.balance_due == Decimal("100.00")
-    assert result.reconciled
-    assert statement(db, customer, -1, 0).summary.opening_balance == Decimal("100.00")
-
-
 def test_balances_are_those_of_the_last_day_whatever_is_paid_later(db):
     customer = make_customer(db)
     invoice = make_invoice(db, customer, sent=True, dated=-30, due=-10)
@@ -398,12 +389,13 @@ def test_matches_the_prototype_reference_statement(db):
         db, customer, "INV-0010", date(2026, 11, 20), date(2026, 12, 20), "156600"
     )
 
-    result = CustomerService(db).generate_statement(
+    whole = CustomerService(db).generate_statement(
         customer.id, date(2025, 12, 2), date(2026, 12, 2)
     )
 
     digits = customer.customer_code.removeprefix("CUS-")
-    assert result.statement_number == f"SOA-{digits}-20261202"
+    assert whole.statement_number == f"SOA-{digits}-20261202"
+    (result,) = whole.sections
     assert result.summary.opening_balance == Decimal("506688.00")
     assert result.summary.invoiced_amount == Decimal("426300.00")
     assert result.summary.amount_paid == Decimal("606688.00")
@@ -437,7 +429,7 @@ def test_the_whole_history_starts_at_the_first_entry(db):
     make_invoice(db, customer, sent=True, dated=-800)
     result = service.generate_statement(customer.id, preset=StatementRange.ALL)
     assert (result.period_start, result.period_end) == (day(-800), reporting_date())
-    assert result.summary.opening_balance == ZERO
+    assert result.sections[0].summary.opening_balance == ZERO
 
 
 def test_another_organisation_sees_nothing(db):
@@ -634,7 +626,7 @@ def test_endpoints_share_the_period_and_name_the_files(db, client, headers, acco
     body = client.get(url, headers=headers, params=params).json()
     assert body["period_start"] == f"{reporting_date().year}-01-01"
     assert body["customer_name"] == MARKUP
-    assert body["reconciled"] is True
+    assert [s["reconciled"] for s in body["sections"]] == [True]
 
     pdf = client.get(f"{url}/pdf", headers=headers, params=params)
     assert pdf.content.startswith(b"%PDF")

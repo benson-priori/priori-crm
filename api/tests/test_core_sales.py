@@ -1,8 +1,7 @@
 """Core sales rules of the Business Central handoff (sections 3, 4 and 5.1)."""
 
 from decimal import Decimal
-from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 
@@ -432,21 +431,15 @@ def test_documents_use_the_customers_currency(db):
     assert make_quote(db, customer).currency == Currency.USD
     assert make_invoice(db, customer).currency == Currency.USD
     for make in (make_quote, make_invoice):
-        with pytest.raises(BadRequestException, match="single currency"):
-            make(db, customer, currency="KES")
-    quote = make_quote(db, customer)
-    with pytest.raises(BadRequestException, match="single currency"):
-        QuoteService(db).update(quote.id, QuoteUpdate(currency="KES"), quote.version)
-
-
-def test_only_a_deal_quote_may_use_the_other_billing_profile(db, customer):
-    service = QuoteService(db)
-    assert service._document_currency(customer, "USD", deal_id=uuid4()) == "USD"
-    with pytest.raises(BadRequestException, match="single currency"):
-        service._document_currency(customer, "USD")
-    without_profiles = SimpleNamespace(currency="KES", billing_profiles=[])
-    with pytest.raises(BadRequestException, match="single currency"):
-        service._document_currency(without_profiles, "USD", deal_id=uuid4())
+        assert make(db, customer, currency="KES").currency == Currency.KES
+        with pytest.raises(BadRequestException, match="no billing profile in EUR"):
+            make(db, customer, currency="EUR")
+    for document, service, change in (
+        (make_quote(db, customer), QuoteService(db), QuoteUpdate(currency="KES")),
+        (make_invoice(db, customer), InvoiceService(db), InvoiceUpdate(currency="KES")),
+    ):
+        with pytest.raises(BadRequestException, match="is in USD"):
+            service.update(document.id, change, document.version)
 
 
 def test_a_new_customer_brings_their_currency(db, customer):

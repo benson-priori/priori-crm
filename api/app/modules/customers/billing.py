@@ -8,9 +8,12 @@ Lock order across the sales modules: invoice, then quote, then customer.
 """
 
 import uuid
+from collections import defaultdict
+from collections.abc import Iterable
 from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
 from app.common.database import lock_rows
@@ -40,26 +43,58 @@ def lock_billable_customer(db: Session, customer_id: uuid.UUID, noun: str) -> Cu
     return customer
 
 
-def sync_balances(db: Session, *customer_ids: uuid.UUID) -> None:
-    """Set each customer's balance to what their issued invoices still owe.
+def own_first(customer: Customer, currencies: Iterable[str]) -> list[str]:
+    """``currencies`` in the order they are shown: the customer's own first."""
+    return sorted(set(currencies), key=lambda code: (code != customer.currency, code))
 
-    The rows are locked before the invoices are summed, so of two payments
-    on different invoices of one customer the later one sees both. An
-    overpaid invoice counts as a credit, but the stored balance stops at
-    zero (``ck_customers_balance_non_negative``).
+
+def _owed() -> Select[Any]:
+    """``(customer, currency, amount)`` of every balance above zero.
+
+    An overpaid invoice counts as a credit against the others in its currency,
+    never against what is owed in another.
     """
     from app.modules.invoices.models import Invoice
 
-    customers = lock_customers(db, *customer_ids)
-    owed = dict(
-        db.query(Invoice.customer_id, func.sum(Invoice.balance_due))
-        .filter(Invoice.customer_id.in_(set(customer_ids)), Invoice.is_posted)
-        .group_by(Invoice.customer_id)
-        .tuples()
-        .all()
+    amount = func.sum(Invoice.balance_due)
+    return (
+        select(Invoice.customer_id, Invoice.currency, amount)
+        .where(Invoice.is_posted)
+        .group_by(Invoice.customer_id, Invoice.currency)
+        .having(amount > 0)
     )
+
+
+def owing_customer_ids() -> Select[Any]:
+    """Customers who owe something, in whichever currency."""
+    from app.modules.invoices.models import Invoice
+
+    return _owed().with_only_columns(Invoice.customer_id)
+
+
+def balances(
+    db: Session, *customer_ids: uuid.UUID
+) -> dict[uuid.UUID, dict[str, Decimal]]:
+    """What each customer owes, by currency; nothing for what is settled."""
+    from app.modules.invoices.models import Invoice
+
+    owed: dict[uuid.UUID, dict[str, Decimal]] = defaultdict(dict)
+    rows = db.execute(_owed().where(Invoice.customer_id.in_(set(customer_ids))))
+    for customer_id, currency, amount in rows:
+        owed[customer_id][currency] = amount
+    return owed
+
+
+def sync_balances(db: Session, *customer_ids: uuid.UUID) -> None:
+    """Set each customer's balance to what they owe in their own currency.
+
+    What they owe in other currencies is only ever read (:func:`balances`).
+
+    The rows are locked before the invoices are summed, so of two payments
+    on different invoices of one customer the later one sees both.
+    """
+    customers = lock_customers(db, *customer_ids)
+    owed = balances(db, *customer_ids)
     for customer in customers:
-        customer.balance = max(
-            Decimal(str(owed.get(customer.id) or 0)), Decimal("0.00")
-        )
+        customer.balance = owed[customer.id].get(customer.currency, Decimal("0.00"))
     db.flush()

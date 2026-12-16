@@ -100,10 +100,6 @@ def test_annual_discount_and_fx_conventions_seeded():
 
 
 def test_unsynced_profile_blocks_issue_and_finalize(db, client, actor):
-    # KES throughout so the final conversion step stays inside the
-    # invoices module's single-currency-per-customer contract (customer
-    # default currency is KES); cross-currency conversion is governed by
-    # that pre-existing invoices policy, not by this gate.
     owner = make_person(db)
     customer = make_customer(db)  # profiles start unsynced
     deal = make_deal(db, owner, customer, currency="KES")

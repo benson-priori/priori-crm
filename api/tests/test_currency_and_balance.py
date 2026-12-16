@@ -1,6 +1,4 @@
-"""Tests for the currency domain + single-currency-per-customer policy and
-customer-balance non-drift
-"""
+"""The currency a document may be in, and that customer balances do not drift."""
 
 from datetime import date, timedelta
 from decimal import Decimal
@@ -66,11 +64,10 @@ def _invoice_create(customer_id, **overrides) -> InvoiceCreate:
     return InvoiceCreate(**payload)
 
 
-class TestSingleCurrencyPolicy:
-    def test_mismatched_currency_rejected(self, db):
+class TestDocumentCurrency:
+    def test_currency_without_a_billing_profile_rejected(self, db):
         customer = _customer(db, currency=Currency.USD, email="usd@acme.test")
         service = InvoiceService(db)
-        # Explicit KES on a USD customer must be rejected.
         data = _invoice_create(customer.id, currency=Currency.KES)
         with pytest.raises(BadRequestException):
             service.create(data)

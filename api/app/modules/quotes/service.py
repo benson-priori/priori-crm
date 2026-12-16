@@ -123,7 +123,7 @@ class QuoteService(SalesDocumentService):
         It is set only by the deals prefill flow, never directly from the public create endpoint.
         Only such a quote may be in the customer's other billing currency.
         """
-        values, lines = self._new_document(data, user_id, deal_id)
+        values, lines = self._new_document(data, user_id)
 
         def _build() -> Quote:
             quote = Quote(
@@ -626,7 +626,9 @@ class QuoteService(SalesDocumentService):
                 today = reporting_date()
                 payload = InvoiceCreate(
                     transaction_date=today,
-                    due_date=self._terms_due_date(quote.customer_id, today),
+                    due_date=self._terms_due_date(
+                        quote.customer_id, quote.currency, today
+                    ),
                     rfq_number=quote.rfq_rfp_number,
                     **self._copied_values(quote),
                 )

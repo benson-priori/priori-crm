@@ -15,6 +15,7 @@ from app.modules.customers.models import Customer
 from app.modules.deals.models import Deal
 from app.modules.deals.schemas import DealCloseRequest
 from app.modules.deals.service import DealService
+from app.modules.invoices.models import Invoice
 from app.modules.owner.models import OwnerModuleSetting
 from app.modules.products.models import Product, ProductPrice
 from app.modules.quotes.models import Quote
@@ -459,9 +460,10 @@ def test_sync_bills_a_customer_in_the_quotes_currency(db, rep, call):
     profile = next(p for p in customer.billing_profiles if p.currency == "USD")
     assert profile.synced
     QuoteService(db).mark_as_sent(draft.id)
-    # An invoice is in its customer's own currency: balances are kept in one.
-    with pytest.raises(BadRequestException, match="customer's currency"):
-        QuoteService(db).convert_to_invoice(draft.id)
+    invoice = db.get(
+        Invoice, QuoteService(db).convert_to_invoice(draft.id)["invoice_id"]
+    )
+    assert (invoice.currency, invoice.total_due) == ("USD", D("9180.00"))
 
 
 def test_a_synced_quote_becomes_an_invoice(db, rep):

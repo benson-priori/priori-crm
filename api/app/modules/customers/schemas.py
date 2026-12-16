@@ -417,6 +417,24 @@ class CustomerSummary(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class CurrencyBalance(BaseModel):
+    """What a customer owes in one currency."""
+
+    currency: str
+    balance: Decimal
+
+
+class CustomerListItem(CustomerSummary):
+    """A row of the customer list."""
+
+    balance: Decimal = Field(description="Owed in the customer's own currency")
+    balances: list[CurrencyBalance] = Field(
+        default_factory=list,
+        description="Every currency the customer owes in, their own first. "
+        "Empty when nothing is owed. Never add these up.",
+    )
+
+
 class CustomerStatusCounts(BaseModel):
     """Customer counts by status for dashboard filter tabs."""
 
@@ -430,8 +448,9 @@ class CustomerStatusCounts(BaseModel):
 
 
 class FinancialSummary(BaseModel):
-    """Financial summary for customer overview."""
+    """Financial summary for customer overview, in one currency."""
 
+    currency: str
     total_unpaid: Decimal = Field(
         default=Decimal("0.00"), description="Total unpaid invoice balance"
     )
@@ -452,7 +471,10 @@ class CustomerDetailResponse(BaseModel):
     """Single customer with invoices and statements."""
 
     customer: CustomerResponse
-    financial_summary: FinancialSummary
+    financial_summaries: list[FinancialSummary] = Field(
+        description="One per currency they were invoiced in. The customer's own "
+        "comes first and is always there."
+    )
     recent_invoices: list[dict] = Field(
         default_factory=list, description="Recent 5 invoices"
     )
@@ -578,14 +600,13 @@ class CustomerDeleteResponse(BaseModel):
     }
 
 
-class CustomerStatement(BaseModel):
-    """Complete customer statement, in the customer's currency only."""
+class CustomerStatementSection(BaseModel):
+    """The account in one currency. Amounts in two sections are never added up."""
 
-    statement_number: str = Field(description="Computed, e.g. SOA-0001-20261202")
-    customer: CustomerResponse
-    customer_name: str
-    period_start: date
-    period_end: date
+    currency: str
+    payment_terms_days: int | None = Field(
+        None, description="From the billing profile in this currency"
+    )
     summary: StatementSummary
     transactions: list[StatementTransaction]
     outstanding_invoices: list[OutstandingInvoice] = Field(
@@ -604,4 +625,24 @@ class CustomerStatement(BaseModel):
         "Show a warning when false."
     )
     reconciliation_difference: Decimal
+
+
+class CustomerStatement(BaseModel):
+    """Complete customer statement, with a section per currency."""
+
+    statement_number: str = Field(description="Computed, e.g. SOA-0001-20261202")
+    customer: CustomerResponse
+    customer_name: str
+    period_start: date
+    period_end: date
+    sections: list[CustomerStatementSection] = Field(
+        min_length=1,
+        description="Currencies with a balance or activity, the customer's own "
+        "first. With none, one empty section in their own.",
+    )
     generated_at: datetime
+
+    @property
+    def row_count(self) -> int:
+        """Ledger rows in all sections."""
+        return sum(len(section.transactions) for section in self.sections)

@@ -625,7 +625,9 @@ class InvoiceService(SalesDocumentService):
         duplicate = self.create(
             InvoiceCreate(
                 transaction_date=today,
-                due_date=self._terms_due_date(original.customer_id, today),
+                due_date=self._terms_due_date(
+                    original.customer_id, original.currency, today
+                ),
                 **self._copied_values(original),
             ),
             user_id=user_id,

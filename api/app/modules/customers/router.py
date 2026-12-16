@@ -36,10 +36,10 @@ from app.modules.customers.schemas import (
     CustomerDeleteCheckResponse,
     CustomerDeleteResponse,
     CustomerDetailResponse,
+    CustomerListItem,
     CustomerResponse,
     CustomerStatement,
     CustomerStatusCounts,
-    CustomerSummary,
     CustomerUpdate,
     FinancialSummary,
 )
@@ -112,7 +112,7 @@ def list_customers(
             ),
         ),
     ] = False,
-) -> PaginatedResponse[CustomerSummary]:
+) -> PaginatedResponse[CustomerListItem]:
     """List customers with pagination, status filter, and search."""
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     return service.list_customers(
@@ -148,7 +148,7 @@ def get_customer(
 ) -> CustomerDetailResponse:
     """Get a single customer by ID with real invoices and statement."""
     customer = service.get_by_id(customer_id)
-    financial = service.get_financial_summary(customer_id)
+    financial = service.get_financial_summaries(customer)
 
     # Fetch recent invoices (first page, 5 items)
     recent_invoices_page = service.get_invoices(
@@ -162,6 +162,7 @@ def get_customer(
             "invoice_reference": inv.invoice_reference,
             "amount": float(inv.total_due),
             "balance": float(inv.balance_due),
+            "currency": inv.currency,
             "status": inv.status,
             "date": inv.transaction_date.strftime("%d %b %Y"),
         }
@@ -185,7 +186,7 @@ def get_customer(
 
     return CustomerDetailResponse(
         customer=CustomerResponse.model_validate(customer),
-        financial_summary=financial,
+        financial_summaries=financial,
         recent_invoices=recent_invoices,
         statement=statement,
     )
@@ -416,14 +417,17 @@ def delete_customer(
 @router.get(
     "/{customer_id}/financial-summary",
     summary="Get customer financial summary",
-    description="Get aggregated financial metrics for customer overview.",
+    description=(
+        "What the customer was invoiced, paid and owes, one entry per currency. "
+        "Their own currency comes first and is always there."
+    ),
 )
 def get_customer_financial_summary(
     customer_id: UUID,
     service: CustomerServiceDep,
-) -> FinancialSummary:
+) -> list[FinancialSummary]:
     """Get financial summary for customer overview."""
-    return service.get_financial_summary(customer_id)
+    return service.get_financial_summaries(service.get_by_id(customer_id))
 
 
 @router.get(
@@ -471,9 +475,10 @@ def get_customer_payments(
     "/{customer_id}/statement",
     summary="Generate customer statement",
     description=(
-        "Statement of account for a period (the last 12 months by default): "
-        "every invoice and payment with a running balance, the invoices still "
-        "unpaid on the last day, their ageing, and whether the two agree."
+        "Statement of account for a period (the last 12 months by default), with "
+        "a section for each currency: every invoice and payment with a running "
+        "balance, the invoices still unpaid on the last day, their ageing, and "
+        "whether the two agree."
     ),
     responses={404: {"description": "Customer not found"}},
 )
@@ -525,7 +530,7 @@ async def download_customer_statement_pdf(
     )
     emit_event(
         "customer_statement_pdf_downloaded",
-        {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
+        {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
     return statement_file(
         pdf_data,
@@ -569,7 +574,7 @@ async def export_customer_statement_excel(
     )
     emit_event(
         "customer_statement_excel_exported",
-        {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
+        {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
     account = safe_filename_token(statement.customer.customer_code or "", "customer")
     return statement_file(

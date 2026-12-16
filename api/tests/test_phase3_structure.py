@@ -132,6 +132,11 @@ class TestReferenceHighWaterMark:
         assert gen._next_with_high_water_mark("p3_steady", table_max) == 10
 
 
+def _balance_before(service, customer, as_of) -> Decimal:
+    counted = service._on_statement(customer, customer.currency)
+    return service._balance_before(counted, as_of)
+
+
 class TestStatementOpeningBalanceParity:
     def test_canceled_invoice_and_its_payment_are_both_excluded(self, db):
         customer = _customer(db, email="stmt@acme.test")
@@ -150,15 +155,13 @@ class TestStatementOpeningBalanceParity:
         as_of = date.today() + timedelta(days=1)
 
         # Live invoice: 100 invoiced - 40 paid = 60.
-        assert service._calculate_balance_at_date(customer.id, as_of) == Decimal(
-            "60.00"
-        )
+        assert _balance_before(service, customer, as_of) == Decimal("60.00")
 
         # Cancel the invoice: BOTH the debit and its payment drop out, so the
         # balance is 0 — previously the orphaned credit drove it to -40.
         invoice.status = InvoiceStatus.CANCELED
         db.flush()
-        assert service._calculate_balance_at_date(customer.id, as_of) == Decimal("0.00")
+        assert _balance_before(service, customer, as_of) == Decimal("0.00")
 
     def test_draft_invoices_do_not_move_the_balance(self, db):
         customer = _customer(db, email="stmt-draft@acme.test")
@@ -166,4 +169,4 @@ class TestStatementOpeningBalanceParity:
         service = CustomerService(db)
 
         as_of = date.today() + timedelta(days=1)
-        assert service._calculate_balance_at_date(customer.id, as_of) == Decimal("0.00")
+        assert _balance_before(service, customer, as_of) == Decimal("0.00")

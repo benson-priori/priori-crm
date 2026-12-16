@@ -320,21 +320,23 @@ class Customer(TenantScoped, Base):
         lazy="selectin",
     )
 
+    def profile_in(self, currency: str) -> "CustomerBillingProfile | None":
+        """The customer's billing profile in ``currency``, if they have one."""
+        return next((p for p in self.billing_profiles if p.currency == currency), None)
+
     @property
     def own_profile(self) -> "CustomerBillingProfile | None":
         """The billing profile in the customer's own currency.
 
         The customer's payment terms and credit limit are the ones on it.
         """
-        return next(
-            (p for p in self.billing_profiles if p.currency == self.currency), None
-        )
+        return self.profile_in(self.currency)
 
     @property
     def payment_terms_days(self) -> int | None:
         """Days the customer has to pay; None without a billing profile."""
         profile = self.own_profile
-        return BillingPaymentTerms(profile.payment_terms).days if profile else None
+        return profile.payment_terms_days if profile else None
 
     @property
     def credit_limit(self) -> Decimal | None:
@@ -402,7 +404,7 @@ class Customer(TenantScoped, Base):
 
 
 class CustomerBillingProfile(TenantScoped, Base):
-    """A customer's billing profile in one currency.
+    """A customer's billing profile in one currency, which they can be billed in.
 
     A customer starts with one in KES and one in USD, while those are on, and
     gets one in any other currency when it is first used for them.
@@ -536,6 +538,10 @@ class CustomerBillingProfile(TenantScoped, Base):
     )
 
     customer = relationship("Customer", back_populates="billing_profiles")
+
+    @property
+    def payment_terms_days(self) -> int:
+        return BillingPaymentTerms(self.payment_terms).days
 
     def __repr__(self) -> str:
         return (
