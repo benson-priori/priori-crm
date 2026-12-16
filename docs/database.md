@@ -40,6 +40,14 @@ plus the cross-cutting models in `api/app/common/`.
 | `products` | Price catalogue, one row per product per organisation (ADR-0017) | `name` (unique per organisation, ignoring case and spaces), `description`, `category`, `kind` (`seat` per user per month, `service` one-off), `usd_price` (`> 0`, `numeric(12,2)`), `status` (`active|inactive`), `position` (1-based, `> 0`), `version`; row-level security |
 | `product_prices` | A product's fixed price in a currency other than USD; without one the USD price is converted | `product_id`, `currency` (unique per product), `price`; composite FK to `products`, `ON DELETE CASCADE`; row-level security |
 
+### Sales Desk
+
+| Table | Purpose | Notable columns |
+|-------|---------|-----------------|
+| `companies` | Businesses the Sales Desk sells to (ADR-0018) | `name` (unique per organisation, ignoring case), `customer_id` (nullable, unique; the customer it became), `currency`, `owner_id`, `version`; row-level security |
+| `deals` | Sales opportunities | `deal_number` (unique per organisation), `company_id`, `name`, `value` + `currency`, `stage`, `status`, `probability` (nullable override), `expected_close` (nullable on old deals), `follow_up_*`, `version`; row-level security |
+| `deal_activities` | A deal's history, append-only | `type`, `stage_label`, `note`, `activity_date`, `author_id` (null when the system wrote it) |
+
 ### Purchases (payables)
 
 | Table | Purpose | Notable columns |
