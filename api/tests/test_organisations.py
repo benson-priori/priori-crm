@@ -14,6 +14,7 @@ from app.common.audit import AuditEvent
 from app.common.security import decode_access_token, hash_password
 from app.common.tenancy import TenancyError
 from app.modules.auth.models import User
+from app.modules.auth.service import AuthService
 from app.modules.members.models import OrganisationMembership
 from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 from app.modules.vendors.models import Vendor
@@ -349,6 +350,20 @@ class TestSignIn:
             )
         }
         assert audited == {FIRST_ORGANISATION_ID, beta.id}
+
+    def test_switching_refuses_a_token_ended_by_a_password_reset(self, client, db):
+        person = _person(db, "solo@alpha.co.ke")
+        start = _sign_in(client, "solo@alpha.co.ke").json()
+        AuthService.end_sessions(person.id)  # what a password reset does
+
+        resp = client.post(
+            "/api/v1/auth/switch-organisation",
+            json={
+                "organisation_id": str(FIRST_ORGANISATION_ID),
+                "refresh_token": start["refresh_token"],
+            },
+        )
+        assert resp.status_code == 401
 
     def test_switching_needs_a_membership(self, client, db):
         beta = create_organisation(db, "Beta", "beta")

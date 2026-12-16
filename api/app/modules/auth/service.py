@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
+from typing import NoReturn
 
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
@@ -378,6 +379,7 @@ class AuthService:
         from app.common.audit import record_audit_event
 
         payload = decode_refresh_token(refresh_token)
+        self._require_live_refresh(payload)
         user = self._db.query(User).filter(User.id == payload.get("sub")).first()
         if user is None or not user.is_active:
             raise UnauthorizedException("Invalid or inactive user.")
@@ -395,9 +397,7 @@ class AuthService:
             raise OrganisationUnavailableException(
                 "You are not a member of this organisation."
             )
-        if not self._revoke_refresh_payload(payload):
-            self._revoke_token_family(str(user.id))
-            raise UnauthorizedException("Refresh token has been revoked.")
+        self._spend_refresh(payload)
 
         auth_time = datetime.fromtimestamp(
             int(payload.get("auth_time") or payload.get("iat")), UTC
@@ -615,27 +615,7 @@ class AuthService:
         """
         payload = decode_refresh_token(refresh_token)
         user_id = payload.get("sub")
-        jti = payload.get("jti")
-
-        if jti is not None and _refresh_token_denylist().is_revoked(jti):
-            # Reuse of a rotated/revoked token is theft evidence:
-            # the thief and the victim each hold a copy and one of them is
-            # presenting a token that has already been spent. Fence the whole
-            # family so the attacker's descendant chain dies too; the
-            # legitimate user re-authenticates and mints a post-fence token.
-            self._revoke_token_family(user_id)
-            logger.warning(
-                "Refresh-token reuse detected; revoked token family",
-                extra={"user_id": str(user_id)},
-            )
-            raise UnauthorizedException("Refresh token has been revoked.")
-
-        # Family fence: reject tokens minted at or before the most recent
-        # reuse event, regardless of their individual jti.
-        iat = payload.get("iat")
-        fence = _refresh_token_denylist().get_fence(f"user:{user_id}")
-        if fence is not None and iat is not None and float(iat) <= fence:
-            raise UnauthorizedException("Refresh token has been revoked.")
+        self._require_live_refresh(payload)
 
         user = self._db.query(User).filter(User.id == user_id).first()
         if user is None or not user.is_active:
@@ -655,25 +635,57 @@ class AuthService:
                 raise UnauthorizedException(exc.detail) from exc
             organisation_id = organisation.id
 
-        # Rotate: atomically spend the presented token BEFORE minting the
-        # new pair. revoke_if_new is a single revoke-and-report operation,
-        # so exactly one concurrent presenter of a given jti can win this
-        # step. Any other concurrent presenter lands here because the
-        # pre-check above passed for both — the same theft evidence the
-        # pre-check catches for sequential requests — so it takes the same
-        # family-fence + 401 path and no second descendant chain is minted.
-        if not self._revoke_refresh_payload(payload):
-            self._revoke_token_family(user_id)
-            logger.warning(
-                "Concurrent refresh-token reuse detected; revoked token family",
-                extra={"user_id": str(user_id)},
-            )
-            raise UnauthorizedException("Refresh token has been revoked.")
+        self._spend_refresh(payload)
 
         auth_time = datetime.fromtimestamp(
             int(payload.get("auth_time") or payload.get("iat")), UTC
         )
         return self.issue_session(user, organisation_id, auth_time)
+
+    def _require_live_refresh(self, payload: dict) -> None:
+        """Refuse a refresh token that was spent, or issued before a fence.
+
+        Every endpoint that accepts a refresh token calls this first, so a
+        token ended by a password reset or a removed sign-in is refused
+        everywhere.
+        """
+        user_id = payload.get("sub")
+        jti = payload.get("jti")
+        if jti is not None and _refresh_token_denylist().is_revoked(jti):
+            self._refuse_reuse(user_id)
+
+        # Family fence: reject tokens minted at or before the most recent
+        # reuse event, regardless of their individual jti.
+        iat = payload.get("iat")
+        fence = _refresh_token_denylist().get_fence(f"user:{user_id}")
+        if fence is not None and iat is not None and float(iat) <= fence:
+            raise UnauthorizedException("Refresh token has been revoked.")
+
+    def _spend_refresh(self, payload: dict) -> None:
+        """Atomically spend a refresh token BEFORE a new pair is minted.
+
+        revoke_if_new is a single revoke-and-report operation, so exactly one
+        concurrent presenter of a jti can win. Any other presenter passed the
+        check above too and lands here: the same theft evidence, so the same
+        family fence + 401, and no second descendant chain is minted.
+        """
+        if not self._revoke_refresh_payload(payload):
+            self._refuse_reuse(payload.get("sub"))
+
+    def _refuse_reuse(self, user_id: str | None) -> NoReturn:
+        """Fence the family of a refresh token presented twice.
+
+        The thief and the victim each hold a copy and one of them is
+        presenting a token that has already been spent. Fencing kills the
+        attacker's descendant chain too; the legitimate user signs in again
+        and mints a post-fence token.
+        """
+        self._revoke_token_family(user_id)
+        logger.warning(
+            "Refresh-token reuse detected; revoked token family",
+            extra={"user_id": str(user_id)},
+        )
+        raise UnauthorizedException("Refresh token has been revoked.")
 
     # Logout
 
