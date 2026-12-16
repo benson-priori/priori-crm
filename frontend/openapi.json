@@ -4990,6 +4990,120 @@
         "title": "DiscountType",
         "type": "string"
       },
+      "DocumentEmailDraft": {
+        "description": "The email as it would be sent now, to check and change first.",
+        "properties": {
+          "attachment_name": {
+            "title": "Attachment Name",
+            "type": "string"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "subject": {
+            "title": "Subject",
+            "type": "string"
+          },
+          "to_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when there is no address on record",
+            "title": "To Email"
+          }
+        },
+        "required": [
+          "to_email",
+          "subject",
+          "body",
+          "attachment_name"
+        ],
+        "title": "DocumentEmailDraft",
+        "type": "object"
+      },
+      "DocumentSendRequest": {
+        "description": "What to send. Anything left out is filled in as the draft shows it.",
+        "properties": {
+          "attachPdf": {
+            "default": true,
+            "description": "Attach the document as a PDF",
+            "title": "Attachpdf",
+            "type": "boolean"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "maxLength": 5000,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Plain-text message (written when left out)",
+            "title": "Body"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Email subject (written when left out)",
+            "title": "Subject"
+          },
+          "toEmail": {
+            "anyOf": [
+              {
+                "maxLength": 254,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "One address (default: the one on record)",
+            "title": "Toemail"
+          }
+        },
+        "title": "DocumentSendRequest",
+        "type": "object"
+      },
+      "DocumentSendResponse": {
+        "properties": {
+          "message": {
+            "description": "Sent, queued for another try, or already sent a moment ago",
+            "title": "Message",
+            "type": "string"
+          },
+          "sent_at": {
+            "format": "date-time",
+            "title": "Sent At",
+            "type": "string"
+          },
+          "sent_to": {
+            "title": "Sent To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sent_to",
+          "sent_at",
+          "message"
+        ],
+        "title": "DocumentSendResponse",
+        "type": "object"
+      },
       "DocumentSource": {
         "description": "Upload context for ExpenseDocument.source.",
         "enum": [
@@ -5040,6 +5154,16 @@
         ],
         "title": "DueState",
         "type": "object"
+      },
+      "EmailStatus": {
+        "description": "How the last email of a document did, as people see it.",
+        "enum": [
+          "queued",
+          "sent",
+          "failed"
+        ],
+        "title": "EmailStatus",
+        "type": "string"
       },
       "ExchangeRateUpdate": {
         "description": "Set the rate of a document, or clear it with null.",
@@ -7406,6 +7530,17 @@
             "title": "Due Date",
             "type": "string"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
+          },
           "exchange_rate": {
             "anyOf": [
               {
@@ -7604,17 +7739,11 @@
         "type": "object"
       },
       "InvoiceSendRequest": {
-        "description": "Schema for sending an invoice via email.",
-        "example": {
-          "attachPdf": true,
-          "body": "Please find attached your invoice.",
-          "subject": "Invoice IN-0101 from Business Central",
-          "toEmail": "customer@example.com"
-        },
+        "description": "Email the invoice.",
         "properties": {
           "attachPdf": {
             "default": true,
-            "description": "Whether to attach invoice PDF",
+            "description": "Attach the document as a PDF",
             "title": "Attachpdf",
             "type": "boolean"
           },
@@ -7628,7 +7757,7 @@
                 "type": "null"
               }
             ],
-            "description": "Email body (uses template if not provided)",
+            "description": "Plain-text message (written when left out)",
             "title": "Body"
           },
           "subject": {
@@ -7641,19 +7770,20 @@
                 "type": "null"
               }
             ],
-            "description": "Email subject (auto-generated if not provided)",
+            "description": "Email subject (written when left out)",
             "title": "Subject"
           },
           "toEmail": {
             "anyOf": [
               {
+                "maxLength": 254,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Override recipient email (defaults to customer email)",
+            "description": "One address (default: the one on record)",
             "title": "Toemail"
           }
         },
@@ -7661,7 +7791,6 @@
         "type": "object"
       },
       "InvoiceSendResponse": {
-        "description": "Response after sending an invoice.",
         "properties": {
           "invoice_id": {
             "format": "uuid",
@@ -7669,7 +7798,7 @@
             "type": "string"
           },
           "message": {
-            "default": "Invoice sent successfully",
+            "description": "Sent, queued for another try, or already sent a moment ago",
             "title": "Message",
             "type": "string"
           },
@@ -7684,9 +7813,10 @@
           }
         },
         "required": [
-          "invoice_id",
           "sent_to",
-          "sent_at"
+          "sent_at",
+          "message",
+          "invoice_id"
         ],
         "title": "InvoiceSendResponse",
         "type": "object"
@@ -7870,6 +8000,17 @@
             "format": "date",
             "title": "Due Date",
             "type": "string"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
           },
           "id": {
             "format": "uuid",
@@ -12021,6 +12162,17 @@
             "title": "Balance Due",
             "type": "string"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
+          },
           "expense_date": {
             "format": "date",
             "title": "Expense Date",
@@ -12457,6 +12609,17 @@
             "title": "Documents",
             "type": "array"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
+          },
           "expenses": {
             "items": {
               "$ref": "#/components/schemas/PurchaseOrderExpenseResponse"
@@ -12676,17 +12839,11 @@
         "type": "object"
       },
       "PurchaseOrderSendRequest": {
-        "description": "Payload for sending a purchase order to its vendor by email.\n\nAll fields are optional: ``toEmail`` defaults to the vendor's email\n(resolved server-side), and ``subject`` / ``body`` fall back to the\nservice-generated vendor-facing template when omitted.",
-        "example": {
-          "attachPdf": true,
-          "body": "Please find attached our purchase order.",
-          "subject": "Purchase Order PO-000042 from Business Central",
-          "toEmail": "vendor@example.com"
-        },
+        "description": "Email the purchase order.",
         "properties": {
           "attachPdf": {
             "default": true,
-            "description": "Whether to attach the purchase-order PDF",
+            "description": "Attach the document as a PDF",
             "title": "Attachpdf",
             "type": "boolean"
           },
@@ -12700,7 +12857,7 @@
                 "type": "null"
               }
             ],
-            "description": "Email body (uses the template if not provided)",
+            "description": "Plain-text message (written when left out)",
             "title": "Body"
           },
           "subject": {
@@ -12713,19 +12870,20 @@
                 "type": "null"
               }
             ],
-            "description": "Email subject (auto-generated if not provided)",
+            "description": "Email subject (written when left out)",
             "title": "Subject"
           },
           "toEmail": {
             "anyOf": [
               {
+                "maxLength": 254,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Override recipient email (defaults to the vendor email)",
+            "description": "One address (default: the one on record)",
             "title": "Toemail"
           }
         },
@@ -12733,10 +12891,9 @@
         "type": "object"
       },
       "PurchaseOrderSendResponse": {
-        "description": "Response returned after sending a purchase order.",
         "properties": {
           "message": {
-            "default": "Purchase order sent successfully",
+            "description": "Sent, queued for another try, or already sent a moment ago",
             "title": "Message",
             "type": "string"
           },
@@ -12756,9 +12913,10 @@
           }
         },
         "required": [
-          "purchase_order_id",
           "sent_to",
-          "sent_at"
+          "sent_at",
+          "message",
+          "purchase_order_id"
         ],
         "title": "PurchaseOrderSendResponse",
         "type": "object"
@@ -12852,6 +13010,17 @@
               }
             ],
             "title": "Delivery Date"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
           },
           "id": {
             "format": "uuid",
@@ -14109,6 +14278,17 @@
             "title": "Due Date",
             "type": "string"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
+          },
           "expired_at": {
             "anyOf": [
               {
@@ -14299,17 +14479,11 @@
         "type": "object"
       },
       "QuoteSendRequest": {
-        "description": "Schema for sending a quote via email (future feature).",
-        "example": {
-          "attachPdf": true,
-          "body": "Please find attached your quote.",
-          "subject": "Quote QT-0101 from Business Central",
-          "toEmail": "customer@example.com"
-        },
+        "description": "Email the quote.",
         "properties": {
           "attachPdf": {
             "default": true,
-            "description": "Whether to attach quote PDF",
+            "description": "Attach the document as a PDF",
             "title": "Attachpdf",
             "type": "boolean"
           },
@@ -14323,7 +14497,7 @@
                 "type": "null"
               }
             ],
-            "description": "Email body (uses template if not provided)",
+            "description": "Plain-text message (written when left out)",
             "title": "Body"
           },
           "subject": {
@@ -14336,19 +14510,20 @@
                 "type": "null"
               }
             ],
-            "description": "Email subject (auto-generated if not provided)",
+            "description": "Email subject (written when left out)",
             "title": "Subject"
           },
           "toEmail": {
             "anyOf": [
               {
+                "maxLength": 254,
                 "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Override recipient email (defaults to customer email)",
+            "description": "One address (default: the one on record)",
             "title": "Toemail"
           }
         },
@@ -14356,10 +14531,9 @@
         "type": "object"
       },
       "QuoteSendResponse": {
-        "description": "Response after sending a quote.",
         "properties": {
           "message": {
-            "default": "Quote sent successfully",
+            "description": "Sent, queued for another try, or already sent a moment ago",
             "title": "Message",
             "type": "string"
           },
@@ -14379,9 +14553,10 @@
           }
         },
         "required": [
-          "quote_id",
           "sent_to",
-          "sent_at"
+          "sent_at",
+          "message",
+          "quote_id"
         ],
         "title": "QuoteSendResponse",
         "type": "object"
@@ -14590,6 +14765,17 @@
             "format": "date",
             "title": "Due Date",
             "type": "string"
+          },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
           },
           "id": {
             "format": "uuid",
@@ -16004,6 +16190,17 @@
             "title": "Discount Total",
             "type": "string"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -16124,6 +16321,7 @@
           "company",
           "owner",
           "status",
+          "email_status",
           "quote_date",
           "valid_until",
           "synced_quote",
@@ -16239,6 +16437,17 @@
             "title": "Discount Total",
             "type": "string"
           },
+          "email_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmailStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How its last email did. Null when never emailed"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -16317,6 +16526,7 @@
           "company",
           "owner",
           "status",
+          "email_status",
           "quote_date",
           "valid_until",
           "synced_quote",
@@ -20771,6 +20981,113 @@
         ]
       }
     },
+    "/api/v1/customers/{customer_id}/statement/email-draft": {
+      "get": {
+        "operationId": "get_customer_statement_email_draft_api_v1_customers__customer_id__statement_email_draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day (default: 12 months before the last day)",
+            "in": "query",
+            "name": "period_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (default: 12 months before the last day)",
+              "title": "Period Start"
+            }
+          },
+          {
+            "description": "Last day (default: today)",
+            "in": "query",
+            "name": "period_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (default: today)",
+              "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEmailDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Customer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The statement email that would be sent, to check first",
+        "tags": [
+          "Customers"
+        ]
+      }
+    },
     "/api/v1/customers/{customer_id}/statement/excel": {
       "get": {
         "description": "The statement as an .xlsx workbook: summary, account activity, unpaid invoices and ageing. Same period parameters as the statement.",
@@ -20983,6 +21300,137 @@
           }
         ],
         "summary": "Download customer statement as PDF",
+        "tags": [
+          "Customers"
+        ]
+      }
+    },
+    "/api/v1/customers/{customer_id}/statement/send": {
+      "post": {
+        "description": "Sends the statement as a PDF, for the same period parameters as the statement. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
+        "operationId": "send_customer_statement_api_v1_customers__customer_id__statement_send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day (default: 12 months before the last day)",
+            "in": "query",
+            "name": "period_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (default: 12 months before the last day)",
+              "title": "Period Start"
+            }
+          },
+          {
+            "description": "Last day (default: today)",
+            "in": "query",
+            "name": "period_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (default: today)",
+              "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DocumentSendRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSendResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "No email address, or not a valid one"
+          },
+          "404": {
+            "description": "Customer not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many emails in the last hour"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Email the statement to the customer",
         "tags": [
           "Customers"
         ]
@@ -25151,6 +25599,57 @@
         ]
       }
     },
+    "/api/v1/invoices/{invoice_id}/email-draft": {
+      "get": {
+        "operationId": "get_invoice_email_draft_api_v1_invoices__invoice_id__email_draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEmailDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Invoice not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The email that would be sent, to check first",
+        "tags": [
+          "Invoices"
+        ]
+      }
+    },
     "/api/v1/invoices/{invoice_id}/exchange-rate": {
       "put": {
         "description": "Set or clear the rate that converts a foreign-currency invoice to shillings in the VAT report. Allowed once it is paid too, because no amount on the invoice changes.",
@@ -25424,7 +25923,7 @@
     },
     "/api/v1/invoices/{invoice_id}/send": {
       "post": {
-        "description": "Send invoice to customer via email with PDF attachment.",
+        "description": "Sends the document as a PDF and marks it sent. One already sent can be sent again. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
         "operationId": "send_invoice_api_v1_invoices__invoice_id__send_post",
         "parameters": [
           {
@@ -25482,8 +25981,8 @@
             },
             "description": "Validation Error"
           },
-          "502": {
-            "description": "Email delivery failed"
+          "429": {
+            "description": "Too many emails in the last hour"
           }
         },
         "security": [
@@ -29885,6 +30384,57 @@
         ]
       }
     },
+    "/api/v1/purchase-orders/{po_id}/email-draft": {
+      "get": {
+        "operationId": "get_purchase_order_email_draft_api_v1_purchase_orders__po_id__email_draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "po_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Po Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEmailDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Purchase order not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The email that would be sent, to check first",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
     "/api/v1/purchase-orders/{po_id}/mark-as-sent": {
       "post": {
         "description": "Approved to sent without an email, for an order handed to the vendor directly. Already sent, it changes nothing.",
@@ -31360,6 +31910,57 @@
         ]
       }
     },
+    "/api/v1/quotes/{quote_id}/email-draft": {
+      "get": {
+        "operationId": "get_quote_email_draft_api_v1_quotes__quote_id__email_draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEmailDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The email that would be sent, to check first",
+        "tags": [
+          "Quotes"
+        ]
+      }
+    },
     "/api/v1/quotes/{quote_id}/mark-sent": {
       "post": {
         "description": "Change quote status from DRAFT to SENT without sending email.",
@@ -31485,7 +32086,7 @@
     },
     "/api/v1/quotes/{quote_id}/send": {
       "post": {
-        "description": "Send quote to customer via email with PDF attachment.",
+        "description": "Sends the document as a PDF and marks it sent. One already sent can be sent again. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
         "operationId": "send_quote_api_v1_quotes__quote_id__send_post",
         "parameters": [
           {
@@ -31543,8 +32144,8 @@
             },
             "description": "Validation Error"
           },
-          "502": {
-            "description": "Email delivery failed"
+          "429": {
+            "description": "Too many emails in the last hour"
           }
         },
         "security": [
@@ -35763,6 +36364,57 @@
         ]
       }
     },
+    "/api/v1/sales-desk/quotes/{quote_id}/email-draft": {
+      "get": {
+        "operationId": "get_sales_quote_email_draft_api_v1_sales_desk_quotes__quote_id__email_draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEmailDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The email that would be sent, to check first",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
     "/api/v1/sales-desk/quotes/{quote_id}/mark-sent": {
       "post": {
         "operationId": "mark_sales_quote_sent_api_v1_sales_desk_quotes__quote_id__mark_sent_post",
@@ -35862,6 +36514,81 @@
           }
         ],
         "summary": "Download a Sales Desk quote as PDF",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/send": {
+      "post": {
+        "description": "Sends the document as a PDF and marks it sent. One already sent can be sent again. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
+        "operationId": "send_sales_quote_api_v1_sales_desk_quotes__quote_id__send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DocumentSendRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSendResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The quote's status does not allow this"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many emails in the last hour"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Email a Sales Desk quote to the company",
         "tags": [
           "Sales Desk quotes"
         ]
@@ -38962,6 +39689,113 @@
         ]
       }
     },
+    "/api/v1/vendors/{vendor_id}/statement/email-draft": {
+      "get": {
+        "operationId": "get_vendor_statement_email_draft_api_v1_vendors__vendor_id__statement_email_draft_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vendor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vendor Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day (default: 12 months before the last day)",
+            "in": "query",
+            "name": "period_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (default: 12 months before the last day)",
+              "title": "Period Start"
+            }
+          },
+          {
+            "description": "Last day (default: today)",
+            "in": "query",
+            "name": "period_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (default: today)",
+              "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentEmailDraft"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Vendor not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The statement email that would be sent, to check first",
+        "tags": [
+          "Vendors"
+        ]
+      }
+    },
     "/api/v1/vendors/{vendor_id}/statement/excel": {
       "get": {
         "description": "The statement as an .xlsx workbook: summary, account activity and unpaid bills. Same period parameters as the statement.",
@@ -39174,6 +40008,137 @@
           }
         ],
         "summary": "Download vendor statement as PDF",
+        "tags": [
+          "Vendors"
+        ]
+      }
+    },
+    "/api/v1/vendors/{vendor_id}/statement/send": {
+      "post": {
+        "description": "Sends the statement as a PDF, for the same period parameters as the statement. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
+        "operationId": "send_vendor_statement_api_v1_vendors__vendor_id__statement_send_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "vendor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Vendor Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "First day (default: 12 months before the last day)",
+            "in": "query",
+            "name": "period_start",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "First day (default: 12 months before the last day)",
+              "title": "Period Start"
+            }
+          },
+          {
+            "description": "Last day (default: today)",
+            "in": "query",
+            "name": "period_end",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Last day (default: today)",
+              "title": "Period End"
+            }
+          },
+          {
+            "description": "Period preset, instead of dates (custom = the two dates)",
+            "in": "query",
+            "name": "range",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/StatementRange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Period preset, instead of dates (custom = the two dates)",
+              "title": "Range"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/DocumentSendRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentSendResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "No email address, or not a valid one"
+          },
+          "404": {
+            "description": "Vendor not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "description": "Too many emails in the last hour"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Email the statement to the vendor",
         "tags": [
           "Vendors"
         ]

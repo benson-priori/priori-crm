@@ -11,7 +11,16 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 
-from app.common.dependencies import VendorServiceDep, require_role
+from app.common.dependencies import (
+    VendorServiceDep,
+    require_privileged,
+    require_role,
+)
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentSendRequest,
+    DocumentSendResponse,
+)
 from app.common.downloads import (
     XLSX_MEDIA_TYPE,
     file_download,
@@ -707,6 +716,59 @@ async def download_vendor_statement_pdf(
         range_preset,
     )
     return pdf_download(pdf_data, statement.statement_number)
+
+
+@router.get(
+    "/{vendor_id}/statement/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The statement email that would be sent, to check first",
+    responses={404: {"description": "Vendor not found"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_vendor_statement_email_draft(
+    vendor_id: UUID,
+    service: VendorServiceDep,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+) -> DocumentEmailDraft:
+    return service.statement_email_draft(
+        vendor_id, period_start, period_end, range_preset
+    )
+
+
+@router.post(
+    "/{vendor_id}/statement/send",
+    response_model=DocumentSendResponse,
+    summary="Email the statement to the vendor",
+    description=(
+        "Sends the statement as a PDF, for the same period parameters as the "
+        "statement. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
+    responses={
+        400: {"description": "No email address, or not a valid one"},
+        404: {"description": "Vendor not found"},
+        429: {"description": "Too many emails in the last hour"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def send_vendor_statement(
+    vendor_id: UUID,
+    service: VendorServiceDep,
+    body: DocumentSendRequest | None = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+) -> DocumentSendResponse:
+    sent = service.send_statement(
+        vendor_id,
+        body or DocumentSendRequest(),
+        period_start,
+        period_end,
+        range_preset,
+    )
+    return DocumentSendResponse(**sent.result("Statement"))
 
 
 @router.get(

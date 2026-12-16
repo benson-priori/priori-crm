@@ -11,6 +11,7 @@ from sqlalchemy.orm import joinedload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
+from app.common.document_email import amount
 from app.common.document_service import document_settings
 from app.common.exceptions import (
     BadRequestException,
@@ -444,49 +445,19 @@ class InvoiceService(SalesDocumentService):
         body: str | None = None,
         attach_pdf: bool = True,
     ) -> dict[str, Any]:
-        """
-        Send invoice via email.
+        """Email an invoice, marking a draft as sent."""
+        sent = self._send_by_email(invoice_id, to_email, subject, body, attach_pdf)
+        return {"invoice_id": invoice_id, **sent.result("Invoice")}
 
-        Split into a short locked phase and an unlocked dispatch.
-        The locked phase takes ``SELECT ... FOR UPDATE`` to serialise the
-        DRAFT->SENT transition (preventing the TOCTOU race), then *commits*
-        to release the row lock. Only afterwards is the email dispatched, so
-        the synchronous SES call (and its retries) never runs while the
-        invoices row is locked.
-        """
-        recipient, _subject, _body, sent_at, outbox_id = self._prepare_and_mark_sent(
-            invoice_id, to_email, subject, body, attach_pdf=attach_pdf
-        )
-
-        # Best-effort immediate delivery, *outside* the row lock. On failure
-        # the queued outbox row is retried by the drainer
-        # (/internal/email-outbox/drain), so the email is never lost
-        # and a slow SES call never holds a write lock.
-        from app.common.email_outbox import EmailOutboxService
-
-        delivered = EmailOutboxService(self._db).deliver_now(outbox_id)
-
-        logger.info(
-            "Sent invoice: %s",
-            invoice_id,
-            extra={
-                "invoice_id": str(invoice_id),
-                "recipient": recipient,
-                "attached_pdf": attach_pdf,
-                "delivered": delivered,
-            },
-        )
-        return {
-            "invoice_id": invoice_id,
-            "sent_to": recipient,
-            "sent_at": sent_at,
-            "message": (
-                "Invoice sent successfully"
-                if delivered
-                else "Invoice queued for delivery; the first attempt failed "
-                "and will be retried automatically"
-            ),
-        }
+    def _email_payment_note(self, invoice: Invoice) -> str:
+        """What is still owed, when part is paid, and what to quote."""
+        if invoice.balance_due <= 0:
+            return ""
+        lines = [f"Please quote {invoice.invoice_reference} with your payment."]
+        if invoice.amount_paid:
+            owed = amount(invoice.currency, invoice.balance_due)
+            lines.insert(0, f"Still outstanding: {owed}\n")
+        return "\n".join(lines) + "\n"
 
     def _validate_sendable(self, invoice: Invoice) -> None:
         """Reject sends for canceled invoices (DocumentSendMixin hook)."""

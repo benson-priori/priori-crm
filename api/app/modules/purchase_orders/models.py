@@ -41,6 +41,7 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.common.currencies import currency_check
 from app.common.database import Base
+from app.common.email_outbox import EmailedDocument, email_status_of
 from app.common.financial import calculate_discount, get_tax_rate
 from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
@@ -120,6 +121,9 @@ class PurchaseOrder(TenantScoped, Base):
         primary_key=True,
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
+    )
+    email_status: Mapped[str | None] = email_status_of(
+        EmailedDocument.PURCHASE_ORDER, id
     )
 
     po_number: Mapped[str] = mapped_column(

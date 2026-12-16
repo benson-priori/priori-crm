@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.alias_generators import to_camel
 
 from app.common.currencies import CurrencyCode
+from app.common.email_outbox import EmailStatus
 from app.constants.enums import (
     ProductKind,
     SalesQuoteBilling,
@@ -126,6 +127,9 @@ class SalesQuoteSummary(SalesQuoteTotals):
     owner: PersonResponse = Field(description="The deal's sales rep")
     status: SalesQuoteDisplayStatus = Field(
         description="Expired: a draft or sent quote past its valid-until date"
+    )
+    email_status: EmailStatus | None = Field(
+        description="How its last email did. Null when never emailed"
     )
     quote_date: date
     valid_until: date

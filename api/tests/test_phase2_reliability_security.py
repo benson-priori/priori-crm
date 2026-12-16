@@ -174,7 +174,9 @@ class TestEmailOutbox:
         self, db, stub_email, no_owner_snapshot, monkeypatch
     ):
         monkeypatch.setattr(
-            QuoteService, "generate_pdf", lambda self, quote_id: b"%PDF-1.4 stub"
+            QuoteService,
+            "generate_pdf_for_download",
+            lambda self, quote_id: (b"%PDF-1.4 stub", self._db.get(Quote, quote_id)),
         )
         customer = _customer(db, email="pdf@acme.test")
         quote = _draft_quote(db, customer, number="QTE-P2-PDF")
@@ -187,7 +189,7 @@ class TestEmailOutbox:
         # The body claims an attachment only because one is really attached.
         assert "attached" in call["body_text"]
         (filename, content, mime_type) = call["attachments"][0]
-        assert filename == f"Quote_{quote.quote_reference}.pdf"
+        assert filename == f"{quote.quote_reference}.pdf"
         assert content == b"%PDF-1.4 stub"
         assert mime_type == "application/pdf"
 

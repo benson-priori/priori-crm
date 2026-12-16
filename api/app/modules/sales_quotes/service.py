@@ -14,7 +14,23 @@ from app.common.audit import record_audit_event
 from app.common.currencies import require_enabled
 from app.common.database import assert_version, lock_rows
 from app.common.dependencies import ensure_module_enabled
-from app.common.document_service import ServiceBase, StateMachineMixin
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentMailer,
+    DocumentSendRequest,
+    SentEmail,
+    amount,
+    long_day,
+    recipient_address,
+)
+from app.common.document_service import (
+    ServiceBase,
+    StateMachineMixin,
+    document_settings,
+    sender_name,
+)
+from app.common.downloads import pdf_file_name
+from app.common.email_outbox import EmailedDocument
 from app.common.exceptions import BadRequestException, NotFoundException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.pdf_renderer import DocumentPdfRenderer
@@ -72,6 +88,13 @@ _AUDITED = (
     "annual_total",
     "one_off_total",
     "synced_quote_id",
+)
+
+
+_CAN_BE_EMAILED = (
+    SalesQuoteStatus.DRAFT,
+    SalesQuoteStatus.SENT,
+    SalesQuoteStatus.ACCEPTED,
 )
 
 
@@ -317,6 +340,67 @@ class SalesQuoteService(StateMachineMixin, ServiceBase):
             deal, quote, SalesQuoteStatus.SENT, sent_at=datetime.now(UTC)
         )
         return quote
+
+    def email_draft(self, quote_id: uuid.UUID) -> DocumentEmailDraft:
+        """The email as it would be sent now. Nothing changes."""
+        return self._email_draft(self.get_by_id(quote_id))
+
+    def send(self, quote_id: uuid.UUID, request: DocumentSendRequest) -> SentEmail:
+        """Email the quote to the company, marking a draft as sent.
+
+        One already sent or accepted keeps its status. The commit releases the
+        locks before the email goes out (see ``document_email``).
+        """
+        deal, quote = self._locked(quote_id)
+        if quote.status not in _CAN_BE_EMAILED:
+            raise BadRequestException(
+                detail=f"A {quote.status} quote cannot be sent.", field="status"
+            )
+        if quote.status != SalesQuoteStatus.DRAFT and quote.is_expired:
+            raise BadRequestException(
+                detail="This quote has expired. Make a new one to send.",
+                field="status",
+            )
+        draft = self._email_draft(quote)
+        recipient = recipient_address(request.to_email, draft.to_email, "company")
+        if quote.status == SalesQuoteStatus.DRAFT:
+            self.mark_sent(quote_id)
+        mailer = DocumentMailer(self._db, self.actor_id)
+        row, repeated = mailer.queue(
+            EmailedDocument.SALES_QUOTE,
+            quote.id,
+            number=quote.quote_number,
+            recipient=recipient,
+            subject=request.subject or draft.subject,
+            body=request.body or draft.body,
+            attach_pdf=request.attach_pdf,
+        )
+        if not repeated:
+            self._log(deal, f"Quote {quote.quote_number} emailed to {recipient}")
+        self._db.commit()
+        return mailer.deliver(row, repeated=repeated)
+
+    def _email_draft(self, quote: SalesQuote) -> DocumentEmailDraft:
+        company, sender = quote.deal.company, sender_name(self._db)
+        total = amount(quote.currency, quote.annual_total + quote.one_off_total)
+        body = f"""\
+Dear {company.contact or company.name},
+
+Please find attached our quotation {quote.quote_number} for {total}, excluding VAT.
+
+Valid until: {long_day(quote.valid_until)}
+
+{document_settings(self._db).quote_message or "Thank you for considering our proposal."}
+
+Best regards,
+{sender}
+"""
+        return DocumentEmailDraft(
+            to_email=company.email,
+            subject=f"Quotation {quote.quote_number} from {sender}",
+            body=body,
+            attachment_name=pdf_file_name(quote.quote_number),
+        )
 
     def accept(self, quote_id: uuid.UUID) -> SalesQuote:
         """The customer said yes, which moves an open deal to Negotiation."""
@@ -574,6 +658,7 @@ class SalesQuoteService(StateMachineMixin, ServiceBase):
             "status": SalesQuoteDisplayStatus.EXPIRED
             if quote.is_expired
             else SalesQuoteDisplayStatus(quote.status),
+            "email_status": quote.email_status,
             "quote_date": quote.quote_date,
             "valid_until": quote.valid_until,
             "synced_quote": SyncedQuote(

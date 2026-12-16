@@ -8,6 +8,11 @@ from fastapi.responses import StreamingResponse
 
 from app.common.currencies import CurrencyCode, require_configured
 from app.common.dependencies import CurrentUser, SalesQuoteServiceDep
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentSendRequest,
+    DocumentSendResponse,
+)
 from app.common.downloads import PDF_MEDIA_TYPE, pdf_download
 from app.common.export_limiter import run_export
 from app.common.pagination import PaginatedResponse, PaginationParams
@@ -189,6 +194,41 @@ def mark_sales_quote_sent(
     quote_id: UUID, service: SalesQuoteServiceDep
 ) -> SalesQuoteResponse:
     return service.build_response(service.mark_sent(quote_id))
+
+
+@router.get(
+    "/{quote_id}/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The email that would be sent, to check first",
+    responses={404: {"description": "Quote not found"}},
+)
+def get_sales_quote_email_draft(
+    quote_id: UUID, service: SalesQuoteServiceDep
+) -> DocumentEmailDraft:
+    return service.email_draft(quote_id)
+
+
+@router.post(
+    "/{quote_id}/send",
+    response_model=DocumentSendResponse,
+    summary="Email a Sales Desk quote to the company",
+    description=(
+        "Sends the document as a PDF and marks it sent. One already sent can be "
+        "sent again. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
+    responses={
+        **_NOT_ALLOWED,
+        429: {"description": "Too many emails in the last hour"},
+    },
+)
+def send_sales_quote(
+    quote_id: UUID,
+    service: SalesQuoteServiceDep,
+    body: DocumentSendRequest | None = None,
+) -> DocumentSendResponse:
+    sent = service.send(quote_id, body or DocumentSendRequest())
+    return DocumentSendResponse(**sent.result("Quote"))
 
 
 @router.post(

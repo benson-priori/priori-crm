@@ -28,6 +28,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.common.currencies import currency_check
 from app.common.database import Base
+from app.common.email_outbox import EmailedDocument, email_status_of
 from app.common.financial import calculate_discount, get_tax_rate
 from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
@@ -118,6 +119,7 @@ class Quote(TenantScoped, Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
+    email_status: Mapped[str | None] = email_status_of(EmailedDocument.QUOTE, id)
 
     # Quote Identification
     quote_number: Mapped[str] = mapped_column(

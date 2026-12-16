@@ -246,15 +246,18 @@ def reset_auth_throttle():
     counts and revoked jtis would leak between tests that reuse the same email
     or token and could trip limits / reject tokens spuriously.
     """
+    from app.common.document_email import _send_limit_store
     from app.modules.auth.service import (
         _auth_throttle_store,
         _refresh_token_denylist,
     )
 
     _auth_throttle_store.cache_clear()
+    _send_limit_store.cache_clear()
     _refresh_token_denylist.cache_clear()
     yield
     _auth_throttle_store.cache_clear()
+    _send_limit_store.cache_clear()
     _refresh_token_denylist.cache_clear()
 
 

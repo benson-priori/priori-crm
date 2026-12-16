@@ -18,6 +18,12 @@ endpoints: ``/invoices/internal/transition-overdue``,
 ``/expenses/internal/transition-overdue``, ``/auth/internal/purge-otps`` and
 ``/internal/email-outbox/drain``. Alert if a job has not run in its window.
 
+An email is claimed before it is sent, so two drainers, or a drainer and the
+request that queued it, never send the same one. A claim lapses after
+``CLAIM_TIME``, which frees an email whose process died half way.
+
+When the last attempt fails, the person who sent the document is told.
+
 PDF attachments are rendered at delivery time from the document
 reference (``document_type`` + ``document_id``) using the existing
 per-module PDF renderers, so the locked send phase does no PDF work and
@@ -26,11 +32,34 @@ every retry attaches fresh bytes.
 
 import logging
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
+from enum import StrEnum
+from typing import Any
 
-from sqlalchemy import Boolean, DateTime, Integer, String, Text, text
+from sqlalchemy import (
+    Boolean,
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    and_,
+    case,
+    or_,
+    select,
+    text,
+    update,
+)
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, Session, mapped_column
+from sqlalchemy.orm import (
+    Mapped,
+    MappedSQLExpression,
+    Session,
+    column_property,
+    mapped_column,
+)
 
 from app.common.database import Base
 from app.common.tenancy import OrganisationStamped
@@ -39,6 +68,39 @@ logger = logging.getLogger(__name__)
 
 #: Delivery attempts before a message is dead-lettered.
 MAX_DELIVERY_ATTEMPTS = 5
+
+#: How long one attempt may take before another may start.
+CLAIM_TIME = timedelta(minutes=10)
+
+
+class EmailedDocument(StrEnum):
+    """The documents that can be emailed."""
+
+    INVOICE = "invoice"
+    QUOTE = "quote"
+    PURCHASE_ORDER = "purchase_order"
+    SALES_QUOTE = "sales_quote"
+    CUSTOMER_STATEMENT = "customer_statement"
+    VENDOR_STATEMENT = "vendor_statement"
+
+
+#: The page a notice about a failed email links to.
+_PAGES = {
+    EmailedDocument.INVOICE: "/invoices",
+    EmailedDocument.QUOTE: "/quotes",
+    EmailedDocument.PURCHASE_ORDER: "/purchase-orders",
+    EmailedDocument.SALES_QUOTE: "/sales-desk/quotes",
+    EmailedDocument.CUSTOMER_STATEMENT: "/customers",
+    EmailedDocument.VENDOR_STATEMENT: "/vendors",
+}
+
+
+class EmailStatus(StrEnum):
+    """How the last email of a document did, as people see it."""
+
+    QUEUED = "queued"
+    SENT = "sent"
+    FAILED = "failed"
 
 
 class EmailOutboxStatus:
@@ -54,6 +116,9 @@ class EmailOutbox(OrganisationStamped, Base):
     """One queued outbound email, written in-transaction with its trigger."""
 
     __tablename__ = "email_outbox"
+    __table_args__ = (
+        Index("ix_email_outbox_document", "document_type", "document_id", "created_at"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
@@ -68,16 +133,26 @@ class EmailOutbox(OrganisationStamped, Base):
     document_type: Mapped[str | None] = mapped_column(
         String(20),
         nullable=True,
-        comment=(
-            "Source document noun ('invoice', 'quote', 'purchase_order') "
-            "for PDF rendering"
-        ),
+        comment=("What the email is about (an EmailedDocument), or 'notification'"),
     )
     document_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
     attach_pdf: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
+    )
+
+    statement_start: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="First day of an attached statement"
+    )
+    statement_end: Mapped[date | None] = mapped_column(
+        Date, nullable=True, comment="Last day of an attached statement"
+    )
+    sent_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        comment="Who sent the document, told if it cannot be delivered",
     )
 
     status: Mapped[str] = mapped_column(
@@ -91,6 +166,11 @@ class EmailOutbox(OrganisationStamped, Base):
         Integer, nullable=False, default=0, server_default=text("0")
     )
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claimed_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Set while an attempt is under way",
+    )
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -105,8 +185,34 @@ class EmailOutbox(OrganisationStamped, Base):
     def __repr__(self) -> str:
         return (
             f"<EmailOutbox(id={self.id}, status={self.status}, "
-            f"attempts={self.attempts}, recipient={self.recipient})>"
+            f"attempts={self.attempts})>"
         )
+
+
+def email_status_of(
+    kind: EmailedDocument, document_id: Any
+) -> MappedSQLExpression[str | None]:
+    """The ``email_status`` of a document model: how its last email did."""
+    return column_property(
+        select(
+            case(
+                (EmailOutbox.status == EmailOutboxStatus.SENT, EmailStatus.SENT.value),
+                (
+                    EmailOutbox.status == EmailOutboxStatus.DEAD,
+                    EmailStatus.FAILED.value,
+                ),
+                else_=EmailStatus.QUEUED.value,
+            )
+        )
+        .where(
+            EmailOutbox.document_type == kind.value,
+            EmailOutbox.document_id == document_id,
+        )
+        .order_by(EmailOutbox.created_at.desc())
+        .limit(1)
+        .correlate_except(EmailOutbox)
+        .scalar_subquery()
+    )
 
 
 class EmailOutboxService:
@@ -129,6 +235,9 @@ class EmailOutboxService:
         document_type: str | None = None,
         document_id: uuid.UUID | None = None,
         attach_pdf: bool = False,
+        statement_start: date | None = None,
+        statement_end: date | None = None,
+        sent_by_id: uuid.UUID | None = None,
     ) -> EmailOutbox:
         """Queue an email. Flushes only — the caller owns the commit, so the
         row becomes durable atomically with the caller's state change."""
@@ -139,6 +248,9 @@ class EmailOutboxService:
             document_type=document_type,
             document_id=document_id,
             attach_pdf=attach_pdf,
+            statement_start=statement_start,
+            statement_end=statement_end,
+            sent_by_id=sent_by_id,
         )
         self._db.add(row)
         self._db.flush()
@@ -152,59 +264,75 @@ class EmailOutboxService:
         queue, the caller only needs to know whether to say 'sent' or
         'queued for retry'.
         """
+        row = self._claim(outbox_id)
+        if row is not None:
+            return self._attempt(row)
         row = self._db.get(EmailOutbox, outbox_id)
         if row is None:
             logger.error("Outbox row %s not found for immediate delivery", outbox_id)
-            return False
-        if row.status == EmailOutboxStatus.SENT:
-            return True
-        return self._attempt(row)
+        return row is not None and row.status == EmailOutboxStatus.SENT
 
     def drain(self, limit: int = 50) -> dict[str, int]:
         """Retry queued/failed rows, oldest first (scheduler entry point).
 
-        ``SKIP LOCKED`` lets multiple drainers run concurrently without
-        double-sending (no-op on the SQLite test fallback).
+        Each is claimed on its own, so several drainers can run at once.
         """
-        rows = (
-            self._db.query(EmailOutbox)
-            .filter(
-                EmailOutbox.status.in_(
-                    [EmailOutboxStatus.PENDING, EmailOutboxStatus.FAILED]
-                )
-            )
+        waiting = self._db.scalars(
+            select(EmailOutbox.id)
+            .where(self._is_free())
             .order_by(EmailOutbox.created_at)
             .limit(limit)
-            .with_for_update(skip_locked=True)
-            .all()
-        )
+        ).all()
 
-        delivered = 0
-        failed = 0
-        dead = 0
-        for row in rows:
+        counts = {"processed": 0, "delivered": 0, "failed": 0, "dead": 0}
+        for outbox_id in waiting:
+            row = self._claim(outbox_id)
+            if row is None:
+                continue
+            counts["processed"] += 1
             if self._attempt(row):
-                delivered += 1
+                counts["delivered"] += 1
             elif row.status == EmailOutboxStatus.DEAD:
-                dead += 1
+                counts["dead"] += 1
             else:
-                failed += 1
+                counts["failed"] += 1
 
-        logger.info(
-            "Email outbox drained",
-            extra={
-                "processed": len(rows),
-                "delivered": delivered,
-                "failed": failed,
-                "dead": dead,
-            },
+        logger.info("Email outbox drained", extra=counts)
+        return counts
+
+    @staticmethod
+    def _is_free() -> Any:
+        """Waiting to be sent, with no attempt under way."""
+        return and_(
+            EmailOutbox.status.in_(
+                [EmailOutboxStatus.PENDING, EmailOutboxStatus.FAILED]
+            ),
+            or_(
+                EmailOutbox.claimed_until.is_(None),
+                EmailOutbox.claimed_until < datetime.now(UTC),
+            ),
         )
-        return {
-            "processed": len(rows),
-            "delivered": delivered,
-            "failed": failed,
-            "dead": dead,
-        }
+
+    def _claim(self, outbox_id: uuid.UUID) -> EmailOutbox | None:
+        """Take one email to send, unless it is sent or someone else has it.
+
+        The attempt is counted here, before it starts, so an email that kills
+        the process is not tried for ever.
+        """
+        claimed = self._db.execute(
+            update(EmailOutbox)
+            .where(EmailOutbox.id == outbox_id, self._is_free())
+            .values(
+                attempts=EmailOutbox.attempts + 1,
+                claimed_until=datetime.now(UTC) + CLAIM_TIME,
+            )
+            .returning(EmailOutbox.id)
+            .execution_options(synchronize_session=False)
+        ).scalar()
+        self._db.commit()
+        if claimed is None:
+            return None
+        return self._db.get(EmailOutbox, claimed, populate_existing=True)
 
     # Dead-letter queue (operator tooling)
 
@@ -264,6 +392,7 @@ class EmailOutboxService:
             row.status = EmailOutboxStatus.FAILED
             row.attempts = 0
             row.last_error = None
+            row.claimed_until = None
         self._db.commit()
         logger.info(
             "Email outbox dead rows requeued",
@@ -289,93 +418,148 @@ class EmailOutboxService:
 
     def _attempt_in_scope(self, row: EmailOutbox) -> bool:
         """One delivery attempt with durable bookkeeping."""
+        from app.common import tenancy
         from app.lib.email import email_service
+        from app.modules.settings import cache
 
         try:
-            attachments = self._build_attachments(row)
+            if row.attempts > MAX_DELIVERY_ATTEMPTS:
+                raise RuntimeError("The last attempt was interrupted.")
+            if tenancy.organisation_id(self._db) is not None:
+                # The scheduler's worker may hold settings changed since.
+                cache.load(self._db)
             email_service.send_document_email(
                 recipient=row.recipient,
                 subject=row.subject,
                 body_text=row.body_text,
-                attachments=attachments,
+                attachments=self._build_attachments(row),
             )
         except Exception as exc:
-            row.attempts += 1
-            row.last_error = str(exc)[:2000]
-            row.status = (
-                EmailOutboxStatus.DEAD
-                if row.attempts >= MAX_DELIVERY_ATTEMPTS
-                else EmailOutboxStatus.FAILED
-            )
-            self._db.commit()
-            logger.error(
-                "Email outbox delivery failed",
-                exc_info=exc,
-                extra={
-                    "outbox_id": str(row.id),
-                    "attempts": row.attempts,
-                    "status": row.status,
-                },
-            )
+            self._record_failure(row, exc)
             return False
 
-        row.attempts += 1
         row.status = EmailOutboxStatus.SENT
         row.sent_at = datetime.now(UTC)
         row.last_error = None
+        row.claimed_until = None
         self._db.commit()
         return True
+
+    def _record_failure(self, row: EmailOutbox, exc: Exception) -> None:
+        from app.common.exceptions import EmailDeliveryException
+
+        # A failed query leaves the transaction unusable.
+        self._db.rollback()
+        row.last_error = str(exc)[:2000]
+        row.claimed_until = None
+        row.status = (
+            EmailOutboxStatus.DEAD
+            if row.attempts >= MAX_DELIVERY_ATTEMPTS
+            else EmailOutboxStatus.FAILED
+        )
+        self._db.commit()
+        # A provider's message can quote the address, so it stays on the row.
+        from_provider = isinstance(exc, EmailDeliveryException)
+        logger.error(
+            "Email outbox delivery failed",
+            exc_info=None if from_provider else exc,
+            extra={
+                "outbox_id": str(row.id),
+                "attempts": row.attempts,
+                "status": row.status,
+                "error_type": type(exc).__name__,
+            },
+        )
+        if row.status == EmailOutboxStatus.DEAD:
+            self._tell_sender(row)
+
+    def _tell_sender(self, row: EmailOutbox) -> None:
+        """Tell the person who sent the document that it did not arrive.
+
+        A notification has no sender, so a failed one tells nobody.
+        """
+        from app.common import notifications
+
+        if row.sent_by_id is None or row.document_type is None:
+            return
+        outbox_id = row.id
+        try:
+            person = notifications.active_member(self._db, row.sent_by_id)
+            if person is None:
+                return
+            notifications.notify(
+                self._db,
+                person,
+                subject=f"Not delivered: {row.subject}"[:500],
+                lines=[
+                    f'Your email "{row.subject}" to {row.recipient} could not be '
+                    f"delivered after {row.attempts} attempts.",
+                    "Check the address and send it again.",
+                ],
+                path=_PAGES[EmailedDocument(row.document_type)],
+            )
+            self._db.commit()
+        except Exception:
+            # The failure itself is recorded already.
+            self._db.rollback()
+            logger.exception(
+                "Could not notify the sender", extra={"outbox_id": str(outbox_id)}
+            )
 
     def _build_attachments(
         self, row: EmailOutbox
     ) -> list[tuple[str, bytes, str]] | None:
-        """Render the document PDF at delivery time."""
+        """Render the document PDF at delivery time, named by its number."""
         if not row.attach_pdf or row.document_type is None or row.document_id is None:
             return None
+        from app.common.downloads import PDF_MEDIA_TYPE, pdf_file_name
 
-        if row.document_type == "invoice":
-            from app.modules.invoices.service import InvoiceService
-
-            pdf_bytes, invoice = InvoiceService(self._db).generate_pdf_for_download(
-                row.document_id
-            )
-            return [
-                (
-                    f"Invoice_{invoice.invoice_reference}.pdf",
-                    pdf_bytes,
-                    "application/pdf",
-                )
-            ]
-
-        if row.document_type == "quote":
-            from app.modules.quotes.service import QuoteService
-
-            service = QuoteService(self._db)
-            quote = service.get_by_id(row.document_id)
-            return [
-                (
-                    f"Quote_{quote.quote_reference}.pdf",
-                    service.generate_pdf(row.document_id),
-                    "application/pdf",
-                )
-            ]
-
-        if row.document_type == "purchase_order":
-            from app.modules.purchase_orders.service import PurchaseOrderService
-
-            pdf_bytes, purchase_order = PurchaseOrderService(
-                self._db
-            ).generate_pdf_for_download(row.document_id)
-            return [
-                (
-                    f"PurchaseOrder_{purchase_order.po_reference}.pdf",
-                    pdf_bytes,
-                    "application/pdf",
-                )
-            ]
-
-        logger.warning(
-            "Unknown outbox document_type %r; sending without attachment",
-            row.document_type,
+        content, number = self._render(
+            EmailedDocument(row.document_type),
+            row.document_id,
+            (row.statement_start, row.statement_end),
         )
-        return None
+        return [(pdf_file_name(number), content, PDF_MEDIA_TYPE)]
+
+    def _render(
+        self,
+        kind: EmailedDocument,
+        document_id: uuid.UUID,
+        period: tuple[date | None, date | None],
+    ) -> tuple[bytes, str]:
+        """The PDF of the document and its number."""
+        from app.modules.customers.service import CustomerService
+        from app.modules.invoices.service import InvoiceService
+        from app.modules.purchase_orders.service import PurchaseOrderService
+        from app.modules.quotes.service import QuoteService
+        from app.modules.sales_quotes.service import SalesQuoteService
+        from app.modules.vendors.service import VendorService
+
+        db = self._db
+        match kind:
+            case EmailedDocument.INVOICE:
+                pdf, invoice = InvoiceService(db).generate_pdf_for_download(document_id)
+                return pdf, invoice.invoice_reference
+            case EmailedDocument.QUOTE:
+                pdf, quote = QuoteService(db).generate_pdf_for_download(document_id)
+                return pdf, quote.quote_reference
+            case EmailedDocument.PURCHASE_ORDER:
+                pdf, order = PurchaseOrderService(db).generate_pdf_for_download(
+                    document_id
+                )
+                return pdf, order.po_reference
+            case EmailedDocument.SALES_QUOTE:
+                pdf, offer = SalesQuoteService(db).generate_pdf_for_download(
+                    document_id
+                )
+                return pdf, offer.quote_number
+            case EmailedDocument.CUSTOMER_STATEMENT:
+                pdf, account = CustomerService(db).generate_statement_pdf(
+                    document_id, *period
+                )
+                return pdf, account.statement_number
+            case EmailedDocument.VENDOR_STATEMENT:
+                pdf, bills = VendorService(db).generate_statement_pdf(
+                    document_id, *period
+                )
+                return pdf, bills.statement_number

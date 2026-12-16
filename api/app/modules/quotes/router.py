@@ -14,6 +14,7 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.document_email import DocumentEmailDraft
 from app.common.downloads import pdf_download
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
@@ -387,16 +388,32 @@ def mark_quote_as_sent(
     return QuoteResponse.model_validate(quote)
 
 
+@router.get(
+    "/{quote_id}/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The email that would be sent, to check first",
+    responses={404: {"description": "Quote not found"}},
+)
+def get_quote_email_draft(
+    quote_id: UUID, service: QuoteServiceDep
+) -> DocumentEmailDraft:
+    return service.email_draft(quote_id)
+
+
 @router.post(
     "/{quote_id}/send",
     response_model=QuoteSendResponse,
     summary="Send quote via email",
-    description="Send quote to customer via email with PDF attachment.",
+    description=(
+        "Sends the document as a PDF and marks it sent. One already sent can be "
+        "sent again. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
     responses={
         200: {"description": "Quote sent successfully"},
         400: {"description": "Quote already invoiced or customer has no email"},
         404: {"description": "Quote not found"},
-        502: {"description": "Email delivery failed"},
+        429: {"description": "Too many emails in the last hour"},
     },
 )
 def send_quote(

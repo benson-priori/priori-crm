@@ -14,6 +14,7 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.document_email import DocumentEmailDraft
 from app.common.document_filters import STATUSES_HELP, CurrencyFilter
 from app.common.downloads import pdf_download
 from app.common.exchange_rate import ExchangeRateUpdate
@@ -510,16 +511,32 @@ def mark_invoice_as_sent(
     return InvoiceResponse.model_validate(invoice)
 
 
+@router.get(
+    "/{invoice_id}/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The email that would be sent, to check first",
+    responses={404: {"description": "Invoice not found"}},
+)
+def get_invoice_email_draft(
+    invoice_id: UUID, service: InvoiceServiceDep
+) -> DocumentEmailDraft:
+    return service.email_draft(invoice_id)
+
+
 @router.post(
     "/{invoice_id}/send",
     response_model=InvoiceSendResponse,
     summary="Send invoice via email",
-    description="Send invoice to customer via email with PDF attachment.",
+    description=(
+        "Sends the document as a PDF and marks it sent. One already sent can be "
+        "sent again. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
     responses={
         200: {"description": "Invoice sent successfully"},
         400: {"description": "Invoice canceled or customer has no email"},
         404: {"description": "Invoice not found"},
-        502: {"description": "Email delivery failed"},
+        429: {"description": "Too many emails in the last hour"},
     },
 )
 def send_invoice(

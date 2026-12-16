@@ -13,6 +13,11 @@ from fastapi.responses import StreamingResponse
 from app.common.analytics import emit_event
 from app.common.currencies import CurrencyCode
 from app.common.dependencies import CurrentUser, CustomerServiceDep
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentSendRequest,
+    DocumentSendResponse,
+)
 from app.common.downloads import (
     XLSX_MEDIA_TYPE,
     file_download,
@@ -537,6 +542,57 @@ async def download_customer_statement_pdf(
         {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
     return pdf_download(pdf_data, statement.statement_number)
+
+
+@router.get(
+    "/{customer_id}/statement/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The statement email that would be sent, to check first",
+    responses={404: {"description": "Customer not found"}},
+)
+def get_customer_statement_email_draft(
+    customer_id: UUID,
+    service: CustomerServiceDep,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+) -> DocumentEmailDraft:
+    return service.statement_email_draft(
+        customer_id, period_start, period_end, range_preset
+    )
+
+
+@router.post(
+    "/{customer_id}/statement/send",
+    response_model=DocumentSendResponse,
+    summary="Email the statement to the customer",
+    description=(
+        "Sends the statement as a PDF, for the same period parameters as the "
+        "statement. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
+    responses={
+        400: {"description": "No email address, or not a valid one"},
+        404: {"description": "Customer not found"},
+        429: {"description": "Too many emails in the last hour"},
+    },
+)
+def send_customer_statement(
+    customer_id: UUID,
+    service: CustomerServiceDep,
+    body: DocumentSendRequest | None = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+) -> DocumentSendResponse:
+    sent = service.send_statement(
+        customer_id,
+        body or DocumentSendRequest(),
+        period_start,
+        period_end,
+        range_preset,
+    )
+    return DocumentSendResponse(**sent.result("Statement"))
 
 
 @router.get(

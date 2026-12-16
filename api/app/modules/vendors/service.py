@@ -17,7 +17,17 @@ from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from app.common.audit import record_audit_event
 from app.common.currencies import require_enabled
 from app.common.database import assert_version
-from app.common.document_service import ServiceBase, StateMachineMixin
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentMailer,
+    DocumentSendRequest,
+    SentEmail,
+    StatementTotals,
+    statement_body,
+)
+from app.common.document_service import ServiceBase, StateMachineMixin, sender_name
+from app.common.downloads import pdf_file_name
+from app.common.email_outbox import EmailedDocument
 from app.common.exceptions import (
     AppException,
     BadRequestException,
@@ -1234,6 +1244,64 @@ class VendorService(StateMachineMixin, ServiceBase):
         """The statement as a PDF, with its data."""
         statement = self.generate_statement(vendor_id, period_start, period_end, preset)
         return render_pdf(self._db, statement), statement
+
+    def statement_email_draft(
+        self,
+        vendor_id: uuid.UUID,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+    ) -> DocumentEmailDraft:
+        """The statement's email as it would be sent now."""
+        return self._statement_email(
+            self.generate_statement(vendor_id, period_start, period_end, preset)
+        )
+
+    def send_statement(
+        self,
+        vendor_id: uuid.UUID,
+        request: DocumentSendRequest,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+    ) -> SentEmail:
+        """Email the statement to the vendor."""
+        statement = self.generate_statement(vendor_id, period_start, period_end, preset)
+        return DocumentMailer(self._db, self.actor_id).send_statement(
+            EmailedDocument.VENDOR_STATEMENT,
+            self.get_by_id(vendor_id),
+            self._statement_email(statement),
+            request,
+            number=statement.statement_number,
+            period=(statement.period_start, statement.period_end),
+            who="vendor",
+        )
+
+    def _statement_email(self, statement: VendorStatement) -> DocumentEmailDraft:
+        sender, vendor = sender_name(self._db), statement.vendor
+        summary = statement.summary
+        return DocumentEmailDraft(
+            to_email=vendor.email,
+            subject=f"Statement of account {statement.statement_number} from {sender}",
+            body=statement_body(
+                name=vendor.vendor_name,
+                period=(statement.period_start, statement.period_end),
+                sections=[
+                    StatementTotals(
+                        currency=vendor.currency,
+                        opening=summary.opening_balance,
+                        charged=summary.invoiced_amount,
+                        paid=summary.amount_paid,
+                        due=summary.balance_due,
+                    )
+                ],
+                charged_label="Billed",
+                paid_label="Payments made",
+                closing="Please tell us if this differs from your records.",
+                sender=sender,
+            ),
+            attachment_name=pdf_file_name(statement.statement_number),
+        )
 
     def generate_statement_excel(
         self,

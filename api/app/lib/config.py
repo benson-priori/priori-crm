@@ -44,6 +44,9 @@ class Settings(BaseSettings):
     AWS_SECRET_ACCESS_KEY: str = ""
     SES_SENDER_EMAIL: str = "noreply@example.com"
     SES_MAX_RETRIES: int = Field(default=3, ge=1, le=5)
+    # Document emails allowed in an hour, per person and per organisation
+    DOCUMENT_EMAILS_PER_HOUR_PERSON: int = Field(default=60, ge=1, le=1000)
+    DOCUMENT_EMAILS_PER_HOUR_ORGANISATION: int = Field(default=300, ge=1, le=10000)
 
     # CORS
     CORS_ORIGINS: str = (
@@ -224,6 +227,11 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Check if running in production mode."""
         return self.ENVIRONMENT == "production"
+
+    @property
+    def sends_email(self) -> bool:
+        """Only a deployed environment sends real email, whatever keys are set."""
+        return self.ENVIRONMENT in ("staging", "production")
 
     @classmethod
     def generate_secret_key(cls) -> str:

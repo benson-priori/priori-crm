@@ -58,6 +58,7 @@ class ResolvedSettings:
     reports: ReportSettings
     sales_desk: SalesDeskSettings
     security: SecuritySettings
+    organisation_email: str | None = None
 
     @property
     def display_name(self) -> str:
@@ -144,6 +145,7 @@ def load(db: Session, owner_profile_id: uuid.UUID | None = None) -> ResolvedSett
             owner_profile_id=owner_profile_id,
             version=profile.settings_version,
             organisation_name=profile.full_name,
+            organisation_email=profile.email,
             **{key: resolve_section(key, stored.get(key)) for key in _SECTION_FIELDS},
         )
     with _lock:

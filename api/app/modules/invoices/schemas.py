@@ -14,7 +14,9 @@ from pydantic import (
 )
 
 from app.common.currencies import CurrencyCode
+from app.common.document_email import DocumentSendRequest, DocumentSendResponse
 from app.common.document_filters import DocumentFilterParams
+from app.common.email_outbox import EmailStatus
 from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
@@ -471,6 +473,9 @@ class InvoiceResponse(BaseModel):
     due_date: date
 
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
 
     subtotal: Decimal
@@ -547,6 +552,9 @@ class InvoiceSummary(BaseModel):
     due_date: date
 
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
     total_due: Decimal
     balance_due: Decimal
@@ -615,53 +623,12 @@ class InvoiceStatisticsResponse(BaseModel):
 # ACTION SCHEMAS
 
 
-class InvoiceSendRequest(BaseModel):
-    """Schema for sending an invoice via email."""
-
-    to_email: str | None = Field(
-        None,
-        description="Override recipient email (defaults to customer email)",
-        alias="toEmail",
-    )
-
-    subject: str | None = Field(
-        None,
-        max_length=200,
-        description="Email subject (auto-generated if not provided)",
-        alias="subject",
-    )
-
-    body: str | None = Field(
-        None,
-        max_length=5000,
-        description="Email body (uses template if not provided)",
-        alias="body",
-    )
-
-    attach_pdf: bool = Field(
-        default=True, description="Whether to attach invoice PDF", alias="attachPdf"
-    )
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "toEmail": "customer@example.com",
-                "subject": "Invoice IN-0101 from Business Central",
-                "body": "Please find attached your invoice.",
-                "attachPdf": True,
-            }
-        },
-    }
+class InvoiceSendRequest(DocumentSendRequest):
+    """Email the invoice."""
 
 
-class InvoiceSendResponse(BaseModel):
-    """Response after sending an invoice."""
-
+class InvoiceSendResponse(DocumentSendResponse):
     invoice_id: UUID
-    sent_to: str
-    sent_at: datetime
-    message: str = "Invoice sent successfully"
 
 
 class InvoiceMarkSentRequest(BaseModel):

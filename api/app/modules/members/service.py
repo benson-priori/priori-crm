@@ -309,9 +309,9 @@ class MembersService:
                 if inviter is not None
                 else None
             )
-            if settings.ENVIRONMENT == "development" and not settings.AWS_ACCESS_KEY_ID:
+            if settings.is_development:
                 logger.warning(
-                    "DEV MODE - invitation link for %s: %s (email not sent, SES not configured)",
+                    "DEV MODE - invitation link for %s: %s (email not sent)",
                     user.email,
                     link,
                 )

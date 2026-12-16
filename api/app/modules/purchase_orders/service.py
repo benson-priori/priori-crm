@@ -29,6 +29,8 @@ from app.common.analytics import (
 from app.common.audit import record_audit_event, status_value
 from app.common.currencies import require_enabled
 from app.common.database import assert_version
+from app.common.document_email import amount, long_day
+from app.common.document_service import document_settings, sender_name
 from app.common.exceptions import (
     AppException,
     BadRequestException,
@@ -181,8 +183,6 @@ class PurchaseOrderService(PurchaseDocumentService):
 
     def _prefix(self) -> str:
         """The organisation's purchase order prefix (Settings > Documents)."""
-        from app.common.document_service import document_settings
-
         return document_settings(self._db).reference_prefix("purchase_order")
 
     def _owner_defaults(self):
@@ -697,31 +697,15 @@ class PurchaseOrderService(PurchaseDocumentService):
             order, _APPROVED, _SENT, PurchaseOrderStatus.PARTIAL, action="sent"
         )
 
-    def _resolve_recipient(
-        self, purchase_order: PurchaseOrder, to_email: str | None
-    ) -> str:
-        """Resolve the send recipient from the VENDOR (POs are vendor-facing).
+    def _email_on_record(self, purchase_order: PurchaseOrder) -> tuple[str | None, str]:
+        """Orders go to the vendor."""
+        return getattr(purchase_order.vendor, "email", None), "vendor"
 
-        Overrides the customer-based default in DocumentSendMixin. An
-        explicit ``to_email`` (the editable modal field) wins; otherwise the
-        vendor's email is used. A vendor with no email on record blocks Send
-        with a typed 400 (defence in depth behind the disabled UI button).
-        """
-        recipient = to_email or getattr(purchase_order.vendor, "email", None)
-        if not recipient:
-            raise BadRequestException(
-                detail=(
-                    "This vendor has no email address on record, so this "
-                    "purchase order cannot be sent."
-                ),
-                field="to_email",
-            )
-        return recipient
+    def _document_email_reference(self, purchase_order: PurchaseOrder) -> str:
+        return purchase_order.po_reference
 
     def _generate_email_subject(self, purchase_order: PurchaseOrder) -> str:
         """Subject: 'Purchase Order {ref} from {Business Name}'."""
-        from app.common.document_service import sender_name
-
         return (
             f"Purchase Order {purchase_order.po_reference} from {sender_name(self._db)}"
         )
@@ -731,31 +715,22 @@ class PurchaseOrderService(PurchaseDocumentService):
     ) -> str:
         """Vendor-facing plain-text body.
 
-        Overrides the customer-facing DocumentEmailMixin template, which
-        references customer.display_name / due_date / total_due — none of
-        which apply to a vendor-facing PO. The organisation's purchase order
-        email text replaces the closing line.
+        Overrides the customer-facing DocumentEmailMixin template. The
+        organisation's purchase order email text replaces the closing line.
         """
-        from app.common.document_service import sender_name
-
         vendor_name = getattr(purchase_order.vendor, "vendor_name", "")
-        if attached:
-            intro = (
-                f"Please find attached purchase order "
-                f"{purchase_order.po_reference} for "
-                f"{purchase_order.currency} {purchase_order.total}."
-            )
-        else:
-            intro = (
-                f"Please find the details of purchase order "
-                f"{purchase_order.po_reference} for "
-                f"{purchase_order.currency} {purchase_order.total} below."
-            )
+        about = (
+            f"purchase order {purchase_order.po_reference} for "
+            f"{amount(purchase_order.currency, purchase_order.total)}"
+        )
+        intro = (
+            f"Please find attached {about}."
+            if attached
+            else f"Please find the details of {about} below."
+        )
         delivery_line = ""
         if purchase_order.delivery_date is not None:
-            delivery_line = (
-                f"Delivery date: {purchase_order.delivery_date.strftime('%d %B %Y')}\n"
-            )
+            delivery_line = f"Delivery date: {long_day(purchase_order.delivery_date)}\n"
         return f"""\
 Dear {vendor_name},
 
@@ -800,30 +775,16 @@ Best regards,
         The status and the queued email are committed together; delivery is
         tried once here, and the outbox retries it if that fails.
         """
-        recipient, _subject, _body, sent_at, outbox_id = self._prepare_and_mark_sent(
-            po_id, to_email, subject, body, attach_pdf=attach_pdf
-        )
-
-        from app.common.email_outbox import EmailOutbox, EmailOutboxService
-
-        delivered = EmailOutboxService(self._db).deliver_now(outbox_id)
-
-        logger.info(
-            "Sent purchase order: %s",
-            po_id,
-            extra={
-                "po_id": str(po_id),
-                "recipient_email_present": bool(recipient),
-                "attached_pdf": attach_pdf,
-                "delivered": delivered,
-            },
-        )
+        sent = self._send_by_email(po_id, to_email, subject, body, attach_pdf)
+        result = {"purchase_order_id": po_id, **sent.result("Purchase order")}
+        if sent.repeated:
+            return result
 
         # Fire-and-forget analytics. The PO is already SENT and the
         # email durably queued regardless of the first-attempt outcome, so
         # these emits never affect delivery. recipient_email_present is a
         # boolean — the raw address is never sent.
-        if delivered:
+        if sent.delivered:
             # Single scalar read for the vendor id (no joins / full load).
             vendor_id = (
                 self._db.query(PurchaseOrder.vendor_id)
@@ -835,35 +796,21 @@ Best regards,
                 {
                     "po_id": str(po_id),
                     "vendor_id": str(vendor_id) if vendor_id else None,
-                    "recipient_email_present": bool(recipient),
+                    "recipient_email_present": True,
                 },
             )
         else:
             # First attempt failed (row stays queued for retry). Classify the
             # durable last_error into a stable, PII-free category.
-            failed_row = (
-                self._db.query(EmailOutbox).filter(EmailOutbox.id == outbox_id).first()
-            )
-            last_error = getattr(failed_row, "last_error", None)
             emit_event(
                 PurchaseOrderEvent.PO_SEND_FAILED,
                 {
                     "po_id": str(po_id),
-                    "error_reason": sanitize_error_reason(last_error),
+                    "error_reason": sanitize_error_reason(sent.last_error),
                 },
             )
 
-        return {
-            "purchase_order_id": po_id,
-            "sent_to": recipient,
-            "sent_at": sent_at,
-            "message": (
-                "Purchase order sent successfully"
-                if delivered
-                else "Purchase order queued for delivery; the first attempt "
-                "failed and will be retried automatically"
-            ),
-        }
+        return result
 
     # UPDATE
 

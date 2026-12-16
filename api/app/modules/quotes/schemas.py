@@ -13,6 +13,8 @@ from pydantic import (
 )
 
 from app.common.currencies import CurrencyCode
+from app.common.document_email import DocumentSendRequest, DocumentSendResponse
+from app.common.email_outbox import EmailStatus
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
     Currency,
@@ -424,6 +426,9 @@ class QuoteResponse(BaseModel):
     due_date: date
 
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
 
     subtotal: Decimal
@@ -528,6 +533,9 @@ class QuoteSummary(BaseModel):
     due_date: date
 
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
     total_due: Decimal
     total_usd_equivalent: Decimal | None = Field(
@@ -615,53 +623,12 @@ class QuoteStatisticsResponse(BaseModel):
 # ACTION SCHEMAS
 
 
-class QuoteSendRequest(BaseModel):
-    """Schema for sending a quote via email (future feature)."""
-
-    to_email: str | None = Field(
-        None,
-        description="Override recipient email (defaults to customer email)",
-        alias="toEmail",
-    )
-
-    subject: str | None = Field(
-        None,
-        max_length=200,
-        description="Email subject (auto-generated if not provided)",
-        alias="subject",
-    )
-
-    body: str | None = Field(
-        None,
-        max_length=5000,
-        description="Email body (uses template if not provided)",
-        alias="body",
-    )
-
-    attach_pdf: bool = Field(
-        default=True, description="Whether to attach quote PDF", alias="attachPdf"
-    )
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "toEmail": "customer@example.com",
-                "subject": "Quote QT-0101 from Business Central",
-                "body": "Please find attached your quote.",
-                "attachPdf": True,
-            }
-        },
-    }
+class QuoteSendRequest(DocumentSendRequest):
+    """Email the quote."""
 
 
-class QuoteSendResponse(BaseModel):
-    """Response after sending a quote."""
-
+class QuoteSendResponse(DocumentSendResponse):
     quote_id: UUID
-    sent_to: str
-    sent_at: datetime
-    message: str = "Quote sent successfully"
 
 
 class QuoteMarkSentRequest(BaseModel):

@@ -33,6 +33,7 @@ from app.common.dependencies import (
     require_module,
     require_privileged,
 )
+from app.common.document_email import DocumentEmailDraft
 from app.common.document_filters import STATUSES_HELP, CurrencyFilter
 from app.common.downloads import pdf_download
 from app.common.exceptions import BadRequestException
@@ -485,6 +486,19 @@ def cancel_purchase_order(
 ) -> PurchaseOrderResponse:
     service.cancel(po_id, expected_version)
     return _response(service, po_id)
+
+
+@router.get(
+    "/{po_id}/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The email that would be sent, to check first",
+    responses={404: {"description": "Purchase order not found"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_purchase_order_email_draft(
+    po_id: UUID, service: PurchaseOrderServiceDep
+) -> DocumentEmailDraft:
+    return service.email_draft(po_id)
 
 
 @router.post(

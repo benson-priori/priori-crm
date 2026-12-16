@@ -11,7 +11,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.common.document_email import DocumentSendRequest, DocumentSendResponse
 from app.common.document_filters import DocumentFilterParams
+from app.common.email_outbox import EmailStatus
 from app.common.reporting_time import reporting_date
 from app.common.validators import empty_str_to_none as normalize_empty_str
 from app.constants.enums import (
@@ -384,6 +386,9 @@ class PurchaseOrderExpenseResponse(BaseModel):
     expense_date: date
     vendor_reference: str | None = None
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     total_due: Decimal
     balance_due: Decimal
 
@@ -402,6 +407,9 @@ class PurchaseOrderResponse(BaseModel):
     delivery_date: date | None = None
     vendor_reference: str | None = None
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
     is_recurring: bool
 
@@ -464,6 +472,9 @@ class PurchaseOrderSummary(BaseModel):
     delivery_date: date | None = None
     vendor_reference: str | None = None
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
     total: Decimal
     billed_total: Decimal
@@ -531,55 +542,12 @@ class PurchaseOrderFilterParams(DocumentFilterParams[PurchaseOrderStatus]):
 # SEND ACTION SCHEMAS
 
 
-class PurchaseOrderSendRequest(BaseModel):
-    """Payload for sending a purchase order to its vendor by email.
-
-    All fields are optional: ``toEmail`` defaults to the vendor's email
-    (resolved server-side), and ``subject`` / ``body`` fall back to the
-    service-generated vendor-facing template when omitted.
-    """
-
-    to_email: str | None = Field(
-        None,
-        description="Override recipient email (defaults to the vendor email)",
-        alias="toEmail",
-    )
-    subject: str | None = Field(
-        None,
-        max_length=200,
-        description="Email subject (auto-generated if not provided)",
-    )
-    body: str | None = Field(
-        None,
-        max_length=5000,
-        description="Email body (uses the template if not provided)",
-    )
-    attach_pdf: bool = Field(
-        default=True,
-        description="Whether to attach the purchase-order PDF",
-        alias="attachPdf",
-    )
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "toEmail": "vendor@example.com",
-                "subject": "Purchase Order PO-000042 from Business Central",
-                "body": "Please find attached our purchase order.",
-                "attachPdf": True,
-            }
-        },
-    }
+class PurchaseOrderSendRequest(DocumentSendRequest):
+    """Email the purchase order."""
 
 
-class PurchaseOrderSendResponse(BaseModel):
-    """Response returned after sending a purchase order."""
-
+class PurchaseOrderSendResponse(DocumentSendResponse):
     purchase_order_id: UUID
-    sent_to: str
-    sent_at: datetime
-    message: str = "Purchase order sent successfully"
 
 
 # DUPLICATE ACTION SCHEMA

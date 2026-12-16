@@ -11,7 +11,17 @@ from sqlalchemy.orm import contains_eager, lazyload, selectinload
 from app.common.audit import record_audit_event, status_value
 from app.common.currencies import require_enabled
 from app.common.database import assert_version
-from app.common.document_service import ServiceBase
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentMailer,
+    DocumentSendRequest,
+    SentEmail,
+    StatementTotals,
+    statement_body,
+)
+from app.common.document_service import ServiceBase, sender_name
+from app.common.downloads import pdf_file_name
+from app.common.email_outbox import EmailedDocument
 from app.common.exceptions import (
     AppException,
     BadRequestException,
@@ -1644,6 +1654,67 @@ class CustomerService(ServiceBase):
             customer_id, period_start, period_end, preset
         )
         return self._render_pdf(statement), statement
+
+    def statement_email_draft(
+        self,
+        customer_id: uuid.UUID,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+    ) -> DocumentEmailDraft:
+        """The statement's email as it would be sent now."""
+        return self._statement_email(
+            self.generate_statement(customer_id, period_start, period_end, preset)
+        )
+
+    def send_statement(
+        self,
+        customer_id: uuid.UUID,
+        request: DocumentSendRequest,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+    ) -> SentEmail:
+        """Email the statement to the customer."""
+        statement = self.generate_statement(
+            customer_id, period_start, period_end, preset
+        )
+        return DocumentMailer(self._db, self.actor_id).send_statement(
+            EmailedDocument.CUSTOMER_STATEMENT,
+            self.get_by_id(customer_id),
+            self._statement_email(statement),
+            request,
+            number=statement.statement_number,
+            period=(statement.period_start, statement.period_end),
+            who="customer",
+        )
+
+    def _statement_email(self, statement: CustomerStatement) -> DocumentEmailDraft:
+        sender, customer = sender_name(self._db), statement.customer
+        return DocumentEmailDraft(
+            to_email=customer.email,
+            subject=f"Statement of account {statement.statement_number} from {sender}",
+            body=statement_body(
+                name=statement.customer_name,
+                period=(statement.period_start, statement.period_end),
+                sections=[
+                    StatementTotals(
+                        currency=section.currency,
+                        opening=section.summary.opening_balance,
+                        charged=section.summary.invoiced_amount,
+                        paid=section.summary.amount_paid,
+                        due=section.summary.balance_due,
+                    )
+                    for section in statement.sections
+                ],
+                charged_label="Invoiced",
+                paid_label="Payments received",
+                closing=f"Please quote account {customer.customer_code} "
+                "with your payment.",
+                sender=sender,
+            ),
+            attachment_name=pdf_file_name(statement.statement_number),
+        )
 
     def generate_statement_excel(
         self,

@@ -813,7 +813,7 @@ class AuthService:
         self._db.flush()
 
     def _send_password_reset_email(self, recipient: str, raw_token: str) -> None:
-        """Email the password-reset link. Log-only in dev without SES config."""
+        """Email the password-reset link. Log-only in development."""
         from urllib.parse import quote
 
         reset_link = (
@@ -821,10 +821,9 @@ class AuthService:
             f"/reset-password?token={quote(raw_token, safe='')}"
         )
 
-        if settings.ENVIRONMENT == "development" and not settings.AWS_ACCESS_KEY_ID:
+        if settings.is_development:
             logger.warning(
-                "DEV MODE - password reset link for %s: %s (email not sent, "
-                "SES not configured)",
+                "DEV MODE - password reset link for %s: %s (email not sent)",
                 recipient,
                 reset_link,
             )
@@ -926,10 +925,10 @@ class AuthService:
         self._db.flush()
 
     def _send_otp_email(self, recipient: str, otp_code: str) -> None:
-        """Send OTP via email. Log-only in development if SES is not configured."""
-        if settings.ENVIRONMENT == "development" and not settings.AWS_ACCESS_KEY_ID:
+        """Send OTP via email. Log-only in development."""
+        if settings.is_development:
             logger.warning(
-                "DEV MODE - OTP for %s: %s (email not sent, SES not configured)",
+                "DEV MODE - OTP for %s: %s (email not sent)",
                 recipient,
                 otp_code,
             )

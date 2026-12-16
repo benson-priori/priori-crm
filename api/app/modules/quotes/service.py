@@ -482,46 +482,9 @@ class QuoteService(SalesDocumentService):
         body: str | None = None,
         attach_pdf: bool = True,
     ) -> dict[str, Any]:
-        """
-        Send quote via email (two-phase).
-
-        The locked phase (shared DocumentSendMixin._prepare_and_mark_sent)
-        re-reads the row FOR UPDATE, validates, transitions DRAFT -> SENT and
-        commits — releasing the lock. The SES dispatch below then runs with
-        no lock held, so a slow or failing email call can no longer hold a
-        write lock on the quote or pin a pool connection behind network I/O.
-        """
-        recipient, _subject, _body, sent_at, outbox_id = self._prepare_and_mark_sent(
-            quote_id, to_email, subject, body, attach_pdf=attach_pdf
-        )
-
-        # Best-effort immediate delivery, *outside* the row lock; failures
-        # stay queued for the outbox drainer (mirrors send_invoice).
-        from app.common.email_outbox import EmailOutboxService
-
-        delivered = EmailOutboxService(self._db).deliver_now(outbox_id)
-
-        logger.info(
-            "Sent quote: %s",
-            quote_id,
-            extra={
-                "quote_id": str(quote_id),
-                "recipient": recipient,
-                "attached_pdf": attach_pdf,
-                "delivered": delivered,
-            },
-        )
-        return {
-            "quote_id": quote_id,
-            "sent_to": recipient,
-            "sent_at": sent_at,
-            "message": (
-                "Quote sent successfully"
-                if delivered
-                else "Quote queued for delivery; the first attempt failed "
-                "and will be retried automatically"
-            ),
-        }
+        """Email a quote, marking a draft as sent."""
+        sent = self._send_by_email(quote_id, to_email, subject, body, attach_pdf)
+        return {"quote_id": quote_id, **sent.result("Quote")}
 
     def approve_quote(
         self,
