@@ -224,15 +224,14 @@ class TestApiIsolation:
     def test_owners_must_belong_to_the_organisation(self, db):
         """Deals and prospects can only be assigned to the organisation's people."""
         from app.common.exceptions import NotFoundException
-        from app.modules.deals.service import DealService
-        from app.modules.members.service import organisation_member
+        from app.modules.members.service import organisation_member, require_member
 
         beta = create_organisation(db, "Beta", "beta")
         outsider = _person(db, "outsider@alpha.co.ke")  # in the first only
         with tenancy.organisation_scope(beta.id, db):
             assert organisation_member(db, outsider.id) is None
             with pytest.raises(NotFoundException):
-                DealService(db)._validate_owner(outsider.id)
+                require_member(db, outsider.id)
         assert organisation_member(db, outsider.id).id == outsider.id
 
 

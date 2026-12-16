@@ -21,6 +21,7 @@ response is sent. These tests pin:
   and the deal immediately readable by the next request's fresh session.
 """
 
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
@@ -33,12 +34,11 @@ from fastapi.testclient import TestClient
 import app.common.database as database_module
 from app.common.dependencies import get_current_user
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import CustomerType, UserRole
+from app.constants.enums import UserRole
 from app.main import app as main_app
 from app.modules.auth.models import User
-from app.modules.customers.schemas import CustomerCreate
-from app.modules.customers.service import CustomerService
 from tests.conftest import TestingSessionLocal
+from tests.desk import make_company
 
 # ---------------------------------------------------------------------------
 # Shared probes
@@ -182,8 +182,8 @@ def test_get_db_publishes_session_on_request_state(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _seed_owner_and_customer():
-    """Create an owner + customer (both billing profiles) and COMMIT them."""
+def _seed_owner_and_company():
+    """Create an owner and a company and COMMIT them."""
     session = TestingSessionLocal()
     try:
         owner = User(
@@ -195,19 +195,9 @@ def _seed_owner_and_customer():
         )
         session.add(owner)
         session.flush()
-        customer = CustomerService(session).create(
-            CustomerCreate(
-                customer_type=CustomerType.BUSINESS,
-                company_name="Baraka Logistics",
-                first_name="Alice",
-                last_name="Wanjiru",
-                email=f"{uuid4().hex[:10]}@baraka.co.ke",
-                phone="+254720114220",
-                country="KE",
-            )
-        )
+        company = make_company(session, "Baraka Logistics")
         session.commit()
-        return owner.id, customer.id
+        return owner.id, company.id
     finally:
         session.close()
 
@@ -222,7 +212,7 @@ def test_create_deal_commits_before_response_and_is_immediately_readable(
     the POST's transaction was actually committed — and the probe pins that
     the commit happened before the 201 started leaving the server.
     """
-    owner_id, customer_id = _seed_owner_and_customer()
+    owner_id, company_id = _seed_owner_and_company()
 
     events: list = []
 
@@ -247,13 +237,12 @@ def test_create_deal_commits_before_response_and_is_immediately_readable(
             created = client.post(
                 "/api/v1/deals",
                 json={
-                    "customerId": str(customer_id),
+                    "companyId": str(company_id),
                     "ownerId": str(owner_id),
-                    "product": "Microsoft 365 Business Premium",
-                    "seats": 45,
+                    "name": "Business Premium rollout",
                     "value": str(Decimal("11880.00")),
                     "currency": "USD",
-                    "note": "Read-after-write regression check.",
+                    "expectedClose": str(date.today() + timedelta(days=30)),
                 },
             )
             assert created.status_code == 201, created.text

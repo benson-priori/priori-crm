@@ -17,7 +17,6 @@ from app.modules.customers.schemas import CustomerUpdate
 from app.modules.customers.service import CustomerService
 from app.modules.deals.quotes_integration import DealQuoteService
 from app.modules.deals.schemas import (
-    DealCreate,
     DealQuoteCreateRequest,
     DealQuoteLineInput,
     DealUpdate,
@@ -34,6 +33,7 @@ from app.modules.settings.models import OrganisationSettingsHistory
 from app.modules.settings.sections import CurrencySettings
 from app.modules.vendors.schemas import VendorUpdate
 from app.modules.vendors.service import VendorService
+from tests import desk
 from tests.conftest import auth_headers, create_organisation, seed_design_catalogue
 from tests.purchase_helpers import (
     bill,
@@ -84,17 +84,7 @@ def profiles(db, customer) -> dict:
 
 
 def make_deal(db, owner, customer, currency):
-    return DealService(db, current_user=owner).create(
-        DealCreate(
-            customer_id=customer.id,
-            owner_id=owner.id,
-            product="Microsoft 365 Business Basic",
-            seats=1,
-            value=D("1000.00"),
-            currency=currency,
-        ),
-        user_id=owner.id,
-    )
+    return desk.make_deal(db, owner, customer, currency=currency)
 
 
 # The setting
@@ -338,7 +328,7 @@ def test_turning_a_currency_off_stops_new_and_keeps_old(db, admin, save):
         customer.id, CustomerUpdate(city="Berlin", currency="EUR"), customer.version
     )
     DealService(db, current_user=admin).update(
-        deal.id, DealUpdate(seats=3, currency="EUR"), deal.version
+        deal.id, DealUpdate(value=3, currency="EUR"), deal.version
     )
 
 
@@ -421,8 +411,8 @@ def test_reports_keep_each_currency_apart_and_vat_converts(client, db, admin, sa
     assert D(get("vat", "EUR")["sales_by_tax_type"][0]["taxable_value"]) == 10
 
     assert "not one of your organisation" in get("sales", "GBP", 422)["error"]
-    for path in ("dashboard", "pipeline/overview"):
-        url = f"/api/v1/sales-desk/{path}"
+    for path in ("sales-desk/dashboard", "deals/summary"):
+        url = f"/api/v1/{path}"
         for currency, status in (("EUR", 200), ("GBP", 422)):
             response = client.get(
                 url, params={"currency": currency}, headers=auth_headers(admin)

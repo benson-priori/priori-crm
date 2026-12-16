@@ -7,7 +7,7 @@ a Sales Desk pipeline with deals in every stage plus won/lost/parked outcomes.
 
 Built THROUGH THE SERVICE LAYER wherever a status is reached by a real
 transition (mark_as_sent, approve_quote, convert_to_invoice, record_payment,
-cancel, advance_stage, close, park, ...), so every invariant those methods
+cancel, move, close, park, ...), so every invariant those methods
 enforce (reference numbers, owner snapshots, optimistic-lock version bumps,
 audit rows) is exercised exactly as in production.
 
@@ -68,6 +68,7 @@ from app.common.database import get_db_context
 from app.common.reporting_time import reporting_date
 from app.common.security import hash_password
 from app.constants.enums import (
+    DealStage,
     Currency,
     CustomerStatus,
     CustomerType,
@@ -92,6 +93,7 @@ from app.lib.config import settings
 # name ('Vendor')` at import time, not at call time, which is what made this
 # fail immediately on the very first service import.
 from app.modules.auth.models import User
+from app.modules.companies.models import Company
 from app.modules.customers.models import Customer
 from app.modules.deals.models import Deal
 from app.modules.expenses.models import Expense
@@ -102,9 +104,11 @@ from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.quotes.models import Quote
 from app.modules.vendors.models import Vendor
 
+from app.modules.companies.schemas import CompanyCreate
+from app.modules.companies.service import CompanyService
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
-from app.modules.deals.schemas import DealCreate
+from app.modules.deals.schemas import DealCloseRequest, DealCreate
 from app.modules.deals.service import DealService
 from app.modules.expenses.schemas import (
     ExpenseCreate,
@@ -150,13 +154,8 @@ PRODUCTS = [
     "Microsoft Teams Essentials",
 ]
 
-WON_REASONS = [
-    "Price & packaging",
-    "Relationship / trust",
-    "Product fit",
-    "Migration & support offer",
-    "Faster response than competitor",
-]
+PROSPECTS = ["Baraka Foods", "Savanna Tours", "Mwangaza Schools"]
+
 LOST_REASONS = [
     "Price too high",
     "Lost to competitor",
@@ -741,90 +740,79 @@ def _seed_expenses(db, vendors: list[Vendor]) -> list[Expense]:
 
 
 # --------------------------------------------------------------------------
-# Deals — open (every stage), won, lost, parked (future pipeline)
+# Companies and deals — open (every stage), won, lost, parked
 # --------------------------------------------------------------------------
 
 
-def _seed_deals(db, customers: list[Customer], reps: list[User]) -> list[Deal]:
-    business = [
-        c
-        for c in customers
-        if c.customer_type == CustomerType.BUSINESS
-        and c.status == CustomerStatus.ACTIVE
+def _seed_companies(db, customers: list[Customer], reps: list[User]) -> list[Company]:
+    """A company for every active business, and a few prospects."""
+    companies = [
+        CompanyService(db, current_user=_RNG.choice(reps)).create(
+            CompanyCreate(customer_id=customer.id)
+        )
+        for customer in customers
+        if customer.customer_type == CustomerType.BUSINESS
+        and customer.status == CustomerStatus.ACTIVE
     ]
+    companies += [
+        CompanyService(db, current_user=rep).create(
+            CompanyCreate(name=name, currency=Currency.KES, owner_id=rep.id)
+        )
+        for name, rep in zip(PROSPECTS, reps * len(PROSPECTS), strict=False)
+    ]
+    return companies
+
+
+def _seed_deals(db, companies: list[Company], reps: list[User]) -> list[Deal]:
     deals: list[Deal] = []
 
-    def _rep_service(rep: User) -> DealService:
-        return DealService(db, current_user=rep)
-
-    def _new_deal(customer, rep) -> Deal:
-        return _rep_service(rep).create(
+    def _new_deal(stage: DealStage = DealStage.ACTIVATION) -> tuple[Deal, DealService]:
+        company = _RNG.choice(companies)
+        rep = _RNG.choice(reps)
+        service = DealService(db, current_user=rep)
+        deal = service.create(
             DealCreate(
-                customer_id=customer.id,
+                company_id=company.id,
                 owner_id=rep.id,
-                product=_RNG.choice(PRODUCTS),
-                seats=_RNG.randint(5, 200),
+                name=f"{_RNG.choice(PRODUCTS)} for {_RNG.randint(5, 200)} people",
                 value=Decimal(_RNG.randint(20, 500) * 1000),
                 currency=_RNG.choice([Currency.KES, Currency.USD]),
+                expected_close=TODAY + timedelta(days=_RNG.randint(-10, 90)),
+                stage=stage,
             ),
             user_id=rep.id,
         )
+        deals.append(deal)
+        return deal, service
 
-    # Open deals spread across every pipeline stage (3 per stage).
+    # Open deals: three in every stage.
     for _ in range(3):
-        for advances in range(4):  # 0..3 advances -> activation..negotiation
-            customer = _RNG.choice(business)
-            rep = _RNG.choice(reps)
-            deal = _new_deal(customer, rep)
-            svc = _rep_service(rep)
-            for _step in range(advances):
-                svc.advance_stage(deal.id, note="Progressing through discovery calls.")
-            deals.append(deal)
+        for stage in DealStage:
+            _new_deal(stage)
 
-    # Won deals (also exercises the automatic Onboarding creation).
+    # Won deals, which also start onboardings, and lost ones.
     for _ in range(6):
-        customer = _RNG.choice(business)
-        rep = _RNG.choice(reps)
-        deal = _new_deal(customer, rep)
-        svc = _rep_service(rep)
-        for _step in range(_RNG.randint(0, 3)):
-            svc.advance_stage(deal.id, note="Progressing through discovery calls.")
-        svc.close(
-            deal.id,
-            result="won",
-            reason=_RNG.choice(WON_REASONS),
-            note="Closed won — contract signed.",
-        )
-        deals.append(deal)
-
-    # Lost deals.
+        deal, service = _new_deal(_RNG.choice(list(DealStage)))
+        service.close(deal.id, DealCloseRequest(result="won", note="Contract signed."))
     for _ in range(6):
-        customer = _RNG.choice(business)
-        rep = _RNG.choice(reps)
-        deal = _new_deal(customer, rep)
-        svc = _rep_service(rep)
-        for _step in range(_RNG.randint(0, 3)):
-            svc.advance_stage(deal.id, note="Progressing through discovery calls.")
-        svc.close(
+        deal, service = _new_deal(_RNG.choice(list(DealStage)))
+        service.close(
             deal.id,
-            result="lost",
-            reason=_RNG.choice(LOST_REASONS),
-            note="Closed lost — prospect went quiet.",
+            DealCloseRequest(
+                result="lost",
+                reason=_RNG.choice(LOST_REASONS),
+                note="Prospect went quiet.",
+            ),
         )
-        deals.append(deal)
 
     # Parked (future pipeline / prospects to re-engage).
     for _ in range(5):
-        customer = _RNG.choice(business)
-        rep = _RNG.choice(reps)
-        deal = _new_deal(customer, rep)
-        svc = _rep_service(rep)
-        svc.park(
+        deal, service = _new_deal()
+        service.park(
             deal.id,
             parked_until=TODAY + timedelta(days=_RNG.randint(7, 45)),
             note="Budget freeze — re-engage next quarter.",
         )
-        deals.append(deal)
 
     db.flush()
     logger.info("Deals ready: %d", len(deals))
@@ -958,7 +946,7 @@ def seed_staging_demo() -> None:
         purchase_orders = _seed_purchase_orders(db, vendors)
         expenses = _seed_expenses(db, vendors)
 
-        deals = _seed_deals(db, customers, reps)
+        deals = _seed_deals(db, _seed_companies(db, customers, reps), reps)
 
         _backdate_timestamps(
             db, customers, vendors, quotes, invoices, purchase_orders, expenses, deals

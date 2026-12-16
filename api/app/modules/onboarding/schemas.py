@@ -1,8 +1,7 @@
 """Pydantic schemas for the Sales Desk onboarding API.
 
 Response field names are the frontend's screen contract (issue #41 /
-Onboarding.svg): the UI renders ``plan_label`` ("{product} · {seats}
-seats"), the server-computed ``percent_complete`` and the
+Onboarding.svg): the UI renders ``plan_label``, the server-computed ``percent_complete`` and the
 ``tasks_completed`` / ``tasks_total`` ("N of 7 tasks complete") counts
 verbatim and never computes them. Every mutation returns the full updated
 record so the UI's optimistic update (#48) can reconcile.
@@ -35,10 +34,10 @@ class OnboardingResponse(BaseModel):
 
     id: UUID
     deal_id: UUID
-    customer_id: UUID
+    company_id: UUID
     company_name: str
     plan_label: str = Field(
-        description="Plan line captured at creation: '{product} · {seats} seats'"
+        description="What is being delivered: the name of the deal when it was won"
     )
 
     percent_complete: int = Field(

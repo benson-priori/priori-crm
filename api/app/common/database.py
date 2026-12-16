@@ -148,7 +148,8 @@ def lock_rows[Row: "Base"](db: Session, model: type[Row], *ids: uuid.UUID) -> li
         .filter(row_id.in_(set(ids)))
         .order_by(row_id)
         .populate_existing()
-        .with_for_update(key_share=True)
+        # Only this table: a model may eagerly join others.
+        .with_for_update(key_share=True, of=model)
         .all()
     )
 

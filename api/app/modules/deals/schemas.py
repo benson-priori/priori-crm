@@ -1,203 +1,172 @@
-"""Pydantic schemas for the Sales Desk deals API.
-
-Response field names are the frontend's screen contract (issue #39): the
-UI renders ``age_days`` / ``idle_days`` / ``weighted_value``, the latest
-record and the full stage history verbatim and never computes them.
-"""
+"""Request and response models for Sales Desk deals."""
 
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
+from pydantic.alias_generators import to_camel
 
 from app.common.currencies import CurrencyCode
 from app.constants.enums import (
     BillingPeriod,
-    DealHygieneBucket,
+    DealActivityType,
+    DealCloseWindow,
+    DealFocus,
     DealLostReason,
     DealStage,
     DealStatus,
-    DealTab,
-    DealWonReason,
+    FollowUpType,
+    LoggedActivityType,
     QuoteDisplayStatus,
     QuoteStatus,
 )
-
-#: Drawer copy — the single validation message for note-less transitions.
-NOTE_REQUIRED_MESSAGE = "A note is required to advance or close."
+from app.modules.members.schemas import PersonResponse
 
 
-def _require_non_empty_note(value: str) -> str:
-    """Strip and reject blank notes (422 via request validation)."""
-    stripped = value.strip()
-    if not stripped:
-        raise ValueError(NOTE_REQUIRED_MESSAGE)
-    return stripped
+class _Request(BaseModel):
+    model_config = ConfigDict(alias_generator=to_camel, populate_by_name=True)
 
 
-# REQUEST SCHEMAS
+def _text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Write a short note")
+    return value.strip()
 
 
-class DealCreate(BaseModel):
-    """Request body for creating a new deal."""
+class FollowUp(_Request):
+    """The next contact planned on a deal."""
 
-    customer_id: UUID = Field(
-        ..., description="Customer (company) this deal belongs to", alias="customerId"
+    date: date
+    type: FollowUpType = FollowUpType.CALL
+    note: str | None = Field(None, max_length=500, description="What needs to happen")
+
+
+class _DealFields(_Request):
+    description: str | None = Field(None, max_length=5000)
+    probability: int | None = Field(
+        None,
+        ge=0,
+        le=100,
+        strict=True,
+        description="Chance of winning in percent; null uses the stage's",
     )
-    owner_id: UUID = Field(
-        ..., description="Sales rep who owns this deal", alias="ownerId"
-    )
-    product: str = Field(
-        ...,
-        min_length=1,
-        max_length=255,
-        description="Product being sold",
-    )
-    seats: int = Field(..., gt=0, description="Number of seats/licences")
-    # Optional at creation: a deal is often opened before it is priced.
-    # Defaults to 0 rather than None so the column stays NOT NULL and reports
-    # summing pipeline value need no None handling. Trade-off: a deal worth 0
-    # and one not yet priced are indistinguishable.
+
+    @field_validator("name", check_fields=False)
+    @classmethod
+    def _name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        if not value.strip():
+            raise ValueError("Give the opportunity a name")
+        return value.strip()
+
+
+class DealCreate(_DealFields):
+    """A new deal. It starts open."""
+
+    company_id: UUID
+    owner_id: UUID = Field(description="Sales rep")
+    name: str = Field(max_length=255, description="What is being sold")
     value: Decimal = Field(
         Decimal("0"),
         ge=0,
+        max_digits=15,
         decimal_places=2,
-        description="Annual deal value (ARR) in the deal currency; 0 when not yet priced",
+        description="Annual value in the deal's currency; 0 when not priced yet",
     )
-    currency: CurrencyCode = Field(
-        ...,
-        description=(
-            "Deal currency; must be turned on for the organisation. The "
-            "customer gets a billing profile in it if they have none"
-        ),
-    )
-    note: str | None = Field(
-        None,
-        max_length=5000,
-        description="Optional first stage-record note; defaults to 'Deal created.'",
-    )
-
-    model_config = {"populate_by_name": True}
-
-
-class DealUpdate(BaseModel):
-    """Request body for updating an open/parked deal's commercial fields."""
-
-    owner_id: UUID | None = Field(None, alias="ownerId")
-    product: str | None = Field(None, min_length=1, max_length=255)
-    seats: int | None = Field(None, gt=0)
-    value: Decimal | None = Field(None, ge=0, decimal_places=2)
     currency: CurrencyCode | None = Field(
         None,
         description=(
-            "New deal currency; must be turned on for the organisation. The "
+            "Defaults to the company's. Must be turned on. A company that is a "
             "customer gets a billing profile in it if they have none"
         ),
     )
+    expected_close: date
+    stage: DealStage = DealStage.ACTIVATION
+    follow_up: FollowUp | None = None
 
-    model_config = {"populate_by_name": True}
+
+class DealUpdate(_DealFields):
+    """Change a deal. Only the fields sent are changed."""
+
+    company_id: UUID | None = Field(None, description="Locked once it has a quote")
+    owner_id: UUID | None = None
+    name: str | None = Field(None, max_length=255)
+    value: Decimal | None = Field(None, ge=0, max_digits=15, decimal_places=2)
+    currency: CurrencyCode | None = Field(
+        None, description="Locked once the deal has a quote"
+    )
+    expected_close: date | None = None
+    stage: DealStage | None = None
 
 
-class DealAdvanceRequest(BaseModel):
-    """Request body for advancing a deal one stage. The note is mandatory."""
+class DealStageRequest(_Request):
+    stage: DealStage
 
-    note: str = Field(
-        ...,
-        max_length=5000,
-        description=NOTE_REQUIRED_MESSAGE,
+
+class DealActivityCreate(_Request):
+    """Something that happened on the deal, today or earlier."""
+
+    type: LoggedActivityType = LoggedActivityType.NOTE
+    note: str = Field(max_length=5000, description="What happened")
+    activity_date: date | None = Field(None, description="Defaults to today")
+    follow_up: FollowUp | None = Field(
+        None,
+        description=(
+            "The next follow-up: a new one, or null when there is none left. "
+            "Leave it out to keep the one planned"
+        ),
     )
 
-    _validate_note = field_validator("note")(_require_non_empty_note)
+    _note = field_validator("note")(_text)
 
 
-class DealActivityCreate(BaseModel):
-    """Request body for logging an activity at the current stage."""
+class DealCloseRequest(_Request):
+    """Win or lose a deal. Losing one needs a reason."""
 
-    note: str = Field(
-        ...,
-        max_length=5000,
-        description="What happened — every stage keeps a record",
-    )
-
-    _validate_note = field_validator("note")(_require_non_empty_note)
-
-
-class DealCloseRequest(BaseModel):
-    """Request body for closing a deal won or lost.
-
-    The reason must come from the enumerated won/lost list matching the
-    result, and the note is mandatory.
-    """
-
-    result: Literal["won", "lost"] = Field(
-        ..., description="Close outcome: won or lost"
-    )
-    reason: str = Field(
-        ...,
-        max_length=50,
-        description="Main reason we won/lost (enumerated list)",
-    )
-    note: str = Field(
-        ...,
-        max_length=5000,
-        description=NOTE_REQUIRED_MESSAGE,
-    )
-
-    _validate_note = field_validator("note")(_require_non_empty_note)
+    result: Literal["won", "lost"]
+    reason: DealLostReason | None = Field(None, description="Why it was lost")
+    note: str | None = Field(None, max_length=5000)
 
     @model_validator(mode="after")
-    def validate_reason_matches_result(self) -> "DealCloseRequest":
-        allowed = DealWonReason if self.result == "won" else DealLostReason
-        values = [m.value for m in allowed]
-        if self.reason not in values:
-            raise ValueError(
-                f"'{self.reason}' is not a valid {self.result} reason. "
-                f"Allowed: {values}"
-            )
+    def _reason_when_lost(self) -> "DealCloseRequest":
+        if self.result == "lost" and self.reason is None:
+            raise ValueError("Choose why the deal was lost")
+        if self.result == "won" and self.reason is not None:
+            raise ValueError("Only a lost deal has a reason")
         return self
 
 
-class DealParkRequest(BaseModel):
-    """Request body for parking a deal into the future pipeline."""
+class DealParkRequest(_Request):
+    """Move a deal to the future pipeline until a later date."""
 
-    parked_until: date = Field(
-        ...,
-        description="Re-engage date (must be in the future)",
-        alias="parkedUntil",
-    )
-    note: str = Field(
-        ...,
-        max_length=5000,
-        description="Why the deal is parked — every stage keeps a record",
-    )
+    parked_until: date = Field(description="Day to pick it up again, after today")
+    note: str = Field(max_length=5000, description="Why it waits")
 
-    _validate_note = field_validator("note")(_require_non_empty_note)
-
-    model_config = {"populate_by_name": True}
+    _note = field_validator("note")(_text)
 
 
 class DealFilterParams(BaseModel):
-    """List filters for the pipeline (tab, owner, customer, hygiene, search)."""
+    """What narrows the pipeline list, its counts, its totals and its export."""
 
-    tab: DealTab = DealTab.ALL
     owner_id: UUID | None = None
-    customer_id: UUID | None = None
-    hygiene: DealHygieneBucket | None = None
-    show_closed: bool = True
+    company_id: UUID | None = None
+    stage: DealStage | None = None
+    currency: str | None = None
+    close: DealCloseWindow | None = None
+    focus: DealFocus | None = None
     search: str | None = None
 
 
-# RESPONSE SCHEMAS
-
-
-class DealOwnerResponse(BaseModel):
-    """Owner as the deal list renders it: id, name, initials."""
-
-    id: UUID
-    name: str
-    initials: str
+# Responses
 
 
 class DealBillingProfileResponse(BaseModel):
@@ -216,90 +185,126 @@ class DealBillingProfileResponse(BaseModel):
 
 
 class DealActivityResponse(BaseModel):
-    """One stage-record entry (stage label, ISO date, note)."""
+    """One line of the deal's history."""
 
     id: UUID
-    stage_label: str
+    type: DealActivityType
+    stage_label: str = Field(description="Where the deal stood at the time")
     note: str
     activity_date: date
-    author_id: UUID | None
+    author: PersonResponse | None = Field(description="Null: written by the system")
     created_at: datetime
 
-    model_config = {"from_attributes": True}
+
+class DealCompany(BaseModel):
+    id: UUID
+    name: str
+    contact: str | None
+    customer_id: UUID | None = Field(description="Null: not a customer yet")
 
 
-class DealResponse(BaseModel):
-    """A deal exactly as the pipeline list and drawer consume it.
+class FollowUpResponse(BaseModel):
+    date: date
+    type: FollowUpType
+    note: str | None
+    overdue: bool
 
-    ``age_days``, ``idle_days``, ``weighted_value``, ``latest_record`` and
-    ``stage_history`` are server-computed — the UI never derives them.
-    """
+
+class DealSummaryRow(BaseModel):
+    """A deal as the pipeline lists it. Every derived value is worked out here."""
 
     id: UUID
-    customer_id: UUID
-    company_name: str
-    owner: DealOwnerResponse
-    product: str
-    seats: int
+    deal_number: str
+    name: str
+    company: DealCompany
+    owner: PersonResponse
     value: Decimal
     currency: str
-
     stage: DealStage
-    stage_index: int = Field(description="1-based stage position (Stage N of 5)")
-    stage_total: int = Field(description="Total pipeline steps the UI renders (5)")
     stage_label: str
     status: DealStatus
-
-    parked_until: date | None
-    resume_stage: DealStage | None
+    probability: Decimal = Field(
+        description="Chance of winning in percent: 100 won, 0 lost"
+    )
+    probability_override: int | None = Field(
+        description="Set by hand; null when the stage's is used"
+    )
+    weighted_value: Decimal = Field(description="Value times the probability")
+    expected_close: date | None = Field(
+        description="Null only on deals from before a close date was asked for"
+    )
+    close_overdue: bool
+    follow_up: FollowUpResponse | None
+    last_activity_on: date
+    last_activity_type: DealActivityType | None
+    idle_days: int = Field(description="Days since it was last worked on")
+    is_stalled: bool = Field(description="Open and untouched for over 14 days")
+    is_high_value: bool
+    needs_attention: bool = Field(
+        description="Stalled, or past its close or follow-up date"
+    )
+    closed_on: date | None
     close_reason: str | None
     close_note: str | None
-    closed_at: datetime | None
-
-    age_days: int = Field(
-        description="Days since the first record (UI: 'Nd in pipeline' / 'Nd total')"
-    )
-    idle_days: int = Field(
-        description="Days since the latest record (UI: 'Last activity Nd ago')"
-    )
-    weighted_value: Decimal | None = Field(
-        description=(
-            "value x stage probability while the deal is in play; "
-            "null once closed (UI renders '—')"
-        )
-    )
-
-    latest_record: DealActivityResponse | None
-    stage_history: list[DealActivityResponse]
-
-    billing_profile: DealBillingProfileResponse | None = Field(
-        description=(
-            "Customer billing profile matching the deal currency "
-            "(drawer billing line); null if the customer has none"
-        )
-    )
-
-    quotes: list["DealQuoteSummary"] = Field(
-        default_factory=list,
-        description=(
-            "Quotes created from this deal (deal-detail embed only; empty "
-            "on list responses). Quotes survive deal closure unchanged."
-        ),
-    )
-
+    parked_until: date | None
+    resume_stage: DealStage | None
     created_at: datetime
     updated_at: datetime
     version: int
 
 
-class DealStatusCounts(BaseModel):
-    """Tab header counts: All (6) · Open (4) · Won (1) · Lost (1)."""
+class DealResponse(DealSummaryRow):
+    """A deal in full."""
 
+    description: str | None
+    activities: list[DealActivityResponse] = Field(description="Newest first")
+    has_quotes: bool = Field(
+        description="It has a quote, so its company and currency are fixed"
+    )
+    billing_profile: DealBillingProfileResponse | None = Field(
+        description="How the customer is billed in this currency, once it is one"
+    )
+    quotes: list["DealQuoteSummary"] = Field(
+        description="Business Central quotes of this deal, newest first"
+    )
+
+
+class DealStageTotal(BaseModel):
+    stage: DealStage
+    stage_label: str
+    deal_count: int
+    value: Decimal
+    weighted_value: Decimal
+
+
+class DealAttentionCounts(BaseModel):
+    """How many open deals each focus filter would show."""
+
+    attention: int
+    high_value: int
+    follow_up_overdue: int
+    closing_soon: int
+    stalled: int
+
+
+class DealPipelineSummary(BaseModel):
+    """The pipeline header, in one currency and over the filters sent."""
+
+    currency: str
     all: int
     open: int
     won: int
     lost: int
     parked: int
+    open_value: Decimal
+    weighted_value: Decimal
+    stages: list[DealStageTotal]
+    attention: DealAttentionCounts = Field(
+        description="Ignores the focus filter, so its choices keep their counts"
+    )
+    open_by_currency: dict[str, int] = Field(
+        description="Open deals in each currency, whatever currency was asked for"
+    )
 
 
 # QUOTES INTEGRATION (issue #44) — Sales Desk front-end over the EXISTING

@@ -31,11 +31,9 @@ from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
 from app.modules.deals.quotes_integration import DealQuoteService
 from app.modules.deals.schemas import (
-    DealCreate,
     DealQuoteCreateRequest,
     DealQuoteLineInput,
 )
-from app.modules.deals.service import DealService
 from app.modules.expenses.models import ExpenseLineItem
 from app.modules.invoices.models import InvoiceLineItem
 from app.modules.invoices.service import InvoiceService
@@ -51,6 +49,7 @@ from tests.conftest import (
     create_organisation,
     seed_design_catalogue,
 )
+from tests.desk import make_deal
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
@@ -118,21 +117,6 @@ def _owner(db) -> User:
     db.add(user)
     db.flush()
     return user
-
-
-def _deal(db, owner, customer, **overrides):
-    data = dict(
-        customer_id=customer.id,
-        owner_id=owner.id,
-        product="Microsoft 365 Business Premium",
-        seats=45,
-        value=Decimal("11880.00"),
-        currency="USD",
-    )
-    data.update(overrides)
-    return DealService(db, current_user=owner).create(
-        DealCreate(**data), user_id=owner.id
-    )
 
 
 @pytest.fixture
@@ -381,7 +365,7 @@ class TestDealDesk:
 
     def test_a_usd_quote_uses_the_list_price_and_stores_the_product(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         quote = self._quote(
             db,
             owner,
@@ -394,7 +378,7 @@ class TestDealDesk:
 
     def test_a_kes_quote_converts_the_usd_list_price(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db), currency="KES")
+        deal = make_deal(db, owner, _customer(db), currency="KES")
         quote = self._quote(
             db,
             owner,
@@ -408,7 +392,7 @@ class TestDealDesk:
 
     def test_the_catalogue_price_is_the_organisations_own(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         self.products["Microsoft 365 E3"].usd_price = Decimal("40.00")
         db.commit()
         quote = self._quote(
@@ -418,7 +402,7 @@ class TestDealDesk:
 
     def test_annual_billing_applies_the_discount_to_the_table_price(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         quote = self._quote(
             db,
             owner,
@@ -432,7 +416,7 @@ class TestDealDesk:
 
     def test_the_id_wins_over_the_name_after_a_rename(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         product = self.products["Microsoft 365 E3"]
         product.name = "Microsoft 365 E3 (2027)"
         db.commit()
@@ -450,7 +434,7 @@ class TestDealDesk:
 
     def test_a_name_match_ignores_case_and_spaces(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         quote = self._quote(
             db, owner, deal, DealQuoteLineInput(product="  microsoft 365 e3 ", seats=1)
         )
@@ -458,7 +442,7 @@ class TestDealDesk:
 
     def test_an_inactive_product_is_rejected_listing_the_active_ones(self, db):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         self.products["Microsoft 365 E3"].status = "inactive"
         db.commit()
         with pytest.raises(
@@ -475,7 +459,7 @@ class TestDealDesk:
         self, db
     ):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         product = self.products["Microsoft 365 E3"]
         product.status = "inactive"
         db.commit()
@@ -493,7 +477,7 @@ class TestDealDesk:
         beta = create_organisation(db, "Beta", "beta")
         owner = _owner(db)
         customer = _customer(db)
-        deal = _deal(db, owner, customer)
+        deal = make_deal(db, owner, customer)
         with tenancy.organisation_scope(beta.id, db):
             assert catalogue.active_products(db) == []
             assert catalogue.first_active_name(db) is None
@@ -502,7 +486,7 @@ class TestDealDesk:
 
     def test_the_preview_reports_the_resolved_product(self, client, db, actor):
         owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         product = self.products["Microsoft 365 E3"]
         resp = client.post(
             f"/api/v1/deals/{deal.id}/quotes/preview",

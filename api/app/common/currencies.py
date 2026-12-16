@@ -49,6 +49,7 @@ def require_enabled(db: Session, code: str, field: str = "currency") -> None:
 
 def currencies_in_use(db: Session, codes: set[str]) -> list[str]:
     """Which of ``codes`` some record of the organisation is in."""
+    from app.modules.companies.models import Company
     from app.modules.customers.models import Customer, CustomerBillingProfile
     from app.modules.deals.models import Deal
     from app.modules.expenses.models import Expense
@@ -65,6 +66,7 @@ def currencies_in_use(db: Session, codes: set[str]) -> list[str]:
         Customer.primary_currency,
         CustomerBillingProfile.currency,
         Vendor.currency,
+        Company.currency,
         Deal.currency,
         ProductPrice.currency,
         Quote.currency,

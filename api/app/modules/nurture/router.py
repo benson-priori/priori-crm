@@ -165,34 +165,18 @@ def delete_prospect(prospect_id: UUID, service: NurtureServiceDep) -> None:
     status_code=status.HTTP_201_CREATED,
     summary="Engage a prospect ('Start engaging →')",
     description=(
-        "Atomically create a customer (via the existing customers service, "
-        "reusing its validation and case-insensitive email dedup) plus an "
-        "open deal at stage Activation, then remove the prospect. On a "
-        "duplicate email the 409 response carries the existing customer's "
-        "id in details.customer_id — re-submit with customer_id to link "
-        "the deal to that customer instead. No orphan customer is left "
-        "behind if deal creation fails."
+        "Opens a deal at Activation with the prospect's company, adding the "
+        "company if it is new, and removes the prospect. No customer is created."
     ),
     responses={
-        201: {"description": "Customer + deal created, prospect removed"},
-        400: {
-            "description": (
-                "No owner/value to engage with, or the deal currency has "
-                "no billing profile"
-            )
-        },
-        404: {"description": "Prospect, linked customer or owner not found"},
-        409: {
-            "description": (
-                "Duplicate customer email — details.customer_id offers the "
-                "re-submit-linking option"
-            )
-        },
+        201: {"description": "Deal opened, prospect removed"},
+        400: {"description": "No owner, or no value in the deal's currency"},
+        404: {"description": "Prospect, company or owner not found"},
     },
 )
 def engage_prospect(
     prospect_id: UUID, body: NurtureEngageRequest, service: NurtureServiceDep
 ) -> DealResponse:
-    """Engage a prospect into a customer + open deal at Activation."""
+    """Open a deal with the prospect's company."""
     deal = service.engage(prospect_id, body)
     return service.build_deal_response(deal)

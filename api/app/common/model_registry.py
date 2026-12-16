@@ -18,6 +18,7 @@ MODEL_MODULES: tuple[str, ...] = (
     "app.common.reference_sequence",
     "app.common.reference_triggers",
     "app.modules.auth.models",
+    "app.modules.companies.models",
     "app.modules.customers.models",
     "app.modules.deals.models",
     "app.modules.expenses.models",

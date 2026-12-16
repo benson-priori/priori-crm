@@ -87,6 +87,9 @@ DEFAULT_DEAL_STAGE_PROBABILITIES: dict[str, str] = {
     "negotiation": "0.75",
 }
 
+# Value from which an open deal counts as high value (handoff section 4).
+DEFAULT_HIGH_VALUE_DEALS: dict[str, str] = {"KES": "1000000.00", "USD": "10000.00"}
+
 # Default quarterly won-value target (USD) for the Dashboard's
 # "Rep pipeline vs. quota" panel (issue #45), applied to any rep without an
 # explicit entry in the owner rep_quarterly_targets setting. Calibrated

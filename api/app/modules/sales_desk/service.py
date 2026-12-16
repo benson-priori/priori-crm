@@ -28,17 +28,24 @@ from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
-from app.common.exceptions import BadRequestException, NotFoundException
+from app.common.exceptions import BadRequestException
 from app.common.fx import convert_from_usd, usd_equivalent
 from app.common.reporting_time import (
     fiscal_quarter_start,
     reporting_date,
     reporting_timezone,
 )
-from app.constants.enums import Currency, DealLostReason, DealStage, DealStatus
+from app.constants.enums import (
+    Currency,
+    DealLostReason,
+    DealStage,
+    DealStatus,
+    DealTab,
+)
 from app.lib.config import settings
-from app.modules.deals.schemas import DealFilterParams, DealOwnerResponse
+from app.modules.deals.schemas import DealFilterParams, DealSummaryRow
 from app.modules.deals.service import DealService
+from app.modules.members.schemas import PersonResponse
 from app.modules.nurture.service import UPCOMING_WINDOW_DAYS
 from app.modules.owner.service import (
     resolve_deal_stage_probabilities,
@@ -48,23 +55,14 @@ from app.modules.sales_desk.queries import SalesDeskRepository
 from app.modules.sales_desk.schemas import (
     BookingsMonth,
     ClosedPeriodKpi,
-    ClosedStripColumn,
     CloseReasonLine,
     DashboardKpis,
-    DeskCompaniesResponse,
-    DeskCompanyProfile,
-    DeskCompanyRow,
-    HygieneCounts,
-    PipelineOverviewResponse,
     PipelineWeightedKpi,
     RecentCompany,
     RepQuotaLine,
-    RepScoreboardCard,
     SalesDeskDashboardResponse,
     SalesDeskNotificationsResponse,
     StagePipelineLine,
-    StageStripColumn,
-    TeamScoreboardCard,
     TotalArrPipelineKpi,
 )
 
@@ -77,28 +75,27 @@ _TWO_PLACES = Decimal("0.01")
 #: server-side, into USD unless the caller selects another lens (#57).
 DESK_CURRENCY = Currency.USD
 
-#: A deal is stale/cold once this many days pass with no logged activity
-#: (matches the NO_ACTIVITY_30 hygiene bucket and the frontend contract).
-STALE_AFTER_DAYS = 30
-
 #: Rows of the "Recently added companies" panel (Dashboard.svg shows 4).
 RECENT_COMPANIES_LIMIT = 4
 
-#: Pipeline CSV export columns, verbatim from issue #45.
+#: Columns of the pipeline export. Amounts are in the deal's own currency.
 PIPELINE_EXPORT_COLUMNS = [
+    "Deal",
+    "Name",
     "Company",
     "Contact",
     "Owner",
-    "Product",
-    "Seats",
+    "Status",
+    "Stage",
     "Currency",
     "Annual value",
-    "Status",
-    "Stage / Parked until",
-    "Days in pipeline",
-    "Days idle",
-    "Close reason",
-    "Latest note",
+    "Probability %",
+    "Weighted value",
+    "Expected close",
+    "Closed on",
+    "Lost reason",
+    "Next follow-up",
+    "Last activity",
 ]
 
 
@@ -296,7 +293,7 @@ class SalesDeskService:
             rep_won = won_by_owner.get(owner.id, _ZERO).quantize(_TWO_PLACES)
             rep_quota.append(
                 RepQuotaLine(
-                    user=self._user_response(owner),
+                    user=PersonResponse.of(owner),
                     won_value=_in_currency(rep_won, currency),
                     quota=_in_currency(quota, currency),
                     percent=(round(float(rep_won / quota), 4) if quota else 0.0),
@@ -305,17 +302,14 @@ class SalesDeskService:
 
         recent_companies = [
             RecentCompany(
-                id=str(row.id),
-                name=(
-                    row.company_name
-                    or f"{row.first_name or ''} {row.last_name or ''}".strip()
-                ),
-                industry=row.industry,
-                contact=f"{row.first_name or ''} {row.last_name or ''}".strip(),
-                currency=row.primary_currency or row.currency,
-                created_date=_org_local_date(row.created_at),
+                id=str(company.id),
+                name=company.name,
+                industry=company.industry,
+                contact=company.contact or "",
+                currency=company.currency,
+                created_date=_org_local_date(company.created_at),
             )
-            for row in self.repo.recent_customers(owner_id, RECENT_COMPANIES_LIMIT)
+            for company in self.repo.recent_companies(owner_id, RECENT_COMPANIES_LIMIT)
         ]
 
         return SalesDeskDashboardResponse(
@@ -358,9 +352,7 @@ class SalesDeskService:
         due_parked, upcoming_parked = self.repo.parked_due_counts(
             today, upcoming_cutoff, owner_id
         )
-        stale_deals = self.repo.stale_open_deals_count(
-            today - timedelta(days=STALE_AFTER_DAYS), owner_id
-        )
+        stale_deals = self.repo.stalled_deals_count(today, owner_id)
 
         future_pipeline_due = due_nurture + due_parked
         upcoming = upcoming_nurture + upcoming_parked
@@ -372,184 +364,49 @@ class SalesDeskService:
             stale_deals=stale_deals,
         )
 
-    # Pipeline workspace aggregates (App.svg)
-
-    def get_pipeline_overview(
-        self,
-        owner_id: uuid.UUID | None = None,
-        currency: str = DESK_CURRENCY,
-    ) -> PipelineOverviewResponse:
-        """Rep scoreboard, stage strip, hygiene counts, open total."""
-        today = reporting_date()
-
-        scoped_open = self.repo.open_deal_rows(owner_id)
-        team_open = scoped_open if owner_id is None else self.repo.open_deal_rows(None)
-
-        # Rep cards + team card are never owner-scoped: they are the selector.
-        open_by_owner: dict[uuid.UUID, list] = {}
-        for row in team_open:
-            entry = open_by_owner.setdefault(row.owner_id, [0, Decimal("0"), 0])
-            entry[0] += 1
-            entry[1] += usd_equivalent(row.value, row.currency)
-            if self._idle_days(row, today) > STALE_AFTER_DAYS:
-                entry[2] += 1
-
-        closed_all = self._closed_counts(None)
-        reps = []
-        for owner in self.repo.deal_owners(None):
-            open_count, open_value, cold_count = open_by_owner.get(
-                owner.id, (0, Decimal("0"), 0)
-            )
-            won, lost = closed_all.get(owner.id, (0, 0))
-            reps.append(
-                RepScoreboardCard(
-                    user=self._user_response(owner),
-                    open_count=open_count,
-                    open_value=_in_currency(open_value, currency),
-                    win_rate=self._win_rate(won, lost),
-                    cold_count=cold_count,
-                )
-            )
-
-        team_won = sum(won for won, _ in closed_all.values())
-        team_lost = sum(lost for _, lost in closed_all.values())
-        team = TeamScoreboardCard(
-            open_count=len(team_open),
-            open_value=_in_currency(
-                sum(
-                    (usd_equivalent(row.value, row.currency) for row in team_open),
-                    Decimal("0"),
-                ),
-                currency,
-            ),
-            win_rate=self._win_rate(team_won, team_lost),
-            cold_count=sum(
-                1 for row in team_open if self._idle_days(row, today) > STALE_AFTER_DAYS
-            ),
-        )
-
-        # Stage strip + closed column + hygiene + open total: owner-scoped.
-        stage_totals: dict[DealStage, list] = {
-            stage: [0, Decimal("0"), 0] for stage in DealStage
-        }
-        open_total = Decimal("0")
-        active_week = quiet_8_30 = no_activity_30 = open_45 = 0
-        for row in scoped_open:
-            usd = usd_equivalent(row.value, row.currency)
-            open_total += usd
-            entry = stage_totals[DealStage(row.stage)]
-            entry[0] += 1
-            entry[1] += usd
-            entry[2] += self._age_days(row, today)
-
-            idle = self._idle_days(row, today)
-            if idle <= 7:
-                active_week += 1
-            elif idle <= STALE_AFTER_DAYS:
-                quiet_8_30 += 1
-            else:
-                no_activity_30 += 1
-            if self._age_days(row, today) > 45:
-                open_45 += 1
-
-        stages = [
-            StageStripColumn(
-                stage=stage,
-                stage_label=stage.label,
-                count=stage_totals[stage][0],
-                value=_in_currency(stage_totals[stage][1], currency),
-                avg_days_in_stage=(
-                    round(stage_totals[stage][2] / stage_totals[stage][0])
-                    if stage_totals[stage][0]
-                    else 0
-                ),
-            )
-            for stage in DealStage
-        ]
-
-        closed_scoped = self._closed_counts(owner_id)
-        won_count = sum(won for won, _ in closed_scoped.values())
-        lost_count = sum(lost for _, lost in closed_scoped.values())
-
-        return PipelineOverviewResponse(
-            currency=currency,
-            reps=reps,
-            team=team,
-            stages=stages,
-            closed=ClosedStripColumn(
-                count=won_count + lost_count,
-                win_rate=self._win_rate(won_count, lost_count),
-                won_count=won_count,
-                lost_count=lost_count,
-                lost_reasons=self._close_reason_lines(owner_id),
-            ),
-            hygiene=HygieneCounts(
-                all=self.repo.total_deal_count(owner_id),
-                active_week=active_week,
-                quiet_8_30=quiet_8_30,
-                no_activity_30=no_activity_30,
-                open_45=open_45,
-            ),
-            open_pipeline_total=_in_currency(open_total, currency),
-        )
-
     # CSV exports
 
-    def count_pipeline_export_rows(self, filters: DealFilterParams) -> int:
+    def count_pipeline_export_rows(
+        self, filters: DealFilterParams, tab: DealTab
+    ) -> int:
         """Exact preflight row count for the pipeline export."""
-        return self._deal_service().pipeline_query(filters).count()
+        return self._deal_service().pipeline_query(filters, tab).count()
 
     def iter_pipeline_export_rows(
-        self, filters: DealFilterParams, *, batch_size: int
+        self, filters: DealFilterParams, tab: DealTab, *, batch_size: int
     ) -> Iterator[list[str]]:
-        """Yield pipeline CSV data rows honouring the active list filters.
-
-        Pages through the SAME filtered + ordered query as the pipeline
-        list; under the REPEATABLE READ snapshot the pages are mutually
-        consistent.
-        """
-        today = reporting_date()
-        query = self._deal_service().pipeline_query(filters)
+        """The pipeline list as CSV rows: the same deals in the same order."""
+        deals = self._deal_service()
+        query = deals.pipeline_query(filters, tab)
         offset = 0
         while True:
-            batch = query.offset(offset).limit(batch_size).all()
+            batch = deals.build_rows(query.offset(offset).limit(batch_size).all())
             for deal in batch:
-                yield self._pipeline_export_row(deal, today)
+                yield self._pipeline_export_row(deal)
             if len(batch) < batch_size:
                 return
             offset += batch_size
 
     @staticmethod
-    def _pipeline_export_row(deal, today: date) -> list[str]:
-        activities = sorted(
-            deal.activities, key=lambda a: (a.activity_date, a.created_at)
-        )
-        if activities:
-            first_date = activities[0].activity_date
-            last_date = activities[-1].activity_date
-        else:  # defensive: every service-created deal has a first record
-            first_date = last_date = _org_local_date(deal.created_at)
-
-        if deal.status == DealStatus.PARKED.value and deal.parked_until:
-            stage_or_parked = f"Parked until {deal.parked_until.isoformat()}"
-        else:
-            stage_or_parked = DealStage(deal.stage).label
-
-        owner_name = f"{deal.owner.first_name} {deal.owner.last_name}".strip()
+    def _pipeline_export_row(deal: DealSummaryRow) -> list[str]:
+        follow_up = deal.follow_up.date.isoformat() if deal.follow_up else ""
         return [
-            _csv_safe_text(deal.customer.display_name),
-            _csv_safe_text(deal.customer.full_name),
-            _csv_safe_text(owner_name),
-            _csv_safe_text(deal.product),
-            str(deal.seats),
+            deal.deal_number,
+            _csv_safe_text(deal.name),
+            _csv_safe_text(deal.company.name),
+            _csv_safe_text(deal.company.contact),
+            _csv_safe_text(deal.owner.name),
+            deal.status.value,
+            deal.stage_label,
             deal.currency,
             str(deal.value),
-            deal.status,
-            _csv_safe_text(stage_or_parked),
-            str((today - first_date).days),
-            str((today - last_date).days),
-            _csv_safe_text(deal.close_reason or ""),
-            _csv_safe_text(activities[-1].note if activities else ""),
+            f"{deal.probability:.0f}",
+            str(deal.weighted_value),
+            deal.expected_close.isoformat() if deal.expected_close else "",
+            deal.closed_on.isoformat() if deal.closed_on else "",
+            _csv_safe_text(deal.close_reason),
+            follow_up,
+            deal.last_activity_on.isoformat(),
         ]
 
     def dashboard_export_rows(self, owner_id: uuid.UUID | None = None) -> list[list]:
@@ -653,152 +510,3 @@ class SalesDeskService:
             )
             for reason in DealLostReason
         ]
-
-    def _closed_counts(
-        self, owner_id: uuid.UUID | None
-    ) -> dict[uuid.UUID, tuple[int, int]]:
-        """All-time (won, lost) counts per owner."""
-        counts: dict[uuid.UUID, tuple[int, int]] = {}
-        for row_owner, status, count in self.repo.closed_counts_by_owner(owner_id):
-            won, lost = counts.get(row_owner, (0, 0))
-            if status == DealStatus.WON.value:
-                won += count
-            else:
-                lost += count
-            counts[row_owner] = (won, lost)
-        return counts
-
-    @staticmethod
-    def _win_rate(won: int, lost: int) -> float | None:
-        closed = won + lost
-        if closed == 0:
-            return None
-        return round(won / closed, 4)
-
-    @staticmethod
-    def _age_days(row, today: date) -> int:
-        first = row.first_activity or _org_local_date(row.created_at)
-        return (today - first).days
-
-    @staticmethod
-    def _idle_days(row, today: date) -> int:
-        last = row.last_activity or _org_local_date(row.created_at)
-        return (today - last).days
-
-    # Companies directory (Companies.svg, #46)
-
-    def get_companies(
-        self,
-        owner_id: uuid.UUID | None = None,
-        search: str | None = None,
-        unsynced_only: bool = False,
-        limit: int = 200,
-    ) -> DeskCompaniesResponse:
-        """The companies directory with profiles, owner and deal counts.
-
-        Profiles, owners and deal counts are each fetched in one batched
-        query keyed by the page's customer ids, so the row count does not
-        drive the query count.
-        """
-        rows, total = self.repo.desk_companies(owner_id, search, unsynced_only, limit)
-        return DeskCompaniesResponse(items=self._company_rows(rows), total=total)
-
-    def get_company(self, company_id: uuid.UUID) -> DeskCompanyRow:
-        """One directory row by id, or 404 — the drawer's read (#46).
-
-        Assembled by the exact same batched path as the directory, so the
-        drawer and the table can never disagree about a company.
-        """
-        row = self.repo.desk_company_by_id(company_id)
-        if row is None:
-            raise NotFoundException(
-                detail=f"Company with ID '{company_id}' not found",
-                resource="company",
-            )
-        return self._company_rows([row])[0]
-
-    def _company_rows(self, rows) -> list[DeskCompanyRow]:
-        """Assemble directory rows from slim company rows.
-
-        Profiles, owners and deal counts are each fetched in one batched
-        query keyed by the given customer ids, so the row count does not
-        drive the query count.
-        """
-        customer_ids = [row.id for row in rows]
-
-        profiles_by_customer: dict[uuid.UUID, list] = {}
-        for profile in self.repo.billing_profiles_for(customer_ids):
-            profiles_by_customer.setdefault(profile.customer_id, []).append(profile)
-
-        owners = {
-            user.id: self._user_response(user)
-            for user in self.repo.users_by_id(
-                [row.owner_id for row in rows if row.owner_id]
-            )
-        }
-
-        open_counts: dict[uuid.UUID, int] = {}
-        closed_counts: dict[uuid.UUID, int] = {}
-        total_counts: dict[uuid.UUID, int] = {}
-        for customer_id, status, count in self.repo.deal_counts_for(customer_ids):
-            total_counts[customer_id] = total_counts.get(customer_id, 0) + count
-            if status == DealStatus.OPEN.value:
-                open_counts[customer_id] = open_counts.get(customer_id, 0) + count
-            elif status in (DealStatus.WON.value, DealStatus.LOST.value):
-                closed_counts[customer_id] = closed_counts.get(customer_id, 0) + count
-
-        items = []
-        for row in rows:
-            default_currency = row.primary_currency or row.currency
-            profiles = profiles_by_customer.get(row.id, [])
-            # Primary currency leads, matching the order the table renders.
-            profiles.sort(key=lambda profile: profile.currency != default_currency)
-
-            items.append(
-                DeskCompanyRow(
-                    id=str(row.id),
-                    name=(
-                        row.company_name
-                        or f"{row.first_name or ''} {row.last_name or ''}".strip()
-                    ),
-                    industry=row.industry,
-                    contact=f"{row.first_name or ''} {row.last_name or ''}".strip(),
-                    email=row.email,
-                    phone=row.phone,
-                    tenant=row.tenant_domain,
-                    primary_currency=default_currency,
-                    registered_on=_org_local_date(row.created_at),
-                    owner=owners.get(row.owner_id) if row.owner_id else None,
-                    profiles=[
-                        DeskCompanyProfile(
-                            currency=profile.currency,
-                            code=profile.code,
-                            payment_terms=profile.payment_terms,
-                            tax_treatment=profile.tax_treatment,
-                            credit_limit=profile.credit_limit,
-                            synced=profile.synced,
-                            is_default=profile.currency == default_currency,
-                            version=profile.version,
-                        )
-                        for profile in profiles
-                    ],
-                    needs_sync=any(not profile.synced for profile in profiles),
-                    open_deal_count=open_counts.get(row.id, 0),
-                    closed_deal_count=closed_counts.get(row.id, 0),
-                    total_deal_count=total_counts.get(row.id, 0),
-                )
-            )
-
-        return items
-
-    @staticmethod
-    def _user_response(row) -> DealOwnerResponse:
-        """Owner exactly as the deal list renders it (same shape, #39)."""
-        name = f"{row.first_name} {row.last_name}".strip()
-        first_initial = (row.first_name or " ")[0]
-        last_initial = (row.last_name or " ")[0]
-        return DealOwnerResponse(
-            id=row.id,
-            name=name,
-            initials=f"{first_initial}{last_initial}".strip().upper(),
-        )

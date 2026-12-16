@@ -2,7 +2,7 @@
 
 import uuid
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from pydantic.alias_generators import to_camel
@@ -52,3 +52,21 @@ class MemberUpdate(_Camel):
 
     role: MemberRole | None = None
     status: Literal["active", "deactivated"] | None = None
+
+
+class PersonResponse(BaseModel):
+    """A person as lists show them: name and initials."""
+
+    id: uuid.UUID
+    name: str
+    initials: str
+
+    @classmethod
+    def of(cls, user: Any) -> "PersonResponse":
+        """From a user, or any row with ``id``, ``first_name``, ``last_name``."""
+        names = [part for part in (user.first_name, user.last_name) if part]
+        return cls(
+            id=user.id,
+            name=" ".join(names),
+            initials="".join(part[0] for part in names).upper(),
+        )

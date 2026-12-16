@@ -12,11 +12,10 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 
 from app.common.currencies import CurrencyCode
-from app.modules.customers.schemas import CustomerCreate
-from app.modules.deals.schemas import DealOwnerResponse
+from app.modules.members.schemas import PersonResponse
 
 # REQUEST SCHEMAS
 
@@ -57,82 +56,44 @@ class NurtureProspectCreate(BaseModel):
 
 
 class NurtureEngageRequest(BaseModel):
-    """Request body for the 'Start engaging →' action.
+    """Request body for the 'Start engaging' action. Everything is optional.
 
-    Engaging atomically creates a customer + an open deal at stage
-    Activation and removes the prospect. Either a full ``customer`` payload
-    (validated/deduplicated by the existing customers service) or a
-    ``customer_id`` linking an existing customer must be provided — the
-    latter is the re-submit path after a duplicate-email 409.
+    Opens a deal with the company and removes the prospect. The company is the
+    one sent, else the one with the prospect's name, else a new one.
     """
 
-    customer: CustomerCreate | None = Field(
-        None,
-        description=(
-            "New-customer payload (existing customers-service validation "
-            "and dedup apply, incl. case-insensitive email uniqueness)"
-        ),
-    )
-    customer_id: UUID | None = Field(
-        None,
-        description=(
-            "Link the deal to this existing customer instead of creating "
-            "one — the re-submit option offered by the duplicate-email 409"
-        ),
-        alias="customerId",
-    )
+    company_id: UUID | None = Field(None, alias="companyId")
     owner_id: UUID | None = Field(
         None,
         description="Deal owner; defaults to the prospect's owner",
         alias="ownerId",
     )
-    product: str | None = Field(
-        None,
-        min_length=1,
-        max_length=255,
-        description=(
-            "Product being sold; defaults to the first active product of the "
-            "org's products catalogue, since 'Start engaging' is a one-click "
-            "action that collects nothing (#40, #48)"
-        ),
-    )
-    seats: int | None = Field(
-        None,
-        gt=0,
-        description="Number of seats/licences; defaults to 1",
+    name: str | None = Field(
+        None, min_length=1, max_length=255, description="What is being sold"
     )
     value: Decimal | None = Field(
         None,
         ge=0,
+        max_digits=15,
         decimal_places=2,
-        description="Annual deal value (ARR); defaults to the prospect's est. ARR",
+        description=(
+            "Annual value in the deal's currency; needed when that is not USD, "
+            "the currency of the prospect's estimate"
+        ),
     )
     currency: CurrencyCode | None = Field(
-        None,
-        description=(
-            "Deal currency; must be turned on for the organisation. Defaults "
-            "to the customer's primary billing currency."
-        ),
+        None, description="Must be turned on; defaults to the company's"
+    )
+    expected_close: date | None = Field(
+        None, alias="expectedClose", description="Defaults to 60 days from today"
     )
     note: str | None = Field(
         None,
         max_length=5000,
-        description=(
-            "First stage-record note of the deal; defaults to the prospect's note"
-        ),
+        description="First line of the deal's history; defaults to the prospect's note",
     )
 
     model_config = {"populate_by_name": True}
-
-    @model_validator(mode="after")
-    def validate_customer_source(self) -> "NurtureEngageRequest":
-        """Exactly one customer source: a new payload or an existing link."""
-        if (self.customer is None) == (self.customer_id is None):
-            raise ValueError(
-                "Provide either a new 'customer' payload or an existing "
-                "'customer_id' (but not both)."
-            )
-        return self
 
 
 # RESPONSE SCHEMAS
@@ -164,7 +125,7 @@ class NurtureProspectResponse(BaseModel):
     est_arr: Decimal | None = Field(
         description="Estimated annual value (est. ARR); null if unknown"
     )
-    owner: DealOwnerResponse | None = Field(
+    owner: PersonResponse | None = Field(
         description="Owner (id/name/initials); null if unassigned"
     )
     due_state: NurtureDueState = Field(

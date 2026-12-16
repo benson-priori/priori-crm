@@ -3,7 +3,7 @@
 Covers:
 - dashboard empty state (zeroed KPIs, 12 zero-filled months, empty panels);
 - KPI / stage-panel math against the Dashboard.svg design numbers;
-- parked deals excluded from ALL open aggregates (dashboard + overview);
+- parked deals excluded from ALL open aggregates ;
 - won/lost this period (current org-local quarter) + rep-vs-quota panel
   using the NEW quarterly-target owner setting;
 - stage probabilities configurable via owner settings (and consistent with
@@ -12,8 +12,6 @@ Covers:
   USD conversion;
 - owner filtering across dashboard and notifications;
 - notifications: grouped counts and bell total == sum of groups;
-- pipeline workspace aggregates (App.svg): rep scoreboard, team card,
-  stage strip, closed column, hygiene buckets, open_pipeline_total;
 - CSV exports: columns, active filters honoured, server-side escaping
   (formula-injection neutralised), preflight row limits, temp-file cleanup
   on success AND on every failure path, fail-closed same-session audit
@@ -39,20 +37,16 @@ from app.common.fx import convert_from_usd, usd_equivalent
 from app.common.reporting_time import reporting_date, reporting_timezone
 from app.constants.enums import (
     Currency,
-    CustomerType,
     DealLostReason,
     DealStage,
     DealStatus,
-    DealWonReason,
     UserRole,
 )
 from app.lib.config import settings
 from app.main import app
-from app.modules.auth.models import User
-from app.modules.customers.schemas import CustomerCreate
-from app.modules.customers.service import CustomerService
-from app.modules.deals.schemas import DealCreate
+from app.modules.deals.schemas import DealCloseRequest
 from app.modules.deals.service import DealService
+from app.modules.members.models import OrganisationMembership
 from app.modules.nurture.schemas import NurtureProspectCreate
 from app.modules.nurture.service import NurtureService
 from app.modules.sales_desk.service import (
@@ -60,6 +54,8 @@ from app.modules.sales_desk.service import (
     SalesDeskService,
 )
 from app.modules.settings.service import SettingsService
+from tests.conftest import create_organisation
+from tests.desk import company_of, join, make_customer, make_deal, make_person
 
 API = "/api/v1/sales-desk"
 
@@ -67,36 +63,11 @@ API = "/api/v1/sales-desk"
 # Helpers
 
 
-def _make_owner(db, first="Tabitha", last="Kimani") -> User:
-    user = User(
-        email=f"{uuid4().hex[:10]}@sales.test",
-        password_hash="x",
-        first_name=first,
-        last_name=last,
-        role=UserRole.MEMBER,
-    )
-    db.add(user)
-    db.flush()
-    return user
-
-
 def _make_customer(db, name="Baraka Logistics", owner=None):
-    """Create a customer through the service so both billing profiles exist."""
-    svc = CustomerService(db)
-    customer = svc.create(
-        CustomerCreate(
-            customer_type=CustomerType.BUSINESS,
-            company_name=name,
-            first_name="Alice",
-            last_name="Wanjiru",
-            email=f"{uuid4().hex[:10]}@baraka.co.ke",
-            phone="+254720114220",
-            country="KE",
-        )
-    )
-    if owner is not None:
-        customer.owner_id = owner.id
-        db.flush()
+    """A customer with its Sales Desk company."""
+    customer = make_customer(db, name)
+    customer.owner_id = owner.id if owner else None
+    company_of(db, customer)
     return customer
 
 
@@ -104,24 +75,8 @@ def _deal_svc(db, owner) -> DealService:
     return DealService(db, current_user=owner)
 
 
-def _make_deal(db, owner, customer, **overrides):
-    data = dict(
-        customer_id=customer.id,
-        owner_id=owner.id,
-        product="Microsoft 365 Business Premium",
-        seats=45,
-        value=Decimal("11880.00"),
-        currency="USD",
-    )
-    data.update(overrides)
-    return _deal_svc(db, owner).create(DealCreate(**data), user_id=owner.id)
-
-
 def _advance_to(db, owner, deal, target: DealStage):
-    svc = _deal_svc(db, owner)
-    while DealStage(deal.stage) != target:
-        deal = svc.advance_stage(deal.id, f"Advance toward {target.value}.")
-    return deal
+    return _deal_svc(db, owner).move(deal.id, target)
 
 
 def _set_activity_days_ago(db, deal, days: int) -> None:
@@ -188,15 +143,15 @@ def test_dashboard_empty_state(db):
 
 def test_dashboard_kpis_match_design_numbers(db):
     """Dashboard.svg: $46,530 weighted / $72,180 total over the 4 stages."""
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
 
-    _make_deal(db, owner, customer, value=Decimal("2700.00"))
-    q = _make_deal(db, owner, customer, value=Decimal("5760.00"))
+    make_deal(db, owner, customer, value=Decimal("2700.00"))
+    q = make_deal(db, owner, customer, value=Decimal("5760.00"))
     _advance_to(db, owner, q, DealStage.QUALIFICATION)
-    p = _make_deal(db, owner, customer, value=Decimal("11880.00"))
+    p = make_deal(db, owner, customer, value=Decimal("11880.00"))
     _advance_to(db, owner, p, DealStage.PROPOSAL_QUOTE)
-    n = _make_deal(db, owner, customer, value=Decimal("51840.00"))
+    n = make_deal(db, owner, customer, value=Decimal("51840.00"))
     _advance_to(db, owner, n, DealStage.NEGOTIATION)
 
     dashboard = _svc(db).get_dashboard()
@@ -217,9 +172,9 @@ def test_dashboard_kpis_match_design_numbers(db):
 
 
 def test_dashboard_converts_kes_values_to_usd(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("129500.00"), currency="KES")
+    make_deal(db, owner, customer, value=Decimal("129500.00"), currency="KES")
 
     dashboard = _svc(db).get_dashboard()
 
@@ -228,10 +183,10 @@ def test_dashboard_converts_kes_values_to_usd(db):
 
 
 def test_parked_deals_excluded_from_open_aggregates(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("1000.00"))
-    parked = _make_deal(db, owner, customer, value=Decimal("9000.00"))
+    make_deal(db, owner, customer, value=Decimal("1000.00"))
+    parked = make_deal(db, owner, customer, value=Decimal("9000.00"))
     _deal_svc(db, owner).park(
         parked.id, reporting_date() + timedelta(days=30), "Budget frozen."
     )
@@ -243,27 +198,21 @@ def test_parked_deals_excluded_from_open_aggregates(db):
     assert dashboard.kpis.pipeline_weighted.value == Decimal("100.00")
     assert sum(line.deal_count for line in dashboard.pipeline_by_stage) == 1
 
-    overview = service.get_pipeline_overview()
-    assert overview.open_pipeline_total == Decimal("1000.00")
-    assert overview.team.open_count == 1
-    assert sum(column.count for column in overview.stages) == 1
-    # Parked still counts toward the 'All deals' chip (any status).
-    assert overview.hygiene.all == 2
-
 
 def test_won_lost_this_period_and_rep_quota(db):
-    owner = _make_owner(db)
-    other = _make_owner(db, first="Michael", last="Wafula")
+    owner = make_person(db)
+    other = make_person(db, first="Michael", last="Wafula")
     customer = _make_customer(db)
 
-    won = _make_deal(db, owner, customer, value=Decimal("136800.00"))
+    won = make_deal(db, owner, customer, value=Decimal("136800.00"))
     _advance_to(db, owner, won, DealStage.NEGOTIATION)
-    _deal_svc(db, owner).close(
-        won.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed."
-    )
-    lost = _make_deal(db, other, customer, value=Decimal("5250.00"))
+    _deal_svc(db, owner).close(won.id, DealCloseRequest(result="won", note="Signed."))
+    lost = make_deal(db, other, customer, value=Decimal("5250.00"))
     _deal_svc(db, other).close(
-        lost.id, "lost", DealLostReason.PRICE_TOO_HIGH.value, "Too expensive."
+        lost.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.PRICE_TOO_HIGH, note="Too expensive."
+        ),
     )
 
     # Configure a quarterly target for `owner`; `other` uses the default.
@@ -294,9 +243,9 @@ def _save_sales_desk(db, **value) -> None:
 
 
 def test_stage_probabilities_setting_drives_weighted_values(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer, value=Decimal("1000.00"))
+    deal = make_deal(db, owner, customer, value=Decimal("1000.00"))
 
     _save_sales_desk(
         db,
@@ -317,16 +266,19 @@ def test_stage_probabilities_setting_drives_weighted_values(db):
 
 
 def test_bookings_rolling_window_labels_and_close_date_grouping(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
 
-    recent = _make_deal(db, owner, customer, value=Decimal("1295.00"), currency="KES")
+    recent = make_deal(db, owner, customer, value=Decimal("1295.00"), currency="KES")
     _deal_svc(db, owner).close(
-        recent.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed."
+        recent.id, DealCloseRequest(result="won", note="Signed.")
     )
-    older = _make_deal(db, owner, customer, value=Decimal("500.00"))
+    older = make_deal(db, owner, customer, value=Decimal("500.00"))
     _deal_svc(db, owner).close(
-        older.id, "lost", DealLostReason.PRICE_TOO_HIGH.value, "Too expensive."
+        older.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.PRICE_TOO_HIGH, note="Too expensive."
+        ),
     )
     older_closed_at = datetime.now(UTC) - timedelta(days=62)
     older.closed_at = older_closed_at
@@ -350,11 +302,11 @@ def test_bookings_rolling_window_labels_and_close_date_grouping(db):
 
 
 def test_dashboard_owner_filter(db):
-    owner = _make_owner(db)
-    other = _make_owner(db, first="Joy", last="Nduta")
+    owner = make_person(db)
+    other = make_person(db, first="Joy", last="Nduta")
     customer = _make_customer(db, owner=owner)
-    _make_deal(db, owner, customer, value=Decimal("1000.00"))
-    _make_deal(db, other, customer, value=Decimal("4000.00"))
+    make_deal(db, owner, customer, value=Decimal("1000.00"))
+    make_deal(db, other, customer, value=Decimal("4000.00"))
 
     dashboard = _svc(db).get_dashboard(owner.id)
     assert dashboard.kpis.total_arr_pipeline.value == Decimal("1000.00")
@@ -366,7 +318,7 @@ def test_dashboard_owner_filter(db):
 
 def test_recent_companies_panel(db):
     older = _make_customer(db, name="Savannah Microfinance")
-    older.created_at = datetime.now(UTC) - timedelta(days=30)
+    company_of(db, older).created_at = datetime.now(UTC) - timedelta(days=30)
     db.flush()
     newest = _make_customer(db, name="Baraka Logistics")
 
@@ -390,7 +342,7 @@ def test_notifications_empty_state(db):
 
 
 def test_notifications_groups_and_bell_total(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     # Two companies: one left unsynced (both profiles start unsynced), one
     # fully synced — companies_unsynced counts companies, not profiles.
     unsynced_customer = _make_customer(db, name="Unsynced Co")
@@ -408,16 +360,16 @@ def test_notifications_groups_and_bell_total(db):
     upcoming_prospect.engage_on = reporting_date() + timedelta(days=7)
     db.flush()
 
-    parked_due = _make_deal(db, owner, unsynced_customer, value=Decimal("100.00"))
+    parked_due = make_deal(db, owner, unsynced_customer, value=Decimal("100.00"))
     _deal_svc(db, owner).park(
         parked_due.id, reporting_date() + timedelta(days=30), "Wait for budget."
     )
     parked_due.parked_until = reporting_date() - timedelta(days=1)
     db.flush()
 
-    stale = _make_deal(db, owner, unsynced_customer, value=Decimal("200.00"))
+    stale = make_deal(db, owner, unsynced_customer, value=Decimal("200.00"))
     _set_activity_days_ago(db, stale, 40)
-    fresh = _make_deal(db, owner, unsynced_customer, value=Decimal("300.00"))
+    fresh = make_deal(db, owner, unsynced_customer, value=Decimal("300.00"))
     assert fresh.status == DealStatus.OPEN
 
     counts = _svc(db).get_notifications()
@@ -435,112 +387,20 @@ def test_notifications_groups_and_bell_total(db):
 
 
 def test_notifications_owner_filter(db):
-    owner = _make_owner(db)
-    other = _make_owner(db, first="Joy", last="Nduta")
+    owner = make_person(db)
+    other = make_person(db, first="Joy", last="Nduta")
     mine = _make_customer(db, name="Mine Co", owner=owner)
     _make_customer(db, name="Theirs Co", owner=other)
 
-    stale_mine = _make_deal(db, owner, mine, value=Decimal("100.00"))
+    stale_mine = make_deal(db, owner, mine, value=Decimal("100.00"))
     _set_activity_days_ago(db, stale_mine, 40)
-    stale_theirs = _make_deal(db, other, mine, value=Decimal("100.00"))
+    stale_theirs = make_deal(db, other, mine, value=Decimal("100.00"))
     _set_activity_days_ago(db, stale_theirs, 40)
 
     counts = _svc(db).get_notifications(owner.id)
     assert counts.companies_unsynced == 1
     assert counts.stale_deals == 1
     assert counts.total == 2
-
-
-# Pipeline workspace aggregates (App.svg)
-
-
-def test_pipeline_overview_empty_state(db):
-    overview = _svc(db).get_pipeline_overview()
-    assert overview.reps == []
-    assert overview.team.open_count == 0
-    assert overview.team.win_rate is None
-    assert overview.closed.count == 0
-    assert overview.closed.win_rate is None
-    assert overview.open_pipeline_total == Decimal("0.00")
-    assert overview.hygiene.all == 0
-
-
-def test_pipeline_overview_aggregates(db):
-    owner = _make_owner(db)  # Tabitha Kimani
-    other = _make_owner(db, first="Joy", last="Nduta")
-    customer = _make_customer(db)
-
-    fresh = _make_deal(db, owner, customer, value=Decimal("2700.00"))
-    assert DealStage(fresh.stage) == DealStage.ACTIVATION
-    quiet = _make_deal(db, owner, customer, value=Decimal("5760.00"))
-    _advance_to(db, owner, quiet, DealStage.QUALIFICATION)
-    _set_activity_days_ago(db, quiet, 10)
-    cold_old = _make_deal(db, other, customer, value=Decimal("11880.00"))
-    _advance_to(db, other, cold_old, DealStage.PROPOSAL_QUOTE)
-    _set_activity_days_ago(db, cold_old, 50)
-
-    won = _make_deal(db, owner, customer, value=Decimal("136800.00"))
-    _deal_svc(db, owner).close(
-        won.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed."
-    )
-    lost = _make_deal(db, other, customer, value=Decimal("5250.00"))
-    _deal_svc(db, other).close(
-        lost.id, "lost", DealLostReason.PRICE_TOO_HIGH.value, "Too expensive."
-    )
-
-    overview = _svc(db).get_pipeline_overview()
-
-    cards = {card.user.id: card for card in overview.reps}
-    assert set(cards) == {owner.id, other.id}
-    assert cards[owner.id].open_count == 2
-    assert cards[owner.id].open_value == Decimal("8460.00")
-    assert cards[owner.id].win_rate == 1.0
-    assert cards[owner.id].cold_count == 0
-    assert cards[other.id].open_count == 1
-    assert cards[other.id].win_rate == 0.0
-    assert cards[other.id].cold_count == 1
-
-    assert overview.team.open_count == 3
-    assert overview.team.open_value == Decimal("20340.00")
-    assert overview.team.win_rate == 0.5
-    assert overview.team.cold_count == 1
-
-    strip = {column.stage: column for column in overview.stages}
-    assert strip[DealStage.ACTIVATION].count == 1
-    assert strip[DealStage.ACTIVATION].avg_days_in_stage == 0
-    assert strip[DealStage.QUALIFICATION].count == 1
-    assert strip[DealStage.QUALIFICATION].avg_days_in_stage == 10
-    assert strip[DealStage.PROPOSAL_QUOTE].avg_days_in_stage == 50
-    assert strip[DealStage.NEGOTIATION].count == 0
-
-    assert overview.closed.count == 2
-    assert overview.closed.won_count == 1
-    assert overview.closed.lost_count == 1
-    assert overview.closed.win_rate == 0.5
-
-    assert overview.hygiene.all == 5
-    assert overview.hygiene.active_week == 1
-    assert overview.hygiene.quiet_8_30 == 1
-    assert overview.hygiene.no_activity_30 == 1
-    assert overview.hygiene.open_45 == 1
-
-    assert overview.open_pipeline_total == Decimal("20340.00")
-
-
-def test_pipeline_overview_owner_scoping(db):
-    """Rep/team cards stay team-wide; strip + totals honour the filter."""
-    owner = _make_owner(db)
-    other = _make_owner(db, first="Joy", last="Nduta")
-    customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("1000.00"))
-    _make_deal(db, other, customer, value=Decimal("4000.00"))
-
-    overview = _svc(db).get_pipeline_overview(owner.id)
-    assert {card.user.id for card in overview.reps} == {owner.id, other.id}
-    assert overview.team.open_count == 2
-    assert overview.open_pipeline_total == Decimal("1000.00")
-    assert overview.hygiene.all == 1
-    assert sum(column.count for column in overview.stages) == 1
 
 
 # Close-reason aggregation (#57, QA finding 05)
@@ -553,27 +413,27 @@ def test_close_reasons_empty_state(db):
     assert [line.reason for line in lines] == list(DealLostReason)
     assert all(line.count == 0 and line.share == 0.0 for line in lines)
 
-    assert service.get_pipeline_overview().closed.lost_reasons == lines
-
 
 def test_close_reasons_aggregate_lost_deals(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
 
     for note in ("No budget left.", "Budget cut again."):
-        deal = _make_deal(db, owner, customer, value=Decimal("1000.00"))
+        deal = make_deal(db, owner, customer, value=Decimal("1000.00"))
         _deal_svc(db, owner).close(
-            deal.id, "lost", DealLostReason.NO_BUDGET.value, note
+            deal.id,
+            DealCloseRequest(result="lost", reason=DealLostReason.NO_BUDGET, note=note),
         )
-    timing = _make_deal(db, owner, customer, value=Decimal("1000.00"))
+    timing = make_deal(db, owner, customer, value=Decimal("1000.00"))
     _deal_svc(db, owner).close(
-        timing.id, "lost", DealLostReason.BAD_TIMING.value, "Renewing next year."
+        timing.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.BAD_TIMING, note="Renewing next year."
+        ),
     )
     # Won deals carry a won reason and never count toward the lost bars.
-    won = _make_deal(db, owner, customer, value=Decimal("1000.00"))
-    _deal_svc(db, owner).close(
-        won.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed."
-    )
+    won = make_deal(db, owner, customer, value=Decimal("1000.00"))
+    _deal_svc(db, owner).close(won.id, DealCloseRequest(result="won", note="Signed."))
 
     service = _svc(db)
     lines = service.get_dashboard().close_reasons
@@ -585,22 +445,25 @@ def test_close_reasons_aggregate_lost_deals(db):
     assert by_reason[DealLostReason.BAD_TIMING].share == pytest.approx(1 / 3, abs=1e-4)
     assert sum(line.count for line in lines) == 3
 
-    # The pipeline overview's closed column carries the same breakdown.
-    assert service.get_pipeline_overview().closed.lost_reasons == lines
-
 
 def test_close_reasons_honour_owner_filter(db):
-    owner = _make_owner(db)
-    other = _make_owner(db, first="Joy", last="Nduta")
+    owner = make_person(db)
+    other = make_person(db, first="Joy", last="Nduta")
     customer = _make_customer(db)
 
-    mine = _make_deal(db, owner, customer, value=Decimal("1000.00"))
+    mine = make_deal(db, owner, customer, value=Decimal("1000.00"))
     _deal_svc(db, owner).close(
-        mine.id, "lost", DealLostReason.NO_DECISION.value, "Went silent."
+        mine.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.NO_DECISION, note="Went silent."
+        ),
     )
-    theirs = _make_deal(db, other, customer, value=Decimal("1000.00"))
+    theirs = make_deal(db, other, customer, value=Decimal("1000.00"))
     _deal_svc(db, other).close(
-        theirs.id, "lost", DealLostReason.PRICE_TOO_HIGH.value, "Too dear."
+        theirs.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.PRICE_TOO_HIGH, note="Too dear."
+        ),
     )
 
     service = _svc(db)
@@ -610,24 +473,16 @@ def test_close_reasons_honour_owner_filter(db):
     assert lines[DealLostReason.NO_DECISION].share == 1.0
     assert lines[DealLostReason.PRICE_TOO_HIGH].count == 0
 
-    scoped = service.get_pipeline_overview(owner.id).closed
-    assert scoped.lost_count == 1
-    scoped_counts = {line.reason: line.count for line in scoped.lost_reasons}
-    assert scoped_counts[DealLostReason.NO_DECISION] == 1
-    assert scoped_counts[DealLostReason.PRICE_TOO_HIGH] == 0
-
 
 # Currency lens (#57, QA finding 06)
 
 
 def test_dashboard_currency_lens_converts_reported_values(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    won = _make_deal(db, owner, customer, value=Decimal("400.00"))
-    _deal_svc(db, owner).close(
-        won.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed."
-    )
-    _make_deal(db, owner, customer, value=Decimal("1000.00"))
+    won = make_deal(db, owner, customer, value=Decimal("400.00"))
+    _deal_svc(db, owner).close(won.id, DealCloseRequest(result="won", note="Signed."))
+    make_deal(db, owner, customer, value=Decimal("1000.00"))
 
     def in_kes(usd_value: str) -> Decimal:
         return convert_from_usd(Decimal(usd_value), "KES")
@@ -657,42 +512,21 @@ def test_dashboard_currency_lens_converts_reported_values(db):
     )
 
 
-def test_pipeline_overview_currency_lens(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("2700.00"))
-
-    service = _svc(db)
-    usd = service.get_pipeline_overview()
-    kes = service.get_pipeline_overview(currency=Currency.KES)
-
-    assert kes.currency == "KES"
-    expected = convert_from_usd(Decimal("2700.00"), "KES")
-    assert kes.open_pipeline_total == expected
-    assert kes.team.open_value == expected
-    cards = {card.user.id: card for card in kes.reps}
-    assert cards[owner.id].open_value == expected
-    strip = {column.stage: column for column in kes.stages}
-    assert strip[DealStage.ACTIVATION].value == expected
-
-    assert kes.team.open_count == usd.team.open_count
-    assert kes.hygiene == usd.hygiene
-    assert kes.closed == usd.closed
-
-
 def test_currency_lens_endpoints(client, db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("1000.00"))
-    lost = _make_deal(db, owner, customer, value=Decimal("500.00"))
+    make_deal(db, owner, customer, value=Decimal("1000.00"))
+    lost = make_deal(db, owner, customer, value=Decimal("500.00"))
     _deal_svc(db, owner).close(
-        lost.id, "lost", DealLostReason.NO_BUDGET.value, "No budget."
+        lost.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.NO_BUDGET, note="No budget."
+        ),
     )
 
     _install_actor(owner)
     try:
         dashboard = client.get(f"{API}/dashboard", params={"currency": "KES"})
-        overview = client.get(f"{API}/pipeline/overview", params={"currency": "KES"})
         invalid = client.get(f"{API}/dashboard", params={"currency": "JPY"})
     finally:
         _clear_actor()
@@ -704,14 +538,6 @@ def test_currency_lens_endpoints(client, db):
     assert total_arr == convert_from_usd(Decimal("1000.00"), "KES")
     reasons = {line["reason"]: line["count"] for line in body["close_reasons"]}
     assert reasons[DealLostReason.NO_BUDGET.value] == 1
-
-    assert overview.status_code == 200
-    over = overview.json()
-    assert over["currency"] == "KES"
-    lost_lines = {
-        line["reason"]: line["count"] for line in over["closed"]["lost_reasons"]
-    }
-    assert lost_lines[DealLostReason.NO_BUDGET.value] == 1
 
     assert invalid.status_code == 422
 
@@ -775,12 +601,15 @@ def _export_artifact(monkeypatch, tmp_path, name: str):
 
 def test_pipeline_export_csv_success(client, db, monkeypatch, tmp_path):
     artifact = _export_artifact(monkeypatch, tmp_path, "pipeline.csv")
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    open_deal = _make_deal(db, owner, customer, value=Decimal("11880.00"))
-    closed = _make_deal(db, owner, customer, value=Decimal("500.00"))
+    open_deal = make_deal(db, owner, customer, value=Decimal("11880.00"))
+    closed = make_deal(db, owner, customer, value=Decimal("500.00"))
     _deal_svc(db, owner).close(
-        closed.id, "lost", DealLostReason.PRICE_TOO_HIGH.value, "Too expensive."
+        closed.id,
+        DealCloseRequest(
+            result="lost", reason=DealLostReason.PRICE_TOO_HIGH, note="Too expensive."
+        ),
     )
 
     _install_actor(owner)
@@ -800,15 +629,16 @@ def test_pipeline_export_csv_success(client, db, monkeypatch, tmp_path):
     assert data["Company"] == customer.company_name
     assert data["Contact"] == "Alice Wanjiru"
     assert data["Owner"] == "Tabitha Kimani"
-    assert data["Seats"] == "45"
+    assert data["Deal"] == open_deal.deal_number
     assert data["Currency"] == "USD"
     assert data["Annual value"] == str(open_deal.value)
     assert data["Status"] == "open"
-    assert data["Stage / Parked until"] == "Activation"
-    assert data["Days in pipeline"] == "0"
-    assert data["Days idle"] == "0"
-    assert data["Close reason"] == ""
-    assert data["Latest note"] == "Deal created."
+    assert data["Stage"] == "Activation"
+    assert data["Probability %"] == "10"
+    assert data["Weighted value"] == "1188.00"
+    assert data["Expected close"] == open_deal.expected_close.isoformat()
+    assert data["Lost reason"] == ""
+    assert data["Last activity"] == reporting_date().isoformat()
 
     event = db.query(AuditEvent).filter(AuditEvent.action == "sales_desk_export").one()
     assert event.after["success"] is True
@@ -817,36 +647,13 @@ def test_pipeline_export_csv_success(client, db, monkeypatch, tmp_path):
     assert event.after["export_metrics"] == {"exported_data_row_count": 1}
 
 
-def test_pipeline_export_parked_until_column(client, db, monkeypatch, tmp_path):
-    _export_artifact(monkeypatch, tmp_path, "parked.csv")
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    parked = _make_deal(db, owner, customer, value=Decimal("100.00"))
-    parked_until = reporting_date() + timedelta(days=30)
-    _deal_svc(db, owner).park(parked.id, parked_until, "Budget frozen.")
-
-    _install_actor(owner)
-    try:
-        response = client.get(f"{API}/exports/pipeline")
-    finally:
-        _clear_actor()
-
-    rows = _parse_csv(response.text)
-    data = dict(zip(PIPELINE_EXPORT_COLUMNS, rows[1], strict=True))
-    assert data["Status"] == "parked"
-    assert data["Stage / Parked until"] == f"Parked until {parked_until.isoformat()}"
-
-
 def test_pipeline_export_escapes_csv_and_formula_injection(
     client, db, monkeypatch, tmp_path
 ):
     _export_artifact(monkeypatch, tmp_path, "escaped.csv")
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db, name='=HYPERLINK("http://evil.example")')
-    deal = _make_deal(db, owner, customer, value=Decimal("100.00"))
-    _deal_svc(db, owner).log_activity(
-        deal.id, 'He said "call back", then hung up\nSecond line'
-    )
+    make_deal(db, owner, customer, name='The "big" one, for now')
 
     _install_actor(owner)
     try:
@@ -858,16 +665,16 @@ def test_pipeline_export_escapes_csv_and_formula_injection(
     data = dict(zip(PIPELINE_EXPORT_COLUMNS, rows[1], strict=True))
     # Formula neutralised with a leading apostrophe; structure fully intact.
     assert data["Company"] == '\'=HYPERLINK("http://evil.example")'
-    assert data["Latest note"] == 'He said "call back", then hung up\nSecond line'
+    assert data["Name"] == 'The "big" one, for now'
 
 
 def test_pipeline_export_preflight_row_limit(client, db, monkeypatch, tmp_path):
     artifact = _export_artifact(monkeypatch, tmp_path, "limited.csv")
     monkeypatch.setattr(settings, "REPORT_EXPORT_MAX_ROWS", 1)
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("100.00"))
-    _make_deal(db, owner, customer, value=Decimal("200.00"))
+    make_deal(db, owner, customer, value=Decimal("100.00"))
+    make_deal(db, owner, customer, value=Decimal("200.00"))
 
     _install_actor(owner)
     try:
@@ -893,9 +700,9 @@ def test_export_audit_failure_blocks_response_and_removes_file(
         raise OSError("audit down")
 
     monkeypatch.setattr(sales_desk_audit, "_append_audit", fail_audit)
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("100.00"))
+    make_deal(db, owner, customer, value=Decimal("100.00"))
 
     _install_actor(owner)
     try:
@@ -914,9 +721,9 @@ def test_export_audit_failure_blocks_response_and_removes_file(
 
 def test_dashboard_export_csv(client, db, monkeypatch, tmp_path):
     artifact = _export_artifact(monkeypatch, tmp_path, "dashboard.csv")
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("2700.00"))
+    make_deal(db, owner, customer, value=Decimal("2700.00"))
 
     _install_actor(owner)
     try:
@@ -948,16 +755,15 @@ def test_dashboard_export_csv(client, db, monkeypatch, tmp_path):
 
 
 def test_dashboard_and_notifications_endpoints(client, db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     customer = _make_customer(db)
-    _make_deal(db, owner, customer, value=Decimal("2700.00"))
+    make_deal(db, owner, customer, value=Decimal("2700.00"))
 
     _install_actor(owner)
     try:
         dashboard = client.get(f"{API}/dashboard")
         filtered = client.get(f"{API}/dashboard", params={"owner": str(owner.id)})
         notifications = client.get(f"{API}/notifications")
-        overview = client.get(f"{API}/pipeline/overview")
     finally:
         _clear_actor()
 
@@ -979,85 +785,22 @@ def test_dashboard_and_notifications_endpoints(client, db):
         + counts["stale_deals"]
     )
 
-    assert overview.status_code == 200
-    total = overview.json()["open_pipeline_total"]
-    assert Decimal(str(total)) == Decimal("2700.00")
 
+def test_reps_are_this_organisations_members(client, db):
+    ann = make_person(db, "Ann", "Achieng")
+    beta = create_organisation(db, "Beta", "beta")
+    join(db, ann, beta)
+    db.query(OrganisationMembership).filter(
+        OrganisationMembership.user_id == ann.id
+    ).delete()
+    ben = make_person(db, "Ben", "Baraka")
+    db.flush()
 
-# Companies directory: single-row lookup (#46)
+    people = {person["id"]: person for person in client.get(f"{API}/reps").json()}
 
-
-def test_get_company_matches_directory_row(db):
-    """The single-company read returns byte-for-byte the row the directory
-    lists — same batched profile/owner/deal-count assembly — so the drawer
-    and the table can never disagree about a company."""
-    owner = _make_owner(db)
-    customer = _make_customer(db, name="Baraka Logistics", owner=owner)
-    _make_customer(db, name="Savannah Microfinance")  # directory noise
-    _make_deal(db, owner, customer, value=Decimal("2700.00"))
-    closed = _make_deal(db, owner, customer, value=Decimal("500.00"))
-    _deal_svc(db, owner).close(
-        closed.id, "lost", DealLostReason.PRICE_TOO_HIGH.value, "Too dear."
-    )
-
-    svc = _svc(db)
-    directory_row = next(
-        row for row in svc.get_companies().items if row.id == str(customer.id)
-    )
-    single = svc.get_company(customer.id)
-
-    assert single == directory_row
-    assert single.open_deal_count == 1
-    assert single.closed_deal_count == 1
-    assert single.total_deal_count == 2
-    assert single.owner is not None and single.owner.id == owner.id
-    assert {profile.currency for profile in single.profiles} == {"USD", "KES"}
-
-
-def test_get_company_endpoint_and_404(client, db):
-    owner = _make_owner(db)
-    customer = _make_customer(db, name="Baraka Logistics", owner=owner)
-
-    _install_actor(owner)
-    try:
-        found = client.get(f"{API}/companies/{customer.id}")
-        missing = client.get(f"{API}/companies/{uuid4()}")
-    finally:
-        _clear_actor()
-
-    assert found.status_code == 200
-    body = found.json()
-    assert body["id"] == str(customer.id)
-    assert body["name"] == "Baraka Logistics"
-    assert body["needs_sync"] is True  # fresh profiles start unsynced
-
-    assert missing.status_code == 404
-
-
-def test_companies_directory_renders_company_without_contact_details(db):
-    """DeskCompanyRow reads email/phone off the customer row.
-
-    Both became optional on the customer record, so declaring them as plain
-    `str` here 500'd the whole Companies directory (and the drawer) the
-    moment one company had neither.
-    """
-    svc_customers = CustomerService(db)
-    customer = svc_customers.create(
-        CustomerCreate(
-            customer_type=CustomerType.BUSINESS,
-            company_name="No Contact Ltd",
-            first_name="Alice",
-            last_name="Wanjiru",
-            email=None,
-            phone=None,
-            country="KE",
-        )
-    )
-
-    svc = _svc(db)
-    row = next(r for r in svc.get_companies().items if r.id == str(customer.id))
-
-    assert row.email is None
-    assert row.phone is None
-    # The drawer goes through the same assembly path, so it must agree.
-    assert svc.get_company(customer.id) == row
+    assert str(ann.id) not in people
+    assert people[str(ben.id)] == {
+        "id": str(ben.id),
+        "name": "Ben Baraka",
+        "initials": "BB",
+    }

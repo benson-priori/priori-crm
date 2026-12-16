@@ -3,7 +3,7 @@
 Covers:
 - auto-creation: closing a deal WON creates its onboarding checklist in
   the SAME transaction (flush-only, visible pre-commit), with the FK pair
-  (deal + customer), the verbatim "{product} · {seats} seats" plan label,
+  (deal + company), the deal's name as the plan label,
   the design's 7 seeded tasks in exact order, and an audit row; closing
   LOST creates nothing; guards reject non-won deals and duplicates;
 - task toggling: done flag + completion timestamps flip both ways, the
@@ -16,7 +16,6 @@ Covers:
   new template; unchanged re-saves do not bump; blank labels rejected.
 """
 
-from decimal import Decimal
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -24,25 +23,22 @@ import pytest
 
 from app.common.audit import AuditEvent
 from app.common.dependencies import get_current_user
-from app.common.exceptions import BadRequestException, NotFoundException
+from app.common.exceptions import NotFoundException
 from app.common.pagination import PaginationParams
 from app.constants.enums import (
-    CustomerType,
     DealStatus,
-    DealWonReason,
     UserRole,
 )
 from app.constants.settings_defaults import DEFAULT_ONBOARDING_TASKS
 from app.main import app
 from app.modules.auth.models import User
-from app.modules.customers.schemas import CustomerCreate
-from app.modules.customers.service import CustomerService
-from app.modules.deals.schemas import DealCreate
+from app.modules.deals.schemas import DealCloseRequest
 from app.modules.deals.service import DealService
 from app.modules.onboarding.models import Onboarding
 from app.modules.onboarding.service import OnboardingService
 from app.modules.owner.service import OwnerService
 from app.modules.settings.service import SettingsService
+from tests.desk import make_customer, make_deal, make_person
 
 API = "/api/v1/onboardings"
 
@@ -63,54 +59,21 @@ DESIGN_TASKS = [
 # --------------------------------------------------------------------------
 
 
-def _make_owner(db, first="Tabitha", last="Kimani") -> User:
-    user = User(
-        email=f"{uuid4().hex[:10]}@sales.example.com",
-        password_hash="x" * 60,
-        first_name=first,
-        last_name=last,
-        role=UserRole.MEMBER,
-    )
-    db.add(user)
-    db.flush()
-    return user
-
-
-def _make_customer(db, name="Acacia Insurance"):
-    """Create a customer through the service so both billing profiles exist."""
-    svc = CustomerService(db)
-    return svc.create(
-        CustomerCreate(
-            customer_type=CustomerType.BUSINESS,
-            company_name=name,
-            first_name="Alice",
-            last_name="Wanjiru",
-            email=f"{uuid4().hex[:10]}@acacia.co.ke",
-            phone="+254720114220",
-            country="KE",
-        )
-    )
-
-
 def _make_deal(db, owner, customer, **overrides):
-    data = dict(
-        customer_id=customer.id,
-        owner_id=owner.id,
-        product="Microsoft 365 E5",
-        seats=200,
-        value=Decimal("114000.00"),
-        currency="USD",
-    )
-    data.update(overrides)
-    return DealService(db, current_user=owner).create(
-        DealCreate(**data), user_id=owner.id
-    )
+    return make_deal(db, owner, customer, **{"name": PLAN, **overrides})
+
+
+def _acacia(db):
+    return make_customer(db, "Acacia Insurance")
+
+
+PLAN = "Microsoft 365 E5 for 200"
 
 
 def _win(db, owner, deal):
     """Close a deal WON (which auto-creates its onboarding)."""
     DealService(db, current_user=owner).close(
-        deal.id, "won", DealWonReason.PRODUCT_FIT.value, "Great fit."
+        deal.id, DealCloseRequest(result="won", note="Great fit.")
     )
     return db.query(Onboarding).filter(Onboarding.deal_id == deal.id).one()
 
@@ -175,20 +138,20 @@ def test_percent_is_half_up_and_matches_design_values():
 
 
 def test_won_deal_creates_onboarding_in_same_transaction(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     deal = _make_deal(db, owner, customer)
 
     DealService(db, current_user=owner).close(
-        deal.id, "won", DealWonReason.PRODUCT_FIT.value, "Great fit."
+        deal.id, DealCloseRequest(result="won", note="Great fit.")
     )
 
     # Visible pre-commit: the checklist was flushed inside the SAME open
     # transaction as the close — commit/rollback governs the pair.
     onboarding = db.query(Onboarding).filter(Onboarding.deal_id == deal.id).one()
     assert deal.status == DealStatus.WON
-    assert onboarding.customer_id == customer.id
-    assert onboarding.plan_label == "Microsoft 365 E5 · 200 seats"
+    assert onboarding.company.customer_id == customer.id
+    assert onboarding.plan_label == PLAN
     assert onboarding.completed_at is None
     assert onboarding.template_version == 1
 
@@ -200,53 +163,59 @@ def test_won_deal_creates_onboarding_in_same_transaction(db):
     # Audited in the same transaction (common/audit.py contract).
     rows = _audit_rows(db, onboarding.id, "created")
     assert len(rows) == 1
-    assert rows[0].after["plan_label"] == "Microsoft 365 E5 · 200 seats"
+    assert rows[0].after["plan_label"] == PLAN
     assert rows[0].after["tasks_total"] == 7
 
 
 def test_lost_deal_creates_no_onboarding(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     deal = _make_deal(db, owner, customer)
 
     DealService(db, current_user=owner).close(
-        deal.id, "lost", "Price too high", "Too dear."
+        deal.id,
+        DealCloseRequest(result="lost", reason="Price too high", note="Too dear."),
     )
     assert db.query(Onboarding).count() == 0
 
 
-def test_create_for_won_deal_guards_non_won_and_duplicates(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    svc = _svc(db, owner)
+def test_a_company_has_one_onboarding_under_way(db):
+    owner = make_person(db)
+    customer = _acacia(db)
+    first = _win(db, owner, _make_deal(db, owner, customer))
+    second = _make_deal(db, owner, customer)
+    deals = DealService(db, current_user=owner)
+    deals.close(second.id, DealCloseRequest(result="won"))
+    assert db.query(Onboarding).count() == 1
 
-    open_deal = _make_deal(db, owner, customer)
-    with pytest.raises(BadRequestException) as exc:
-        svc.create_for_won_deal(open_deal)
-    assert "won" in exc.value.detail
+    # Once that one is done, the next win starts another.
+    _svc(db, owner).mark_complete(first.id)
+    third = _win(db, owner, _make_deal(db, owner, customer))
+    assert third.id != first.id
 
-    won = _make_deal(db, owner, customer)
-    _win(db, owner, won)
-    won_deal = won  # already has its checklist from the close flow
-    with pytest.raises(BadRequestException) as exc:
-        svc.create_for_won_deal(won_deal)
-    assert "already has" in exc.value.detail
-    assert db.query(Onboarding).filter(Onboarding.deal_id == won.id).count() == 1
+
+def test_winning_a_reopened_deal_again_keeps_its_onboarding(db):
+    owner = make_person(db)
+    deal = _make_deal(db, owner, _acacia(db))
+    onboarding = _win(db, owner, deal)
+    _svc(db, owner).mark_complete(onboarding.id)
+    DealService(db, current_user=owner).reopen(deal.id)
+    assert _win(db, owner, deal).id == onboarding.id
 
 
 def test_close_won_endpoint_returns_deal_and_creates_checklist(db, client):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     deal = _make_deal(db, owner, customer)
     _install_actor(owner)
 
     resp = client.post(
         f"/api/v1/deals/{deal.id}/close",
-        json={"result": "won", "reason": "Product fit", "note": "Great fit."},
+        json={"result": "won", "note": "Great fit."},
     )
     assert resp.status_code == 200
     onboarding = db.query(Onboarding).filter(Onboarding.deal_id == deal.id).one()
-    assert onboarding.plan_label == "Microsoft 365 E5 · 200 seats"
+    assert onboarding.plan_label == PLAN
 
 
 # --------------------------------------------------------------------------
@@ -255,8 +224,8 @@ def test_close_won_endpoint_returns_deal_and_creates_checklist(db, client):
 
 
 def test_list_returns_screen_contract_fields(db, client):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     deal = _make_deal(db, owner, customer)
     onboarding = _win(db, owner, deal)
     svc = _svc(db, owner)
@@ -271,7 +240,7 @@ def test_list_returns_screen_contract_fields(db, client):
     assert len(items) == 1
     item = items[0]
     assert item["company_name"] == "Acacia Insurance"
-    assert item["plan_label"] == "Microsoft 365 E5 · 200 seats"
+    assert item["plan_label"] == PLAN
     assert item["percent_complete"] == 43
     assert item["tasks_completed"] == 3
     assert item["tasks_total"] == 7
@@ -285,14 +254,14 @@ def test_list_returns_screen_contract_fields(db, client):
 
 
 def test_list_search_matches_company_and_plan_label(db, client):
-    owner = _make_owner(db)
-    acacia = _make_customer(db, name="Acacia Insurance")
-    highlands = _make_customer(db, name="Highlands Coffee Exporters")
+    owner = make_person(db)
+    acacia = make_customer(db, name="Acacia Insurance")
+    highlands = make_customer(db, name="Highlands Coffee Exporters")
     _win(db, owner, _make_deal(db, owner, acacia))
     _win(
         db,
         owner,
-        _make_deal(db, owner, highlands, product="Business Standard", seats=25),
+        _make_deal(db, owner, highlands, name="Business Standard"),
     )
     _install_actor(owner)
 
@@ -301,9 +270,7 @@ def test_list_search_matches_company_and_plan_label(db, client):
         "Highlands Coffee Exporters"
     ]
     resp = client.get(API, params={"search": "Business Standard"})
-    assert [i["plan_label"] for i in resp.json()["items"]] == [
-        "Business Standard · 25 seats"
-    ]
+    assert [i["plan_label"] for i in resp.json()["items"]] == ["Business Standard"]
 
 
 # --------------------------------------------------------------------------
@@ -312,8 +279,8 @@ def test_list_search_matches_company_and_plan_label(db, client):
 
 
 def test_toggle_flips_done_and_completion_timestamps_both_ways(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     onboarding = _win(db, owner, _make_deal(db, owner, customer))
     svc = _svc(db, owner)
 
@@ -331,8 +298,8 @@ def test_toggle_flips_done_and_completion_timestamps_both_ways(db):
 
 def test_toggle_endpoint_returns_reconciliation_payload(db, client):
     """The optimistic UI reconciles against the server-recomputed record."""
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     onboarding = _win(db, owner, _make_deal(db, owner, customer))
     _install_actor(owner)
 
@@ -359,8 +326,8 @@ def test_toggle_endpoint_returns_reconciliation_payload(db, client):
 
 
 def test_last_task_completes_checklist_and_reopen_clears_it(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     onboarding = _win(db, owner, _make_deal(db, owner, customer))
     svc = _svc(db, owner)
 
@@ -375,8 +342,8 @@ def test_last_task_completes_checklist_and_reopen_clears_it(db):
 
 
 def test_toggle_unknown_position_or_onboarding_is_404(db, client):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     onboarding = _win(db, owner, _make_deal(db, owner, customer))
     svc = _svc(db, owner)
 
@@ -396,8 +363,8 @@ def test_toggle_unknown_position_or_onboarding_is_404(db, client):
 
 
 def test_mark_complete_stamps_all_remaining_tasks(db, client):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     onboarding = _win(db, owner, _make_deal(db, owner, customer))
     svc = _svc(db, owner)
     svc.toggle_task(onboarding.id, 1)
@@ -439,8 +406,8 @@ def _set_template(db, tasks) -> None:
 
 
 def test_changing_template_never_mutates_existing_checklists(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
+    owner = make_person(db)
+    customer = _acacia(db)
     existing = _win(db, owner, _make_deal(db, owner, customer))
     assert existing.template_version == 1
 
@@ -453,7 +420,8 @@ def test_changing_template_never_mutates_existing_checklists(db):
     assert existing.template_version == 1
 
     # A new win copies the NEW template and snapshots the new version.
-    fresh = _win(db, owner, _make_deal(db, owner, customer, seats=25))
+    other = make_customer(db, "Highlands Coffee")
+    fresh = _win(db, owner, _make_deal(db, owner, other))
     assert [t.label for t in fresh.tasks] == NEW_TEMPLATE
     assert [t.position for t in fresh.tasks] == [1, 2, 3]
     assert fresh.template_version == 2
@@ -481,7 +449,7 @@ def test_unchanged_template_resave_does_not_bump_version(db):
 
 
 def test_settings_expose_resolved_template_and_validate(db, client):
-    owner = _make_owner(db)
+    owner = make_person(db)
     _install_actor(owner)
 
     resp = client.get("/api/v1/settings")
@@ -506,10 +474,9 @@ def test_settings_expose_resolved_template_and_validate(db, client):
 
 
 def test_list_pagination_window(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    for seats in (10, 20, 30):
-        _win(db, owner, _make_deal(db, owner, customer, seats=seats))
+    owner = make_person(db)
+    for name in ("Acacia", "Baobab", "Cedar"):
+        _win(db, owner, _make_deal(db, owner, make_customer(db, name)))
 
     svc = _svc(db, owner)
     page = svc.list_onboardings(PaginationParams(page=1, per_page=2))

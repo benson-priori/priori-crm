@@ -6,11 +6,7 @@ All mutating methods call ``self._db.flush()`` only; the request-scoped
 commit is owned by ``CommitOnSuccessRoute`` (``app/common/routing.py``),
 which commits before the response is sent — ``get_db()``'s teardown commit
 is a safety net only, and rollback-on-exception still lives in
-``get_db()``. The engage action additionally wraps its three
-mutations (create customer → create deal → remove prospect) in a SAVEPOINT
-so a failure at ANY step rolls all of them back — a customer can never be
-orphaned by a failed deal creation, regardless of the caller's transaction
-handling.
+``get_db()``.
 
 Due logic (server-enforced — the UI only renders)
 
@@ -31,19 +27,20 @@ from app.common.audit import record_audit_event
 from app.common.document_service import ServiceBase
 from app.common.exceptions import (
     BadRequestException,
-    ConflictException,
     NotFoundException,
 )
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
-from app.constants.enums import DealStatus
-from app.modules.auth.models import User
-from app.modules.customers.models import Customer
-from app.modules.customers.service import CustomerService
+from app.constants.enums import Currency, DealStatus
+from app.modules.companies.models import Company
+from app.modules.companies.schemas import CompanyCreate
+from app.modules.companies.service import CompanyService
 from app.modules.deals.models import Deal
-from app.modules.deals.schemas import DealCreate, DealOwnerResponse, DealResponse
+from app.modules.deals.schemas import DealCreate, DealResponse
 from app.modules.deals.service import DealService
+from app.modules.members.schemas import PersonResponse
+from app.modules.members.service import require_member
 from app.modules.nurture.models import NurtureProspect
 from app.modules.nurture.schemas import (
     NurtureDueState,
@@ -53,7 +50,6 @@ from app.modules.nurture.schemas import (
     NurtureProspectResponse,
     NurtureSummary,
 )
-from app.modules.products import catalogue
 
 logger = logging.getLogger(__name__)
 
@@ -63,17 +59,11 @@ DEFAULT_ENGAGE_IN_DAYS = 90
 #: Days ahead counted as "upcoming" on the notification bell (#45).
 UPCOMING_WINDOW_DAYS = 14
 
-#: First stage-record note when the engage request carries none.
-_DEFAULT_ENGAGE_NOTE = "Engaged from the future pipeline nurture list."
+#: A deal opened from here is expected to close this many days later.
+ENGAGED_CLOSE_DAYS = 60
 
-
-def _default_engage_product(db) -> str:
-    """First active product of the org catalogue, the default a one-click
-    engage opens on, so an org never gets a deal opened on a product it does
-    not sell. An empty catalogue falls back to a generic 'Subscription'
-    placeholder so a one-click engage can never fail on catalogue setup.
-    """
-    return catalogue.first_active_name(db) or "Subscription"
+#: Name of a deal opened without one.
+_DEFAULT_DEAL_NAME = "New opportunity"
 
 
 class NurtureService(ServiceBase):
@@ -86,7 +76,7 @@ class NurtureService(ServiceBase):
     ) -> NurtureProspect:
         """Create a planned prospect ('+ Add planned deal')."""
         if data.owner_id is not None:
-            self._validate_owner(data.owner_id)
+            require_member(self._db, data.owner_id)
 
         engage_on = data.engage_on or reporting_date() + timedelta(
             days=DEFAULT_ENGAGE_IN_DAYS
@@ -242,18 +232,8 @@ class NurtureService(ServiceBase):
     # ENGAGE
 
     def engage(self, prospect_id: uuid.UUID, data: NurtureEngageRequest) -> Deal:
-        """Engage a prospect: customer + open deal at Activation, atomically.
-
-        Creates the customer through the existing customers service
-        (reusing its validation and dedup, incl. case-insensitive email
-        uniqueness) — or links an existing one via ``customer_id`` (the
-        re-submit path offered by the duplicate 409) — then creates an open
-        deal at stage Activation and removes the prospect. All three
-        mutations share one SAVEPOINT: if deal creation fails, the customer
-        insert rolls back with it and no orphan customer remains.
-        """
+        """Open a deal with the prospect's company and remove the prospect."""
         prospect = self.get_by_id(prospect_id)
-
         owner_id = data.owner_id or prospect.owner_id
         if owner_id is None:
             raise BadRequestException(
@@ -264,111 +244,71 @@ class NurtureService(ServiceBase):
                 field="owner_id",
             )
 
-        value = data.value if data.value is not None else prospect.est_annual_value
-        if value is None:
-            raise BadRequestException(
-                detail=(
-                    "A deal value is required to engage: the prospect has "
-                    "no est. ARR to default from."
-                ),
-                field="value",
-            )
-
-        note = (
-            (data.note or "").strip()
-            or (prospect.note or "").strip()
-            or _DEFAULT_ENGAGE_NOTE
-        )
-
-        # "Start engaging" is one click on the nurture card (#40, #48): the
-        # screen collects nothing, so the deal opens on the org's first
-        # catalogued product at a single seat and the rep adjusts both in the
-        # deal drawer. Anything the caller does send still wins.
-        product = data.product or _default_engage_product(self._db)
-        seats = data.seats or 1
-
-        customer_service = CustomerService(self._db, current_user=self._current_user)
-        deal_service = DealService(self._db, current_user=self._current_user)
         snapshot = self._snapshot(prospect)
-
-        try:
-            with self._db.begin_nested():
-                if data.customer_id is not None:
-                    customer = customer_service.get_by_id(data.customer_id)
-                else:
-                    customer = customer_service.create(data.customer)
-
-                currency = data.currency or (
-                    customer.primary_currency or customer.currency
-                )
-
-                deal = deal_service.create(
-                    DealCreate(
-                        customer_id=customer.id,
-                        owner_id=owner_id,
-                        product=product,
-                        seats=seats,
-                        value=value,
-                        currency=currency,
-                        note=note,
+        company = self._company_for(prospect, data)
+        currency = data.currency or company.currency
+        value = data.value
+        if value is None and prospect.est_annual_value is not None:
+            # The estimate is in dollars; it is never relabelled or converted.
+            if currency != Currency.USD:
+                raise BadRequestException(
+                    detail=(
+                        f"The estimate is in USD. Give the value in {currency}, "
+                        "or open the deal in USD."
                     ),
-                    user_id=self.actor_id,
+                    field="value",
                 )
+            value = prospect.est_annual_value
 
-                self._db.delete(prospect)
-                self._db.flush()
-
-                record_audit_event(
-                    self._db,
-                    actor_id=self.actor_id,
-                    entity_type="nurture_prospect",
-                    entity_id=prospect_id,
-                    action="engaged",
-                    before=snapshot,
-                    after={
-                        "customer_id": str(customer.id),
-                        "deal_id": str(deal.id),
-                    },
-                )
-        except ConflictException as exc:
-            raise self._duplicate_customer_conflict(exc, data) from exc
-
-        logger.info(
-            "Engaged nurture prospect",
-            extra={
-                "prospect_id": str(prospect_id),
-                "customer_id": str(deal.customer_id),
-                "deal_id": str(deal.id),
-                "linked_existing_customer": data.customer_id is not None,
-            },
+        note = (data.note or prospect.note or "").strip()
+        history = "Moved from future pipeline" + (f" — {note}" if note else "")
+        deal = DealService(self._db, current_user=self._current_user).create(
+            DealCreate(
+                company_id=company.id,
+                owner_id=owner_id,
+                name=data.name or _DEFAULT_DEAL_NAME,
+                value=value or 0,
+                currency=currency,
+                expected_close=data.expected_close
+                or reporting_date() + timedelta(days=ENGAGED_CLOSE_DAYS),
+            ),
+            user_id=self.actor_id,
+            history=history,
+        )
+        self._db.delete(prospect)
+        self._db.flush()
+        record_audit_event(
+            self._db,
+            actor_id=self.actor_id,
+            entity_type="nurture_prospect",
+            entity_id=prospect_id,
+            action="engaged",
+            before=snapshot,
+            after={"company_id": str(company.id), "deal_id": str(deal.id)},
         )
         return deal
 
-    def _duplicate_customer_conflict(
-        self, exc: ConflictException, data: NurtureEngageRequest
-    ) -> ConflictException:
-        """Enrich a duplicate-email 409 with the re-submit-linking option.
-
-        The customers service already refused the duplicate (its dedup is
-        the single source of truth); here the existing customer's id is
-        attached so the UI (#48) can offer "link the deal to the existing
-        customer" by re-submitting with ``customer_id``.
-        """
-        if data.customer is None or exc.extra.get("field") != "email":
-            return exc
-        email = str(data.customer.email).strip().lower()
-        existing = self._db.query(Customer).filter(Customer.email == email).first()
-        if existing is None:
-            return exc
-        enriched = ConflictException(
-            detail=(
-                f"Customer with email '{email}' already exists. Re-submit "
-                "with customer_id to link the deal to the existing customer."
-            ),
-            field="email",
+    def _company_for(
+        self, prospect: NurtureProspect, data: NurtureEngageRequest
+    ) -> Company:
+        """The company sent, else the one with the prospect's name, else a new
+        one that starts in dollars when the estimate is."""
+        companies = CompanyService(self._db, current_user=self._current_user)
+        if data.company_id is not None:
+            return companies.get_by_id(data.company_id)
+        existing = (
+            self._db.query(Company)
+            .filter(func.lower(Company.name) == prospect.company_name.strip().lower())
+            .first()
         )
-        enriched.extra["customer_id"] = str(existing.id)
-        return enriched
+        return existing or companies.create(
+            CompanyCreate(
+                name=prospect.company_name,
+                contact=prospect.contact,
+                owner_id=prospect.owner_id,
+                currency=data.currency or Currency.USD,
+            )
+        )
 
     def build_deal_response(self, deal: Deal) -> DealResponse:
         """Serialize the engage-created deal via the deals service.
@@ -409,7 +349,7 @@ class NurtureService(ServiceBase):
             note=prospect.note,
             engage_on=prospect.engage_on,
             est_arr=prospect.est_annual_value,
-            owner=self._owner_response(prospect.owner) if prospect.owner else None,
+            owner=PersonResponse.of(prospect.owner) if prospect.owner else None,
             due_state=self.compute_due_state(prospect.engage_on, today),
             dot_state="due" if prospect.engage_on <= today else "planned",
             created_at=prospect.created_at,
@@ -430,26 +370,7 @@ class NurtureService(ServiceBase):
         days = (engage_on - today).days
         return NurtureDueState(state="in_days", in_days=days, label=f"{days}d")
 
-    @staticmethod
-    def _owner_response(owner: User) -> DealOwnerResponse:
-        """Owner as the screens render it (same shape as the deals list)."""
-        name = f"{owner.first_name} {owner.last_name}".strip()
-        first_initial = (owner.first_name or " ")[0]
-        last_initial = (owner.last_name or " ")[0]
-        initials = f"{first_initial}{last_initial}".strip().upper()
-        return DealOwnerResponse(id=owner.id, name=name, initials=initials)
-
     # INTERNALS
-
-    def _validate_owner(self, owner_id: uuid.UUID) -> User:
-        from app.modules.members.service import organisation_member
-
-        owner = organisation_member(self._db, owner_id)
-        if not owner:
-            raise NotFoundException(
-                detail=f"User with ID '{owner_id}' not found", resource="user"
-            )
-        return owner
 
     @staticmethod
     def _snapshot(prospect: NurtureProspect) -> dict[str, Any]:

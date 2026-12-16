@@ -102,6 +102,8 @@ class Customer(TenantScoped, Base):
             ),
             postgresql_using="gin",
         ),
+        # Lets a Sales Desk company reference (organisation, customer).
+        UniqueConstraint("owner_profile_id", "id", name="uq_customers_owner_id"),
         # Unique per organisation; the second index makes the check
         # case-insensitive (emails are lower-cased on write as well).
         UniqueConstraint("owner_profile_id", "email", name="uq_customers_email"),

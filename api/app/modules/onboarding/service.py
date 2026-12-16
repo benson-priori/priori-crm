@@ -6,7 +6,7 @@ All mutating methods call ``self._db.flush()`` only; the request-scoped
 commit is owned by ``CommitOnSuccessRoute`` (``app/common/routing.py``),
 which commits before the response is sent — ``get_db()``'s teardown commit
 is a safety net only, and rollback-on-exception still lives in
-``get_db()``. ``create_for_won_deal`` runs inside the SAME
+``get_db()``. ``start_for_won_deal`` runs inside the SAME
 transaction as ``DealService.close`` marking the deal won, so a rolled
 back close never leaves an orphan checklist and a committed win never
 misses one. Every audit row is written in the same transaction as the
@@ -25,13 +25,15 @@ from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
+from sqlalchemy import and_, or_
+
 from app.common.audit import record_audit_event
 from app.common.document_service import ServiceBase
 from app.common.exceptions import BadRequestException, NotFoundException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.search import build_search_clause
-from app.constants.enums import DealStatus
-from app.modules.customers.models import Customer
+from app.modules.companies.models import Company
+from app.modules.companies.service import CompanyService
 from app.modules.deals.models import Deal
 from app.modules.onboarding.models import Onboarding, OnboardingTask
 from app.modules.onboarding.schemas import (
@@ -42,48 +44,42 @@ from app.modules.owner.service import OwnerService
 
 logger = logging.getLogger(__name__)
 
-#: Screen contract: "Microsoft 365 E5 · 200 seats" (Onboarding.svg).
-_PLAN_LABEL_FORMAT = "{product} · {seats} seats"
-
-
-def plan_label_for(deal: Deal) -> str:
-    """Build the display plan line the Onboarding list renders verbatim."""
-    return _PLAN_LABEL_FORMAT.format(product=deal.product, seats=deal.seats)
-
 
 class OnboardingService(ServiceBase):
     """Service layer for Sales Desk onboarding checklists."""
 
     # CREATE (only ever triggered by the won-deal close flow)
 
-    def create_for_won_deal(self, deal: Deal) -> Onboarding:
-        """Create the delivery checklist for a deal being closed WON.
+    def start_for_won_deal(self, deal: Deal) -> Onboarding | None:
+        """Start the checklist of a deal being won, in the same transaction.
 
-        Called by ``DealService.close`` INSIDE the same transaction that
-        marks the deal won (issue #41 atomicity requirement). Copies the
-        org's task template (owner settings, falling back to the built-in
-        7-task default) and snapshots its version.
+        Nothing is started when the company already has one under way, or when
+        this deal had one before it was reopened.
         """
-        if deal.status != DealStatus.WON:
-            raise BadRequestException(
-                detail="Onboarding checklists are only created for won deals.",
-                field="status",
-            )
+        # Two deals of a company won at once must not start two.
+        CompanyService(self._db, current_user=self._current_user).lock(deal.company_id)
         existing = (
-            self._db.query(Onboarding.id).filter(Onboarding.deal_id == deal.id).first()
-        )
-        if existing:
-            raise BadRequestException(
-                detail="This deal already has an onboarding checklist.",
-                field="deal_id",
+            self._db.query(Onboarding.id)
+            .filter(
+                or_(
+                    Onboarding.deal_id == deal.id,
+                    and_(
+                        Onboarding.company_id == deal.company_id,
+                        Onboarding.completed_at.is_(None),
+                    ),
+                )
             )
+            .first()
+        )
+        if existing is not None:
+            return None
 
         template = OwnerService(self._db).onboarding_template()
 
         onboarding = Onboarding(
             deal_id=deal.id,
-            customer_id=deal.customer_id,
-            plan_label=plan_label_for(deal),
+            company_id=deal.company_id,
+            plan_label=deal.name,
             template_version=template.version,
             tasks=[
                 OnboardingTask(position=position, label=label)
@@ -107,7 +103,7 @@ class OnboardingService(ServiceBase):
             extra={
                 "onboarding_id": str(onboarding.id),
                 "deal_id": str(deal.id),
-                "customer_id": str(deal.customer_id),
+                "company_id": str(deal.company_id),
                 "template_version": template.version,
             },
         )
@@ -116,7 +112,7 @@ class OnboardingService(ServiceBase):
     # READ
 
     def get_by_id(self, onboarding_id: uuid.UUID) -> Onboarding:
-        """Retrieve an onboarding by ID (customer and tasks loaded)."""
+        """Retrieve an onboarding by ID (company and tasks loaded)."""
         onboarding = (
             self._db.query(Onboarding).filter(Onboarding.id == onboarding_id).first()
         )
@@ -135,13 +131,12 @@ class OnboardingService(ServiceBase):
 
         clause = build_search_clause(
             search or "",
-            Customer.company_name,
-            Customer.first_name,
-            Customer.last_name,
+            Company.name,
+            Company.contact,
             Onboarding.plan_label,
         )
         if clause is not None:
-            query = query.join(Customer, Onboarding.customer_id == Customer.id)
+            query = query.join(Company, Onboarding.company_id == Company.id)
             query = query.filter(clause)
 
         total = query.count() if params.with_total else None
@@ -247,8 +242,8 @@ class OnboardingService(ServiceBase):
         return OnboardingResponse(
             id=onboarding.id,
             deal_id=onboarding.deal_id,
-            customer_id=onboarding.customer_id,
-            company_name=onboarding.customer.display_name,
+            company_id=onboarding.company_id,
+            company_name=onboarding.company.name,
             plan_label=onboarding.plan_label,
             percent_complete=self._percent(done, total),
             tasks_completed=done,
@@ -277,7 +272,7 @@ class OnboardingService(ServiceBase):
         """Serialisable audit snapshot of a checklist's state."""
         return {
             "deal_id": str(onboarding.deal_id),
-            "customer_id": str(onboarding.customer_id),
+            "company_id": str(onboarding.company_id),
             "plan_label": onboarding.plan_label,
             "template_version": onboarding.template_version,
             "tasks_total": len(onboarding.tasks),

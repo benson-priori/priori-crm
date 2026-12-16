@@ -237,7 +237,7 @@ class OnboardingTemplate(BaseModel):
 
     Built by the owner service from the live profile, with the built-in
     ``DEFAULT_ONBOARDING_TASKS`` substituted when the org never configured
-    its own. Consumed by ``OnboardingService.create_for_won_deal``, which
+    its own. Consumed by ``OnboardingService.start_for_won_deal``, which
     copies the labels (and snapshots the version) at create time only.
     """
 

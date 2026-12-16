@@ -31,13 +31,12 @@ from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
 from app.modules.deals.quotes_integration import DealQuoteService
 from app.modules.deals.schemas import (
-    DealCreate,
     DealQuoteCreateRequest,
     DealQuoteLineInput,
 )
-from app.modules.deals.service import DealService
 from app.modules.settings.models import OrganisationSettingsHistory
 from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
+from tests.desk import make_deal
 
 SETTINGS = "/api/v1/settings"
 PRICING = "/api/v1/owner/settings/sales-pricing"
@@ -95,20 +94,6 @@ def _profile(db, customer_id, currency) -> CustomerBillingProfile:
             CustomerBillingProfile.currency == currency,
         )
         .one()
-    )
-
-
-def _deal(db, owner, customer):
-    return DealService(db, current_user=owner).create(
-        DealCreate(
-            customer_id=customer.id,
-            owner_id=owner.id,
-            product="Microsoft 365 Business Premium",
-            seats=5,
-            value=Decimal("1000.00"),
-            currency="USD",
-        ),
-        user_id=owner.id,
     )
 
 
@@ -282,7 +267,7 @@ class TestAnnualDiscount:
 
         product_name, product_price = DESIGN_CATALOGUE[0]
         owner = _seed_user(db, UserRole.MEMBER)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
             deal.id,
             DealQuoteCreateRequest(
@@ -310,7 +295,7 @@ class TestDocuments:
         )
 
         owner = _seed_user(db, UserRole.MEMBER)
-        deal = _deal(db, owner, _customer(db))
+        deal = make_deal(db, owner, _customer(db))
         quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
             deal.id,
             DealQuoteCreateRequest(

@@ -26,6 +26,7 @@ from app.common.otel import setup_metrics, shutdown_metrics
 from app.constants.enums import ModuleKey
 from app.lib.config import settings
 from app.modules.auth.router import router as auth_router
+from app.modules.companies.router import router as companies_router
 from app.modules.customers.router import router as customers_router
 from app.modules.dashboard.router import router as dashboard_router
 from app.modules.deals.router import router as deals_router
@@ -167,6 +168,12 @@ def _register_routers(app: FastAPI) -> None:
         prefix=f"{api_prefix}/invoices",
         tags=["Invoices"],
         dependencies=_module_gate(ModuleKey.INVOICES),
+    )
+    app.include_router(
+        companies_router,
+        prefix=f"{api_prefix}/sales-desk/companies",
+        tags=["Companies"],
+        dependencies=_module_gate(ModuleKey.SALES_DESK),
     )
     app.include_router(
         deals_router,

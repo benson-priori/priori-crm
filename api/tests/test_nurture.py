@@ -33,14 +33,11 @@ from app.common.audit import AuditEvent
 from app.common.dependencies import get_current_user
 from app.common.exceptions import (
     BadRequestException,
-    ConflictException,
     NotFoundException,
 )
 from app.common.pagination import PaginationParams
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
-    Currency,
-    CustomerType,
     DealStage,
     DealStatus,
     UserRole,
@@ -48,9 +45,6 @@ from app.constants.enums import (
 from app.main import app
 from app.modules.auth.models import User
 from app.modules.customers.models import Customer
-from app.modules.customers.schemas import CustomerCreate
-from app.modules.customers.service import CustomerService
-from app.modules.deals.schemas import DealCreate
 from app.modules.deals.service import DealService
 from app.modules.nurture.models import NurtureProspect
 from app.modules.nurture.schemas import (
@@ -62,7 +56,7 @@ from app.modules.nurture.service import (
     UPCOMING_WINDOW_DAYS,
     NurtureService,
 )
-from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
+from tests.desk import make_company, make_deal, make_person
 
 API = "/api/v1/nurture"
 
@@ -70,19 +64,6 @@ API = "/api/v1/nurture"
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
-
-
-def _make_owner(db, first="Tabitha", last="Kimani") -> User:
-    user = User(
-        email=f"{uuid4().hex[:10]}@sales.test",
-        password_hash="not-a-real-hash",
-        first_name=first,
-        last_name=last,
-        role=UserRole.MEMBER,
-    )
-    db.add(user)
-    db.flush()
-    return user
 
 
 def _svc(db, user) -> NurtureService:
@@ -102,29 +83,6 @@ def _make_prospect(db, owner, **overrides) -> NurtureProspect:
     return _svc(db, owner).create(
         NurtureProspectCreate(**data), user_id=owner.id if owner else None
     )
-
-
-def _customer_payload(email=None, company="Coast Freight Ltd.") -> CustomerCreate:
-    return CustomerCreate(
-        customer_type=CustomerType.BUSINESS,
-        company_name=company,
-        first_name="Mary",
-        last_name="Achieng",
-        email=email or f"{uuid4().hex[:10]}@baraka.co.ke",
-        phone="+254720114220",
-        country="KE",
-    )
-
-
-def _engage_request(**overrides) -> NurtureEngageRequest:
-    data = dict(
-        customer=_customer_payload(),
-        product="Microsoft 365 Business Premium",
-        seats=45,
-        currency=Currency.USD,
-    )
-    data.update(overrides)
-    return NurtureEngageRequest(**data)
 
 
 def _audit_rows(db, entity_id, action):
@@ -186,7 +144,7 @@ def test_due_state_flips_with_the_org_local_reporting_date(db, monkeypatch):
     """
     import app.modules.nurture.service as nurture_service_module
 
-    owner = _make_owner(db)
+    owner = make_person(db)
     engage_on = date(2026, 8, 12)
     prospect = _make_prospect(db, owner, engage_on=engage_on)
     svc = _svc(db, owner)
@@ -221,7 +179,7 @@ def test_due_state_flips_with_the_org_local_reporting_date(db, monkeypatch):
 
 
 def test_create_prospect_persists_fields_and_audit(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     prospect = _make_prospect(db, owner)
 
     assert prospect.company_name == "Rift Valley Tea Co."
@@ -233,7 +191,7 @@ def test_create_prospect_persists_fields_and_audit(db):
 
 
 def test_create_prospect_defaults_engage_on_to_plus_90_days(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     prospect = _make_prospect(db, owner, engage_on=None)
     assert prospect.engage_on == reporting_date() + timedelta(
         days=DEFAULT_ENGAGE_IN_DAYS
@@ -241,7 +199,7 @@ def test_create_prospect_defaults_engage_on_to_plus_90_days(db):
 
 
 def test_create_prospect_rejects_unknown_owner(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     with pytest.raises(NotFoundException):
         _svc(db, owner).create(
             NurtureProspectCreate(company="Uhuru Academy", owner_id=uuid4())
@@ -249,7 +207,7 @@ def test_create_prospect_rejects_unknown_owner(db):
 
 
 def test_create_prospect_endpoint_returns_screen_contract(db, client):
-    owner = _make_owner(db)
+    owner = make_person(db)
     _install_actor(owner)
 
     resp = client.post(
@@ -284,8 +242,8 @@ def test_create_prospect_endpoint_returns_screen_contract(db, client):
 
 
 def test_list_orders_soonest_due_first_and_filters(db):
-    owner_a = _make_owner(db)
-    owner_b = _make_owner(db, first="Joy", last="Nduta")
+    owner_a = make_person(db)
+    owner_b = make_person(db, first="Joy", last="Nduta")
     today = reporting_date()
     in_45 = today + timedelta(days=45)
     in_85 = today + timedelta(days=85)
@@ -310,7 +268,7 @@ def test_list_orders_soonest_due_first_and_filters(db):
 
 
 def test_summary_counts_and_total_est_arr(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     today = reporting_date()
     rows = [
         ("Rift Valley Tea Co.", today - timedelta(days=2), "21120.00"),
@@ -336,7 +294,7 @@ def test_summary_counts_and_total_est_arr(db):
 
 
 def test_summary_treats_missing_est_arr_as_zero(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     _make_prospect(db, owner, est_arr=None)
     summary = _svc(db, owner).get_summary()
     assert summary.count == 1
@@ -350,20 +308,7 @@ def test_summary_treats_missing_est_arr_as_zero(db):
 
 def _make_parked_deal(db, owner, parked_until):
     """Create a parked deal and pin parked_until (park() requires future)."""
-    customer = CustomerService(db).create(
-        _customer_payload(company=f"Parked until {parked_until}")
-    )
-    deal = DealService(db, current_user=owner).create(
-        DealCreate(
-            customer_id=customer.id,
-            owner_id=owner.id,
-            product="Microsoft 365 E3",
-            seats=10,
-            value=Decimal("5760.00"),
-            currency="USD",
-        ),
-        user_id=owner.id,
-    )
+    deal = make_deal(db, owner, make_company(db, f"Parked until {parked_until}"))
     DealService(db, current_user=owner).park(
         deal.id, reporting_date() + timedelta(days=30), "Wait for budget."
     )
@@ -373,7 +318,7 @@ def _make_parked_deal(db, owner, parked_until):
 
 
 def test_notification_counts_pin_both_window_boundaries(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     today = reporting_date()
 
     _make_prospect(db, owner, engage_on=today - timedelta(days=3))  # due
@@ -396,7 +341,7 @@ def test_notification_counts_pin_both_window_boundaries(db):
 
 
 def test_counts_endpoint(db, client):
-    owner = _make_owner(db)
+    owner = make_person(db)
     _install_actor(owner)
     _make_prospect(db, owner, engage_on=reporting_date())
 
@@ -410,296 +355,81 @@ def test_counts_endpoint(db, client):
 
 
 # --------------------------------------------------------------------------
-# Engage: transactional customer + deal at Activation + prospect removal
+# Engage: a deal with the prospect's company, and no customer
 # --------------------------------------------------------------------------
 
 
-def test_engage_creates_customer_and_deal_and_removes_prospect(db):
-    owner = _make_owner(db)
+def test_engage_opens_a_deal_with_a_new_company(db):
+    owner = make_person(db)
     prospect = _make_prospect(db, owner)
     prospect_id = prospect.id
-    svc = _svc(db, owner)
+    deal = _svc(db, owner).engage(prospect_id, NurtureEngageRequest())
 
-    request = _engage_request(value=Decimal("21120.00"))
-    deal = svc.engage(prospect_id, request)
-
-    # Deal opens at Activation, owned by the prospect's owner.
-    assert deal.stage == DealStage.ACTIVATION
-    assert deal.status == DealStatus.OPEN
+    assert (deal.stage, deal.status) == (DealStage.ACTIVATION, DealStatus.OPEN)
+    assert (deal.company.name, deal.company.contact) == (
+        "Rift Valley Tea Co.",
+        "Daniel Kiprop",
+    )
+    assert deal.company.customer_id is None
+    assert db.query(Customer).count() == 0
     assert deal.owner_id == owner.id
-    assert deal.value == Decimal("21120.00")
-
-    # Customer created through the customers service: billing profiles exist.
-    customer = db.query(Customer).filter(Customer.id == deal.customer_id).one()
-    assert {p.currency for p in customer.billing_profiles} == {"USD", "KES"}
-
-    # Prospect is gone; the engage is audited.
-    assert db.query(NurtureProspect).filter_by(id=prospect_id).first() is None
-    rows = _audit_rows(db, prospect_id, "engaged")
-    assert len(rows) == 1
-    assert rows[0].after["deal_id"] == str(deal.id)
-
-
-def test_engage_defaults_value_note_and_owner_from_prospect(db):
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)  # est_arr 21120.00, note set
-    svc = _svc(db, owner)
-
-    deal = svc.engage(prospect.id, _engage_request())
-    assert deal.value == Decimal("21120.00")  # falls back to est. ARR
-    assert deal.owner_id == owner.id  # falls back to prospect owner
-    # First stage record carries the prospect's note.
+    # The estimate is in dollars, and so is the deal.
+    assert (deal.value, deal.currency) == (Decimal("21120.00"), "USD")
+    assert deal.expected_close == reporting_date() + timedelta(days=60)
     assert deal.activities[0].note == (
-        "Budget opens new FY. Wants Business Premium for 80 users."
+        "Moved from future pipeline — Budget opens new FY. "
+        "Wants Business Premium for 80 users."
     )
 
-
-def test_engage_defaults_product_seats_and_customer_primary_currency(db):
-    """The relaxed engage contract (#53 item 11): product, seats and
-    currency are optional — 'Start engaging' is one click that collects
-    nothing — so the server opens the deal on the org's first catalogued
-    product, at a single seat, in the customer's primary currency."""
-    seed_design_catalogue(db)
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    customer_payload = _customer_payload()
-    customer_payload.primary_currency = Currency.USD
-    deal = svc.engage(prospect.id, NurtureEngageRequest(customer=customer_payload))
-
-    assert deal.product == DESIGN_CATALOGUE[0][0]
-    assert deal.seats == 1
-    assert deal.currency == "USD"  # the customer's primary currency
+    assert db.query(NurtureProspect).filter_by(id=prospect_id).first() is None
+    (row,) = _audit_rows(db, prospect_id, "engaged")
+    assert row.after["deal_id"] == str(deal.id)
 
 
-def test_engage_currency_falls_back_to_customer_default_currency(db):
-    """Without a primary billing currency on the customer, the defaulted
-    deal currency is the customer's own default transaction currency."""
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    deal = svc.engage(prospect.id, NurtureEngageRequest(customer=_customer_payload()))
-
-    customer = db.query(Customer).filter(Customer.id == deal.customer_id).one()
-    assert customer.primary_currency is None
-    assert deal.currency == customer.currency == "KES"
-
-
-def _add_product(db, name, price, position, status="active"):
-    from app.modules.products.models import Product
-
-    product = Product(
-        name=name,
-        usd_price=Decimal(price),
-        position=position,
-        status=status,
+def test_engage_uses_the_company_that_already_has_the_name(db):
+    owner = make_person(db)
+    company = make_company(db, "rift valley tea CO.")
+    deal = _svc(db, owner).engage(
+        _make_prospect(db, owner).id, NurtureEngageRequest(name="Premium for 80")
     )
-    db.add(product)
+    assert (deal.company_id, deal.name) == (company.id, "Premium for 80")
+
+
+def test_engage_never_relabels_a_dollar_estimate(db):
+    owner = make_person(db)
+    company = make_company(db, "Rift Valley Tea Co.", currency="KES")
+    prospect = _make_prospect(db, owner)
+    with pytest.raises(BadRequestException, match="estimate is in USD"):
+        _svc(db, owner).engage(prospect.id, NurtureEngageRequest())
+    deal = _svc(db, owner).engage(
+        prospect.id, NurtureEngageRequest(company_id=company.id, value=Decimal("5"))
+    )
+    assert (deal.value, deal.currency) == (Decimal("5.00"), "KES")
+
+
+def test_engage_requires_an_owner(db):
+    owner = make_person(db)
+    prospect = _make_prospect(db, owner, owner_id=None)
+    with pytest.raises(BadRequestException, match="owner"):
+        _svc(db, owner).engage(prospect.id, NurtureEngageRequest())
+
+
+def test_engage_endpoint_keeps_the_prospect_when_it_fails(db, client):
+    owner = make_person(db)
+    _install_actor(owner)
+    prospect = _make_prospect(db, owner)
+    prospect_id = prospect.id
     db.commit()
-    return product
-
-
-def test_engage_default_product_follows_the_orgs_own_catalogue(db):
-    """The engage default is the org's first product in catalogue order, never
-    a product it does not sell."""
-    _add_product(db, "Coast Backup Plan", "4.50", position=2)
-    _add_product(db, "Nairobi Cloud Suite", "9.90", position=1)
-
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    deal = svc.engage(prospect.id, NurtureEngageRequest(customer=_customer_payload()))
-
-    assert deal.product == "Nairobi Cloud Suite"
-
-
-def test_engage_default_product_skips_inactive_products(db):
-    _add_product(db, "Retired Plan", "9.00", position=1, status="inactive")
-    _add_product(db, "Current Plan", "5.00", position=2)
-
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    deal = svc.engage(prospect.id, NurtureEngageRequest(customer=_customer_payload()))
-
-    assert deal.product == "Current Plan"
-
-
-def test_engage_defaults_product_to_subscription_on_empty_catalogue(db):
-    """An empty catalogue (the state of a new organisation) cannot block a
-    one-click engage: the deal opens on the generic 'Subscription'
-    placeholder instead."""
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    deal = svc.engage(prospect.id, NurtureEngageRequest(customer=_customer_payload()))
-
-    assert deal.product == "Subscription"
-    assert deal.seats == 1
-
-
-def test_engage_explicit_terms_still_win_over_defaults(db):
-    """Anything the caller does send is honoured — the defaults only fill
-    what the request omits."""
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    deal = svc.engage(prospect.id, _engage_request())
-
-    assert deal.product == "Microsoft 365 Business Premium"
-    assert deal.seats == 45
-    assert deal.currency == "USD"
-
-
-def test_engage_requires_an_owner_and_a_value(db):
-    owner = _make_owner(db)
-    svc = _svc(db, owner)
-
-    unowned = _make_prospect(db, None, company="Unowned Co.")
-    with pytest.raises(BadRequestException) as exc:
-        svc.engage(unowned.id, _engage_request())
-    assert exc.value.extra["field"] == "owner_id"
-
-    valueless = _make_prospect(db, owner, company="Valueless Co.", est_arr=None)
-    with pytest.raises(BadRequestException) as exc:
-        svc.engage(valueless.id, _engage_request())
-    assert exc.value.extra["field"] == "value"
-
-
-def test_engage_is_transactional_no_orphan_customer_on_deal_failure(db):
-    """Acceptance criterion: if deal creation fails, the customer created
-
-    in the same engage call must not survive — the SAVEPOINT rolls back
-    the whole unit and the prospect stays on the nurture list.
-    """
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    email = f"{uuid4().hex[:10]}@baraka.co.ke"
-    # Unknown deal owner: DealService raises AFTER the customer insert.
-    new_customer = _customer_payload(email=email)
-    request = _engage_request(customer=new_customer, owner_id=uuid4())
-    with pytest.raises(NotFoundException):
-        svc.engage(prospect.id, request)
-
-    # No orphan customer, prospect untouched.
-    assert db.query(Customer).filter(Customer.email == email).first() is None
-    assert db.query(NurtureProspect).filter_by(id=prospect.id).first() is not None
-
-
-def test_engage_duplicate_email_409_offers_customer_id_resubmit(db):
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    svc = _svc(db, owner)
-
-    email = f"{uuid4().hex[:10]}@baraka.co.ke"
-    existing = CustomerService(db).create(_customer_payload(email=email))
-
-    # Case-insensitive dedup: the uppercased variant still conflicts.
-    request = _engage_request(customer=_customer_payload(email=email.upper()))
-    with pytest.raises(ConflictException) as exc:
-        svc.engage(prospect.id, request)
-    assert exc.value.extra["field"] == "email"
-    assert exc.value.extra["customer_id"] == str(existing.id)
-
-    # Nothing engaged: prospect intact, only the pre-existing customer.
-    assert db.query(NurtureProspect).filter_by(id=prospect.id).first() is not None
-    assert db.query(Customer).filter(Customer.email == email).count() == 1
-
-    # Re-submit linking customer_id (the 409's option) succeeds.
-    deal = svc.engage(
-        prospect.id, _engage_request(customer=None, customer_id=existing.id)
+    missing = client.post(
+        f"{API}/{prospect_id}/engage", json={"companyId": str(uuid4())}
     )
-    assert deal.customer_id == existing.id
-    assert db.query(NurtureProspect).filter_by(id=prospect.id).first() is None
-    assert db.query(Customer).count() == 1  # no second customer was created
+    assert missing.status_code == 404
+    assert client.get(f"{API}/{prospect_id}").status_code == 200
 
-
-def test_engage_endpoint_409_and_resubmit_link_path(db, client):
-    owner = _make_owner(db)
-    _install_actor(owner)
-    prospect = _make_prospect(db, owner)
-
-    email = f"{uuid4().hex[:10]}@baraka.co.ke"
-    existing = CustomerService(db).create(_customer_payload(email=email))
-
-    payload = {
-        "customer": {
-            "customerType": "business",
-            "companyName": "Coast Freight Ltd.",
-            "firstName": "Mary",
-            "lastName": "Achieng",
-            "email": email,
-            "phone": "+254720114220",
-            "country": "KE",
-        },
-        "product": "Microsoft 365 Business Premium",
-        "seats": 45,
-        "value": "9600.00",
-        "currency": "USD",
-    }
-    resp = client.post(f"{API}/{prospect.id}/engage", json=payload)
-    assert resp.status_code == 409
-    assert resp.json()["details"]["customer_id"] == str(existing.id)
-
-    # Re-submit linking the existing customer.
-    resp = client.post(
-        f"{API}/{prospect.id}/engage",
-        json={
-            "customerId": str(existing.id),
-            "product": "Microsoft 365 Business Premium",
-            "seats": 45,
-            "value": "9600.00",
-            "currency": "USD",
-        },
-    )
-    assert resp.status_code == 201
-    body = resp.json()
-    assert body["customer_id"] == str(existing.id)
-    assert body["stage"] == "activation"
-    assert body["status"] == "open"
-
-
-def test_engage_requires_exactly_one_customer_source(db, client):
-    owner = _make_owner(db)
-    _install_actor(owner)
-    prospect = _make_prospect(db, owner)
-
-    base = {"product": "M365", "seats": 1, "value": "100.00", "currency": "USD"}
-    # Neither source → 422.
-    assert client.post(f"{API}/{prospect.id}/engage", json=base).status_code == 422
-    # Both sources → 422.
-    both = {
-        **base,
-        "customerId": str(uuid4()),
-        "customer": {
-            "customerType": "business",
-            "companyName": "X Ltd.",
-            "firstName": "A",
-            "lastName": "B",
-            "email": "mary@baraka.co.ke",
-            "phone": "+254720114220",
-            "country": "KE",
-        },
-    }
-    assert client.post(f"{API}/{prospect.id}/engage", json=both).status_code == 422
-
-
-def test_engage_linked_customer_must_exist(db):
-    owner = _make_owner(db)
-    prospect = _make_prospect(db, owner)
-    with pytest.raises(NotFoundException):
-        _svc(db, owner).engage(
-            prospect.id, _engage_request(customer=None, customer_id=uuid4())
-        )
-    assert db.query(NurtureProspect).filter_by(id=prospect.id).first() is not None
+    engaged = client.post(f"{API}/{prospect_id}/engage", json={})
+    assert engaged.status_code == 201
+    assert engaged.json()["company"]["name"] == "Rift Valley Tea Co."
+    assert client.get(f"{API}/{prospect_id}").status_code == 404
 
 
 # --------------------------------------------------------------------------
@@ -708,7 +438,7 @@ def test_engage_linked_customer_must_exist(db):
 
 
 def test_delete_prospect_removes_row_and_audits(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     prospect = _make_prospect(db, owner)
     prospect_id = prospect.id
 
@@ -723,7 +453,7 @@ def test_delete_prospect_removes_row_and_audits(db):
 
 
 def test_parked_deal_resume_clears_due_parked_count(db):
-    owner = _make_owner(db)
+    owner = make_person(db)
     today = reporting_date()
     deal = _make_parked_deal(db, owner, parked_until=today)
 

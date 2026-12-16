@@ -15,6 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
@@ -29,11 +30,9 @@ from app.common.tenancy import TenantScoped
 
 
 class Onboarding(TenantScoped, Base):
-    """One delivery checklist for a won deal.
+    """One delivery checklist for a company, started by a won deal.
 
-    ``plan_label`` is the display string the Onboarding screen renders
-    verbatim ("{product} · {seats} seats", e.g. "Microsoft 365 E5 · 200
-    seats"), captured from the deal at creation. Percent complete and the
+    ``plan_label`` is the name of the deal when it was won. Percent complete and the
     "N of M tasks complete" counts are always computed server-side from
     the task rows — they are never stored.
     """
@@ -47,8 +46,13 @@ class Onboarding(TenantScoped, Base):
             "template_version > 0",
             name="ck_onboardings_template_version_positive",
         ),
-        # Onboarding list hot path: newest checklists per customer.
-        Index("ix_onboardings_customer_created", "customer_id", "created_at"),
+        ForeignKeyConstraint(
+            ["owner_profile_id", "company_id"],
+            ["companies.owner_profile_id", "companies.id"],
+            name="fk_onboardings_company",
+            ondelete="RESTRICT",
+        ),
+        Index("ix_onboardings_company_created", "company_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -66,21 +70,14 @@ class Onboarding(TenantScoped, Base):
         comment="Won deal this checklist was created from",
     )
 
-    customer_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True),
-        ForeignKey("customers.id", ondelete="RESTRICT"),
-        nullable=False,
-        index=True,
-        comment="Customer (company) being onboarded",
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, comment="Company being onboarded"
     )
 
     plan_label: Mapped[str] = mapped_column(
         String(300),
         nullable=False,
-        comment=(
-            "Display plan line captured from the deal at creation: "
-            "'{product} · {seats} seats'"
-        ),
+        comment="What is being delivered: the name of the deal when it was won",
     )
 
     template_version: Mapped[int] = mapped_column(
@@ -116,7 +113,11 @@ class Onboarding(TenantScoped, Base):
     # Relationships
     deal = relationship("Deal", lazy="joined")
 
-    customer = relationship("Customer", lazy="joined")
+    company = relationship(
+        "Company",
+        primaryjoin="Company.id == foreign(Onboarding.company_id)",
+        lazy="joined",
+    )
 
     tasks = relationship(
         "OnboardingTask",

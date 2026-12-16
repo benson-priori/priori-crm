@@ -186,7 +186,10 @@ class DealQuoteService(ServiceBase):
         if not quotes:
             return []
 
-        profile_codes = {p.currency: p.code for p in deal.customer.billing_profiles}
+        customer = deal.company.customer
+        profile_codes = {
+            p.currency: p.code for p in (customer.billing_profiles if customer else ())
+        }
         return [
             DealQuoteSummary(
                 id=quote.id,
@@ -194,7 +197,7 @@ class DealQuoteService(ServiceBase):
                 quote_reference=quote.quote_reference,
                 deal_id=quote.deal_id,
                 customer_id=quote.customer_id,
-                company_name=deal.customer.display_name,
+                company_name=deal.company.name,
                 billing_profile_code=profile_codes.get(quote.currency),
                 currency=quote.currency,
                 total_due=quote.total_due,
@@ -227,11 +230,19 @@ class DealQuoteService(ServiceBase):
         """
         requested = currency if currency is not None else deal.currency
         require_enabled(self._db, requested)
+        if deal.company.customer_id is None:
+            raise BadRequestException(
+                detail=(
+                    f"{deal.company.name} is not a customer yet. Link the company "
+                    "to a customer to quote it."
+                ),
+                field="company_id",
+            )
 
         profile = (
             self._db.query(CustomerBillingProfile)
             .filter(
-                CustomerBillingProfile.customer_id == deal.customer_id,
+                CustomerBillingProfile.customer_id == deal.company.customer_id,
                 CustomerBillingProfile.currency == requested,
             )
             .first()
@@ -267,7 +278,7 @@ class DealQuoteService(ServiceBase):
             )
 
         return QuoteCreate(
-            customer_id=deal.customer_id,
+            customer_id=deal.company.customer_id,
             transaction_date=transaction_date,
             due_date=due_date,
             currency=profile.currency,

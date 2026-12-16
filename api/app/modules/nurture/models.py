@@ -1,9 +1,7 @@
 """SQLAlchemy models for the Sales Desk future pipeline (issue #40).
 
-A NurtureProspect is a company we plan to engage on a future date but who
-is NOT yet a customer. The "Engage" action atomically creates a customer
-(via the existing customers service) plus an open deal at stage Activation
-and removes the prospect, so a prospect never coexists with its customer.
+A NurtureProspect is a company we plan to engage on a future date. Engaging
+it opens a deal with that company (``modules/companies``) and removes it here.
 
 Nothing about "due" is persisted: the ``due_state`` badges and the
 notification counts are computed server-side against the org-local

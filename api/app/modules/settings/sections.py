@@ -54,6 +54,7 @@ from app.constants.settings_defaults import (
     DEFAULT_BILLING_PROFILE_DEFAULTS,
     DEFAULT_DEAL_STAGE_PROBABILITIES,
     DEFAULT_FX_UNITS_PER_USD,
+    DEFAULT_HIGH_VALUE_DEALS,
     DEFAULT_ONBOARDING_TASKS,
     DEFAULT_ORG_JURISDICTION,
     DEFAULT_PURCHASE_ORDER_TERMS,
@@ -695,6 +696,16 @@ class SalesDeskSettings(SectionModel):
         default_factory=_seed_probabilities,
         description="Chance of winning a deal at each open stage, 0 to 1",
     )
+    high_value: dict[CurrencyCode, Decimal] = Field(
+        default_factory=lambda: {
+            currency: Decimal(amount)
+            for currency, amount in DEFAULT_HIGH_VALUE_DEALS.items()
+        },
+        description=(
+            "Value from which an open deal counts as high value, per currency; "
+            "a currency left out has no such deals"
+        ),
+    )
     default_rep_target: Decimal = Field(
         default_factory=lambda: Decimal(DEFAULT_REP_QUARTERLY_TARGET_USD),
         ge=0,
@@ -737,6 +748,16 @@ class SalesDeskSettings(SectionModel):
                 raise ValueError(f"The {stage} probability must be between 0 and 1")
         # Normalised, so 0.1 and 0.10 are the same value (no false change).
         return {stage: value[stage].normalize() for stage in sorted(value)}
+
+    @field_validator("high_value")
+    @classmethod
+    def _check_high_value(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
+        if any(amount <= 0 for amount in value.values()):
+            raise ValueError("High-value amounts must be more than zero")
+        return {
+            currency: value[currency].quantize(Decimal("0.01"))
+            for currency in sorted(value)
+        }
 
     @field_validator("rep_targets")
     @classmethod

@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import ColumnElement, and_, case, func
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import contains_eager, lazyload, selectinload
 
@@ -44,6 +44,7 @@ from app.constants.enums import (
     CustomerType,
     PaymentMethod,
 )
+from app.modules.companies.models import Company
 from app.modules.customers.billing import lock_customers
 from app.modules.customers.models import Customer, CustomerBillingProfile
 from app.modules.customers.profile_backfill import (
@@ -65,6 +66,7 @@ from app.modules.customers.schemas import (
     StatementSummary,
     StatementTransaction,
 )
+from app.modules.deals.models import Deal
 from app.modules.invoices.models import (
     Invoice,
     InvoiceLineItem,
@@ -76,6 +78,7 @@ from app.modules.invoices.schemas import (
     InvoiceResponse,
     PaymentResponse,
 )
+from app.modules.onboarding.models import Onboarding
 from app.modules.quotes.models import Quote, QuoteStatus
 
 logger = logging.getLogger(__name__)
@@ -972,6 +975,20 @@ class CustomerService(ServiceBase):
             logger.exception(f"Database error deactivating customer {customer_id}")
             raise DatabaseException("Failed to deactivate customer") from e
 
+    def _company_with_work(self, customer_id: uuid.UUID) -> Company | None:
+        """The customer's Sales Desk company, if it has deals or onboardings."""
+        return (
+            self._db.query(Company)
+            .filter(
+                Company.customer_id == customer_id,
+                or_(
+                    exists().where(Deal.company_id == Company.id),
+                    exists().where(Onboarding.company_id == Company.id),
+                ),
+            )
+            .first()
+        )
+
     def check_delete_eligibility(self, customer_id: uuid.UUID) -> dict[str, Any]:
         """Check if customer can be deleted and what related records exist."""
         try:
@@ -1037,6 +1054,14 @@ class CustomerService(ServiceBase):
                 .count()
             )
             associated_records["payments"] = payment_count
+
+            # A linked company with nothing on it is simply unlinked.
+            company = self._company_with_work(customer_id)
+            if company is not None:
+                warnings.append(
+                    f"The Sales Desk company '{company.name}' is this customer "
+                    "and has deals or onboardings"
+                )
 
             # Check outstanding balance
             if customer.balance > 0:
@@ -1128,6 +1153,10 @@ class CustomerService(ServiceBase):
                 )
                 try:
                     with self._db.begin_nested():
+                        if self._company_with_work(customer_id) is None:
+                            self._db.query(Company).filter(
+                                Company.customer_id == customer_id
+                            ).update({Company.customer_id: None})
                         self._db.delete(customer)
                         self._db.flush()
                 except IntegrityError as e:
@@ -1138,7 +1167,7 @@ class CustomerService(ServiceBase):
                     raise BadRequestException(
                         detail=(
                             "Cannot permanently delete customer with associated "
-                            "records (invoices or quotes). Use soft delete to "
+                            "records (invoices, quotes or deals). Use soft delete to "
                             "preserve data integrity."
                         )
                     ) from e

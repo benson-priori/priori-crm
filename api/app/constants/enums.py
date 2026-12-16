@@ -221,25 +221,14 @@ class BillingPaymentTerms(StrEnum):
 class DealStage(StrEnum):
     """Open-pipeline stages of a Sales Desk deal, in order.
 
-    A deal moves strictly one stage at a time (no skipping) and every
-    advance requires a note. The UI renders "Stage N of 5" where the fifth
-    step is the closed (won/lost) state carried by :class:`DealStatus`, so
-    the stage enum itself only holds the four open stages.
+    An open deal can move to any of them, forwards or back. Won and lost are
+    :class:`DealStatus` values, so the enum only holds the open stages.
     """
 
     ACTIVATION = "activation"
     QUALIFICATION = "qualification"
     PROPOSAL_QUOTE = "proposal_quote"
     NEGOTIATION = "negotiation"
-
-    @property
-    def pipeline_index(self) -> int:
-        """1-based position in the pipeline (UI: "Stage N of 5").
-
-        Named ``pipeline_index`` (not ``index``) to avoid shadowing
-        ``str.index`` on this str-mixin enum.
-        """
-        return _DEAL_STAGE_ORDER.index(self) + 1
 
     @property
     def label(self) -> str:
@@ -256,22 +245,6 @@ class DealStage(StrEnum):
         """
         return _DEAL_STAGE_PROBABILITIES[self]
 
-    @property
-    def next_stage(self) -> "DealStage | None":
-        """The following stage, or None from the final open stage."""
-        idx = _DEAL_STAGE_ORDER.index(self)
-        if idx + 1 >= len(_DEAL_STAGE_ORDER):
-            return None
-        return _DEAL_STAGE_ORDER[idx + 1]
-
-
-#: Canonical stage ordering — the single source for index/next-stage logic.
-_DEAL_STAGE_ORDER: tuple["DealStage", ...] = (
-    DealStage.ACTIVATION,
-    DealStage.QUALIFICATION,
-    DealStage.PROPOSAL_QUOTE,
-    DealStage.NEGOTIATION,
-)
 
 _DEAL_STAGE_LABELS: dict["DealStage", str] = {
     DealStage.ACTIVATION: "Activation",
@@ -290,17 +263,13 @@ _DEAL_STAGE_PROBABILITIES: dict["DealStage", Decimal] = {
     for stage, probability in DEFAULT_DEAL_STAGE_PROBABILITIES.items()
 }
 
-#: Total steps the pipeline UI renders ("Stage N of 5"): the four open
-#: stages plus the terminal closed (won/lost) step.
-DEAL_PIPELINE_TOTAL_STEPS: int = len(_DEAL_STAGE_ORDER) + 1
-
 
 class DealStatus(StrEnum):
     """Lifecycle status of a deal.
 
     OPEN deals sit in the pipeline; PARKED deals live in the future
-    pipeline (with ``parked_until``/``resume_stage``); WON/LOST are the
-    terminal closed states carrying a close reason + note.
+    pipeline (with ``parked_until``/``resume_stage``); WON/LOST are closed,
+    and can be reopened. A lost deal always has a reason.
     """
 
     OPEN = "open"
@@ -310,7 +279,7 @@ class DealStatus(StrEnum):
 
 
 class DealWonReason(StrEnum):
-    """Enumerated 'main reason we won' options (deal-desk parity)."""
+    """Reasons recorded on deals won before a win stopped needing one."""
 
     PRICE_PACKAGING = "Price & packaging"
     RELATIONSHIP_TRUST = "Relationship / trust"
@@ -330,17 +299,66 @@ class DealLostReason(StrEnum):
     NO_DECISION = "No decision / went silent"
 
 
-class DealHygieneBucket(StrEnum):
-    """Activity-hygiene list filters for the pipeline (open deals only).
+class DealActivityType(StrEnum):
+    """What a line in a deal's history is about.
 
-    Mirrors the design's filter chips: Active this week / 8-30 days quiet /
-    No activity 30d+ / Open 45d+.
+    Only a call, an email, a meeting or a note is logged by a person; the
+    rest are written when the deal or one of its quotes changes.
     """
 
-    ACTIVE_WEEK = "active_week"  # last activity within 7 days
-    QUIET_8_30 = "quiet_8_30"  # last activity 8-30 days ago
-    NO_ACTIVITY_30 = "no_activity_30"  # last activity more than 30 days ago
-    OPEN_45 = "open_45"  # in the pipeline for more than 45 days
+    CALL = "call"
+    EMAIL = "email"
+    MEETING = "meeting"
+    NOTE = "note"
+    STAGE = "stage"
+    QUOTE = "quote"
+    WON = "won"
+    LOST = "lost"
+
+
+class LoggedActivityType(StrEnum):
+    """The activities a person can log on a deal."""
+
+    CALL = "call"
+    EMAIL = "email"
+    MEETING = "meeting"
+    NOTE = "note"
+
+
+class FollowUpType(StrEnum):
+    """How the next contact on a deal will happen."""
+
+    CALL = "call"
+    EMAIL = "email"
+    MEETING = "meeting"
+
+
+class DealCloseWindow(StrEnum):
+    """Pipeline filter on the close date (expected, or actual once closed)."""
+
+    OVERDUE = "overdue"
+    NEXT_30_DAYS = "next_30_days"
+    THIS_MONTH = "this_month"
+    THIS_QUARTER = "this_quarter"
+    NEXT_QUARTER = "next_quarter"
+
+
+class DealFocus(StrEnum):
+    """Pipeline filter on open deals that stand out."""
+
+    ATTENTION = "attention"
+    HIGH_VALUE = "high_value"
+    FOLLOW_UP_OVERDUE = "follow_up_overdue"
+    CLOSING_SOON = "closing_soon"
+    STALLED = "stalled"
+
+
+class CompanyStatus(StrEnum):
+    """Where a Sales Desk company stands. Always derived, never stored."""
+
+    PROSPECT = "prospect"
+    ONBOARDING = "onboarding"
+    CUSTOMER = "customer"
 
 
 class DealTab(StrEnum):

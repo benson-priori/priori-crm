@@ -44,8 +44,6 @@ from app.common.fx import reference_conversions, usd_equivalent
 from app.common.reporting_time import reporting_date
 from app.constants.enums import (
     BillingPeriod,
-    CustomerType,
-    DealWonReason,
     QuoteDisplayStatus,
     QuoteStatus,
     UserRole,
@@ -55,14 +53,11 @@ from app.constants.settings_defaults import (
     DEFAULT_FX_UNITS_PER_USD,
 )
 from app.main import app
-from app.modules.auth.models import User
 from app.modules.customers.models import CustomerBillingProfile
-from app.modules.customers.schemas import CustomerCreate
-from app.modules.customers.service import CustomerService
 from app.modules.deals import quotes_integration
 from app.modules.deals.quotes_integration import DealQuoteService
 from app.modules.deals.schemas import (
-    DealCreate,
+    DealCloseRequest,
     DealQuoteCreateRequest,
     DealQuoteLineInput,
 )
@@ -70,6 +65,7 @@ from app.modules.deals.service import DealService
 from app.modules.quotes.models import Quote
 from app.modules.quotes.service import QuoteService
 from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
+from tests.desk import make_company, make_customer, make_deal, make_person
 
 DEALS_API = "/api/v1/deals"
 QUOTES_API = "/api/v1/quotes"
@@ -79,50 +75,6 @@ CUSTOMERS_API = "/api/v1/customers"
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
-
-
-def _make_owner(db, first="Tabitha", last="Kimani") -> User:
-    user = User(
-        email=f"{uuid4().hex[:10]}@sales.test",
-        password_hash="x",
-        first_name=first,
-        last_name=last,
-        role=UserRole.MEMBER,
-    )
-    db.add(user)
-    db.flush()
-    return user
-
-
-def _make_customer(db, name="Baraka Logistics"):
-    """Create a customer through the service so both billing profiles exist."""
-    svc = CustomerService(db)
-    return svc.create(
-        CustomerCreate(
-            customer_type=CustomerType.BUSINESS,
-            company_name=name,
-            first_name="Alice",
-            last_name="Wanjiru",
-            email=f"{uuid4().hex[:10]}@baraka.co.ke",
-            phone="+254720114220",
-            country="KE",
-        )
-    )
-
-
-def _make_deal(db, owner, customer, **overrides):
-    data = dict(
-        customer_id=customer.id,
-        owner_id=owner.id,
-        product="Microsoft 365 Business Premium",
-        seats=45,
-        value=Decimal("11880.00"),
-        currency="USD",
-    )
-    data.update(overrides)
-    return DealService(db, current_user=owner).create(
-        DealCreate(**data), user_id=owner.id
-    )
 
 
 def _quote_svc(db, owner) -> DealQuoteService:
@@ -209,9 +161,9 @@ def test_reference_conversions_match_design_totals_row():
 
 
 def test_prefill_creates_linked_quote_via_existing_service(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)  # USD
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer)  # USD
 
     body = _body(
         lines=[
@@ -231,7 +183,7 @@ def test_prefill_creates_linked_quote_via_existing_service(db):
 
     # Linkage + prefill: customer and currency come from the deal.
     assert quote.deal_id == deal.id
-    assert quote.customer_id == deal.customer_id
+    assert quote.customer_id == deal.company.customer_id
     assert quote.currency == "USD"
     assert quote.status == QuoteStatus.DRAFT
 
@@ -278,9 +230,9 @@ def test_prefill_creates_linked_quote_via_existing_service(db):
 
 
 def test_prefill_extra_discount_and_kes_fx(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer, currency="KES")
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer, currency="KES")
 
     body = _body(
         lines=[
@@ -307,9 +259,9 @@ def test_prefill_extra_discount_and_kes_fx(db):
 
 
 def test_prefill_rejects_unknown_catalog_product(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer)
 
     body = _body(lines=[DealQuoteLineInput(product="Slack Enterprise Grid", seats=5)])
     with pytest.raises(BadRequestException, match="not an active product"):
@@ -317,9 +269,9 @@ def test_prefill_rejects_unknown_catalog_product(db):
 
 
 def test_prefill_missing_deal_404_and_past_due_date_rejected(db):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer)
 
     with pytest.raises(NotFoundException):
         _quote_svc(db, owner).create_quote_for_deal(uuid4(), _body())
@@ -340,9 +292,9 @@ def test_unsynced_profile_blocks_issue_and_finalize(db, client, actor):
     # invoices module's single-currency-per-customer contract (customer
     # default currency is KES); cross-currency conversion is governed by
     # that pre-existing invoices policy, not by this gate.
-    owner = _make_owner(db)
-    customer = _make_customer(db)  # profiles start unsynced
-    deal = _make_deal(db, owner, customer, currency="KES")
+    owner = make_person(db)
+    customer = make_customer(db)  # profiles start unsynced
+    deal = make_deal(db, owner, customer, currency="KES")
     quote = _quote_svc(db, owner).create_quote_for_deal(deal.id, _body())
 
     # Creating a draft against an unsynced profile is allowed; ISSUING is not.
@@ -387,7 +339,7 @@ def test_standalone_quotes_keep_existing_lifecycle(db):
     """Quotes with no deal link predate profiles: never gated."""
     from app.modules.quotes.schemas import QuoteCreate
 
-    customer = _make_customer(db)  # profiles exist but stay unsynced
+    customer = make_customer(db)  # profiles exist but stay unsynced
     svc = QuoteService(db)
     quote = svc.create(
         QuoteCreate(
@@ -416,9 +368,9 @@ def test_standalone_quotes_keep_existing_lifecycle(db):
 
 
 def test_quote_visible_from_both_sides_with_list_contract(db, client, actor):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer, currency="KES")
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer, currency="KES")
 
     resp = client.post(
         f"{DEALS_API}/{deal.id}/quotes",
@@ -463,9 +415,9 @@ def test_quote_visible_from_both_sides_with_list_contract(db, client, actor):
 
 
 def test_usd_quote_equivalent_equals_total(db, client, actor):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)  # USD
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer)  # USD
 
     resp = client.post(
         f"{DEALS_API}/{deal.id}/quotes",
@@ -483,9 +435,9 @@ def test_usd_quote_equivalent_equals_total(db, client, actor):
 
 
 def test_preview_calibrated_against_design_and_persists_nothing(db, client, actor):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer, currency="KES")
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer, currency="KES")
 
     resp = client.post(
         f"{DEALS_API}/{deal.id}/quotes/preview",
@@ -543,9 +495,9 @@ def test_preview_calibrated_against_design_and_persists_nothing(db, client, acto
 
 def test_totals_delegate_to_base_document_service(db, monkeypatch):
     """The integration produces totals ONLY via the existing delegations."""
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer)
 
     create_calls: list = []
     totals_calls: list = []
@@ -617,20 +569,27 @@ def test_no_pricing_logic_is_duplicated():
         assert forbidden not in source, f"duplicated pricing logic: {forbidden!r}"
 
 
+def test_a_company_that_is_no_customer_cannot_be_quoted(db):
+    owner = make_person(db)
+    deal = make_deal(db, owner, make_company(db))
+    with pytest.raises(BadRequestException, match="not a customer yet"):
+        _quote_svc(db, owner).create_quote_for_deal(deal.id, _body())
+
+
 # --------------------------------------------------------------------------
 # Deal closure semantics
 # --------------------------------------------------------------------------
 
 
 def test_quotes_survive_deal_closure_unchanged(db, client, actor):
-    owner = _make_owner(db)
-    customer = _make_customer(db)
-    deal = _make_deal(db, owner, customer)
+    owner = make_person(db)
+    customer = make_customer(db)
+    deal = make_deal(db, owner, customer)
     quote = _quote_svc(db, owner).create_quote_for_deal(deal.id, _body())
     before = (quote.status, quote.total_due, quote.subtotal, quote.version)
 
     DealService(db, current_user=owner).close(
-        deal.id, "won", DealWonReason.PRODUCT_FIT.value, "Signed."
+        deal.id, DealCloseRequest(result="won", note="Signed.")
     )
 
     db.refresh(quote)

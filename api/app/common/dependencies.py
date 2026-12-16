@@ -31,6 +31,8 @@ from app.constants.enums import (
 from app.lib.config import settings
 
 if TYPE_CHECKING:
+    from app.modules.companies.service import CompanyService
+    from app.modules.deals.service import DealService
     from app.modules.products.service import ProductService
 
 # Type alias for database session dependency
@@ -258,18 +260,24 @@ def require_module(module_key: ModuleKey):
         db: DbSession,
         organisation_id: uuid.UUID | None = Depends(token_organisation_id),
     ) -> None:
-        if module_key in ESSENTIAL_MODULES or organisation_id is None:
-            return
-        if not module_enabled(db, organisation_id, module_key):
-            raise ForbiddenException(
-                detail=(
-                    f"The '{module_key.value}' module is disabled for this "
-                    "organisation. Contact an administrator to enable it."
-                ),
-                required_permission=f"module:{module_key.value}",
-            )
+        if organisation_id is not None:
+            ensure_module_enabled(db, organisation_id, module_key)
 
     return _check
+
+
+def ensure_module_enabled(
+    db: Session, organisation_id: uuid.UUID, module_key: ModuleKey
+) -> None:
+    """403 when the module is off. For work that reaches into another module."""
+    if not module_enabled(db, organisation_id, module_key):
+        raise ForbiddenException(
+            detail=(
+                f"The '{module_key.value}' module is disabled for this "
+                "organisation. Contact an administrator to enable it."
+            ),
+            required_permission=f"module:{module_key.value}",
+        )
 
 
 def module_enabled(
@@ -370,6 +378,16 @@ def get_quote_service(db: DbSession, current_user: CurrentUser):
 QuoteServiceDep = Annotated["QuoteService", Depends(get_quote_service)]  # noqa: F821
 
 
+def get_company_service(db: DbSession, current_user: CurrentUser):
+    """Provide a CompanyService scoped to the current request and acting user."""
+    from app.modules.companies.service import CompanyService
+
+    return CompanyService(db, current_user=current_user)
+
+
+CompanyServiceDep = Annotated["CompanyService", Depends(get_company_service)]
+
+
 def get_deal_service(db: DbSession, current_user: CurrentUser):
     """Provide a DealService scoped to the current request and acting user."""
     from app.modules.deals.service import DealService
@@ -377,7 +395,7 @@ def get_deal_service(db: DbSession, current_user: CurrentUser):
     return DealService(db, current_user=current_user)
 
 
-DealServiceDep = Annotated["DealService", Depends(get_deal_service)]  # noqa: F821
+DealServiceDep = Annotated["DealService", Depends(get_deal_service)]
 
 
 def get_deal_quote_service(db: DbSession, current_user: CurrentUser):
