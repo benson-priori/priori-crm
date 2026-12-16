@@ -30,4 +30,4 @@ Quoting a deal used to create a Business Central quote at once. That needed a cu
 ## Consequences
 - Quotes made on deals before this stay Business Central quotes, unchanged, and are still shown on their deal.
 - Syncing needs the customers and quotes modules; writing quotes does not.
-- An invoice must be in its customer's own currency, because a customer's balance and statement are kept in one. So a synced quote in another currency can be sent and approved, but not yet converted to an invoice.
+- A synced quote in another currency than the customer's own could not be invoiced at first. ADR-0021 changed that.
