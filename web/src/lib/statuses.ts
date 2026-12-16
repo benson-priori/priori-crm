@@ -1,0 +1,77 @@
+/**
+ * The words and tone of every status the API sends. One place, so a status
+ * reads the same in a list, on its record and on the dashboard.
+ */
+import type { Schema } from "./schema.ts";
+
+export type Tone = "neutral" | "info" | "accent" | "ok" | "warn" | "bad";
+
+export interface StatusLook {
+  label: string;
+  tone: Tone;
+}
+
+const look = (label: string, tone: Tone): StatusLook => ({ label, tone });
+
+interface StatusTypes {
+  invoice: Schema<"InvoiceStatus">;
+  quote: Schema<"QuoteStatus">;
+  expense: Schema<"ExpenseStatus">;
+  purchaseOrder: Schema<"PurchaseOrderStatus">;
+  salesQuote: Schema<"SalesQuoteDisplayStatus">;
+  onboarding: Schema<"OnboardingStatus">;
+}
+
+export type StatusKind = keyof StatusTypes;
+export type StatusOf<K extends StatusKind> = StatusTypes[K];
+
+// Checked against the contract: a status added to the API fails the build here.
+export const STATUSES: {
+  [K in StatusKind]: Record<StatusTypes[K], StatusLook>;
+} = {
+  invoice: {
+    draft: look("Draft", "neutral"),
+    sent: look("Sent", "info"),
+    partial: look("Partially paid", "warn"),
+    paid: look("Paid", "ok"),
+    overdue: look("Overdue", "bad"),
+    canceled: look("Cancelled", "neutral"),
+  },
+  quote: {
+    draft: look("Draft", "neutral"),
+    sent: look("Sent", "info"),
+    approved: look("Accepted", "accent"),
+    invoiced: look("Invoiced", "ok"),
+    expired: look("Expired", "warn"),
+  },
+  expense: {
+    pending: look("Unpaid", "info"),
+    partial: look("Partially paid", "warn"),
+    paid: look("Paid", "ok"),
+    overdue: look("Overdue", "bad"),
+    canceled: look("Cancelled", "neutral"),
+  },
+  purchaseOrder: {
+    draft: look("Draft", "neutral"),
+    pending: look("Pending approval", "warn"),
+    approved: look("Approved", "accent"),
+    sent: look("Sent", "info"),
+    partial: look("Partially received", "warn"),
+    received: look("Received", "ok"),
+    canceled: look("Cancelled", "neutral"),
+  },
+  salesQuote: {
+    draft: look("Draft", "neutral"),
+    sent: look("Sent", "info"),
+    expired: look("Expired", "warn"),
+    accepted: look("Accepted", "accent"),
+    declined: look("Declined", "bad"),
+    synced: look("Synced", "ok"),
+  },
+  onboarding: {
+    not_started: look("Not started", "neutral"),
+    in_progress: look("In progress", "info"),
+    waiting: look("Waiting on customer", "warn"),
+    done: look("Completed", "ok"),
+  },
+};
