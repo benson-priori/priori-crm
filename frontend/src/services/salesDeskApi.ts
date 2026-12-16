@@ -1462,7 +1462,7 @@ export async function getSalesPricing(): Promise<SalesPricing> {
         rates_as_of: settings.rates_as_of ?? null,
         catalog: settings.catalog.map((entry) => ({
             name: entry.name,
-            monthly_per_seat: money(entry.usd_per_seat_month),
+            monthly_per_seat: money(entry.usd_price),
             annual_per_seat: money(entry.usd_per_seat_year),
             ten_seat_arr: money(entry.usd_ten_seat_arr),
         })),

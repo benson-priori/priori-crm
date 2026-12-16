@@ -349,7 +349,8 @@ export default function SalesDeskProductsPage() {
             className: CELL_CLASS,
             render: (row) => (
                 <span className="text-sd-muted">
-                    {formatQuoteMoney(Number(row.usd_per_seat_month), "USD")}
+                    {formatQuoteMoney(Number(row.usd_price), "USD")}
+                    {row.kind === "service" && " one-off"}
                 </span>
             ),
         },
@@ -359,7 +360,9 @@ export default function SalesDeskProductsPage() {
             className: CELL_CLASS,
             render: (row) => (
                 <span className="text-sd-muted">
-                    {formatQuoteMoney(Number(row.usd_per_seat_year), "USD")}
+                    {row.usd_per_seat_year
+                        ? formatQuoteMoney(Number(row.usd_per_seat_year), "USD")
+                        : "—"}
                 </span>
             ),
         },
@@ -369,7 +372,9 @@ export default function SalesDeskProductsPage() {
             className: CELL_CLASS,
             render: (row) => (
                 <span className="font-bold text-sd-ink">
-                    {formatDeskMoney(Number(row.usd_ten_seat_arr))}
+                    {row.usd_ten_seat_arr
+                        ? formatDeskMoney(Number(row.usd_ten_seat_arr))
+                        : "—"}
                 </span>
             ),
         },

@@ -9778,11 +9778,27 @@
       "ProductCreate": {
         "description": "A new product. It is appended to the end of the catalogue, active.",
         "example": {
+          "category": "Microsoft 365",
           "description": "Email, Office apps and device security",
+          "kind": "seat",
           "name": "Microsoft 365 Business Premium",
-          "usdPerSeatMonth": "22.00"
+          "prices": [
+            {
+              "currency": "KES",
+              "price": "2860.00"
+            }
+          ],
+          "usdPrice": "22.00"
         },
         "properties": {
+          "category": {
+            "default": "Other",
+            "description": "Group on the price list; blank means Other",
+            "maxLength": 60,
+            "minLength": 1,
+            "title": "Category",
+            "type": "string"
+          },
           "description": {
             "anyOf": [
               {
@@ -9796,6 +9812,11 @@
             "description": "Optional description; blank means none",
             "title": "Description"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ProductKind",
+            "default": "seat",
+            "description": "seat: per user per month. service: one-off, per unit"
+          },
           "name": {
             "description": "Product name, unique within the organisation (ignoring case)",
             "maxLength": 120,
@@ -9803,7 +9824,16 @@
             "title": "Name",
             "type": "string"
           },
-          "usdPerSeatMonth": {
+          "prices": {
+            "description": "Fixed list prices in other currencies. A currency without one is converted from the USD price at the organisation's rate",
+            "items": {
+              "$ref": "#/components/schemas/ProductPriceInput"
+            },
+            "maxItems": 50,
+            "title": "Prices",
+            "type": "array"
+          },
+          "usdPrice": {
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
@@ -9814,15 +9844,50 @@
                 "type": "string"
               }
             ],
-            "description": "List price per seat per month in US dollars",
-            "title": "Usdperseatmonth"
+            "description": "List price in US dollars, per user per month or per unit",
+            "title": "Usdprice"
           }
         },
         "required": [
           "name",
-          "usdPerSeatMonth"
+          "usdPrice"
         ],
         "title": "ProductCreate",
+        "type": "object"
+      },
+      "ProductKind": {
+        "description": "How a product is priced.\n\nSEAT: per user per month. SERVICE: a one-off amount per unit.",
+        "enum": [
+          "seat",
+          "service"
+        ],
+        "title": "ProductKind",
+        "type": "string"
+      },
+      "ProductListPrice": {
+        "description": "What a product costs at list in one of the organisation's currencies.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "fixed": {
+            "description": "Set by hand; false when converted from the USD price",
+            "title": "Fixed",
+            "type": "boolean"
+          },
+          "price": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "price",
+          "fixed"
+        ],
+        "title": "ProductListPrice",
         "type": "object"
       },
       "ProductOrder": {
@@ -9845,9 +9910,43 @@
         "title": "ProductOrder",
         "type": "object"
       },
-      "ProductResponse": {
-        "description": "A product as the Products page and the pickers show it.\n\nThe two derived prices are computed on the server (clients never compute\nmoney): the price per seat per year and the 10-seat ARR, both in US\ndollars at list.",
+      "ProductPriceInput": {
+        "description": "A fixed list price in one currency.",
         "properties": {
+          "currency": {
+            "description": "Any currency but USD",
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "number"
+              },
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*(?:\\d{0,10}|(?=[\\d.]{1,13}0*$)\\d{0,10}\\.\\d{0,2}0*$)",
+                "type": "string"
+              }
+            ],
+            "title": "Price"
+          }
+        },
+        "required": [
+          "currency",
+          "price"
+        ],
+        "title": "ProductPriceInput",
+        "type": "object"
+      },
+      "ProductResponse": {
+        "description": "A product as the Products page and the pickers show it.\n\nThe derived prices are computed on the server (clients never compute\nmoney).",
+        "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -9881,6 +9980,9 @@
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ProductKind"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -9889,6 +9991,14 @@
             "description": "Catalogue order, 1-based",
             "title": "Position",
             "type": "integer"
+          },
+          "price_list": {
+            "description": "The list price in every currency that is turned on",
+            "items": {
+              "$ref": "#/components/schemas/ProductListPrice"
+            },
+            "title": "Price List",
+            "type": "array"
           },
           "status": {
             "$ref": "#/components/schemas/ProductStatus"
@@ -9910,23 +10020,37 @@
             ],
             "title": "Updated By"
           },
-          "usd_per_seat_month": {
-            "description": "List price per seat per month in US dollars",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Usd Per Seat Month",
-            "type": "string"
-          },
           "usd_per_seat_year": {
-            "description": "Monthly price x 12, in US dollars (derived)",
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Monthly price x 12, in US dollars; null for a service",
+            "title": "Usd Per Seat Year"
+          },
+          "usd_price": {
+            "description": "List price in US dollars, per user per month or per unit",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Usd Per Seat Year",
+            "title": "Usd Price",
             "type": "string"
           },
           "usd_ten_seat_arr": {
-            "description": "Monthly price x 12 x 10 seats, in US dollars (derived)",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Usd Ten Seat Arr",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "10 seats for a year, in US dollars; null for a service",
+            "title": "Usd Ten Seat Arr"
           },
           "version": {
             "description": "Send back as expectedVersion when editing",
@@ -9937,9 +10061,10 @@
         "required": [
           "id",
           "name",
-          "usd_per_seat_month",
-          "usd_per_seat_year",
-          "usd_ten_seat_arr",
+          "category",
+          "kind",
+          "usd_price",
+          "price_list",
           "status",
           "position",
           "version",
@@ -9981,8 +10106,21 @@
         "type": "object"
       },
       "ProductUpdate": {
-        "description": "Partial update: only the fields sent are changed.\n\nAn omitted field is left alone; ``description`` may be cleared with\n``null`` or ``\"\"``. ``name`` and ``usdPerSeatMonth`` are required values,\nso sending them as ``null`` is refused.",
+        "description": "Partial update: only the fields sent are changed.\n\nAn omitted field is left alone; ``description`` may be cleared with\n``null`` or ``\"\"``. ``prices`` replaces every fixed price, so ``[]``\nremoves them all. The other fields are required values, so sending them\nas ``null`` is refused.",
         "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "maxLength": 60,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
           "description": {
             "anyOf": [
               {
@@ -9994,6 +10132,16 @@
               }
             ],
             "title": "Description"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProductKind"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "name": {
             "anyOf": [
@@ -10008,7 +10156,23 @@
             ],
             "title": "Name"
           },
-          "usdPerSeatMonth": {
+          "prices": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ProductPriceInput"
+                },
+                "maxItems": 50,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Fixed list prices in other currencies. A currency without one is converted from the USD price at the organisation's rate",
+            "title": "Prices"
+          },
+          "usdPrice": {
             "anyOf": [
               {
                 "exclusiveMinimum": 0.0,
@@ -10022,7 +10186,7 @@
                 "type": "null"
               }
             ],
-            "title": "Usdperseatmonth"
+            "title": "Usdprice"
           }
         },
         "title": "ProductUpdate",
@@ -13887,40 +14051,76 @@
         "type": "object"
       },
       "SalesPriceListEntry": {
-        "description": "One product row of the Sales Desk price list (issue #44).\n\nRaw catalogue value plus the two derived display columns of\n``Quotes___Pricing.svg`` (\"Annual / seat\" = monthly x 12 at list,\n\"10-seat ARR\" = monthly x 12 x 10), server-derived so the UI renders\nthem verbatim.",
+        "description": "One product row of the Sales Desk price list, worked out on the server.",
         "properties": {
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
           "id": {
             "description": "Catalogue product id",
             "format": "uuid",
             "title": "Id",
             "type": "string"
           },
+          "kind": {
+            "$ref": "#/components/schemas/ProductKind"
+          },
           "name": {
             "title": "Name",
             "type": "string"
           },
-          "usd_per_seat_month": {
-            "description": "List price per seat per month in USD (decimal string)",
-            "title": "Usd Per Seat Month",
-            "type": "string"
+          "prices": {
+            "additionalProperties": {
+              "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+              "type": "string"
+            },
+            "description": "List price by currency, for every currency that is on",
+            "title": "Prices",
+            "type": "object"
           },
           "usd_per_seat_year": {
-            "description": "Annual / seat column: usd_per_seat_month x 12 (list, decimal string)",
-            "title": "Usd Per Seat Year",
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Annual / seat column: monthly price x 12; null for a service",
+            "title": "Usd Per Seat Year"
+          },
+          "usd_price": {
+            "description": "List price in USD, per user per month or per unit",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Usd Price",
             "type": "string"
           },
           "usd_ten_seat_arr": {
-            "description": "10-seat ARR column: usd_per_seat_month x 12 x 10 (decimal string)",
-            "title": "Usd Ten Seat Arr",
-            "type": "string"
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "10-seat ARR column: monthly price x 12 x 10; null for a service",
+            "title": "Usd Ten Seat Arr"
           }
         },
         "required": [
           "id",
           "name",
-          "usd_per_seat_month",
+          "category",
+          "kind",
+          "usd_price",
           "usd_per_seat_year",
-          "usd_ten_seat_arr"
+          "usd_ten_seat_arr",
+          "prices"
         ],
         "title": "SalesPriceListEntry",
         "type": "object"
