@@ -1,0 +1,45 @@
+import { Lock, PowerOff } from "lucide-react";
+import { Outlet } from "react-router-dom";
+
+import { ButtonLink } from "@/components/ui/Button";
+import { PageTitle } from "@/components/ui/Page";
+import { EmptyState } from "@/components/ui/States";
+import { ROLE_LABELS } from "@/lib/roles";
+import { HOME, SECTIONS, type Section } from "@/lib/sections";
+import { useOrganisation } from "@/providers/organisation-context";
+
+/**
+ * Around the routes of a section. It saves someone a page full of refusals;
+ * the API is what keeps the data from them.
+ */
+export function RequireAccess({ section }: { section: Section }) {
+  const { can, context } = useOrganisation();
+  if (can(section)) return <Outlet />;
+
+  const { modules = [], role = "member" } = section;
+  const label =
+    section === SECTIONS.desk ? SECTIONS.salesDesk.label : section.label;
+  const allowed = can({ role });
+  return (
+    <>
+      <PageTitle>{label}</PageTitle>
+      <h1 className="sr-only">{label}</h1>
+      <div className="rounded-card bg-surface shadow-card">
+        <EmptyState
+          icon={allowed ? PowerOff : Lock}
+          title={
+            allowed
+              ? `${label} is switched off`
+              : `You don't have access to ${label}`
+          }
+          message={
+            allowed && modules.length > 0
+              ? `${context.organisation.displayName} has not switched this on. An admin can do that in Settings.`
+              : `It is open to people with the ${ROLE_LABELS[role]} role or higher. Ask an admin if you need it.`
+          }
+          action={<ButtonLink to={HOME}>Go to the dashboard</ButtonLink>}
+        />
+      </div>
+    </>
+  );
+}

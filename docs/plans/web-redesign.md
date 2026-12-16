@@ -8,7 +8,18 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Location:** a new `web/` Vite app beside `frontend/`. The plumbing listed in §1 is copied over and cleaned up. `frontend/` stays live until cutover.
 - **Dependencies:** drop recharts, react-pdf, vite-plugin-svgr, the radix packages, cva and tailwind-merge. Keep react-hook-form, @hookform/resolvers and zod.
 - **Runtime dependencies for `web/`:** react, react-dom, react-router-dom, tailwindcss with @tailwindcss/vite, lucide-react, react-hook-form, @hookform/resolvers and zod. Ask before adding anything else.
-- **Sequencing:** align the backend to the spec first (§5), then build screens on it.
+- **Sequencing:** align the backend to the spec first (§5), then build screens on it. Done: see §5.
+
+## Decisions (16 Dec 2026, foundation)
+
+- **Sign-in:** the refresh token is in an httpOnly cookie and the access token only in memory ([ADR-0023](../adr/0023-session-cookie.md)). So "Keep me signed in" works without web storage. **The app and the API must share one origin**, also on staging and in development.
+- **Fonts:** Poppins (500, 600, 700) and Inter (variable) as woff2 files in `web/src/assets/fonts`, with their licences.
+- **Tests:** Node's own test runner, so no test package. Screens are checked by hand until a browser test tool is approved.
+- **Development packages:** the ones `frontend/` uses, at the same versions. `openapi-typescript` was run through `npx` there and is a pinned dev dependency here.
+- **Menus:** one list, `web/src/lib/sections.ts`, drives the menus, breadcrumbs and route guards. A screen that is not built shows one shared "not ready yet" page, never made-up data.
+- **Organisation colours** are for documents. They do not recolour the app.
+- **Differences from the prototype:** the faintest grey is only for decoration because it is too hard to read as text, every control has a visible focus outline, and the "New" menu waits until its screens exist.
+- **How to build a screen:** [`web/README.md`](../../web/README.md).
 
 ## 1. What we keep from `frontend/`
 
@@ -30,27 +41,30 @@ The plumbing is sound and already secure by design:
 
 The design tokens from handoff §9 go into `index.css` `@theme`. The rules from §1 apply: purple accent, `⋯` action menus, days left in blue and overdue in red, one currency per view, and no charts on the dashboard.
 
-## 3. Proposed dependency changes (need approval)
+## 3. Dependency changes (approved)
 
 | Package | Used in | Proposal |
 |---|---|---|
 | recharts | 2 files | **Drop.** The dashboard has no charts, and Sales Desk bookings can be CSS bars. |
-| react-pdf | 1 file | **Drop.** PDFs are rendered on the server; preview them in a sandboxed `<iframe>` from a blob URL. This also removes the pdf.js worker loaded at runtime from unpkg. |
+| react-pdf | 1 file | **Drop.** PDFs are rendered on the server; preview them in an `<iframe>` from a blob URL. This also removes the pdf.js worker loaded at runtime from unpkg. |
 | vite-plugin-svgr | 9 icons | **Drop.** Use lucide-react. |
 | @radix-ui/react-slot, react-label, cva, tailwind-merge | Button and Label | **Drop.** Replace with a few-line `cn()` and variant maps. |
 | clsx | used but undeclared | **Drop.** The in-house `cn()` covers it. |
-| react-hook-form + @hookform/resolvers | 18 files | Decision needed |
+| react-hook-form + @hookform/resolvers | 18 files | **Keep.** |
 | zod | 5 files | **Keep.** It validates input at the boundary. |
-| Fonts (Poppins, Inter) | — | Self-host the woff2 files under `public/fonts`, with no CDN. |
+| Fonts (Poppins, Inter) | — | Self-host the woff2 files, with no CDN. |
 
 ## 4. Security fixes in scope
 
-- **Remember me:** stop putting access and refresh tokens in localStorage. Keep them in memory plus sessionStorage. A later backend change can move the refresh token to an httpOnly SameSite=Strict cookie.
-- **CORS:** narrow the regex `^https://priori-crm-ou38.*\.vercel\.app$`. Any Vercel project with that prefix can match it.
-- **Document preview:** render PDFs in a sandboxed iframe, and load no third-party scripts at runtime.
-- **OpenAPI:** regenerate `openapi.json`. The committed copy is stale and missing `/auth/switch-organisation` and `/me/context`.
+- **Remember me:** done in `web/`. The refresh token is in an httpOnly SameSite=Strict cookie and the access token in memory. `frontend/` still keeps both in localStorage until cutover.
+- **CORS:** narrow the regex `^https://priori-crm-ou38.*\.vercel\.app$`. Any Vercel project with that prefix can match it. Still open. `web/` needs no CORS at all, so the regex can go at cutover.
+- **Document preview:** PDFs show in an iframe from a blob URL whose type is fixed to PDF. The iframe is not sandboxed, because Chrome's PDF viewer does not run in a sandbox. No third-party script is loaded at runtime.
+- **Security headers at cutover:** production is served by nginx (`deploy/nginx-site.conf`), not Vercel. The headers in `web/vercel.json` must be added there before `web/` goes live, and checked with `npm run preview`.
+- **OpenAPI:** done. `frontend/openapi.json` is current and is the one committed schema for both apps.
 
-## 5. Backend gaps the design depends on (decisions for the product owner)
+## 5. Backend gaps the design depended on
+
+Settled and built before the frontend. The decisions are in [the ADRs](../adr/README.md); this table is how things stood on 14 Dec 2026.
 
 Handoff rule 7, "preserve existing calculations", conflicts with the spec in these places. Each needs a decision before its screen is built.
 
@@ -73,7 +87,7 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 
 ## 6. Build order (from handoff §11, adjusted)
 
-1. Foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
+1. **Built:** foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
 2. Organisations and Settings, within what the API supports today.
 3. Customers, quotes, invoices and payments.
 4. Statements.

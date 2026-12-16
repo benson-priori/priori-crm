@@ -1,0 +1,19 @@
+import type { RouteObject } from "react-router-dom";
+
+import { SECTIONS } from "@/lib/sections";
+import { page } from "@/routes/lazy";
+import { section } from "@/routes/section";
+
+/** The CRM. It has its own shell and its own menu. */
+export const salesDeskRoutes: RouteObject = {
+  lazy: page(() => import("@/components/layout/SalesDeskShell")),
+  children: [
+    section(SECTIONS.desk),
+    section(SECTIONS.pipeline),
+    section(SECTIONS.companies),
+    section(SECTIONS.future),
+    section(SECTIONS.deskQuotes),
+    section(SECTIONS.products),
+    section(SECTIONS.onboarding),
+  ],
+};
