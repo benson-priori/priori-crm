@@ -42,6 +42,13 @@ export interface StatementSummary {
   balance_due: number;
 }
 
+/** The account in one currency; sections are never added up. */
+export interface CustomerStatementSection {
+  currency: string;
+  summary: StatementSummary;
+  transactions: StatementTransaction[];
+}
+
 export interface CustomerStatement {
   customer: {
     id: string;
@@ -66,7 +73,6 @@ export interface CustomerStatement {
   };
   period_start: string;
   period_end: string;
-  summary: StatementSummary;
-  transactions: StatementTransaction[];
+  sections: CustomerStatementSection[];
   generated_at: string;
 }

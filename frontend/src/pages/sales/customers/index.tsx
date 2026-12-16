@@ -34,6 +34,13 @@ import { useNavigate } from "react-router-dom";
 
 const customerKey = (item: CustomerSummary) => item.id;
 
+/** What a customer owes in each currency, such as "KES 100 + USD 20"; empty if nothing. */
+function formatBalances(customer: CustomerSummary) {
+    return (customer.balances ?? [])
+        .map(({ currency, balance }) => formatCurrency(Number(balance), currency))
+        .join(" + ");
+}
+
 export default function CustomersPage() {
     const [activeTab, setActiveTab] = useState("all");
     const [search, setSearch] = useState("");
@@ -133,12 +140,13 @@ export default function CustomersPage() {
     const handleDeactivate = (customer: CustomerSummary) => {
         if (customer.status === "inactive") return;
 
-        const hasBalance = Number(customer.balance) > 0;
+        const owed = formatBalances(customer);
+        const hasBalance = owed !== "";
 
         showConfirm({
             title: "Deactivate Customer",
             description: hasBalance
-                ? `${customer.display_name} has an outstanding balance of ${formatCurrency(Number(customer.balance), customer.currency)}. Are you sure you want to force deactivation?`
+                ? `${customer.display_name} has an outstanding balance of ${owed}. Are you sure you want to force deactivation?`
                 : `Are you sure you want to deactivate ${customer.display_name}?`,
             confirmLabel: hasBalance ? "Force Deactivate" : "Deactivate",
             variant: hasBalance ? "danger" : "default",
@@ -317,7 +325,7 @@ export default function CustomersPage() {
         {
             key: "balance",
             header: "Balance",
-            render: (item: CustomerSummary) => <span className="text-gray-500">{formatCurrency(Number(item.balance), item.currency ?? "Ksh")}</span>,
+            render: (item: CustomerSummary) => <span className="text-gray-500">{formatBalances(item) || formatCurrency(0, item.currency)}</span>,
         },
         {
             key: "status",

@@ -32,7 +32,7 @@ import {
   Eye,
   FileClock
 } from "lucide-react";
-import { startTransition, useCallback, useEffect, useState } from "react";
+import { Fragment, startTransition, useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 
 
@@ -264,7 +264,7 @@ export default function CustomerDetailsPage() {
     );
   }
 
-  const { customer: details, financial_summary } = customer;
+  const { customer: details, financial_summaries } = customer;
 
   // Create display name from customer data
   // Email is the last resort and is optional, so the chain ends in a literal
@@ -533,22 +533,20 @@ export default function CustomerDetailsPage() {
           {/* Right Column: Stats Cards & Invoice Table */}
           <div className="lg:col-span-7 space-y-6">
             <div className="grid grid-cols-2 gap-6">
-              <MetricCard
-                label='Total Unpaid'
-                value={formatCurrency(
-                  Number(financial_summary.total_unpaid),
-                  details.currency ?? ""
-                )}
-                change={null}
-              />
-              <MetricCard
-                label='Overdue'
-                value={formatCurrency(
-                  Number(financial_summary.overdue),
-                  details.currency ?? ""
-                )}
-                change={null}
-              />
+              {financial_summaries.map((figures) => (
+                <Fragment key={figures.currency}>
+                  <MetricCard
+                    label='Total Unpaid'
+                    value={formatCurrency(Number(figures.total_unpaid), figures.currency)}
+                    change={null}
+                  />
+                  <MetricCard
+                    label='Overdue'
+                    value={formatCurrency(Number(figures.overdue), figures.currency)}
+                    change={null}
+                  />
+                </Fragment>
+              ))}
             </div>
 
             {/* Invoice Table */}
@@ -644,15 +642,24 @@ export default function CustomerDetailsPage() {
                         <span className="font-bold"> To </span>
                         {formatDate(statement.period_end)}
                       </p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {statement.sections.map((section) => (
+                <section key={section.currency}>
+                  <div className="px-6 flex justify-end">
+                    <div className="flex flex-col gap-1 min-w-72">
                       <h3 className="bg-purple-25 py-2 text-gray-800 uppercase font-bold">
-                        Account summary
+                        Account summary ({section.currency})
                       </h3>
                       <div className="flex justify-between items-center font-bold text-gray-800">
                         <span className="">Opening Balance</span>
                         <span className="font-normal">
                           {formatCurrency(
-                            statement.summary.opening_balance,
-                            statement.customer.currency ?? "Ksh"
+                            section.summary.opening_balance,
+                            section.currency
                           )}
                         </span>
                       </div>
@@ -660,8 +667,8 @@ export default function CustomerDetailsPage() {
                         <span className="">Invoiced Amount</span>
                         <span className="font-normal">
                           {formatCurrency(
-                            statement.summary.invoiced_amount,
-                            statement.customer.currency ?? "Ksh"
+                            section.summary.invoiced_amount,
+                            section.currency
                           )}
                         </span>
                       </div>
@@ -669,8 +676,8 @@ export default function CustomerDetailsPage() {
                         <span className="">Amount Paid</span>
                         <span className="font-normal">
                           {formatCurrency(
-                            statement.summary.amount_paid,
-                            statement.customer.currency ?? "Ksh"
+                            section.summary.amount_paid,
+                            section.currency
                           )}
                         </span>
                       </div>
@@ -679,90 +686,90 @@ export default function CustomerDetailsPage() {
                         <span className="">Balance Due</span>
                         <span className="font-normal">
                           {formatCurrency(
-                            statement.summary.balance_due,
-                            statement.customer.currency ?? "Ksh"
+                            section.summary.balance_due,
+                            section.currency
                           )}
                         </span>
                       </div>
                     </div>
                   </div>
-                </div>
-              </div>
 
-              {/* Transactions Table */}
-              <div className="p-6">
-                <table className="w-full text-base min-w-200 pb-3">
-                  <thead>
-                    <tr className="bg-priori-purple text-white px-3 py-4 grid grid-cols-5 rounded-t-lg">
-                      <th className="text-left px-3 font-bold leading-8 col-span-2">
-                        Date
-                      </th>
-                      <th className="text-center px-3 font-bold leading-8">
-                        Amount
-                      </th>
-                      <th className="text-right px-3 font-bold leading-8">
-                        Payment
-                      </th>
-                      <th className="text-right px-3 font-bold leading-8">
-                        Balance
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {statement.transactions.map((transaction, index) => (
-                      <tr key={index} className="grid grid-cols-5 gap-4 pt-2">
-                        <td className="col-span-2 px-3 py-4 flex flex-col gap-1">
-                          <span className="font-bold text-gray-800">
-                            {transaction.description.split("—")[0].trim()}
-                          </span>
-                          <span className="text-gray-600 text-sm whitespace-pre-wrap">
-                            {transaction.description.includes("—")
-                              ? transaction.description.split("—")[1].trim()
-                              : formatDate(transaction.date)}
-                          </span>
-                        </td>
-                        <td className="px-3 py-4 text-center text-gray-800">
-                          {transaction.amount > 0
-                            ? formatCurrency(
-                              transaction.amount,
-                              statement.customer.currency
-                            )
-                            : "-"}
-                        </td>
-                        <td className="px-3 py-4 text-center text-gray-800">
-                          {transaction.payment > 0
-                            ? formatCurrency(
-                              transaction.payment,
-                              statement.customer.currency
-                            )
-                            : "-"}
-                        </td>
-                        <td className="px-3 py-4 text-right text-gray-800">
-                          {formatCurrency(
-                            transaction.balance,
-                            statement.customer.currency
-                          )}
-                        </td>
-                      </tr>
-                    ))}
+                  {/* Transactions Table */}
+                  <div className="p-6">
+                    <table className="w-full text-base min-w-200 pb-3">
+                      <thead>
+                        <tr className="bg-priori-purple text-white px-3 py-4 grid grid-cols-5 rounded-t-lg">
+                          <th className="text-left px-3 font-bold leading-8 col-span-2">
+                            Date
+                          </th>
+                          <th className="text-center px-3 font-bold leading-8">
+                            Amount
+                          </th>
+                          <th className="text-right px-3 font-bold leading-8">
+                            Payment
+                          </th>
+                          <th className="text-right px-3 font-bold leading-8">
+                            Balance
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {section.transactions.map((transaction, index) => (
+                          <tr key={index} className="grid grid-cols-5 gap-4 pt-2">
+                            <td className="col-span-2 px-3 py-4 flex flex-col gap-1">
+                              <span className="font-bold text-gray-800">
+                                {transaction.description.split("—")[0].trim()}
+                              </span>
+                              <span className="text-gray-600 text-sm whitespace-pre-wrap">
+                                {transaction.description.includes("—")
+                                  ? transaction.description.split("—")[1].trim()
+                                  : formatDate(transaction.date)}
+                              </span>
+                            </td>
+                            <td className="px-3 py-4 text-center text-gray-800">
+                              {transaction.amount > 0
+                                ? formatCurrency(
+                                  transaction.amount,
+                                  section.currency
+                                )
+                                : "-"}
+                            </td>
+                            <td className="px-3 py-4 text-center text-gray-800">
+                              {transaction.payment > 0
+                                ? formatCurrency(
+                                  transaction.payment,
+                                  section.currency
+                                )
+                                : "-"}
+                            </td>
+                            <td className="px-3 py-4 text-right text-gray-800">
+                              {formatCurrency(
+                                transaction.balance,
+                                section.currency
+                              )}
+                            </td>
+                          </tr>
+                        ))}
 
-                    {/* Balance Due Row */}
-                    <tr className="flex items-center justify-end border-t-2 border-purple-25">
-                      <td className="px-3 py-4" colSpan={4}>
-                        <span className="font-bold text-gray-900">
-                          Balance Due
-                        </span>
-                      </td>
-                      <td className="px-3 py-4 text-right font-bold text-gray-800">
-                        {formatCurrency(
-                          statement.summary.balance_due,
-                          statement.customer.currency
-                        )}
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
+                        {/* Balance Due Row */}
+                        <tr className="flex items-center justify-end border-t-2 border-purple-25">
+                          <td className="px-3 py-4" colSpan={4}>
+                            <span className="font-bold text-gray-900">
+                              Balance Due
+                            </span>
+                          </td>
+                          <td className="px-3 py-4 text-right font-bold text-gray-800">
+                            {formatCurrency(
+                              section.summary.balance_due,
+                              section.currency
+                            )}
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              ))}
             </>
           ) : (
             <Card className="p-8 text-center">

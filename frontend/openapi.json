@@ -1948,6 +1948,26 @@
         "title": "ContextUser",
         "type": "object"
       },
+      "CurrencyBalance": {
+        "description": "What a customer owes in one currency.",
+        "properties": {
+          "balance": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "balance"
+        ],
+        "title": "CurrencyBalance",
+        "type": "object"
+      },
       "CurrencyTotal": {
         "description": "Deals added up in one currency. Currencies are never mixed.",
         "properties": {
@@ -2381,8 +2401,13 @@
           "customer": {
             "$ref": "#/components/schemas/CustomerResponse"
           },
-          "financial_summary": {
-            "$ref": "#/components/schemas/FinancialSummary"
+          "financial_summaries": {
+            "description": "One per currency they were invoiced in. The customer's own comes first and is always there.",
+            "items": {
+              "$ref": "#/components/schemas/FinancialSummary"
+            },
+            "title": "Financial Summaries",
+            "type": "array"
           },
           "recent_invoices": {
             "description": "Recent 5 invoices",
@@ -2407,9 +2432,122 @@
         },
         "required": [
           "customer",
-          "financial_summary"
+          "financial_summaries"
         ],
         "title": "CustomerDetailResponse",
+        "type": "object"
+      },
+      "CustomerListItem": {
+        "description": "A row of the customer list.",
+        "properties": {
+          "balance": {
+            "description": "Owed in the customer's own currency",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Balance",
+            "type": "string"
+          },
+          "balances": {
+            "description": "Every currency the customer owes in, their own first. Empty when nothing is owed. Never add these up.",
+            "items": {
+              "$ref": "#/components/schemas/CurrencyBalance"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "credit_limit": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credit Limit"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "customer_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Such as CUS-0001",
+            "title": "Customer Code"
+          },
+          "customer_type": {
+            "title": "Customer Type",
+            "type": "string"
+          },
+          "display_name": {
+            "title": "Display Name",
+            "type": "string"
+          },
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "payment_terms_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Payment Terms Days"
+          },
+          "phone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Phone"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "customer_type",
+          "status",
+          "display_name",
+          "balance",
+          "currency",
+          "created_at"
+        ],
+        "title": "CustomerListItem",
         "type": "object"
       },
       "CustomerPayment": {
@@ -2790,19 +2928,10 @@
         "type": "object"
       },
       "CustomerStatement": {
-        "description": "Complete customer statement, in the customer's currency only.",
+        "description": "Complete customer statement, with a section per currency.",
         "properties": {
-          "ageing": {
-            "$ref": "#/components/schemas/StatementAgeing"
-          },
           "customer": {
             "$ref": "#/components/schemas/CustomerResponse"
-          },
-          "customer_credit": {
-            "description": "Paid beyond the total of overpaid invoices",
-            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
-            "title": "Customer Credit",
-            "type": "string"
           },
           "customer_name": {
             "title": "Customer Name",
@@ -2811,6 +2940,59 @@
           "generated_at": {
             "format": "date-time",
             "title": "Generated At",
+            "type": "string"
+          },
+          "period_end": {
+            "format": "date",
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "format": "date",
+            "title": "Period Start",
+            "type": "string"
+          },
+          "sections": {
+            "description": "Currencies with a balance or activity, the customer's own first. With none, one empty section in their own.",
+            "items": {
+              "$ref": "#/components/schemas/CustomerStatementSection"
+            },
+            "minItems": 1,
+            "title": "Sections",
+            "type": "array"
+          },
+          "statement_number": {
+            "description": "Computed, e.g. SOA-0001-20261202",
+            "title": "Statement Number",
+            "type": "string"
+          }
+        },
+        "required": [
+          "statement_number",
+          "customer",
+          "customer_name",
+          "period_start",
+          "period_end",
+          "sections",
+          "generated_at"
+        ],
+        "title": "CustomerStatement",
+        "type": "object"
+      },
+      "CustomerStatementSection": {
+        "description": "The account in one currency. Amounts in two sections are never added up.",
+        "properties": {
+          "ageing": {
+            "$ref": "#/components/schemas/StatementAgeing"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "customer_credit": {
+            "description": "Paid beyond the total of overpaid invoices",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Customer Credit",
             "type": "string"
           },
           "outstanding_invoices": {
@@ -2832,15 +3014,17 @@
             "title": "Overdue Amount",
             "type": "string"
           },
-          "period_end": {
-            "format": "date",
-            "title": "Period End",
-            "type": "string"
-          },
-          "period_start": {
-            "format": "date",
-            "title": "Period Start",
-            "type": "string"
+          "payment_terms_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "From the billing profile in this currency",
+            "title": "Payment Terms Days"
           },
           "reconciled": {
             "description": "outstanding_total less customer_credit equals balance_due. Show a warning when false.",
@@ -2850,11 +3034,6 @@
           "reconciliation_difference": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Reconciliation Difference",
-            "type": "string"
-          },
-          "statement_number": {
-            "description": "Computed, e.g. SOA-0001-20261202",
-            "title": "Statement Number",
             "type": "string"
           },
           "summary": {
@@ -2869,11 +3048,7 @@
           }
         },
         "required": [
-          "statement_number",
-          "customer",
-          "customer_name",
-          "period_start",
-          "period_end",
+          "currency",
           "summary",
           "transactions",
           "outstanding_invoices",
@@ -2882,10 +3057,9 @@
           "ageing",
           "overdue_amount",
           "reconciled",
-          "reconciliation_difference",
-          "generated_at"
+          "reconciliation_difference"
         ],
-        "title": "CustomerStatement",
+        "title": "CustomerStatementSection",
         "type": "object"
       },
       "CustomerStatusCounts": {
@@ -6352,8 +6526,12 @@
         "type": "object"
       },
       "FinancialSummary": {
-        "description": "Financial summary for customer overview.",
+        "description": "Financial summary for customer overview, in one currency.",
         "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
           "overdue": {
             "default": "0.00",
             "description": "Total overdue invoice balance",
@@ -6383,6 +6561,9 @@
             "type": "string"
           }
         },
+        "required": [
+          "currency"
+        ],
         "title": "FinancialSummary",
         "type": "object"
       },
@@ -9657,6 +9838,26 @@
         "title": "PaginatedResponse[CompanyResponse]",
         "type": "object"
       },
+      "PaginatedResponse_CustomerListItem_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CustomerListItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[CustomerListItem]",
+        "type": "object"
+      },
       "PaginatedResponse_CustomerPayment_": {
         "properties": {
           "items": {
@@ -9675,26 +9876,6 @@
           "metadata"
         ],
         "title": "PaginatedResponse[CustomerPayment]",
-        "type": "object"
-      },
-      "PaginatedResponse_CustomerSummary_": {
-        "properties": {
-          "items": {
-            "items": {
-              "$ref": "#/components/schemas/CustomerSummary"
-            },
-            "title": "Items",
-            "type": "array"
-          },
-          "metadata": {
-            "$ref": "#/components/schemas/PaginationMetadata"
-          }
-        },
-        "required": [
-          "items",
-          "metadata"
-        ],
-        "title": "PaginatedResponse[CustomerSummary]",
         "type": "object"
       },
       "PaginatedResponse_DealSummaryRow_": {
@@ -19564,7 +19745,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PaginatedResponse_CustomerSummary_"
+                  "$ref": "#/components/schemas/PaginatedResponse_CustomerListItem_"
                 }
               }
             },
@@ -20052,7 +20233,7 @@
     },
     "/api/v1/customers/{customer_id}/financial-summary": {
       "get": {
-        "description": "Get aggregated financial metrics for customer overview.",
+        "description": "What the customer was invoiced, paid and owes, one entry per currency. Their own currency comes first and is always there.",
         "operationId": "get_customer_financial_summary_api_v1_customers__customer_id__financial_summary_get",
         "parameters": [
           {
@@ -20071,7 +20252,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FinancialSummary"
+                  "items": {
+                    "$ref": "#/components/schemas/FinancialSummary"
+                  },
+                  "title": "Response Get Customer Financial Summary Api V1 Customers  Customer Id  Financial Summary Get",
+                  "type": "array"
                 }
               }
             },
@@ -20480,7 +20665,7 @@
     },
     "/api/v1/customers/{customer_id}/statement": {
       "get": {
-        "description": "Statement of account for a period (the last 12 months by default): every invoice and payment with a running balance, the invoices still unpaid on the last day, their ageing, and whether the two agree.",
+        "description": "Statement of account for a period (the last 12 months by default), with a section for each currency: every invoice and payment with a running balance, the invoices still unpaid on the last day, their ageing, and whether the two agree.",
         "operationId": "generate_customer_statement_api_v1_customers__customer_id__statement_get",
         "parameters": [
           {
