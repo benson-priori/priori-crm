@@ -18,6 +18,14 @@ export class ApiError extends Error {
     this.code = options.code;
     this.fieldErrors = options.fieldErrors ?? {};
   }
+
+  /** The same refusal beside a field, when the API did not name one. */
+  about(field: string): ApiError {
+    return new ApiError(this.message, this.status, {
+      ...(this.code && { code: this.code }),
+      fieldErrors: { [field]: this.message },
+    });
+  }
 }
 
 /**
@@ -66,7 +74,9 @@ export async function toApiError(response: Response): Promise<ApiError> {
     ? (body.details.errors as { field?: unknown; message?: unknown }[])
     : [];
   for (const detail of details) {
-    const message = text(detail?.message);
+    // Some refusals name one field and explain it in the summary only.
+    const message =
+      text(detail?.message) ?? (details.length === 1 ? summary : undefined);
     if (!message) continue;
     messages.push(message);
     const field = text(detail.field);

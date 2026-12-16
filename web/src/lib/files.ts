@@ -23,3 +23,10 @@ export function saveFile(blob: Blob, filename: string): void {
   // The browser has to start reading it first.
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
+
+/** One file as a form, the way every upload of the API takes it. */
+export function fileBody(file: File): FormData {
+  const body = new FormData();
+  body.append("file", file);
+  return body;
+}

@@ -34,8 +34,8 @@ export function RequireAccess({ section }: { section: Section }) {
           }
           message={
             allowed && modules.length > 0
-              ? `${context.organisation.displayName} has not switched this on. An admin can do that in Settings.`
-              : `It is open to people with the ${ROLE_LABELS[role]} role or higher. Ask an admin if you need it.`
+              ? `${context.organisation.displayName} does not have this. Ask an admin of your organisation if you need it.`
+              : `It is open to people with the ${ROLE_LABELS[role]} role${role === "admin" ? "" : " or higher"}. Ask an admin if you need it.`
           }
           action={<ButtonLink to={HOME}>Go to the dashboard</ButtonLink>}
         />

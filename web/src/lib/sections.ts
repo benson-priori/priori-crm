@@ -85,6 +85,9 @@ export const SECTIONS = {
   onboarding: section("/desk/onboarding", "Onboarding", Flag, ["sales_desk", "onboarding"]),
 } satisfies Record<string, Section>;
 
+/** The list of organisations, with the form to add one open. */
+export const ADD_ORGANISATION = `${SECTIONS.organisations.path}?add=1`;
+
 export type SectionKey = keyof typeof SECTIONS;
 
 export interface NavGroup {

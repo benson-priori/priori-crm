@@ -44,6 +44,19 @@ export function Select({ className, ...props }: ComponentProps<"select">) {
   );
 }
 
+/** The choices of a Select, from a list. */
+export function Options({
+  options,
+}: {
+  options: readonly { value: string | number; label: string }[];
+}) {
+  return options.map(({ value, label }) => (
+    <option key={value} value={value}>
+      {label}
+    </option>
+  ));
+}
+
 export function PasswordInput(props: Omit<ComponentProps<"input">, "type">) {
   const [shown, setShown] = useState(false);
   const Icon = shown ? EyeOff : Eye;

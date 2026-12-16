@@ -2,6 +2,7 @@ import { ChevronsUpDown, LogOut } from "lucide-react";
 
 import { Avatar } from "@/components/ui/Avatar";
 import { Menu } from "@/components/ui/Menu";
+import { useAvatarUrl } from "@/hooks/useContextImages";
 import { DISCARD_CHANGES, hasUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { ROLE_LABELS } from "@/lib/roles";
 import { SECTIONS } from "@/lib/sections";
@@ -12,6 +13,7 @@ import { useOrganisation } from "@/providers/organisation-context";
 export function UserMenu() {
   const { context, role } = useOrganisation();
   const confirm = useConfirm();
+  const avatarUrl = useAvatarUrl();
   const { email, firstName, lastName } = context.user;
   const name = `${firstName} ${lastName}`.trim() || email;
 
@@ -34,7 +36,7 @@ export function UserMenu() {
         { label: "Sign out", icon: LogOut, onSelect: () => void leave() },
       ]}
     >
-      <Avatar name={name} />
+      <Avatar name={name} src={avatarUrl} />
       <span className="min-w-0 flex-1 text-start">
         <span className="block truncate text-sm font-medium text-white">
           {name}

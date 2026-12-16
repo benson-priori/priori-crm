@@ -33,7 +33,7 @@ The dev server passes `/api` on to `http://localhost:8000`; set `API_PROXY_TARGE
 |---|---|
 | `src/lib` | Plain TypeScript, no React components. Files that are tested import each other relatively, with `.ts`. |
 | `src/services` | One file per area of the API |
-| `src/hooks` | `useResource`, `useList`, `useUnsavedChanges`, `useObjectUrl` |
+| `src/hooks` | `useResource`, `useList`, `useEditForm`, `useUnsavedChanges`, `useObjectUrl` and more |
 | `src/providers` | Session, organisation, owner profile, confirmations and toasts |
 | `src/components/ui` | The shared components |
 | `src/components/layout`, `guards` | The two shells and who may open what |
@@ -54,6 +54,18 @@ section(SECTIONS.customers, [
   { path: ":id", lazy: page(() => import("@/pages/customers/DetailPage")) },
 ]),
 ```
+
+## Add a form
+
+- **Creating something, in a dialog:** react-hook-form with a zod schema and `submitWith(form, save)`. It puts the API's field errors beside their fields.
+- **Editing something on its page:** `useEditForm` + `EditFormPanel`. It warns before changes are lost, follows newer data while nothing is changed, and saves only what differs.
+- **A settings section:** `useSettingsForm(key, { schema, toForm, toValue })` + `SettingsForm`. It also makes the form read-only for people who may not change it, and sends the note for the history. Add the page to `src/lib/settings/pages.ts` and `src/routes/settings.tsx`.
+
+`<FormField form={form} name="email" label="Email">{(control) => <Input {...control} />}</FormField>` joins a field to its label, hint and error. Keep one such form on a page: the router can hold back only one at a time.
+
+Amounts and rates are typed as text and sent as text: use `decimal()` and `whole()` from `src/lib/numbers.ts` in the schema, never `Number`.
+
+Images: `<ImagePicker>`. It looks at the file's first bytes, and refuses SVG because it can carry scripts.
 
 ## Rules
 

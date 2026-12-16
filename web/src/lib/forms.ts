@@ -8,12 +8,12 @@ import { ApiError, errorMessage, isCancelled } from "./errors.ts";
  * (`errors.root`, shown by FormError).
  *
  * The API names a field by its path, such as "taxPin" or "items.0.price".
- * `rename` maps the ones the form calls something else.
+ * `rename` gives the form's name for the ones it calls something else.
  */
 export function submitWith<Input extends FieldValues, Output>(
   form: UseFormReturn<Input, unknown, Output>,
   save: (values: Output) => Promise<void>,
-  rename: Record<string, Path<Input>> = {}
+  rename: (field: string) => string = (field) => field
 ) {
   return form.handleSubmit(async (values) => {
     try {
@@ -26,7 +26,7 @@ export function submitWith<Input extends FieldValues, Output>(
       const known = form.getValues();
       let placed = 0;
       for (const [field, message] of refused) {
-        const name = rename[field] ?? field;
+        const name = rename(field);
         if (!Object.hasOwn(known, name.split(".")[0] ?? "")) continue;
         form.setError(
           name as Path<Input>,

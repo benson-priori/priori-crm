@@ -21,6 +21,7 @@ import {
   Select,
   Textarea,
 } from "@/components/ui/Inputs";
+import { ImagePicker } from "@/components/ui/ImagePicker";
 import { ActionMenu } from "@/components/ui/Menu";
 import { Card, PageHeader } from "@/components/ui/Page";
 import { Pagination } from "@/components/ui/Pagination";
@@ -28,6 +29,7 @@ import { PdfFrame } from "@/components/ui/PdfFrame";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/States";
 import { SegmentedControl, Tabs } from "@/components/ui/Tabs";
 import { useList } from "@/hooks/useList";
+import { useObjectUrl } from "@/hooks/useObjectUrl";
 import { useUnsavedChanges } from "@/hooks/useUnsavedChanges";
 import { submitWith } from "@/lib/forms";
 import type { Schema } from "@/lib/schema";
@@ -207,6 +209,7 @@ export default function GalleryPage() {
         ]}
       />
       <ExampleForm />
+      <ExampleImage />
       <div className="grid gap-4 md:grid-cols-3">
         <Card>
           <LoadingState />
@@ -343,6 +346,36 @@ function ExampleForm() {
           Save
         </Button>
       </form>
+    </Card>
+  );
+}
+
+function ExampleImage() {
+  const [image, setImage] = useState<Blob>();
+  const url = useObjectUrl(image);
+  return (
+    <Card title="Image" description="Only kept in this page.">
+      <ImagePicker
+        name="image"
+        present={image !== undefined}
+        maxKilobytes={300}
+        hint="PNG, JPEG or WebP, up to 300 KB"
+        preview={
+          url ? (
+            <img src={url} alt="" className="size-10 rounded-lg object-contain" />
+          ) : (
+            <span className="text-sm text-muted">No image</span>
+          )
+        }
+        onUpload={(file) => {
+          setImage(file);
+          return Promise.resolve();
+        }}
+        onRemove={() => {
+          setImage(undefined);
+          return Promise.resolve();
+        }}
+      />
     </Card>
   );
 }

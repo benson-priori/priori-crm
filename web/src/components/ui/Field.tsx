@@ -10,7 +10,7 @@ export interface ControlProps {
   "aria-required": true | undefined;
 }
 
-interface FieldProps {
+export interface FieldProps {
   label: string;
   /** Spread the props on the control: `{(control) => <Input {...control} />}`. */
   children: (control: ControlProps) => ReactNode;
@@ -92,5 +92,26 @@ export function Fieldset({ legend, children, error, className }: FieldsetProps) 
         </p>
       )}
     </fieldset>
+  );
+}
+
+/** Fields side by side, below each other on phones. */
+export function FieldGrid({
+  columns = 2,
+  children,
+}: {
+  columns?: 2 | 3 | 4;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={cn(
+        "grid items-start gap-4 sm:grid-cols-2",
+        columns === 3 && "lg:grid-cols-3",
+        columns === 4 && "lg:grid-cols-4"
+      )}
+    >
+      {children}
+    </div>
   );
 }

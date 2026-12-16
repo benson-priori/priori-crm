@@ -56,11 +56,14 @@ export function PageHeader({
 
 export function Card({
   title,
+  description,
   actions,
   children,
   className,
 }: {
   title?: string;
+  /** Below the title, such as what the fields are for. */
+  description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
   className?: string;
@@ -71,7 +74,12 @@ export function Card({
     >
       {(title || actions) && (
         <div className="mb-3 flex items-center justify-between gap-3">
-          {title && <h2>{title}</h2>}
+          <div className="min-w-0">
+            {title && <h2>{title}</h2>}
+            {description && (
+              <p className="mt-0.5 text-sm text-muted">{description}</p>
+            )}
+          </div>
           {actions}
         </div>
       )}

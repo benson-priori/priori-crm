@@ -21,6 +21,7 @@ import { UserMenu } from "@/components/layout/UserMenu";
 import { IconButton } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { LoadingState } from "@/components/ui/States";
+import { useFavicon } from "@/hooks/useFavicon";
 import { cn } from "@/lib/cn";
 import { SECTIONS, type NavGroup, type Section } from "@/lib/sections";
 
@@ -36,6 +37,7 @@ interface ShellProps {
 
 /** The menu at the side, the bar at the top, and the page between them. */
 export function Shell({ area, groups, back, wide = false }: ShellProps) {
+  useFavicon();
   const { key } = useLocation();
   const [name, setName] = useState<string | null>(null);
   // Open for one address only, so following a link closes it.
