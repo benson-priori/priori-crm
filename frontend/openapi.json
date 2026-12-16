@@ -26184,12 +26184,11 @@
               "application/json": {
                 "schema": {}
               },
-              "image/png": {}
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Successful Response"
-          },
-          "302": {
-            "description": "Redirect to a presigned URL (S3 backend)"
           },
           "404": {
             "description": "No picture set"
@@ -27922,7 +27921,7 @@
         ]
       },
       "get": {
-        "description": "Stream the logo binary (or redirect to a presigned URL on S3).\n\nAll storage access lives behind the service's public ``serve_logo`` API,\nso the router never depends on the storage backend.",
+        "description": "The logo of the organisation in scope.",
         "operationId": "serve_owner_logo_api_v1_owner_logo_get",
         "responses": {
           "200": {
@@ -27930,12 +27929,11 @@
               "application/json": {
                 "schema": {}
               },
-              "application/octet-stream": {}
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Successful Response"
-          },
-          "302": {
-            "description": "Redirect to a presigned URL (S3 backend)"
           },
           "404": {
             "description": "No logo set"
@@ -28163,12 +28161,11 @@
               "application/json": {
                 "schema": {}
               },
-              "application/octet-stream": {}
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Successful Response"
-          },
-          "302": {
-            "description": "Redirect to a presigned URL (S3 backend)"
           },
           "404": {
             "description": "No logo set"
@@ -36983,12 +36980,11 @@
               "application/json": {
                 "schema": {}
               },
-              "image/png": {}
+              "image/jpeg": {},
+              "image/png": {},
+              "image/webp": {}
             },
             "description": "Successful Response"
-          },
-          "302": {
-            "description": "Redirect to a presigned URL (S3 backend)"
           },
           "404": {
             "description": "No icon set"

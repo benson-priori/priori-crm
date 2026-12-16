@@ -62,8 +62,6 @@ class StorageBackend(Protocol):
 
     def file_exists(self, storage_key: str) -> bool: ...
 
-    def presigned_url(self, storage_key: str) -> str | None: ...
-
 
 class LocalStorageBackend:
     """Filesystem backend confined to ``base_dir`` (single-node)."""
@@ -159,17 +157,13 @@ class LocalStorageBackend:
         except BadRequestException:
             return False
 
-    def presigned_url(self, storage_key: str) -> str | None:
-        """Local files are served through the app, not a presigned URL."""
-        return None
-
 
 class S3StorageBackend:
     """S3 / S3-compatible object-store backend (multi-instance safe).
 
     Objects are stored under sanitized, contained keys. Downloads stream
-    straight from ``get_object`` (no local disk), and a presigned GET URL
-    can be minted so large downloads bypass the app worker entirely.
+    straight from ``get_object`` (no local disk). The bucket stays private:
+    the app checks who is asking and sends the bytes itself.
     """
 
     def __init__(self, bucket: str | None = None) -> None:
@@ -260,15 +254,6 @@ class S3StorageBackend:
         except ClientError:
             return False
 
-    def presigned_url(self, storage_key: str) -> str | None:
-        """Mint a time-limited presigned GET URL for the object."""
-        key = sanitize_storage_key(storage_key)
-        return self._client.generate_presigned_url(
-            "get_object",
-            Params={"Bucket": self.bucket, "Key": key},
-            ExpiresIn=settings.S3_PRESIGN_EXPIRY,
-        )
-
 
 def _build_backend() -> StorageBackend:
     """Construct the configured storage backend."""
@@ -281,7 +266,7 @@ class StorageService:
     """Public storage facade delegating to the configured backend.
 
     The method surface (upload_file / open_file / download_stream /
-    delete_file / file_exists / presigned_url) is identical across backends
+    delete_file / file_exists) is identical across backends
     so callers (routers, the forthcoming owner-logo uploader) never depend
     on whether storage is local or S3.
     """
@@ -317,10 +302,6 @@ class StorageService:
 
     def file_exists(self, storage_key: str) -> bool:
         return self._backend.file_exists(storage_key)
-
-    def presigned_url(self, storage_key: str) -> str | None:
-        """Return a presigned download URL when the backend supports it."""
-        return self._backend.presigned_url(storage_key)
 
 
 storage_service = StorageService()

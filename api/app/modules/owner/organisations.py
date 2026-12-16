@@ -27,6 +27,7 @@ from app.common.exceptions import (
     NotFoundException,
     ValidationException,
 )
+from app.common.images import StoredImage
 from app.constants.enums import OwnerStatus, UserRole
 from app.modules.auth.models import User
 from app.modules.members.models import OrganisationMembership
@@ -37,7 +38,6 @@ from app.modules.owner.schemas import (
     OrganisationSummary,
 )
 from app.modules.owner.service import (
-    LogoDownload,
     OwnerService,
     ensure_organisation_name_free,
 )
@@ -169,7 +169,7 @@ class OrganisationsService:
             updated_at=profile.updated_at,
         )
 
-    def serve_logo(self, organisation_id: uuid.UUID) -> LogoDownload:
+    def serve_logo(self, organisation_id: uuid.UUID) -> StoredImage:
         """The logo of an organisation the caller runs; 404 for any other."""
         profile = (
             self._administered().filter(OwnerProfile.id == organisation_id).first()

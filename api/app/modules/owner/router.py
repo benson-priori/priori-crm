@@ -6,16 +6,15 @@ since this is an organisation-wide setting.
 """
 
 import uuid
-from typing import Any
 
 from fastapi import APIRouter, Depends, File, Response, UploadFile, status
-from fastapi.responses import RedirectResponse, StreamingResponse
 
 from app.common.dependencies import (
     OrganisationsServiceDep,
     OwnerServiceDep,
     require_role,
 )
+from app.common.images import image_response, image_responses
 from app.common.reporting_time import reporting_date, reporting_timezone
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import UserRole
@@ -28,26 +27,12 @@ from app.modules.owner.schemas import (
     OwnerProfileUpdate,
     SalesPricingSettings,
 )
-from app.modules.owner.service import LogoDownload
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
 
 _WRITE_ROLES = (UserRole.MANAGER, UserRole.ADMIN)
 
-_LOGO_RESPONSES: dict[int | str, dict[str, Any]] = {
-    200: {"content": {"application/octet-stream": {}}},
-    302: {"description": "Redirect to a presigned URL (S3 backend)"},
-    404: {"description": "No logo set"},
-}
-
-
-def _image_response(download: LogoDownload) -> Response:
-    """The image itself, or a redirect to where the storage serves it."""
-    if download.presigned_url is not None:
-        return RedirectResponse(
-            url=download.presigned_url, status_code=status.HTTP_302_FOUND
-        )
-    return StreamingResponse(download.stream, media_type=download.media_type)
+_LOGO_RESPONSES = image_responses("No logo set")
 
 
 def _to_response(profile, service) -> OwnerProfileResponse:
@@ -185,7 +170,7 @@ def list_organisations(
 def serve_organisation_logo(
     organisation_id: uuid.UUID, service: OrganisationsServiceDep
 ):
-    return _image_response(service.serve_logo(organisation_id))
+    return image_response(service.serve_logo(organisation_id))
 
 
 @router.post(
@@ -227,9 +212,5 @@ def remove_organisation(
 
 @router.get("/logo", summary="Serve the owner logo", responses=_LOGO_RESPONSES)
 def serve_owner_logo(service: OwnerServiceDep):
-    """Stream the logo binary (or redirect to a presigned URL on S3).
-
-    All storage access lives behind the service's public ``serve_logo`` API,
-    so the router never depends on the storage backend.
-    """
-    return _image_response(service.serve_logo())
+    """The logo of the organisation in scope."""
+    return image_response(service.serve_logo())

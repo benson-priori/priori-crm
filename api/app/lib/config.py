@@ -104,7 +104,6 @@ class Settings(BaseSettings):
     S3_BUCKET: str = ""
     S3_REGION: str = ""
     S3_ENDPOINT_URL: str = ""
-    S3_PRESIGN_EXPIRY: int = Field(default=900, ge=60, le=86400)
 
     INTERNAL_API_SECRET: str = ""
 

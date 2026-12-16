@@ -15,7 +15,7 @@ We keep the API **stateless** and push all shared state to **Postgres and Redis*
 - **Stateless request handling** — no in-memory session; JWTs carry identity; any worker serves any request.
 - **Shared state in Redis** ([config.py](../../api/app/lib/config.py), [render.yaml](../../render.yaml)): rate-limit store and token denylist are **enforced to Redis in production** (`RATE_LIMIT_BACKEND=redis`, `TOKEN_DENYLIST_BACKEND=redis`) — the prod validator rejects the in-memory backend, so per-worker limits can't silently multiply. Redis uses `allkeys-lru`.
 - **Shared state in Postgres** — all durable state (documents, payments, audit, outbox, reference sequences) is in the DB with pooled connections (ADR-0003).
-- **Pluggable storage** ([api/app/lib/storage.py](../../api/app/lib/storage.py)): local FS (single-node) or S3 with presigned URLs (multi-node). Production currently runs `STORAGE_BACKEND=local` on a 10 GB Render disk.
+- **Pluggable storage** ([api/app/lib/storage.py](../../api/app/lib/storage.py)): local FS (single-node) or a private S3 bucket (multi-node); the API sends the files in both cases. Production currently runs `STORAGE_BACKEND=local` on a 10 GB Render disk.
 - **Idempotent, externally-scheduled jobs** (ADR-0005) — no in-process scheduler to duplicate across instances.
 
 ## Business logic & rules

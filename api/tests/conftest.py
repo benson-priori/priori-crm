@@ -19,6 +19,12 @@ from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 #: Slug of the organisation every test runs in unless it scopes itself.
 FIRST_ORGANISATION_SLUG = "first"
 
+#: A valid one-pixel PNG, for image uploads.
+PNG_1PX = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
+    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
+)
+
 # Every test acts in the first organisation unless it binds a session to
 # another one or scopes itself (``tenancy.organisation_scope``). Production
 # code never sets this fallback: there, no organisation in scope is an error.

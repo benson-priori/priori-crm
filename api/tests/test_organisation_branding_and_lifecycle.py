@@ -35,7 +35,7 @@ from app.modules.owner.organisations import (
     slug_from_name,
 )
 from app.modules.owner.service import MAX_LOGO_BYTES, OwnerService
-from tests.conftest import auth_headers, create_organisation
+from tests.conftest import PNG_1PX, auth_headers, create_organisation
 
 SETTINGS = "/api/v1/settings"
 OWNER = "/api/v1/owner"
@@ -51,10 +51,6 @@ BANK = {
 }
 
 # A valid 1x1 PNG.
-PNG_1PX = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010806000000"
-    "1f15c4890000000d49444154789c6360000002000154a24f5d0000000049454e44ae426082"
-)
 
 
 def _user(db, email: str, role: UserRole = UserRole.ADMIN) -> User:

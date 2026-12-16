@@ -9,7 +9,6 @@ like ``/owner``.
 """
 
 from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
-from fastapi.responses import RedirectResponse, StreamingResponse
 
 from app.common.dependencies import (
     OwnerServiceDep,
@@ -17,6 +16,7 @@ from app.common.dependencies import (
     require_privileged,
     require_role,
 )
+from app.common.images import image_response, image_responses
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import UserRole
 from app.modules.settings.schemas import (
@@ -130,17 +130,10 @@ def remove_app_icon(
 @router.get(
     "/branding/icon",
     summary="Serve the app icon",
-    responses={
-        200: {"content": {"image/png": {}}},
-        302: {"description": "Redirect to a presigned URL (S3 backend)"},
-        404: {"description": "No icon set"},
-    },
+    responses=image_responses("No icon set"),
 )
 def serve_app_icon(owner: OwnerServiceDep):
-    download = owner.serve_icon()
-    if download.presigned_url is not None:
-        return RedirectResponse(url=download.presigned_url, status_code=302)
-    return StreamingResponse(download.stream, media_type=download.media_type)
+    return image_response(owner.serve_icon())
 
 
 @me_router.get(
@@ -202,17 +195,10 @@ def remove_my_avatar(service: SettingsServiceDep) -> SessionContext:
 @me_router.get(
     "/avatar",
     summary="Serve your picture",
-    responses={
-        200: {"content": {"image/png": {}}},
-        302: {"description": "Redirect to a presigned URL (S3 backend)"},
-        404: {"description": "No picture set"},
-    },
+    responses=image_responses("No picture set"),
 )
 def serve_my_avatar(service: SettingsServiceDep):
-    download = service.serve_avatar()
-    if download.presigned_url is not None:
-        return RedirectResponse(url=download.presigned_url, status_code=302)
-    return StreamingResponse(download.stream, media_type=download.media_type)
+    return image_response(service.serve_avatar())
 
 
 @me_router.get(

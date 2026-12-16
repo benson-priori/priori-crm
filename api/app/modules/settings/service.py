@@ -14,6 +14,7 @@ from app.common.exceptions import (
     ValidationException,
     humanize_validation_errors,
 )
+from app.common.images import RASTER_IMAGE_TYPES, StoredImage, read_image
 from app.constants.enums import UserRole
 from app.modules.settings import cache
 from app.modules.settings.models import (
@@ -443,7 +444,6 @@ class SettingsService:
         from app.common.storage_tx import schedule_delete_on_commit
         from app.common.uploads import validate_upload
         from app.lib.storage import storage_service
-        from app.modules.owner.service import RASTER_IMAGE_TYPES
 
         safe_basename, ext, _size = validate_upload(
             file_obj, filename or "avatar", content_type or "application/octet-stream"
@@ -476,22 +476,14 @@ class SettingsService:
         if old_key:
             schedule_delete_on_commit(self._db, storage_service, old_key)
 
-    def serve_avatar(self):
-        """Your picture, as a presigned URL or a stream; 404 when none is set."""
+    def serve_avatar(self) -> StoredImage:
+        """Your picture; 404 when none is set."""
         from app.lib.storage import storage_service
-        from app.modules.owner.service import RASTER_IMAGE_TYPES, LogoDownload
 
         key = self._me().avatar_storage_key
         if not key:
             raise NotFoundException(detail="No picture set", resource="avatar")
-        presigned = storage_service.presigned_url(key)
-        if presigned:
-            return LogoDownload(presigned_url=presigned)
-        extension = key.rsplit(".", 1)[-1].lower() if "." in key else ""
-        return LogoDownload(
-            stream=storage_service.download_stream(key),
-            media_type=RASTER_IMAGE_TYPES.get(extension, "application/octet-stream"),
-        )
+        return read_image(storage_service, key)
 
     # Session context
 

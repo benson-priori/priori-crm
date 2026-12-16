@@ -5,8 +5,6 @@ import json
 import logging
 import secrets
 import uuid
-from collections.abc import Iterator
-from dataclasses import dataclass
 from decimal import Context, Decimal, InvalidOperation
 from typing import BinaryIO
 
@@ -14,6 +12,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.common import tenancy
+from app.common.images import RASTER_IMAGE_TYPES, StoredImage, read_image
 from app.common.uploads import validate_upload
 from app.common.validators import validate_tax_pin
 from app.constants.enums import ModuleKey, OwnerStatus
@@ -63,15 +62,6 @@ def branding_directory(organisation_id, kind: str) -> str:
     """
     return f"tenants/{organisation_id}/branding/{kind}"
 
-
-# Raster only: icons and pictures are shown to every member, and an SVG can
-# carry script.
-RASTER_IMAGE_TYPES = {
-    "png": "image/png",
-    "jpg": "image/jpeg",
-    "jpeg": "image/jpeg",
-    "webp": "image/webp",
-}
 
 #: Document logos are printed small; 300 KB is ample and keeps PDFs light
 #: (Business Central handoff §7).
@@ -142,20 +132,6 @@ def ensure_organisation_name_free(
         raise ConflictException(
             detail=f"An organisation called '{name.strip()}' already exists."
         )
-
-
-@dataclass(frozen=True)
-class LogoDownload:
-    """Result of serving the owner logo.
-
-    Exactly one of ``presigned_url`` / ``stream`` is set: a backend that can
-    mint a presigned URL (S3) returns the URL so the download bypasses the
-    app worker; otherwise the bytes are streamed through the app (local).
-    """
-
-    presigned_url: str | None = None
-    stream: Iterator[bytes] | None = None
-    media_type: str = "application/octet-stream"
 
 
 class OwnerService:
@@ -739,40 +715,21 @@ class OwnerService:
         logger.info("App icon removed")
         return profile
 
-    def serve_icon(self) -> LogoDownload:
-        """Serve the app icon; raises NotFoundException when none is set."""
-        from app.common.exceptions import NotFoundException
-
-        profile = self.current_profile()
-        key = profile.icon_storage_key
-        if not key:
-            raise NotFoundException(detail="No app icon set", resource="icon")
-        presigned = self._storage.presigned_url(key)
-        if presigned:
-            return LogoDownload(presigned_url=presigned)
-        extension = key.rsplit(".", 1)[-1].lower() if "." in key else ""
-        return LogoDownload(
-            stream=self._storage.download_stream(key),
-            media_type=RASTER_IMAGE_TYPES.get(extension, "application/octet-stream"),
+    def serve_icon(self) -> StoredImage:
+        """The app icon; 404 when none is set."""
+        return self._read_image(
+            self.current_profile().icon_storage_key, "No app icon set", "icon"
         )
 
-    def serve_logo(self) -> LogoDownload:
-        """Serve the current owner logo.
+    def serve_logo(self) -> StoredImage:
+        """The current logo; 404 when none is set."""
+        return self._read_image(
+            self.current_profile().logo_storage_key, "No logo set", "logo"
+        )
 
-        Returns a presigned URL when the backend supports it (S3), otherwise a
-        byte stream the router can return directly. Keeps all storage access
-        inside the service so callers never touch the storage backend.
-
-        Raises NotFoundException when no logo is set.
-        """
+    def _read_image(self, key: str | None, missing: str, resource: str) -> StoredImage:
         from app.common.exceptions import NotFoundException
 
-        profile = self.current_profile()
-        key = profile.logo_storage_key
         if not key:
-            raise NotFoundException(detail="No logo set", resource="logo")
-
-        presigned = self._storage.presigned_url(key)
-        if presigned:
-            return LogoDownload(presigned_url=presigned)
-        return LogoDownload(stream=self._storage.download_stream(key))
+            raise NotFoundException(detail=missing, resource=resource)
+        return read_image(self._storage, key)
