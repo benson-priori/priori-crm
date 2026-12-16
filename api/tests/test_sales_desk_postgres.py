@@ -55,9 +55,7 @@ def test_dashboard_and_export_share_one_repeatable_read_snapshot(db):
         # A fresh snapshot (new transaction) DOES see the new deal.
         analytics_session.commit()
         fresh = get_sales_desk_service(analytics_session, SimpleNamespace())
-        assert fresh.get_dashboard(currency="USD").pipeline.value == Decimal(
-            "10000.00"
-        )
+        assert fresh.get_dashboard(currency="USD").pipeline.value == Decimal("10000.00")
     finally:
         analytics_session.close()
         writer_session.close()
