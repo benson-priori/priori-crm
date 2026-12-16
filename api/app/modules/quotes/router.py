@@ -14,6 +14,7 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.downloads import pdf_download
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
@@ -523,23 +524,11 @@ def delete_quote(quote_id: UUID, service: QuoteServiceDep) -> None:
 )
 async def download_quote_pdf(quote_id: UUID, service: QuoteServiceDep):
     """Generate and download quote as PDF."""
-    import io
-
-    from fastapi.responses import StreamingResponse
-
     from app.common.export_limiter import run_export
 
-    # Cap concurrent PDF builds and run the blocking render in a worker
-    # thread. Loads the quote once (no second get_by_id for the filename).
+    # Cap concurrent PDF builds and run the blocking render in a worker thread.
     pdf_data, quote = await run_export(service.generate_pdf_for_download, quote_id)
-
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="Quote_{quote.quote_reference}.pdf"'
-        },
-    )
+    return pdf_download(pdf_data, quote.quote_reference)
 
 
 # SCHEDULER  (internal — hidden from public OpenAPI docs)

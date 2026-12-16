@@ -415,6 +415,13 @@ class ExpenseService(PurchaseDocumentService):
             logger.exception("Database error retrieving expense %s", expense_id)
             raise DatabaseException("Failed to retrieve expense") from exc
 
+    def generate_pdf_for_download(self, expense_id: uuid.UUID) -> tuple[bytes, Expense]:
+        """The expense as a PDF, with the expense for the file name."""
+        from app.common.pdf_renderer import DocumentPdfRenderer
+
+        expense = self.get_by_id(expense_id)
+        return DocumentPdfRenderer(self._db).render_expense(expense), expense
+
     def get_by_number(self, expense_number: str) -> Expense:
         """Retrieve expense by system-generated number."""
         try:

@@ -437,7 +437,7 @@ class TestDocumentFormat:
 
         original = render(DocumentFormat())
         assert "09 Jun 2026" in original
-        assert "Ksh" in original
+        assert "Total (KES)" in original
 
         chosen = render(
             DocumentFormat(

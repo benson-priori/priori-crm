@@ -34,11 +34,11 @@ from app.common.dependencies import (
     require_privileged,
 )
 from app.common.document_filters import STATUSES_HELP, CurrencyFilter
+from app.common.downloads import pdf_download
 from app.common.exceptions import BadRequestException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.common.statement_api import safe_filename_token
 from app.common.uploads import validate_upload
 from app.constants.enums import (
     DiscountType,
@@ -700,8 +700,6 @@ async def download_purchase_order_pdf(
     po_id: UUID,
     service: PurchaseOrderServiceDep,
 ) -> StreamingResponse:
-    import io
-
     from app.common.export_limiter import run_export
 
     # Cap concurrent PDF builds and run the blocking render in a worker
@@ -712,18 +710,7 @@ async def download_purchase_order_pdf(
 
     emit_event(PurchaseOrderEvent.PO_PDF_DOWNLOADED, {"po_id": str(po_id)})
 
-    vendor_name = getattr(purchase_order.vendor, "vendor_name", "vendor")
-    filename = (
-        f"PurchaseOrder_{purchase_order.po_reference}_"
-        f"{safe_filename_token(vendor_name, 'vendor')}.pdf"
-    )
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
-    )
+    return pdf_download(pdf_data, purchase_order.po_reference)
 
 
 # DOCUMENT MANAGEMENT  (per-PO attachments)

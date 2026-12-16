@@ -12,8 +12,8 @@ from decimal import Decimal
 import pytest
 from pypdf import PdfReader
 
+from app.common.downloads import safe_filename_token
 from app.common.exceptions import AppException
-from app.common.statement_api import safe_filename_token
 from app.constants.enums import (
     Currency,
     PurchaseOrderStatus,
@@ -283,7 +283,7 @@ def test_the_order_tells_the_vendor_what_they_need(db):
     pages = PdfReader(io.BytesIO(PurchaseOrderService(db).generate_pdf(po.id))).pages
     text = " ".join(" ".join(page.extract_text() for page in pages).split())
     for expected in (
-        "Deliver To:",
+        "DELIVER TO",
         "Mirage Tower 2",
         "Q-77",
         "Discount (10%)",

@@ -19,7 +19,8 @@ import pytest
 from pypdf import PdfReader
 
 from app.common import tenancy
-from app.common.pdf import DocumentPDFGenerator, _payment_details_rows
+from app.common.pdf import DocumentPDFGenerator
+from app.common.pdf_layout import payment_details_rows
 from app.common.security import hash_password
 from app.constants.enums import OwnerStatus, UserRole
 from app.modules.auth.models import User
@@ -132,7 +133,7 @@ class TestPaymentDetails:
         assert _save_payments(client, admin, value).status_code == 422
 
     def test_rows_put_mpesa_first_and_name_the_bank_currency(self):
-        rows = _payment_details_rows(
+        rows = payment_details_rows(
             {
                 "mpesa": {"paybill": "247247", "account": "INV 0005"},
                 "bank": {
@@ -147,7 +148,7 @@ class TestPaymentDetails:
         assert rows[0] == ("M-Pesa paybill", "247247")
         assert ("Bank", "Equity Bank, Westlands") in rows
         assert ("Account no.", "0102 (USD)") in rows
-        assert _payment_details_rows(None) == []
+        assert payment_details_rows(None) == []
 
 
 # Snapshots and documents
@@ -215,9 +216,9 @@ class TestDocuments:
         )
         invoice = _pdf_text(DocumentPDFGenerator().generate_invoice_pdf(doc, owner))
         quote = _pdf_text(DocumentPDFGenerator().generate_quote_pdf(doc, owner))
-        assert "How to pay" in invoice and "247247" in invoice
+        assert "Payment Information" in invoice and "247247" in invoice
         assert "IT that works" in invoice
-        assert "How to pay" not in quote and "247247" not in quote
+        assert "Payment Information" not in quote and "247247" not in quote
 
 
 # Logo

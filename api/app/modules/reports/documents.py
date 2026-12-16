@@ -357,9 +357,9 @@ def sales_report(
                 "Invoices",
                 [
                     Column("Invoice", width=0.13),
-                    Column("Date", _DATE, 0.12),
+                    Column("Date", _DATE, 0.13),
                     Column("Due", _DATE),
-                    Column("Customer", width=0.23),
+                    Column("Customer", width=0.22),
                     Column("Net", _MONEY, 0.13),
                     Column("VAT", _MONEY, 0.12),
                     Column("Total", _MONEY, 0.135),

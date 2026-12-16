@@ -239,8 +239,8 @@ def test_same_day_entries_are_invoices_then_payments_by_number(db):
     later = pay(db, first, "20.00", dated=-3)
 
     assert [row[0] for row in rows(statement(db, customer))] == [
-        first.invoice_number,
-        second.invoice_number,
+        first.invoice_reference,
+        second.invoice_reference,
         earlier.payment_number,
         later.payment_number,
     ]
@@ -269,9 +269,9 @@ def test_drafts_and_cancelled_invoices_never_count(db):
 
     result = statement(db, customer)
 
-    assert [row[0] for row in rows(result)] == [kept.invoice_number]
+    assert [row[0] for row in rows(result)] == [kept.invoice_reference]
     assert [i.invoice_number for i in result.outstanding_invoices] == [
-        kept.invoice_number
+        kept.invoice_reference
     ]
     # Nor once they lie before the period.
     assert statement(db, customer, 0, 0).summary.opening_balance == Decimal("100.00")
@@ -316,7 +316,7 @@ def test_an_overpayment_is_credit_and_still_reconciles(db):
     result = statement(db, customer)
 
     assert [i.invoice_number for i in result.outstanding_invoices] == [
-        owing.invoice_number
+        owing.invoice_reference
     ]
     assert result.outstanding_total == Decimal("500.00")
     assert result.customer_credit == Decimal("20.00")
@@ -365,9 +365,9 @@ def test_rows_say_what_they_are_and_link_to_the_invoice(db):
     assert paid.source_type == "payment"
     assert paid.reference == payment.payment_number
     assert paid.detail == "Mobile money QWE123"
-    assert paid.invoice_number == invoice.invoice_number
+    assert paid.invoice_number == invoice.invoice_reference
     # The current frontend shows these as they are.
-    assert charge.description == f"Invoice {invoice.invoice_number}"
+    assert charge.description == f"Invoice {invoice.invoice_reference}"
     assert paid.description.startswith("Payment Received — KES 10.00 for ")
 
 

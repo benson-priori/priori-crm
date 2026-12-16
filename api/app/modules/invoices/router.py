@@ -15,6 +15,7 @@ from app.common.dependencies import (
     verify_internal_secret,
 )
 from app.common.document_filters import STATUSES_HELP, CurrencyFilter
+from app.common.downloads import pdf_download
 from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
@@ -677,23 +678,13 @@ async def download_invoice_pdf(
     """
     Generate and download invoice as PDF.
     """
-    import io
-
     from app.common.export_limiter import run_export
 
     # Cap concurrent PDF builds and run the blocking render in a worker
     # thread. The request-scoped Session is only used by this one thread
-    # while the handler awaits, so off-thread use is safe — the same
-    # execution model as the previous sync `def` endpoint.
+    # while the handler awaits, so off-thread use is safe.
     pdf_data, invoice = await run_export(service.generate_pdf_for_download, invoice_id)
-
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="Invoice_{invoice.invoice_reference}.pdf"'
-        },
-    )
+    return pdf_download(pdf_data, invoice.invoice_reference)
 
 
 # SCHEDULER  (internal — hidden from public OpenAPI docs)

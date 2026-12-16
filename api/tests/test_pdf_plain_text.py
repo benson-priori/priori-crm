@@ -150,6 +150,52 @@ def _purchase_order(typed: Typed, owner: Obj) -> bytes:
     return DocumentPDFGenerator().generate_purchase_order_pdf(_order(typed), owner)
 
 
+def _expense(typed: Typed, owner: Obj) -> bytes:
+    expense = _order(typed)
+    expense.expense_reference = "EXP-0001"
+    expense.expense_date = expense.due_date = DAY
+    expense.category = typed.note("category")
+    expense.total_due = expense.balance_due = expense.amount_paid = TEN
+    # An expense has no terms of its own.
+    typed.values = [value for value in typed.values if not value.endswith("terms")]
+    return DocumentPDFGenerator().generate_expense_pdf(expense, owner)
+
+
+def _sales_quote(typed: Typed, owner: Obj) -> bytes:
+    quote = Obj(
+        quote_number="QTE-20260618-001",
+        quote_date=DAY,
+        valid_until=DAY,
+        currency="USD",
+        annual_discount_pct=TEN,
+        list_total=TEN * 2,
+        annual_total=TEN,
+        one_off_total=Decimal("0.00"),
+        notes=typed("notes"),
+        lines=[
+            Obj(
+                product_name=typed("product"),
+                kind="seat",
+                billing="annual",
+                quantity=1,
+                discount_pct=TEN,
+                unit_price=TEN,
+                line_total=TEN,
+            )
+        ],
+        deal=Obj(
+            owner=Obj(first_name=typed.note("repfirst"), last_name=typed.note("rep")),
+            company=Obj(
+                name=typed("company"),
+                contact=typed("contact"),
+                email=typed("companyemail"),
+                tenant_domain=typed("tenant"),
+            ),
+        ),
+    )
+    return DocumentPDFGenerator().generate_sales_quote_pdf(quote, owner)
+
+
 def _vendor_statement(typed: Typed, owner: Obj) -> bytes:
     entry = {"transaction_date": DAY, "amount": TEN, "payment": TEN, "balance": TEN}
     statement = Obj(
@@ -231,6 +277,8 @@ def _squash(text: str) -> str:
         _invoice,
         _quote,
         _purchase_order,
+        _expense,
+        _sales_quote,
         _vendor_statement,
         _vendor_list,
     ],
@@ -252,4 +300,4 @@ def test_payment_details_are_not_escaped_twice(typed):
 
     printed = _squash("".join(page.extract_text() for page in reader.pages))
     assert "R&D<1>" in printed
-    assert "VAT16%(<P051>&Co)" in printed
+    assert "KRAPIN:<P051>&Co" in printed

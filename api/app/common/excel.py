@@ -135,7 +135,7 @@ class ExcelExporter:
         """Export invoice records to .xlsx bytes."""
         headers = [
             "Invoice #",
-            "Reference",
+            "System #",
             "Customer",
             "Date",
             "Due Date",
@@ -150,8 +150,8 @@ class ExcelExporter:
 
         def row_fn(inv):
             return [
-                inv.invoice_number,
                 inv.invoice_reference,
+                inv.invoice_number,
                 getattr(inv.customer, "display_name", str(inv.customer_id)),
                 inv.transaction_date,
                 inv.due_date,
@@ -189,7 +189,7 @@ class ExcelExporter:
         """Export quote records to .xlsx bytes."""
         headers = [
             "Quote #",
-            "Reference",
+            "System #",
             "Customer",
             "Date",
             "Due Date",
@@ -202,8 +202,8 @@ class ExcelExporter:
 
         def row_fn(q):
             return [
-                q.quote_number,
                 q.quote_reference,
+                q.quote_number,
                 getattr(q.customer, "display_name", str(q.customer_id)),
                 q.transaction_date,
                 q.due_date,
@@ -332,7 +332,7 @@ class ExcelExporter:
         )
 
         if include_line_items and purchase_orders:
-            # doc_type "po": the sheet reads the number from ``po_number``.
+            # doc_type "po": the sheet reads the number from ``po_reference``.
             self._add_line_items_sheet(wb, purchase_orders, "po")
 
         return self._to_bytes(wb)
@@ -767,8 +767,7 @@ class ExcelExporter:
 
         row_idx = 2
         for record in records:
-            number_field = f"{doc_type}_number"
-            doc_number = getattr(record, number_field, "")
+            doc_number = getattr(record, f"{doc_type}_reference", "")
             for item in getattr(record, "line_items", []):
                 _write_safe_cell(
                     ws, row=row_idx, column=1, value=doc_number

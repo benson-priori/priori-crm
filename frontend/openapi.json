@@ -23894,6 +23894,56 @@
         ]
       }
     },
+    "/api/v1/expenses/{expense_id}/pdf": {
+      "get": {
+        "operationId": "download_expense_pdf_api_v1_expenses__expense_id__pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "expense_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Expense Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/pdf": {}
+            },
+            "description": "PDF file"
+          },
+          "404": {
+            "description": "Expense not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download an expense as PDF",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
     "/api/v1/health": {
       "get": {
         "description": "Quick health check for load balancers.",
@@ -35762,6 +35812,56 @@
           }
         ],
         "summary": "Mark a draft as sent",
+        "tags": [
+          "Sales Desk quotes"
+        ]
+      }
+    },
+    "/api/v1/sales-desk/quotes/{quote_id}/pdf": {
+      "get": {
+        "operationId": "download_sales_quote_pdf_api_v1_sales_desk_quotes__quote_id__pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "quote_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Quote Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "application/pdf": {}
+            },
+            "description": "PDF file"
+          },
+          "404": {
+            "description": "Quote not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download a Sales Desk quote as PDF",
         "tags": [
           "Sales Desk quotes"
         ]

@@ -4,9 +4,12 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
+from fastapi.responses import StreamingResponse
 
 from app.common.currencies import CurrencyCode, require_configured
 from app.common.dependencies import CurrentUser, SalesQuoteServiceDep
+from app.common.downloads import PDF_MEDIA_TYPE, pdf_download
+from app.common.export_limiter import run_export
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import SalesQuoteDisplayStatus
@@ -132,6 +135,21 @@ def get_sales_quote(
     quote_id: UUID, service: SalesQuoteServiceDep
 ) -> SalesQuoteResponse:
     return service.build_response(service.get_by_id(quote_id))
+
+
+@router.get(
+    "/{quote_id}/pdf",
+    summary="Download a Sales Desk quote as PDF",
+    responses={
+        200: {"description": "PDF file", "content": {PDF_MEDIA_TYPE: {}}},
+        **_MISSING,
+    },
+)
+async def download_sales_quote_pdf(
+    quote_id: UUID, service: SalesQuoteServiceDep
+) -> StreamingResponse:
+    content, quote = await run_export(service.generate_pdf_for_download, quote_id)
+    return pdf_download(content, quote.quote_number)
 
 
 @router.put(

@@ -28,6 +28,7 @@ from app.common.dependencies import (
     verify_internal_secret,
 )
 from app.common.document_filters import STATUSES_HELP, CurrencyFilter
+from app.common.downloads import PDF_MEDIA_TYPE, pdf_download
 from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
@@ -394,6 +395,23 @@ def get_expense(
 ) -> ExpenseResponse:
     expense = service.get_by_id(expense_id)
     return ExpenseResponse.model_validate(expense)
+
+
+@router.get(
+    "/{expense_id}/pdf",
+    summary="Download an expense as PDF",
+    responses={
+        200: {"description": "PDF file", "content": {PDF_MEDIA_TYPE: {}}},
+        404: {"description": "Expense not found"},
+    },
+)
+async def download_expense_pdf(
+    expense_id: UUID, service: ExpenseServiceDep
+) -> StreamingResponse:
+    from app.common.export_limiter import run_export
+
+    content, expense = await run_export(service.generate_pdf_for_download, expense_id)
+    return pdf_download(content, expense.expense_reference)
 
 
 @router.put(

@@ -12,18 +12,21 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.common.dependencies import VendorServiceDep, require_role
+from app.common.downloads import (
+    XLSX_MEDIA_TYPE,
+    file_download,
+    pdf_download,
+    safe_filename_token,
+)
 from app.common.export_limiter import run_export
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
 from app.common.statement import resolve_statement_period
 from app.common.statement_api import (
-    XLSX_MEDIA_TYPE,
     PeriodEndParam,
     PeriodStartParam,
     StatementRangeParam,
-    safe_filename_token,
-    statement_file,
 )
 from app.constants.enums import PurchaseCategory, UserRole
 from app.lib.config import settings
@@ -703,8 +706,7 @@ async def download_vendor_statement_pdf(
         period_end,
         range_preset,
     )
-    name = safe_filename_token(statement.statement_number, "statement")
-    return statement_file(pdf_data, f"{name}.pdf", "application/pdf")
+    return pdf_download(pdf_data, statement.statement_number)
 
 
 @router.get(
@@ -734,7 +736,7 @@ async def export_vendor_statement_excel(
         range_preset,
     )
     account = safe_filename_token(statement.vendor.vendor_code or "", "vendor")
-    return statement_file(
+    return file_download(
         xlsx_bytes,
         f"VendorStatement_{account}_{statement.period_start}"
         f"_to_{statement.period_end}.xlsx",

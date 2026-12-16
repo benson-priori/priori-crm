@@ -13,6 +13,12 @@ from fastapi.responses import StreamingResponse
 from app.common.analytics import emit_event
 from app.common.currencies import CurrencyCode
 from app.common.dependencies import CurrentUser, CustomerServiceDep
+from app.common.downloads import (
+    XLSX_MEDIA_TYPE,
+    file_download,
+    pdf_download,
+    safe_filename_token,
+)
 from app.common.exceptions import (
     DatabaseException,
     ForbiddenException,
@@ -25,8 +31,6 @@ from app.common.statement_api import (
     PeriodEndParam,
     PeriodStartParam,
     StatementRangeParam,
-    safe_filename_token,
-    statement_file,
 )
 from app.constants.enums import UserRole
 from app.modules.customers.schemas import (
@@ -532,11 +536,7 @@ async def download_customer_statement_pdf(
         "customer_statement_pdf_downloaded",
         {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
-    return statement_file(
-        pdf_data,
-        f"{safe_filename_token(statement.statement_number, 'statement')}.pdf",
-        "application/pdf",
-    )
+    return pdf_download(pdf_data, statement.statement_number)
 
 
 @router.get(
@@ -549,9 +549,7 @@ async def download_customer_statement_pdf(
     responses={
         200: {
             "description": "Excel file",
-            "content": {
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
-            },
+            "content": {XLSX_MEDIA_TYPE: {}},
         },
         404: {"description": "Customer not found"},
     },
@@ -577,8 +575,8 @@ async def export_customer_statement_excel(
         {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
     account = safe_filename_token(statement.customer.customer_code or "", "customer")
-    return statement_file(
+    return file_download(
         xlsx_bytes,
         f"Statement_{account}_{statement.period_start}_to_{statement.period_end}.xlsx",
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        XLSX_MEDIA_TYPE,
     )

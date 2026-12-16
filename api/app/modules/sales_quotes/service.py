@@ -17,6 +17,7 @@ from app.common.dependencies import ensure_module_enabled
 from app.common.document_service import ServiceBase, StateMachineMixin
 from app.common.exceptions import BadRequestException, NotFoundException
 from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.pdf_renderer import DocumentPdfRenderer
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
 from app.constants.enums import (
@@ -449,6 +450,13 @@ class SalesQuoteService(StateMachineMixin, ServiceBase):
         if quote is None:
             raise self._missing(quote_id)
         return quote
+
+    def generate_pdf_for_download(
+        self, quote_id: uuid.UUID
+    ) -> tuple[bytes, SalesQuote]:
+        """The quote as a PDF at its stored prices, with the quote for the name."""
+        quote = self.get_by_id(quote_id)
+        return DocumentPdfRenderer(self._db).render_sales_quote(quote), quote
 
     def _locked(self, quote_id: uuid.UUID) -> tuple[Deal, SalesQuote]:
         """The quote and its deal, locked until the transaction ends."""

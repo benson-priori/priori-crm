@@ -1457,11 +1457,11 @@ class CustomerService(ServiceBase):
             debits=[
                 DebitEntry(
                     date=invoice.transaction_date,
-                    description=f"Invoice {invoice.invoice_number}",
+                    description=f"Invoice {invoice.invoice_reference}",
                     amount=invoice.total_due,
                     source_type="invoice",
                     source_id=source_id,
-                    reference=invoice.invoice_number,
+                    reference=invoice.invoice_reference,
                     detail=items_summary(invoice) or None,
                 )
                 for source_id, invoice in invoices.items()
@@ -1471,7 +1471,7 @@ class CustomerService(ServiceBase):
                     date=payment.payment_date,
                     description=(
                         f"Payment Received — {currency} {payment.amount} "
-                        f"for {payment.invoice.invoice_number}"
+                        f"for {payment.invoice.invoice_reference}"
                     ),
                     amount=payment.amount,
                     source_type="payment",
@@ -1490,7 +1490,7 @@ class CustomerService(ServiceBase):
             return StatementTransaction(
                 **row,
                 invoice_id=invoice.id if invoice else None,
-                invoice_number=invoice.invoice_number if invoice else None,
+                invoice_number=invoice.invoice_reference if invoice else None,
             )
 
         position = open_position(
@@ -1543,7 +1543,7 @@ class CustomerService(ServiceBase):
         _, balance = Invoice.as_of_columns(as_of)
         rows = self._db.query(
             Invoice.id,
-            Invoice.invoice_number,
+            Invoice.invoice_reference,
             Invoice.transaction_date,
             Invoice.due_date,
             Invoice.total_due,
@@ -1556,7 +1556,7 @@ class CustomerService(ServiceBase):
         return [
             OpenItem(
                 source_id=str(row.id),
-                reference=row.invoice_number,
+                reference=row.invoice_reference,
                 issued=row.transaction_date,
                 due_date=row.due_date,
                 total=row.total_due,
