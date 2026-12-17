@@ -16,7 +16,7 @@ import {
 
 import { OrganisationMenu } from "@/components/layout/OrganisationMenu";
 import { PageNameContext } from "@/components/layout/page-name-context";
-import { SidebarNav } from "@/components/layout/SidebarNav";
+import { SidebarNav, type NavBadges } from "@/components/layout/SidebarNav";
 import { UserMenu } from "@/components/layout/UserMenu";
 import { IconButton } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
@@ -33,10 +33,21 @@ interface ShellProps {
   back?: { to: string; label: string };
   /** For screens with boards and wide tables. */
   wide?: boolean;
+  /** At the end of the bar at the top. */
+  actions?: ReactNode;
+  /** How many records of a section need attention, beside its name. */
+  badges?: NavBadges;
 }
 
 /** The menu at the side, the bar at the top, and the page between them. */
-export function Shell({ area, groups, back, wide = false }: ShellProps) {
+export function Shell({
+  area,
+  groups,
+  back,
+  wide = false,
+  actions,
+  badges,
+}: ShellProps) {
   useFavicon();
   const { key } = useLocation();
   const [name, setName] = useState<string | null>(null);
@@ -46,7 +57,7 @@ export function Shell({ area, groups, back, wide = false }: ShellProps) {
   const sidebar = (
     <>
       <OrganisationMenu area={area} />
-      <SidebarNav label={area} groups={groups} />
+      <SidebarNav label={area} groups={groups} badges={badges} />
       <div className="mt-auto flex flex-col gap-2 pt-4">
         {back && (
           <Link
@@ -92,6 +103,7 @@ export function Shell({ area, groups, back, wide = false }: ShellProps) {
             onClick={() => setOpenAt(key)}
           />
           <Breadcrumbs area={area} name={name} />
+          {actions && <div className="ms-auto shrink-0">{actions}</div>}
         </header>
         <main
           id="main"

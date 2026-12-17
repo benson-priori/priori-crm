@@ -10,10 +10,25 @@ export const salesDeskRoutes: RouteObject = {
   children: [
     section(SECTIONS.desk),
     section(SECTIONS.pipeline),
-    section(SECTIONS.companies),
+    section(SECTIONS.companies, [
+      { index: true, lazy: page(() => import("@/pages/desk/CompaniesPage")) },
+      {
+        path: ":id",
+        lazy: page(() => import("@/pages/desk/CompanyPage")),
+        children: [
+          { index: true, lazy: page(() => import("@/pages/desk/CompanyHome")) },
+          {
+            path: "activity",
+            lazy: page(() => import("@/pages/desk/CompanyActivity")),
+          },
+        ],
+      },
+    ]),
     section(SECTIONS.future),
     section(SECTIONS.deskQuotes),
-    section(SECTIONS.products),
+    section(SECTIONS.products, [
+      { index: true, lazy: page(() => import("@/pages/desk/ProductsPage")) },
+    ]),
     section(SECTIONS.onboarding),
   ],
 };

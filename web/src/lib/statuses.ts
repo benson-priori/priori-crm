@@ -20,6 +20,8 @@ interface StatusTypes {
   purchaseOrder: Schema<"PurchaseOrderStatus">;
   salesQuote: Schema<"SalesQuoteDisplayStatus">;
   onboarding: Schema<"OnboardingStatus">;
+  company: Schema<"CompanyStatus">;
+  product: Schema<"ProductStatus">;
 }
 
 export type StatusKind = keyof StatusTypes;
@@ -73,6 +75,15 @@ export const STATUSES: {
     in_progress: look("In progress", "info"),
     waiting: look("Waiting on customer", "warn"),
     done: look("Completed", "ok"),
+  },
+  company: {
+    prospect: look("Prospect", "neutral"),
+    onboarding: look("Onboarding", "info"),
+    customer: look("Customer", "ok"),
+  },
+  product: {
+    active: look("Active", "ok"),
+    inactive: look("Inactive", "neutral"),
   },
 };
 

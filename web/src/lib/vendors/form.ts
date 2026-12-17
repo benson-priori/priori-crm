@@ -5,41 +5,25 @@ import type { Schema } from "../schema.ts";
 import { changedFields, orNull } from "../settings/changes.ts";
 import type { Option } from "../settings/options.ts";
 import { PAYMENT_TERMS, PURCHASE_CATEGORIES } from "../settings/values.ts";
-
-const optional = (most: number) =>
-  z
-    .string()
-    .trim()
-    .max(most, `Use at most ${most} characters.`)
-    .transform(orNull);
+import { optionalEmail, optionalText, requiredText } from "../texts.ts";
 
 export const vendorSchema = z.object({
-  vendorName: z
-    .string()
-    .trim()
-    .min(1, "Enter the vendor's name.")
-    .max(255, "Use at most 255 characters."),
-  email: z
-    .string()
-    .trim()
-    .refine((value) => !value || z.email().safeParse(value).success, {
-      message: "Enter an email address such as name@example.com.",
-    })
-    .transform(orNull),
-  phonePrimary: optional(50),
-  phoneSecondary: optional(50),
-  website: optional(500),
-  taxIdPin: optional(100),
-  vatNumber: optional(100),
-  address: optional(5000),
-  city: optional(100),
+  vendorName: requiredText(255, "Enter the vendor's name."),
+  email: optionalEmail,
+  phonePrimary: optionalText({ most: 50 }),
+  phoneSecondary: optionalText({ most: 50 }),
+  website: optionalText({ most: 500 }),
+  taxIdPin: optionalText({ most: 100 }),
+  vatNumber: optionalText({ most: 100 }),
+  address: optionalText({ most: 5000 }),
+  city: optionalText({ most: 100 }),
   country: z.string().transform(orNull),
   currency: z.string().min(1, "Choose a currency."),
   category: z.enum(PURCHASE_CATEGORIES),
   paymentTermsDays: z
     .string()
     .transform((days) => (days === "" ? null : Number(days))),
-  notes: optional(5000),
+  notes: optionalText({ most: 5000 }),
 });
 
 export type VendorForm = z.input<typeof vendorSchema>;

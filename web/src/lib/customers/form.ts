@@ -5,6 +5,7 @@ import { camelPath } from "../forms.ts";
 import { optionalDecimal } from "../numbers.ts";
 import type { Schema } from "../schema.ts";
 import { changedFields, orNull } from "../settings/changes.ts";
+import { optionalEmail, optionalText } from "../texts.ts";
 
 export const INDUSTRIES = [
   "Financial services",
@@ -21,39 +22,21 @@ export const INDUSTRIES = [
   "Other",
 ] as const satisfies readonly Schema<"Industry">[];
 
-const optional = (least: number, most: number) =>
-  z
-    .string()
-    .trim()
-    .refine((value) => !value || value.length >= least, {
-      message: `Use at least ${least} characters.`,
-    })
-    .refine((value) => value.length <= most, {
-      message: `Use at most ${most} characters.`,
-    })
-    .transform(orNull);
-
 export const customerSchema = z
   .object({
     customerType: z.enum(["business", "individual"]),
-    companyName: optional(1, 255),
-    firstName: optional(1, 100),
-    lastName: optional(1, 100),
-    email: z
-      .string()
-      .trim()
-      .refine((value) => !value || z.email().safeParse(value).success, {
-        message: "Enter an email address such as name@example.com.",
-      })
-      .transform(orNull),
-    phone: optional(5, 30),
-    website: optional(3, 500),
-    vatNumber: optional(1, 50),
+    companyName: optionalText({ most: 255 }),
+    firstName: optionalText({ most: 100 }),
+    lastName: optionalText({ most: 100 }),
+    email: optionalEmail,
+    phone: optionalText({ least: 5, most: 30 }),
+    website: optionalText({ least: 3, most: 500 }),
+    vatNumber: optionalText({ most: 50 }),
     industry: z.string().transform(orNull),
-    address: optional(5, 500),
-    address2: optional(1, 500),
-    city: optional(2, 100),
-    postalCode: optional(3, 20),
+    address: optionalText({ least: 5, most: 500 }),
+    address2: optionalText({ most: 500 }),
+    city: optionalText({ least: 2, most: 100 }),
+    postalCode: optionalText({ least: 3, most: 20 }),
     country: z.string().transform(orNull),
     currency: z.string().min(1, "Choose a currency."),
     // Only for a new customer: later they are part of a billing profile.

@@ -49,7 +49,7 @@ export const router = createBrowserRouter([
           // Addresses of the current app that moved.
           {
             path: "/sales-desk/*",
-            element: <Navigate to={SECTIONS.desk.path} replace />,
+            lazy: page(() => import("@/pages/desk/MovedPage")),
           },
           {
             path: "/reports",

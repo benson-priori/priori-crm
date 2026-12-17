@@ -8,6 +8,7 @@ import { documentColour } from "../colours.ts";
 import { decimal, optionalDecimal, optionalWhole, whole } from "../numbers.ts";
 import { orNull, readDomains } from "./changes.ts";
 import { PAYMENT_TERMS, PURCHASE_CATEGORIES, TAX_TREATMENTS } from "./values.ts";
+import { optionalEmail } from "../texts.ts";
 
 /** Optional text; empty is "not set". */
 const text = (most: number) =>
@@ -31,14 +32,6 @@ const requiredName = (most: number, missing: string) =>
     .min(1, missing)
     .max(most, `Use at most ${most} characters.`)
     .regex(NAME, NAME_PROBLEM);
-
-const email = z
-  .string()
-  .trim()
-  .refine((value) => !value || z.email().safeParse(value).success, {
-    message: "Enter an email address such as name@example.com.",
-  })
-  .transform(orNull);
 
 const link = z
   .string()
@@ -77,7 +70,7 @@ export const companySchema = z.object({
   locationWatermark: text(255),
   address: text(5000),
   city: text(100),
-  email,
+  email: optionalEmail,
   phone: text(30),
   taxPin: z
     .string()
@@ -91,7 +84,7 @@ export const companySchema = z.object({
 export const emailSchema = z.object({
   displayName: name(100),
   emailSenderName: name(100),
-  supportEmail: email,
+  supportEmail: optionalEmail,
   emailFooter: z
     .string()
     .max(500, "Use at most 500 characters.")

@@ -250,20 +250,28 @@ function SelectBox({
   );
 }
 
-/** A DataTable for `useList`, with its loading, empty and failed states. */
-export function ListTable<T>({
+interface EmptyList {
+  title: string;
+  message?: string;
+  action?: ReactNode;
+}
+
+/**
+ * The loading, empty and failed states of a `useList`, for what shows its
+ * rows some other way than as a table.
+ */
+export function ListStates<T>({
   list,
   empty,
-  ...table
-}: Omit<DataTableProps<T>, "rows" | "refreshing"> & {
+  children,
+}: {
   list: List<T>;
   /** Shown when there is nothing yet. A search without results says so itself. */
-  empty: { title: string; message?: string; action?: ReactNode };
+  empty: EmptyList;
+  children: (rows: readonly T[]) => ReactNode;
 }) {
-  const { items, loading, refreshing, error, reload, narrowed } = list;
-  if (items.length > 0 && !error) {
-    return <DataTable {...table} rows={items} refreshing={refreshing} />;
-  }
+  const { items, loading, error, reload, narrowed } = list;
+  if (items.length > 0 && !error) return children(items);
   return (
     <div className="rounded-card bg-surface shadow-card">
       {error ? (
@@ -279,5 +287,23 @@ export function ListTable<T>({
         <EmptyState {...empty} />
       )}
     </div>
+  );
+}
+
+/** A DataTable for `useList`, with its loading, empty and failed states. */
+export function ListTable<T>({
+  list,
+  empty,
+  ...table
+}: Omit<DataTableProps<T>, "rows" | "refreshing"> & {
+  list: List<T>;
+  empty: EmptyList;
+}) {
+  return (
+    <ListStates list={list} empty={empty}>
+      {(rows) => (
+        <DataTable {...table} rows={rows} refreshing={list.refreshing} />
+      )}
+    </ListStates>
   );
 }

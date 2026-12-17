@@ -1,6 +1,7 @@
 import { BillingProfiles } from "@/components/customers/BillingProfiles";
 import { useCustomerOutlet } from "@/components/customers/customer-outlet";
 import { customerStatement } from "@/components/customers/customer-statement";
+import { SalesDeskCompany } from "@/components/customers/SalesDeskCompany";
 import {
   UnpaidDocuments,
   type UnpaidDocument,
@@ -70,6 +71,12 @@ export default function CustomerOverview() {
                       {line}
                     </span>
                   )),
+              },
+              {
+                label: "Sales Desk",
+                value: can(SECTIONS.companies) && (
+                  <SalesDeskCompany customer={customer} />
+                ),
               },
               {
                 label: "Added",

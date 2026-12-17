@@ -20,13 +20,20 @@ const EXACT: readonly string[] = [SECTIONS.dashboard.path, SECTIONS.desk.path];
 const within = (pathname: string, { path }: Section) =>
   pathname === path || (!EXACT.includes(path) && pathname.startsWith(`${path}/`));
 
+/** What needs attention, per section. `says` is read out after the number. */
+export type NavBadges = Partial<
+  Record<SectionKey, { count: number; says: string }>
+>;
+
 /** The menu of a shell, with only what this person can open. */
 export function SidebarNav({
   label,
   groups,
+  badges = {},
 }: {
   label: string;
   groups: readonly NavGroup[];
+  badges?: NavBadges | undefined;
 }) {
   const { can } = useOrganisation();
   return (
@@ -37,14 +44,24 @@ export function SidebarNav({
         return group.label ? (
           <Group key={group.label} group={group} sections={sections} />
         ) : (
-          sections.map((key) => <Item key={key} section={SECTIONS[key]} />)
+          sections.map((key) => (
+            <Item key={key} section={SECTIONS[key]} badge={badges[key]} />
+          ))
         );
       })}
     </nav>
   );
 }
 
-function Item({ section, sub = false }: { section: Section; sub?: boolean }) {
+function Item({
+  section,
+  sub = false,
+  badge,
+}: {
+  section: Section;
+  sub?: boolean;
+  badge?: NavBadges[SectionKey];
+}) {
   const Icon = section.icon;
   return (
     <NavLink
@@ -64,6 +81,15 @@ function Item({ section, sub = false }: { section: Section; sub?: boolean }) {
     >
       <Icon size={16} aria-hidden className="shrink-0" />
       {section.label}
+      {badge && badge.count > 0 && (
+        <span
+          title={`${badge.count} ${badge.says}`}
+          className="figures ms-auto rounded-full bg-accent-glow/20 px-1.75 py-px text-2xs text-white"
+        >
+          {badge.count}
+          <span className="sr-only"> {badge.says}</span>
+        </span>
+      )}
     </NavLink>
   );
 }
