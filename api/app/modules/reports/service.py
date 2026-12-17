@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Callable
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -18,11 +18,7 @@ from sqlalchemy.orm import Session
 
 from app.common.exceptions import NotFoundException
 from app.common.fx import tax_currency_rate
-from app.common.pagination import (
-    PaginatedResponse,
-    PaginationMetadata,
-    PaginationParams,
-)
+from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.report_periods import Granularity, build_buckets, report_granularity
 from app.common.reporting_time import reporting_date
 from app.constants.enums import TAX_CURRENCY, TaxType
@@ -71,7 +67,6 @@ from app.modules.statements.schemas import ReportPeriod
 
 logger = logging.getLogger(__name__)
 
-_ZERO = ZERO
 _TAX_LIMITATIONS = [
     "No eTIMS or customs-record matching is performed.",
     "Expense VAT is not evidence-qualified for input-tax eligibility.",
@@ -119,6 +114,21 @@ def page_of[Item: BaseModel](
     return PaginatedResponse.create_from_window(
         [shape(row) for row in rows], params, total=total
     )
+
+
+def _aged_document(row: Any) -> dict[str, Any]:
+    """What the ageing says of an invoice and of an expense alike."""
+    return {
+        "reference": row.reference,
+        "number": row.number,
+        "due_date": row.due_date,
+        "status": row.status,
+        "total_due": row.total,
+        "amount_paid": row.paid,
+        "balance_due": row.balance,
+        "bucket": row.bucket,
+        "days_overdue": row.days_overdue,
+    }
 
 
 class ReportsService:
@@ -516,9 +526,7 @@ class ReportsService:
         period: ReportPeriod,
         currency: str,
         params: PaginationParams,
-        *,
-        source: Literal["invoice", "expense"] | None = None,
-        estimated_only: bool = False,
+        **filters: Any,
     ) -> PaginatedResponse[TaxTransaction]:
         """The documents behind the report, one row each."""
 
@@ -539,210 +547,114 @@ class ReportsService:
                 rate_estimated=row.rate_estimated,
             )
 
-        statement = self.repo.tax_transactions(
-            *period.window, currency, source=source, estimated_only=estimated_only
-        )
+        statement = self.repo.tax_transactions(*period.window, currency, **filters)
         return page_of(self.repo, statement, params, entry)
 
-    # Aged Receivables
+    # Ageing
+
+    def _aged(
+        self, book: Book, currency: str, as_of_date: date, party_id: UUID | None
+    ) -> tuple[AgingBuckets, list[tuple[UUID, str, AgingBuckets]]]:
+        """What is owed by age: in all, and for each party by name."""
+        names: dict[UUID, str] = {}
+        ages: dict[UUID, dict[str, Decimal]] = defaultdict(dict)
+        totals: dict[str, Decimal] = defaultdict(lambda: ZERO)
+        rows = self._book(book, currency, party_id).aged_by_party(as_of_date)
+        for party, name, bucket, amount in rows:
+            names[party] = name
+            ages[party][bucket] = amount
+            totals[bucket] += amount
+        in_order = sorted(names, key=lambda party: (names[party].casefold(), party))
+        return AgingBuckets.from_bucket_dict(totals), [
+            (party, names[party], AgingBuckets.from_bucket_dict(ages[party]))
+            for party in in_order
+        ]
+
+    def aged_documents(
+        self,
+        book: Book,
+        currency: str,
+        as_of_date: date,
+        party_id: UUID | None = None,
+    ) -> Select:
+        """The documents behind the ageing, the longest overdue first."""
+        return self._book(book, currency, party_id).aged_documents(as_of_date)
 
     def get_aged_receivables(
-        self, currency: str, as_of_date: date
+        self, currency: str, as_of_date: date, customer_id: UUID | None = None
     ) -> AgedReceivablesSummaryResponse:
-        """Pivot flat query rows into per-customer aging grid."""
-        flat_rows = self.repo.aged_receivables_summary(currency, as_of_date)
-
-        # Pivot by stable identity; duplicate display names without separate rows
-        pivot: dict[UUID, dict[str, Decimal]] = defaultdict(
-            lambda: defaultdict(lambda: _ZERO)
-        )
-        names: dict[UUID, str] = {}
-        for row in flat_rows:
-            customer_id = row.customer_id
-            names[customer_id] = row.customer_name
-            pivot[customer_id][row.bucket] += Decimal(str(row.amount))
-
-        totals_d: dict[str, Decimal] = defaultdict(lambda: _ZERO)
-        customers: list[AgedReceivableRow] = []
-
-        ordered_ids = sorted(
-            pivot, key=lambda value: (names[value].casefold(), str(value))
-        )
-        for customer_id in ordered_ids:
-            buckets = pivot[customer_id]
-            cur = buckets.get("current", _ZERO)
-            b130 = buckets.get("1_30", _ZERO)
-            b3160 = buckets.get("31_60", _ZERO)
-            b6190 = buckets.get("61_90", _ZERO)
-            b90p = buckets.get("90_plus", _ZERO)
-            row_total = cur + b130 + b3160 + b6190 + b90p
-            customers.append(
-                AgedReceivableRow(
-                    customer_id=customer_id,
-                    customer_name=names[customer_id],
-                    current=cur,
-                    days_1_30=b130,
-                    days_31_60=b3160,
-                    days_61_90=b6190,
-                    days_90_plus=b90p,
-                    total=row_total,
-                )
-            )
-            for k, v in [
-                ("current", cur),
-                ("1_30", b130),
-                ("31_60", b3160),
-                ("61_90", b6190),
-                ("90_plus", b90p),
-            ]:
-                totals_d[k] += v
-
+        totals, customers = self._aged(SALES, currency, as_of_date, customer_id)
         return AgedReceivablesSummaryResponse(
             currency=currency,
             as_of_date=as_of_date,
-            totals=AgingBuckets.from_bucket_dict(dict(totals_d)),
-            customers=customers,
+            totals=totals,
+            customers=[
+                AgedReceivableRow(
+                    customer_id=party, customer_name=name, **owed.model_dump()
+                )
+                for party, name, owed in customers
+            ],
         )
 
     def list_aged_receivables_detail(
-        self, currency: str, as_of_date: date, params: PaginationParams
+        self,
+        currency: str,
+        as_of_date: date,
+        params: PaginationParams,
+        customer_id: UUID | None = None,
     ) -> AgedReceivablesDetailResponse:
-        """Paginated invoice-level aged AR rows."""
-        rows = self.repo.aged_receivables_detail(
-            currency, as_of_date, offset=params.offset, limit=params.fetch_limit
-        )
-        has_next = len(rows) > params.per_page
-        items_raw = rows[: params.per_page]
-        items = [
-            AgedReceivableDetailRow(
-                id=r.id,
-                customer_name=r.customer_name,
-                reference=r.reference,
-                number=r.number,
-                transaction_date=r.transaction_date,
-                due_date=r.due_date,
-                status=r.status,
-                total_due=Decimal(str(r.total_due)),
-                amount_paid=Decimal(str(r.amount_paid)),
-                balance_due=Decimal(str(r.balance_due)),
-                bucket=r.bucket,
-                days_overdue=int(r.days_overdue),
+        def entry(row: Any) -> AgedReceivableDetailRow:
+            return AgedReceivableDetailRow(
+                id=row.id,
+                customer_name=row.party_name,
+                transaction_date=row.date,
+                **_aged_document(row),
             )
-            for r in items_raw
-        ]
-        metadata = PaginationMetadata(
-            page=params.page,
-            per_page=params.per_page,
-            total=None,
-            total_pages=None,
-            has_next=has_next,
-            has_prev=params.page > 1,
-        )
+
+        statement = self.aged_documents(SALES, currency, as_of_date, customer_id)
+        page = page_of(self.repo, statement, params, entry)
         return AgedReceivablesDetailResponse(
             currency=currency,
             as_of_date=as_of_date,
-            items=items,
-            metadata=metadata,
+            items=page.items,
+            metadata=page.metadata,
         )
-
-    # Aged Payables
 
     def get_aged_payables(
-        self, currency: str, as_of_date: date
+        self, currency: str, as_of_date: date, vendor_id: UUID | None = None
     ) -> AgedPayablesSummaryResponse:
-        """Pivot flat query rows into per-vendor aging grid."""
-        flat_rows = self.repo.aged_payables_summary(currency, as_of_date)
-
-        # Pivot by stable vendor identity (avoid duplicate rows from name changes)
-        pivot: dict[UUID, dict[str, Decimal]] = defaultdict(
-            lambda: defaultdict(lambda: _ZERO)
-        )
-        names: dict[UUID, str] = {}
-        for row in flat_rows:
-            vendor_id = row.vendor_id
-            names[vendor_id] = row.vendor_name
-            pivot[vendor_id][row.bucket] += Decimal(str(row.amount))
-
-        totals_d: dict[str, Decimal] = defaultdict(lambda: _ZERO)
-        vendors: list[AgedPayableRow] = []
-
-        ordered_ids = sorted(
-            pivot, key=lambda value: (names[value].casefold(), str(value))
-        )
-        for vendor_id in ordered_ids:
-            buckets = pivot[vendor_id]
-            cur = buckets.get("current", _ZERO)
-            b130 = buckets.get("1_30", _ZERO)
-            b3160 = buckets.get("31_60", _ZERO)
-            b6190 = buckets.get("61_90", _ZERO)
-            b90p = buckets.get("90_plus", _ZERO)
-            row_total = cur + b130 + b3160 + b6190 + b90p
-            vendors.append(
-                AgedPayableRow(
-                    vendor_id=vendor_id,
-                    vendor_name=names[vendor_id],
-                    current=cur,
-                    days_1_30=b130,
-                    days_31_60=b3160,
-                    days_61_90=b6190,
-                    days_90_plus=b90p,
-                    total=row_total,
-                )
-            )
-            for k, v in [
-                ("current", cur),
-                ("1_30", b130),
-                ("31_60", b3160),
-                ("61_90", b6190),
-                ("90_plus", b90p),
-            ]:
-                totals_d[k] += v
-
+        totals, vendors = self._aged(PURCHASES, currency, as_of_date, vendor_id)
         return AgedPayablesSummaryResponse(
             currency=currency,
             as_of_date=as_of_date,
-            totals=AgingBuckets.from_bucket_dict(dict(totals_d)),
-            vendors=vendors,
+            totals=totals,
+            vendors=[
+                AgedPayableRow(vendor_id=party, vendor_name=name, **owed.model_dump())
+                for party, name, owed in vendors
+            ],
         )
 
     def list_aged_payables_detail(
-        self, currency: str, as_of_date: date, params: PaginationParams
+        self,
+        currency: str,
+        as_of_date: date,
+        params: PaginationParams,
+        vendor_id: UUID | None = None,
     ) -> AgedPayablesDetailResponse:
-        """Paginated expense aged AP rows."""
-        rows = self.repo.aged_payables_detail(
-            currency, as_of_date, offset=params.offset, limit=params.fetch_limit
-        )
-        has_next = len(rows) > params.per_page
-        items_raw = rows[: params.per_page]
-        items = [
-            AgedPayableDetailRow(
-                source_id=r.source_id,
-                source_type=r.source_type,
-                vendor_name=r.vendor_name,
-                reference=r.reference,
-                number=r.number,
-                entry_date=r.entry_date,
-                due_date=r.due_date,
-                status=r.status,
-                total_due=Decimal(str(r.total_due)),
-                amount_paid=Decimal(str(r.amount_paid)),
-                balance_due=Decimal(str(r.balance_due)),
-                bucket=r.bucket,
-                days_overdue=int(r.days_overdue),
+        def entry(row: Any) -> AgedPayableDetailRow:
+            return AgedPayableDetailRow(
+                source_id=row.id,
+                source_type="expense",
+                vendor_name=row.party_name,
+                entry_date=row.date,
+                **_aged_document(row),
             )
-            for r in items_raw
-        ]
-        metadata = PaginationMetadata(
-            page=params.page,
-            per_page=params.per_page,
-            total=None,
-            total_pages=None,
-            has_next=has_next,
-            has_prev=params.page > 1,
-        )
+
+        statement = self.aged_documents(PURCHASES, currency, as_of_date, vendor_id)
+        page = page_of(self.repo, statement, params, entry)
         return AgedPayablesDetailResponse(
             currency=currency,
             as_of_date=as_of_date,
-            items=items,
-            metadata=metadata,
+            items=page.items,
+            metadata=page.metadata,
         )

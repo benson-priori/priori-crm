@@ -97,6 +97,8 @@ class ReportDocument:
     figures: Sequence[ReportFigure]
     tables: Sequence[ReportTable]
     note: str = ""
+    #: What the PDF writes above ``period_end``.
+    date_label: str = "Period ending"
     #: Rows known before any is read, to refuse a large export up front.
     known_rows: int = 0
     rows_written: int = field(default=0, init=False)
@@ -124,7 +126,7 @@ class ReportDocument:
         )
 
     def file_name(self, file_format: ReportFormat) -> str:
-        return (
-            f"{self.slug}-{self.currency}-{self.period_start}-{self.period_end}"
-            f".{file_format.value}"
-        )
+        days = f"{self.period_start}-{self.period_end}"
+        if self.period_start == self.period_end:
+            days = f"{self.period_end}"
+        return f"{self.slug}-{self.currency}-{days}.{file_format.value}"

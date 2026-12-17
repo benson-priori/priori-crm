@@ -10,10 +10,11 @@ from app.common.document_email import DocumentMailer
 from app.common.email_outbox import EmailedDocument
 from app.common.exceptions import BadRequestException, ConflictException
 from app.common.pagination import PaginationParams
-from app.constants.enums import UserRole
+from app.constants.enums import InvoiceStatus, UserRole
 from app.modules.auth.models import User
 from app.modules.customers.schemas import BillingProfileCreate
 from app.modules.customers.service import CustomerService
+from app.modules.invoices.schemas import InvoiceFilterParams
 from app.modules.invoices.service import InvoiceService
 from app.modules.quotes.service import QuoteService
 from tests.conftest import auth_headers
@@ -68,8 +69,31 @@ def test_invoice_totals_keep_currencies_and_credit_apart(db, customer):
         "draft_count": 1,
     }
     assert (dollars.currency, dollars.outstanding) == ("USD", D("7.00"))
-    assert service.get_totals(currency="USD") == [dollars]
-    assert service.get_totals(customer_id=make_customer(db).id) == []
+    assert service.get_totals(InvoiceFilterParams(currency="USD")) == [dollars]
+    stranger = InvoiceFilterParams(customer_id=make_customer(db).id)
+    assert service.get_totals(stranger) == []
+
+
+def test_invoice_totals_and_counts_follow_the_lists_filters(db, customer):
+    late = make_invoice(db, customer, sent=True, dated=-9, due=-3)
+    make_invoice(db, customer, sent=True, dated=-9, due=5)
+    make_invoice(db, customer, sent=True, dated=-1)
+    service = InvoiceService(db)
+
+    def outstanding(**filters):
+        rows = service.get_totals(InvoiceFilterParams(**filters))
+        return sum((row.outstanding for row in rows), D("0"))
+
+    assert outstanding(date_to=day(-5)) == D("200.00")
+    assert outstanding(due_date_to=day(-1)) == D("100.00")
+    assert outstanding(search=late.invoice_number) == D("100.00")
+    overdue = InvoiceFilterParams(
+        statuses=[InvoiceStatus.OVERDUE], date_to=day(-5), as_of=day(0)
+    )
+    assert outstanding(**overdue.model_dump()) == D("100.00")
+    # The tabs keep their counts when one of them is open.
+    counts = service.get_status_counts(overdue)
+    assert (counts.all, counts.overdue) == (2, 1)
 
 
 def test_quote_totals_by_status(db, customer):

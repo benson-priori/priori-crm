@@ -216,7 +216,7 @@ def test_status_as_of_a_past_date_ignores_later_payments(db, customer):
         filters = InvoiceFilterParams(as_of=day(offset))
         (row,) = service.list_invoices(PAGE, filters).items
         assert (row.status, row.balance_due) == (status, Decimal(balance)), offset
-        counts = service.get_status_counts(as_of=day(offset))
+        counts = service.get_status_counts(filters)
         assert getattr(counts, status) == counts.all == 1
     (row,) = service.list_invoices(PAGE, InvoiceFilterParams(as_of=day(-7))).items
     assert row.days_overdue == 3

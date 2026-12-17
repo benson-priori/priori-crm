@@ -5,6 +5,7 @@ the period and comparison of ``params.py``, as the statements do. The aged
 balances are point-in-time and take no period.
 """
 
+from decimal import Decimal
 from functools import partial
 from typing import Annotated, Literal
 
@@ -18,7 +19,13 @@ from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
 from app.lib.config import settings
 from app.modules.reports.audit import authorize_and_audit_report_access
-from app.modules.reports.documents import purchases_report, sales_report, vat_report
+from app.modules.reports.documents import (
+    aged_payables,
+    aged_receivables,
+    purchases_report,
+    sales_report,
+    vat_report,
+)
 from app.modules.reports.exports import send_report
 from app.modules.reports.params import (
     CustomerParam,
@@ -42,6 +49,7 @@ from app.modules.reports.schemas import (
     TaxReportResponse,
     TaxTransaction,
 )
+from app.modules.statements.schemas import ReportPeriod
 
 router = APIRouter(
     route_class=CommitOnSuccessRoute,
@@ -332,9 +340,32 @@ def list_tax_transactions(
             description="Only documents converted without a rate of their own",
         ),
     ] = False,
+    tax_type: Annotated[
+        str | None,
+        Query(
+            alias="taxType",
+            max_length=50,
+            description="Only the part of each document with this tax type",
+        ),
+    ] = None,
+    tax_rate: Annotated[
+        Decimal | None,
+        Query(
+            alias="taxRate",
+            ge=0,
+            le=1,
+            description="With this rate too, as a fraction",
+        ),
+    ] = None,
 ) -> PaginatedResponse[TaxTransaction]:
     return service.list_tax_transactions(
-        period, currency, params, source=source, estimated_only=estimated_only
+        period,
+        currency,
+        params,
+        source=source,
+        estimated_only=estimated_only,
+        tax_type=tax_type,
+        tax_rate=tax_rate,
     )
 
 
@@ -383,38 +414,79 @@ async def print_taxes(
     response_model=AgedReceivablesSummaryResponse,
     summary="Aged receivables summary",
     description=(
-        "Outstanding invoice balances grouped by customer and aging bucket "
-        "(Current, 1-30, 31-60, 61-90, 90+ days overdue). Point-in-time: "
-        "no date range filter. Includes only SENT, PARTIAL, OVERDUE invoices "
-        "with balance_due > 0."
+        "What customers owe today, by how late it is: not yet due, 1-30, 31-60, "
+        "61-90 and over 90 days. Takes no period."
     ),
 )
 def get_aged_receivables(
     currency: ReportCurrency,
     service: ReportsServiceDep,
+    customer_id: CustomerParam = None,
 ) -> AgedReceivablesSummaryResponse:
-    as_of_date = reporting_date()
-    return service.get_aged_receivables(str(currency), as_of_date)
+    return service.get_aged_receivables(currency, reporting_date(), customer_id)
 
 
 @router.get(
     "/aged-receivables/detail",
     response_model=AgedReceivablesDetailResponse,
-    summary="Aged receivables invoice-level detail",
-    description=(
-        "Individual outstanding invoice rows with aging bucket and days overdue. "
-        "Ordered oldest-due first. Paginated with sentinel pattern (no COUNT)."
-    ),
+    summary="Aged receivables detail",
+    description="The unpaid invoices, the longest overdue first.",
 )
 def list_aged_receivables_detail(
     currency: ReportCurrency,
     service: ReportsServiceDep,
     page: PageParam = 1,
     per_page: PerPageParam = 25,
+    customer_id: CustomerParam = None,
 ) -> AgedReceivablesDetailResponse:
-    as_of_date = reporting_date()
-    params = PaginationParams(page=page, per_page=per_page, with_total=False)
-    return service.list_aged_receivables_detail(str(currency), as_of_date, params)
+    params = PaginationParams(page=page, per_page=per_page)
+    return service.list_aged_receivables_detail(
+        currency, reporting_date(), params, customer_id
+    )
+
+
+@router.get(
+    "/aged-receivables/export",
+    summary="Aged receivables as Excel",
+    response_class=FileResponse,
+)
+async def export_aged_receivables(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    request: Request,
+    db: DbSession,
+    customer_id: CustomerParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
+        ReportPeriod.on(reporting_date()),
+        currency,
+        partial(aged_receivables, service, customer_id=customer_id),
+    )
+
+
+@router.get(
+    "/aged-receivables/pdf",
+    summary="Aged receivables as PDF",
+    response_class=FileResponse,
+)
+async def print_aged_receivables(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    request: Request,
+    db: DbSession,
+    customer_id: CustomerParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        ReportPeriod.on(reporting_date()),
+        currency,
+        partial(aged_receivables, service, customer_id=customer_id),
+    )
 
 
 # Aged Payables
@@ -425,31 +497,76 @@ def list_aged_receivables_detail(
     response_model=AgedPayablesSummaryResponse,
     summary="Aged payables summary",
     description=(
-        "Outstanding payable balances grouped by vendor and aging bucket. "
-        "Expenses: bucketed by due_date. "
-        "Point-in-time: no date range filter."
+        "What is owed to vendors today, by how late it is. Expenses only: purchase "
+        "orders are commitments. Takes no period."
     ),
 )
 def get_aged_payables(
     currency: ReportCurrency,
     service: ReportsServiceDep,
+    vendor_id: VendorParam = None,
 ) -> AgedPayablesSummaryResponse:
-    as_of_date = reporting_date()
-    return service.get_aged_payables(str(currency), as_of_date)
+    return service.get_aged_payables(currency, reporting_date(), vendor_id)
 
 
 @router.get(
     "/aged-payables/detail",
     response_model=AgedPayablesDetailResponse,
     summary="Aged payables detail",
-    description="Individual outstanding expense rows with bucket and days overdue.",
+    description="The unpaid expenses, the longest overdue first.",
 )
 def list_aged_payables_detail(
     currency: ReportCurrency,
     service: ReportsServiceDep,
     page: PageParam = 1,
     per_page: PerPageParam = 25,
+    vendor_id: VendorParam = None,
 ) -> AgedPayablesDetailResponse:
-    as_of_date = reporting_date()
-    params = PaginationParams(page=page, per_page=per_page, with_total=False)
-    return service.list_aged_payables_detail(str(currency), as_of_date, params)
+    params = PaginationParams(page=page, per_page=per_page)
+    return service.list_aged_payables_detail(
+        currency, reporting_date(), params, vendor_id
+    )
+
+
+@router.get(
+    "/aged-payables/export",
+    summary="Aged payables as Excel",
+    response_class=FileResponse,
+)
+async def export_aged_payables(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    request: Request,
+    db: DbSession,
+    vendor_id: VendorParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.EXCEL,
+        ReportPeriod.on(reporting_date()),
+        currency,
+        partial(aged_payables, service, vendor_id=vendor_id),
+    )
+
+
+@router.get(
+    "/aged-payables/pdf",
+    summary="Aged payables as PDF",
+    response_class=FileResponse,
+)
+async def print_aged_payables(
+    currency: ReportCurrency,
+    service: ReportsServiceDep,
+    request: Request,
+    db: DbSession,
+    vendor_id: VendorParam = None,
+) -> FileResponse:
+    return await send_report(
+        request,
+        db,
+        ReportFormat.PDF,
+        ReportPeriod.on(reporting_date()),
+        currency,
+        partial(aged_payables, service, vendor_id=vendor_id),
+    )

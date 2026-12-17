@@ -33,6 +33,8 @@ _FILTER_KEYS = (
     "customerId",
     "vendorId",
     "estimatedOnly",
+    "taxType",
+    "taxRate",
     "page",
     "per_page",
     "withTotal",

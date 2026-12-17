@@ -109,7 +109,7 @@ def invoice_filters(
         Query(max_length=100, description="Search number, reference, or customer name"),
     ] = None,
 ) -> InvoiceFilterParams:
-    """What the invoice list and its export are narrowed by."""
+    """What the invoice list, its export and its figures are narrowed by."""
     return InvoiceFilterParams(
         status=status,
         statuses=statuses,
@@ -171,18 +171,17 @@ def list_invoices(
     "/counts",
     response_model=InvoiceStatusCounts,
     summary="Get invoice status counts",
-    description="Get count of invoices grouped by status for dashboard displays.",
+    description=(
+        "Status counts for the filter tabs, within the list's other filters. "
+        "Every invoice counts once, under the status it shows on the date asked."
+    ),
     responses={
         200: {"description": "Invoice counts by status"},
     },
 )
 def get_invoice_counts(
     service: InvoiceServiceDep,
-    currency: CurrencyFilter = None,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
-    ] = None,
+    filters: InvoiceFilters,
     as_of: Annotated[
         date | None,
         Query(
@@ -197,27 +196,23 @@ def get_invoice_counts(
     """
     Get invoice counts grouped by status.
     """
-    return service.get_status_counts(customer_id, as_of, currency)
+    filters.as_of = as_of
+    return service.get_status_counts(filters)
 
 
 @router.get(
     "/totals",
     summary="Get invoice totals",
     description=(
-        "What is owed, overdue, in credit and still a draft, for each currency on its own. Amounts in different currencies "
-        "are never added together."
+        "What is owed, overdue, in credit and still a draft on the invoices in the "
+        "list, for each currency on its own."
     ),
 )
 def get_invoice_totals(
-    service: InvoiceServiceDep,
-    currency: CurrencyFilter = None,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
-    ] = None,
+    service: InvoiceServiceDep, filters: InvoiceFilters
 ) -> list[InvoiceTotals]:
     """Get invoice totals by currency."""
-    return service.get_totals(customer_id, currency)
+    return service.get_totals(filters)
 
 
 # PAYMENTS

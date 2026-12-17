@@ -18,7 +18,6 @@ from app.main import app
 from app.modules.customers.models import Customer
 from app.modules.expenses.models import Expense
 from app.modules.invoices.models import Invoice
-from app.modules.reports.queries import ReportsRepository
 from app.modules.vendors.models import Vendor
 
 AS_OF_DATE = date(2026, 1, 31)
@@ -145,9 +144,6 @@ def test_aged_receivables_exclude_future_invoices_from_every_query_and_endpoint(
     )
     db.commit()
 
-    totals = ReportsRepository(db).aged_receivables_totals("KES", AS_OF_DATE)
-    assert sum(totals.values(), Decimal("0")) == Decimal("100.00")
-
     try:
         summary_response = client.get(
             "/api/v1/reports/aged-receivables",
@@ -198,9 +194,6 @@ def test_aged_payables_exclude_future_expenses_from_every_query_and_endpoint(
         amount=Decimal("800.00"),
     )
     db.commit()
-
-    totals = ReportsRepository(db).aged_payables_totals("KES", AS_OF_DATE)
-    assert sum(totals.values(), Decimal("0")) == Decimal("200.00")
 
     try:
         summary_response = client.get(

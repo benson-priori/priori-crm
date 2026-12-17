@@ -51,7 +51,11 @@ def build_report_pdf(
     boxed = [figure for figure in document.figures if figure.boxed]
     story: list[Flowable] = [
         *statement_header(
-            document.title, "Period ending", document.period_end, owner, logo_bytes
+            document.title,
+            document.date_label,
+            document.period_end,
+            owner,
+            logo_bytes,
         ),
         _details(document),
         Spacer(1, 6 * mm),

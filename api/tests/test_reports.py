@@ -56,6 +56,10 @@ REPORTS = {
     "purchases": "/api/v1/reports/purchases",
     "vat": "/api/v1/reports/taxes",
 }
+AGED = {
+    "receivables": "/api/v1/reports/aged-receivables",
+    "payables": "/api/v1/reports/aged-payables",
+}
 
 
 def period(start=-10, end=0, comparison=Comparison.PREVIOUS) -> ReportPeriod:
@@ -545,6 +549,88 @@ def test_an_exchange_rate_is_for_foreign_documents_only(client, db, books):
     assert expense.exchange_rate is None
 
 
+def test_vat_transactions_add_up_to_a_tax_types_row(client, db, books):
+    make_invoice(
+        db,
+        books["acme"],
+        sent=True,
+        dated=-2,
+        lines=[named("Taxed", "100.00", TaxType.VAT_16), named("Free", "40.00")],
+    )
+    headers = auth_headers(user(db, UserRole.ADMIN))
+    report = client.get(REPORTS["vat"], params=query(), headers=headers).json()
+    for rows, source in (
+        (report["sales_by_tax_type"], "invoice"),
+        (report["purchases_by_tax_type"], "expense"),
+    ):
+        assert len(rows) > 1
+        for row in rows:
+            wanted = {"source": source, "taxType": row["tax_type"]}
+            if row["tax_rate"] is not None:
+                wanted["taxRate"] = row["tax_rate"]
+            items = client.get(
+                f"{REPORTS['vat']}/transactions",
+                params=query(**wanted),
+                headers=headers,
+            ).json()["items"]
+            assert sum(D(item["net"]) for item in items) == D(row["taxable_value"])
+            assert sum(D(item["tax_amount"]) for item in items) == D(row["tax_amount"])
+
+
+# Ageing
+
+
+def test_ageing_agrees_with_its_documents_and_files(client, db, books):
+    make_invoice(db, books["beta"], sent=True, dated=-80, due=-65)
+    headers = auth_headers(user(db, UserRole.MANAGER))
+
+    def get(url, **params):
+        response = client.get(url, params=params, headers=headers)
+        assert response.status_code == 200, response.text
+        return response
+
+    owed = get(AGED["receivables"]).json()
+    assert {name: D(value) for name, value in owed["totals"].items()} == {
+        "current": 1000,
+        "days_1_30": 250,
+        "days_31_60": 0,
+        "days_61_90": 100,
+        "days_90_plus": 0,
+        "total": 1350,
+    }
+    assert [row["customer_name"] for row in owed["customers"]] == ["Acme", "Beta"]
+    detail = get(f"{AGED['receivables']}/detail").json()["items"]
+    assert [(row["bucket"], row["days_overdue"]) for row in detail][:2] == [
+        ("61_90", 65),
+        ("1_30", 8),
+    ]
+    assert sum(D(row["balance_due"]) for row in detail) == 1350
+
+    beta = {"customerId": str(books["beta"].id)}
+    assert D(get(AGED["receivables"], **beta).json()["totals"]["total"]) == 350
+    assert len(get(f"{AGED['receivables']}/detail", **beta).json()["items"]) == 2
+    nobody = get(AGED["payables"], vendorId=str(books["maker"].id)).json()
+    assert (D(nobody["totals"]["total"]), nobody["vendors"]) == (0, [])
+
+    for side, (name, total) in {
+        "receivables": ("Acme", 1350),
+        "payables": ("Airline", 100),
+    }.items():
+        excel = get(f"{AGED[side]}/export")
+        assert (
+            f"aged-{side}-KES-{day(0)}.xlsx" in (excel.headers["content-disposition"])
+        )
+        found = sheets(excel.content)
+        assert labelled(found["Summary"], "Total owed")[1] == total
+        assert labelled(found["Transactions"], "Total")[7] == total
+        text = pdf_text(get(f"{AGED[side]}/pdf").content)
+        for wanted in (f"Aged {side}", "As at", name, f"{total:,}.00"):
+            assert wanted in text, (side, wanted)
+    beta_text = pdf_text(get(f"{AGED['receivables']}/pdf", **beta).content)
+    assert "Beta" in beta_text
+    assert "Acme" not in beta_text
+
+
 # Currencies, access and organisations
 
 
@@ -574,8 +660,10 @@ def test_reports_are_for_managers_and_admins_and_audited(client, db, books):
         f"{REPORTS['purchases']}/orders",
         f"{REPORTS['vat']}/transactions",
     )
-    files = [f"{url}/{kind}" for url in REPORTS.values() for kind in ("pdf", "export")]
-    for url in (*REPORTS.values(), *more, *files):
+    reports = (*REPORTS.values(), *AGED.values())
+    details = [f"{url}/detail" for url in AGED.values()]
+    files = [f"{url}/{kind}" for url in reports for kind in ("pdf", "export")]
+    for url in (*reports, *details, *more, *files):
         assert client.get(url).status_code == 401, url
         assert client.get(url, headers=member).status_code == 403, url
         assert client.get(url, headers=manager).status_code == 200, url
@@ -592,6 +680,8 @@ def test_reports_are_for_managers_and_admins_and_audited(client, db, books):
         "sales",
         "purchases",
         "vat_reconciliation_estimate",
+        "aged_receivables",
+        "aged_payables",
     }
     assert all(row["export_metrics"]["exported_data_row_count"] for row in served)
 
@@ -754,7 +844,7 @@ def test_a_report_too_long_to_print_says_what_to_do(client, db, books, monkeypat
 
 def test_an_empty_report_prints(client, db):
     headers = auth_headers(user(db, UserRole.ADMIN))
-    for url in REPORTS.values():
+    for url in (*REPORTS.values(), *AGED.values()):
         for kind in ("pdf", "export"):
             response = client.get(f"{url}/{kind}", params=query(), headers=headers)
             assert response.status_code == 200, url

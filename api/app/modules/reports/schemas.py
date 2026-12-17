@@ -409,8 +409,7 @@ class AgedReceivableRow(BaseModel):
 class AgedReceivablesSummaryResponse(BaseModel):
     """Aged receivables: totals header + per-customer breakdown.
 
-    Point-in-time snapshot: as_of_date is today UTC.
-    No date range filter — aging is always computed as of today.
+    As of today in the organisation's time zone; there is no period.
     """
 
     currency: str

@@ -320,24 +320,19 @@ class InvoiceService(SalesDocumentService):
         )
 
     def get_status_counts(
-        self,
-        customer_id: uuid.UUID | None = None,
-        as_of: date | None = None,
-        currency: str | None = None,
+        self, filters: InvoiceFilterParams | None = None
     ) -> InvoiceStatusCounts:
         """Get counts of invoices by status.
 
         Delegates to InvoiceStatisticsRepository.
         """
-        return InvoiceStatisticsRepository(self._db).status_counts(
-            customer_id, as_of, currency
-        )
+        return InvoiceStatisticsRepository(self._db).status_counts(filters)
 
     def get_totals(
-        self, customer_id: uuid.UUID | None = None, currency: str | None = None
+        self, filters: InvoiceFilterParams | None = None
     ) -> list[InvoiceTotals]:
         """What is owed, overdue, in credit and still a draft, per currency."""
-        return InvoiceStatisticsRepository(self._db).totals(customer_id, currency)
+        return InvoiceStatisticsRepository(self._db).totals(filters)
 
     def get_invoice_statistics(
         self,

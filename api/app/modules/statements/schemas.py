@@ -169,6 +169,11 @@ class ReportPeriod(BaseModel):
             compare_label=period_label(*compared) if compared else None,
         )
 
+    @classmethod
+    def on(cls, day: date) -> Self:
+        """One day, for a report of how things stand rather than of a period."""
+        return cls.resolve(RangePreset.CUSTOM, day, day, Comparison.NONE)
+
     @property
     def window(self) -> tuple[date, date]:
         return self.date_from, self.date_to

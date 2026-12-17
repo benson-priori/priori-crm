@@ -395,7 +395,7 @@
         "type": "object"
       },
       "AgedReceivablesSummaryResponse": {
-        "description": "Aged receivables: totals header + per-customer breakdown.\n\nPoint-in-time snapshot: as_of_date is today UTC.\nNo date range filter \u2014 aging is always computed as of today.",
+        "description": "Aged receivables: totals header + per-customer breakdown.\n\nAs of today in the organisation's time zone; there is no period.",
         "properties": {
           "as_of_date": {
             "format": "date",
@@ -6340,12 +6340,19 @@
             "title": "Currency",
             "type": "string"
           },
+          "net": {
+            "description": "After discounts, excluding VAT: what the income statement counts",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Net",
+            "type": "string"
+          },
           "paid": {
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Paid",
             "type": "string"
           },
           "total": {
+            "description": "Including VAT",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Total",
             "type": "string"
@@ -6354,6 +6361,7 @@
         "required": [
           "currency",
           "total",
+          "net",
           "paid",
           "count"
         ],
@@ -27352,9 +27360,67 @@
     },
     "/api/v1/invoices/counts": {
       "get": {
-        "description": "Get count of invoices grouped by status for dashboard displays.",
+        "description": "Status counts for the filter tabs, within the list's other filters. Every invoice counts once, under the status it shows on the date asked.",
         "operationId": "get_invoice_counts_api_v1_invoices_counts_get",
         "parameters": [
+          {
+            "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+              "title": "Asof"
+            }
+          },
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
           {
             "description": "Only documents in this currency",
             "in": "query",
@@ -27394,9 +27460,9 @@
             }
           },
           {
-            "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
+            "description": "Dated on or after this",
             "in": "query",
-            "name": "asOf",
+            "name": "dateFrom",
             "required": false,
             "schema": {
               "anyOf": [
@@ -27408,8 +27474,84 @@
                   "type": "null"
                 }
               ],
-              "description": "Work out status and balance on this date, counting only payments received by then (default: today)",
-              "title": "Asof"
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Search number, reference, or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, or customer name",
+              "title": "Search"
             }
           }
         ],
@@ -28154,9 +28296,48 @@
     },
     "/api/v1/invoices/totals": {
       "get": {
-        "description": "What is owed, overdue, in credit and still a draft, for each currency on its own. Amounts in different currencies are never added together.",
+        "description": "What is owed, overdue, in credit and still a draft on the invoices in the list, for each currency on its own.",
         "operationId": "get_invoice_totals_api_v1_invoices_totals_get",
         "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/InvoiceStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
           {
             "description": "Only documents in this currency",
             "in": "query",
@@ -28193,6 +28374,101 @@
               ],
               "description": "Filter by customer ID",
               "title": "Customerid"
+            }
+          },
+          {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Search number, reference, or customer name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, or customer name",
+              "title": "Search"
             }
           }
         ],
@@ -35877,9 +36153,28 @@
     },
     "/api/v1/reports/aged-payables": {
       "get": {
-        "description": "Outstanding payable balances grouped by vendor and aging bucket. Expenses: bucketed by due_date. Point-in-time: no date range filter.",
+        "description": "What is owed to vendors today, by how late it is. Expenses only: purchase orders are commitments. Takes no period.",
         "operationId": "get_aged_payables_api_v1_reports_aged_payables_get",
         "parameters": [
+          {
+            "description": "Only this vendor",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this vendor",
+              "title": "Vendorid"
+            }
+          },
           {
             "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
@@ -35935,7 +36230,7 @@
     },
     "/api/v1/reports/aged-payables/detail": {
       "get": {
-        "description": "Individual outstanding expense rows with bucket and days overdue.",
+        "description": "The unpaid expenses, the longest overdue first.",
         "operationId": "list_aged_payables_detail_api_v1_reports_aged_payables_detail_get",
         "parameters": [
           {
@@ -35964,6 +36259,25 @@
               "minimum": 1,
               "title": "Per Page",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only this vendor",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this vendor",
+              "title": "Vendorid"
             }
           },
           {
@@ -36019,11 +36333,168 @@
         ]
       }
     },
+    "/api/v1/reports/aged-payables/export": {
+      "get": {
+        "operationId": "export_aged_payables_api_v1_reports_aged_payables_export_get",
+        "parameters": [
+          {
+            "description": "Only this vendor",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this vendor",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Aged payables as Excel",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/aged-payables/pdf": {
+      "get": {
+        "operationId": "print_aged_payables_api_v1_reports_aged_payables_pdf_get",
+        "parameters": [
+          {
+            "description": "Only this vendor",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this vendor",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Aged payables as PDF",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
     "/api/v1/reports/aged-receivables": {
       "get": {
-        "description": "Outstanding invoice balances grouped by customer and aging bucket (Current, 1-30, 31-60, 61-90, 90+ days overdue). Point-in-time: no date range filter. Includes only SENT, PARTIAL, OVERDUE invoices with balance_due > 0.",
+        "description": "What customers owe today, by how late it is: not yet due, 1-30, 31-60, 61-90 and over 90 days. Takes no period.",
         "operationId": "get_aged_receivables_api_v1_reports_aged_receivables_get",
         "parameters": [
+          {
+            "description": "Only this customer",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this customer",
+              "title": "Customerid"
+            }
+          },
           {
             "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
             "in": "query",
@@ -36079,7 +36550,7 @@
     },
     "/api/v1/reports/aged-receivables/detail": {
       "get": {
-        "description": "Individual outstanding invoice rows with aging bucket and days overdue. Ordered oldest-due first. Paginated with sentinel pattern (no COUNT).",
+        "description": "The unpaid invoices, the longest overdue first.",
         "operationId": "list_aged_receivables_detail_api_v1_reports_aged_receivables_detail_get",
         "parameters": [
           {
@@ -36108,6 +36579,25 @@
               "minimum": 1,
               "title": "Per Page",
               "type": "integer"
+            }
+          },
+          {
+            "description": "Only this customer",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this customer",
+              "title": "Customerid"
             }
           },
           {
@@ -36157,7 +36647,145 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Aged receivables invoice-level detail",
+        "summary": "Aged receivables detail",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/aged-receivables/export": {
+      "get": {
+        "operationId": "export_aged_receivables_api_v1_reports_aged_receivables_export_get",
+        "parameters": [
+          {
+            "description": "Only this customer",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this customer",
+              "title": "Customerid"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Aged receivables as Excel",
+        "tags": [
+          "Reports"
+        ]
+      }
+    },
+    "/api/v1/reports/aged-receivables/pdf": {
+      "get": {
+        "operationId": "print_aged_receivables_api_v1_reports_aged_receivables_pdf_get",
+        "parameters": [
+          {
+            "description": "Only this customer",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this customer",
+              "title": "Customerid"
+            }
+          },
+          {
+            "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "ISO-4217 currency to report in (single-currency); defaults to the organisation's reporting currency",
+              "title": "Currency"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Aged receivables as PDF",
         "tags": [
           "Reports"
         ]
@@ -38273,6 +38901,49 @@
               "description": "Only documents converted without a rate of their own",
               "title": "Estimatedonly",
               "type": "boolean"
+            }
+          },
+          {
+            "description": "Only the part of each document with this tax type",
+            "in": "query",
+            "name": "taxType",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 50,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the part of each document with this tax type",
+              "title": "Taxtype"
+            }
+          },
+          {
+            "description": "With this rate too, as a fraction",
+            "in": "query",
+            "name": "taxRate",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 1.0,
+                  "minimum": 0.0,
+                  "type": "number"
+                },
+                {
+                  "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With this rate too, as a fraction",
+              "title": "Taxrate"
             }
           },
           {

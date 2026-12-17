@@ -585,7 +585,10 @@ class ExpenseSpending(BaseModel):
     """What was spent in one currency. Currencies are never added together."""
 
     currency: str
-    total: Decimal
+    total: Decimal = Field(description="Including VAT")
+    net: Decimal = Field(
+        description="After discounts, excluding VAT: what the income statement counts"
+    )
     paid: Decimal
     count: int
 

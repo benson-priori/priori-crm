@@ -14,7 +14,7 @@ from pypdf import PdfReader
 from app.common import tenancy
 from app.common.email_outbox import EmailOutbox
 from app.common.pagination import PaginationParams
-from app.constants.enums import ExpenseStatus, PaymentMethod, UserRole
+from app.constants.enums import ExpenseStatus, PaymentMethod, TaxType, UserRole
 from app.modules.auth.models import User
 from app.modules.expenses.schemas import (
     ExpenseFilterParams,
@@ -175,6 +175,11 @@ def test_what_is_owed_and_spent_per_currency(db, older_vendor):
     kes, usd = service.get_spending()
     assert (kes.total, kes.paid, kes.count) == (D("1000.00"), D("530.00"), 2)
     assert (usd.total, usd.paid, usd.count) == (D("70.00"), D("0.00"), 1)
+    taxed = make_expense(
+        db, make_vendor(db), lines=[line("50.00", tax_type=TaxType.VAT_16)]
+    )
+    (row,) = service.get_spending(ExpenseFilterParams(vendor_id=taxed.vendor_id))
+    assert (row.total, row.net) == (D("58.00"), D("50.00"))
 
 
 def test_the_totals_and_counts_follow_the_lists_filters(db, older_vendor):

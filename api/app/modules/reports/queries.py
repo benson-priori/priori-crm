@@ -1,6 +1,6 @@
-"""Read-side SQL for purchase orders, VAT and ageing.
+"""Read-side SQL for purchase orders and VAT.
 
-Sales and purchases themselves are read through ``books.py``.
+Sales, purchases and their ageing are read through ``books.py``.
 
 Purchase orders are commitments, never spend: they are listed beside the
 expenses with what no expense bills yet.
@@ -10,9 +10,6 @@ expenses only. In shillings the report covers every document: one in another
 currency is converted piece by piece, at its own exchange rate or else at the
 organisation's rate, and then counts as estimated. In any other currency it
 covers that currency's documents only and converts nothing.
-
-Aged AR/AP: point-in-time (no date range). Every query receives one explicit
-organization-local ``as_of_date`` bind; database/session timezones are irrelevant.
 
 Read-only: this module never flushes or commits.
 """
@@ -24,11 +21,9 @@ from typing import Any
 from uuid import UUID
 
 from sqlalchemy import (
-    Date,
     Numeric,
     Select,
     and_,
-    bindparam,
     case,
     cast,
     false,
@@ -38,9 +33,7 @@ from sqlalchemy import (
     union_all,
 )
 from sqlalchemy import Text as _TEXT
-from sqlalchemy.exc import SQLAlchemyError
 
-from app.common.exceptions import DatabaseException
 from app.common.fx import foreign_tax_rates
 from app.common.search import build_search_clause
 from app.constants.enums import (
@@ -48,16 +41,12 @@ from app.constants.enums import (
     PurchaseOrderStatus,
     TaxType,
 )
-from app.modules.customers.models import Customer
-from app.modules.expenses.models import Expense
-from app.modules.invoices.models import Invoice
 from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.reports.books import (
     PURCHASES,
     SALES,
     Book,
     ReportReader,
-    customer_display_name,
     source_literal,
     total,
 )
@@ -67,43 +56,6 @@ logger = logging.getLogger(__name__)
 
 #: VAT stored before the base of each line was: shown without a base or a rate.
 UNRECONCILED = "unreconciled_historical"
-
-
-def _invoice_outstanding_conds() -> list[Any]:
-    return [
-        Invoice.is_posted,
-        Invoice.balance_due > 0,
-    ]
-
-
-def _expense_outstanding_conds() -> list[Any]:
-    return [
-        Expense.is_posted,
-        Expense.balance_due > 0,
-    ]
-
-
-def _aged_invoice_conds(currency: str, cutoff: Any) -> list[Any]:
-    """Outstanding invoices that existed on the requested aging date."""
-    return [
-        *_invoice_outstanding_conds(),
-        Invoice.transaction_date <= cutoff,
-        Invoice.currency == currency,
-    ]
-
-
-def _aged_expense_conds(currency: str, cutoff: Any) -> list[Any]:
-    """Outstanding expenses that existed on the requested aging date."""
-    return [
-        *_expense_outstanding_conds(),
-        Expense.expense_date <= cutoff,
-        Expense.currency == currency,
-    ]
-
-
-def _as_of_date_bind(as_of_date: date):
-    """Return a typed SQL bind for the one request-scoped accounting cutoff."""
-    return bindparam("as_of_date", value=as_of_date, type_=Date())
 
 
 def _line_tax_rate(tax_type_column: Any) -> Any:
@@ -348,8 +300,14 @@ class ReportsRepository(ReportReader):
         *,
         source: str | None = None,
         estimated_only: bool = False,
+        tax_type: str | None = None,
+        tax_rate: Decimal | None = None,
     ) -> Select:
-        """One row per document, sales before purchases, newest first."""
+        """One row per document, sales before purchases, newest first.
+
+        With a ``tax_type`` (and a rate, for one with several), only that part
+        of each document, so the rows add up to its row in the report.
+        """
         piece = union_all(
             *(
                 self._tax_pieces(book, start, end, currency)
@@ -386,265 +344,10 @@ class ReportsRepository(ReportReader):
                 piece.c.document_id,
             )
         )
-        return statement.where(piece.c.rate_estimated) if estimated_only else statement
-
-    # Aged Receivables
-
-    def aged_receivables_summary(self, currency: str, as_of_date: date) -> list:
-        """Flat rows: (customer_name, bucket, amount) for aged AR pivot.
-
-        Buckets: current (not yet due), 1_30, 31_60, 61_90, 90_plus.
-        The curoff is a request-scoped organization-local date bind
-        Only outstanding invoices: SENT / PARTIAL / OVERDUE with balance_due > 0.
-        """
-
-        entity = customer_display_name()
-        cutoff = _as_of_date_bind(as_of_date)
-        days_late = cutoff - Invoice.due_date
-        bucket = case(
-            (cutoff <= Invoice.due_date, "current"),
-            (days_late.between(1, 30), "1_30"),
-            (days_late.between(31, 60), "31_60"),
-            (days_late.between(61, 90), "61_90"),
-            else_="90_plus",
-        ).label("bucket")
-
-        try:
-            stmt = (
-                select(
-                    Customer.id.label("customer_id"),
-                    entity.label("customer_name"),
-                    bucket,
-                    func.coalesce(func.sum(Invoice.balance_due), Decimal("0")).label(
-                        "amount"
-                    ),
-                )
-                .select_from(Invoice)
-                .join(Customer, Invoice.customer_id == Customer.id)
-                .where(*_aged_invoice_conds(currency, cutoff))
-                .group_by(Customer.id, entity, bucket)
-                .order_by(entity.asc(), Customer.id.asc(), bucket.asc())
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in aged_receivables_summary")
-            raise DatabaseException("Failed to aggregate aged receivables") from exc
-
-    def aged_receivables_totals(self, currency: str, as_of_date: date) -> dict:
-        """Total balance_due bucketed across all outstanding invoices.
-
-        Used for the MetricCards at the top of the Aged Receivables tab.
-        Returns {bucket_key: Decimal}.
-        """
-
-        cutoff = _as_of_date_bind(as_of_date)
-        days_late = cutoff - Invoice.due_date
-        bucket = case(
-            (cutoff <= Invoice.due_date, "current"),
-            (days_late.between(1, 30), "1_30"),
-            (days_late.between(31, 60), "31_60"),
-            (days_late.between(61, 90), "61_90"),
-            else_="90_plus",
-        ).label("bucket")
-
-        try:
-            stmt = (
-                select(
-                    bucket,
-                    func.coalesce(func.sum(Invoice.balance_due), Decimal("0")).label(
-                        "amount"
-                    ),
-                )
-                .select_from(Invoice)
-                .where(*_aged_invoice_conds(currency, cutoff))
-                .group_by(bucket)
-            )
-            rows = self._db.execute(stmt).all()
-            return {row.bucket: Decimal(str(row.amount)) for row in rows}
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in aged_receivables_totals")
-            raise DatabaseException("Failed to total aged receivables") from exc
-
-    def aged_receivables_detail(
-        self,
-        currency: str,
-        as_of_date: date,
-        *,
-        offset: int = 0,
-        limit: int = 11,
-    ) -> list:
-        """Individual outstanding invoice rows with bucket and days_overdue.
-
-        Ordered oldest-due first (ascending due_date). Fetch limit+1 for
-        sentinel pagination (no COUNT needed).
-        days_overdue: negative = not yet due; 0 = due today; positive = overdue.
-        """
-
-        entity = customer_display_name()
-        cutoff = _as_of_date_bind(as_of_date)
-        days_late = cutoff - Invoice.due_date
-        bucket = case(
-            (cutoff <= Invoice.due_date, "current"),
-            (days_late.between(1, 30), "1_30"),
-            (days_late.between(31, 60), "31_60"),
-            (days_late.between(61, 90), "61_90"),
-            else_="90_plus",
-        ).label("bucket")
-
-        try:
-            stmt = (
-                select(
-                    Invoice.id.label("id"),
-                    entity.label("customer_name"),
-                    Invoice.invoice_reference.label("reference"),
-                    Invoice.invoice_number.label("number"),
-                    Invoice.transaction_date.label("transaction_date"),
-                    Invoice.due_date.label("due_date"),
-                    Invoice.status.label("status"),
-                    Invoice.total_due.label("total_due"),
-                    Invoice.amount_paid.label("amount_paid"),
-                    Invoice.balance_due.label("balance_due"),
-                    bucket,
-                    days_late.label("days_overdue"),
-                )
-                .select_from(Invoice)
-                .join(Customer, Invoice.customer_id == Customer.id)
-                .where(*_aged_invoice_conds(currency, cutoff))
-                .order_by(Invoice.due_date.asc(), Invoice.id.desc())
-                .offset(offset)
-                .limit(limit)
-            )
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in aged_receivables_detail")
-            raise DatabaseException("Failed to load aged receivables detail") from exc
-
-    # Aged Payables
-
-    def aged_payables_summary(self, currency: str, as_of_date: date) -> list:
-        """Flat rows: (vendor_name, bucket, amount) for aged AP pivot.
-
-        Expenses: buckets by due_date.
-        Returns rows with columns: vendor_id, vendor_name, bucket, amount.
-        """
-
-        cutoff = _as_of_date_bind(as_of_date)
-        days_late = cutoff - Expense.due_date
-        bucket = case(
-            (cutoff <= Expense.due_date, "current"),
-            (days_late.between(1, 30), "1_30"),
-            (days_late.between(31, 60), "31_60"),
-            (days_late.between(61, 90), "61_90"),
-            else_="90_plus",
-        )
-        try:
-            stmt = (
-                select(
-                    Vendor.id.label("vendor_id"),
-                    Vendor.vendor_name.label("vendor_name"),
-                    bucket.label("bucket"),
-                    func.coalesce(func.sum(Expense.balance_due), Decimal("0")).label(
-                        "amount"
-                    ),
-                )
-                .select_from(Expense)
-                .join(Vendor, Expense.vendor_id == Vendor.id)
-                .where(*_aged_expense_conds(currency, cutoff))
-                .group_by(Vendor.id, Vendor.vendor_name, bucket)
-                .order_by(
-                    Vendor.vendor_name.asc(),
-                    Vendor.id.asc(),
-                    bucket.asc(),
-                )
-            )
-
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in aged_payables_summary")
-            raise DatabaseException("Failed to aggregate aged payables") from exc
-
-    def aged_payables_totals(self, currency: str, as_of_date: date) -> dict:
-        """Total outstanding balance by bucket across ALL unpaid expenses.
-
-        Used for the 5 MetricCards on the Aged Payables tab.
-        Returns {bucket_key: Decimal}.
-        """
-
-        cutoff = _as_of_date_bind(as_of_date)
-        days_late = cutoff - Expense.due_date
-        bucket = case(
-            (cutoff <= Expense.due_date, "current"),
-            (days_late.between(1, 30), "1_30"),
-            (days_late.between(31, 60), "31_60"),
-            (days_late.between(61, 90), "61_90"),
-            else_="90_plus",
-        )
-        try:
-            stmt = (
-                select(
-                    bucket.label("bucket"),
-                    func.coalesce(func.sum(Expense.balance_due), Decimal("0")).label(
-                        "amount"
-                    ),
-                )
-                .select_from(Expense)
-                .where(*_aged_expense_conds(currency, cutoff))
-                .group_by(bucket)
-            )
-            rows = self._db.execute(stmt).all()
-            return {row.bucket: Decimal(str(row.amount)) for row in rows}
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in aged_payables_totals")
-            raise DatabaseException("Failed to total aged payables") from exc
-
-    def aged_payables_detail(
-        self,
-        currency: str,
-        as_of_date: date,
-        *,
-        offset: int = 0,
-        limit: int = 11,
-    ) -> list:
-        """Individual expense for the aged AP detail table.
-        bucket by due_date; days_overdue = CURRENT_DATE - due_date.
-        Ordered oldest-due first.
-        """
-
-        cutoff = _as_of_date_bind(as_of_date)
-        days_late = cutoff - Expense.due_date
-        bucket = case(
-            (cutoff <= Expense.due_date, "current"),
-            (days_late.between(1, 30), "1_30"),
-            (days_late.between(31, 60), "31_60"),
-            (days_late.between(61, 90), "61_90"),
-            else_="90_plus",
-        )
-        try:
-            stmt = (
-                select(
-                    Expense.id.label("source_id"),
-                    literal("expense").label("source_type"),
-                    Vendor.vendor_name.label("vendor_name"),
-                    Expense.expense_reference.label("reference"),
-                    Expense.expense_number.label("number"),
-                    Expense.expense_date.label("entry_date"),
-                    Expense.due_date.label("due_date"),
-                    Expense.status.label("status"),
-                    Expense.total_due.label("total_due"),
-                    Expense.amount_paid.label("amount_paid"),
-                    Expense.balance_due.label("balance_due"),
-                    bucket.label("bucket"),
-                    days_late.label("days_overdue"),
-                )
-                .select_from(Expense)
-                .join(Vendor, Expense.vendor_id == Vendor.id)
-                .where(*_aged_expense_conds(currency, cutoff))
-                .order_by(Expense.due_date.asc(), Expense.id.desc())
-                .offset(offset)
-                .limit(limit)
-            )
-
-            return list(self._db.execute(stmt).all())
-        except SQLAlchemyError as exc:
-            logger.exception("Database error in aged_payables_detail")
-            raise DatabaseException("Failed to load aged payables detail") from exc
+        if estimated_only:
+            statement = statement.where(piece.c.rate_estimated)
+        if tax_type is not None:
+            statement = statement.where(piece.c.tax_type == tax_type)
+        if tax_rate is not None:
+            statement = statement.where(piece.c.tax_rate == tax_rate)
+        return statement

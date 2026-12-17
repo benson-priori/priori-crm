@@ -16,7 +16,6 @@ callers are unaffected.
 """
 
 import logging
-import uuid
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -57,13 +56,18 @@ def apply_invoice_filters(query, filters: InvoiceFilterParams | None):
     Shared by list_invoices and InvoiceExportQuery so the Excel export can
     never drift from the list view. Callers must have joined Customer.
     """
+    if filters and filters.wanted_statuses:
+        status, _balance = Invoice.as_of_columns(filters.as_of)
+        query = query.filter(status.in_(filters.wanted_statuses))
+    return _narrowed(query, filters)
+
+
+def _narrowed(query, filters: InvoiceFilterParams | None):
+    """Every filter but the status, which the counts group by instead."""
     from app.modules.customers.models import Customer
 
     if not filters:
         return query
-    if filters.wanted_statuses:
-        status, _balance = Invoice.as_of_columns(filters.as_of)
-        query = query.filter(status.in_(filters.wanted_statuses))
     if filters.currency:
         query = query.filter(Invoice.currency == filters.currency)
     if filters.customer_id:
@@ -100,18 +104,8 @@ class InvoiceStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    @staticmethod
-    def _narrowed(query, customer_id: uuid.UUID | None, currency: str | None):
-        if customer_id:
-            query = query.filter(Invoice.customer_id == customer_id)
-        if currency:
-            query = query.filter(Invoice.currency == currency)
-        return query
-
-    def totals(
-        self, customer_id: uuid.UUID | None = None, currency: str | None = None
-    ) -> list[InvoiceTotals]:
-        """What is owed, overdue, in credit and still a draft, per currency.
+    def totals(self, filters: InvoiceFilterParams | None = None) -> list[InvoiceTotals]:
+        """What the listed invoices owe, per currency, and the drafts among them.
 
         Credit on one invoice never hides what is owed on another.
         """
@@ -133,8 +127,8 @@ class InvoiceStatisticsRepository:
                 amount(-Invoice.balance_due, credit).label("credit"),
                 amount(Invoice.total_due, draft).label("draft"),
                 func.count().filter(draft).label("draft_count"),
-            )
-            query = self._narrowed(query, customer_id, currency)
+            ).join(Invoice.customer)
+            query = apply_invoice_filters(query, filters)
             return [
                 InvoiceTotals(**row._asdict())
                 for row in query.group_by(Invoice.currency).order_by(Invoice.currency)
@@ -144,26 +138,23 @@ class InvoiceStatisticsRepository:
             raise DatabaseException("Failed to total the invoices") from e
 
     def status_counts(
-        self,
-        customer_id: uuid.UUID | None = None,
-        as_of: date | None = None,
-        currency: str | None = None,
+        self, filters: InvoiceFilterParams | None = None
     ) -> InvoiceStatusCounts:
-        """Get counts of invoices by status.
+        """Get counts of invoices by status, within the list's other filters.
 
         Every invoice falls in exactly one bucket, by the same derived status
         the list filters on, so the buckets add up to ``all`` and each tab's
         count matches its rows.
         """
         try:
-            status, _balance = Invoice.as_of_columns(as_of)
+            status, _balance = Invoice.as_of_columns(filters.as_of if filters else None)
             # Grouped by label: repeating the expression would give it other
             # bind parameters, which PostgreSQL treats as another expression.
             query = self._db.query(
                 status.label("shown_status"),
                 func.count(Invoice.id).label("cnt"),
-            )
-            query = self._narrowed(query, customer_id, currency)
+            ).join(Invoice.customer)
+            query = _narrowed(query, filters)
 
             counts_dict: dict[str, int] = {
                 row.shown_status: row.cnt for row in query.group_by("shown_status")

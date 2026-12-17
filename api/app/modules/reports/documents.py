@@ -1,4 +1,4 @@
-"""The five reports as printable documents (columns: handoff §6).
+"""The reports as printable documents (columns: handoff §6).
 
 Each function reads one report through its service and lays it out once; the
 PDF and the Excel file both come from that.
@@ -7,8 +7,11 @@ PDF and the Excel file both come from that.
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
+
+from pydantic import BaseModel
 
 from app.common.document_format import format_document_date
 from app.common.excel import tax_type_label
@@ -27,7 +30,8 @@ from app.constants.enums import (
     PaymentMethod,
     PurchaseOrderStatus,
 )
-from app.modules.reports.books import PURCHASES, SALES, ZERO
+from app.modules.reports.books import PURCHASES, SALES, ZERO, Book
+from app.modules.reports.schemas import AgingBuckets
 from app.modules.reports.service import ReportsService, as_of, total_of
 from app.modules.statements.schemas import (
     Figure,
@@ -54,10 +58,16 @@ class ReportRequest:
         slug: str,
         *,
         details: Sequence[tuple[str, str]] = (),
+        on_one_day: bool = False,
         **parts: Any,
     ) -> ReportDocument:
+        """``on_one_day`` for how things stood on the last day, not over a period."""
         period = self.period
         compared = period.compare_window
+        covers = ("Period", _days(*period.window))
+        if on_one_day:
+            covers = ("As at", _day(period.date_to))
+            parts["date_label"] = "As at"
         return ReportDocument(
             title=title,
             slug=slug,
@@ -68,7 +78,7 @@ class ReportRequest:
             compare_label=period.compare_label,
             currency=self.currency,
             details=[
-                ("Period", _days(*period.window)),
+                covers,
                 *([("Compared with", _days(*compared))] if compared else []),
                 ("Currency", self.currency),
                 *details,
@@ -573,6 +583,141 @@ def purchases_report(
             ),
         ],
         known_rows=metrics.expense_count + metrics.po_count + len(report.vendors),
+    )
+
+
+# Ageing
+
+#: The ages a balance is split into, by their field in ``AgingBuckets``.
+_AGES = (
+    ("current", "Not yet due"),
+    ("days_1_30", "1-30 days"),
+    ("days_31_60", "31-60 days"),
+    ("days_61_90", "61-90 days"),
+    ("days_90_plus", "Over 90 days"),
+    ("total", "Total"),
+)
+
+
+def _ageing(
+    request: ReportRequest,
+    service: ReportsService,
+    book: Book,
+    totals: AgingBuckets,
+    parties: Sequence[tuple[str, BaseModel]],
+    *,
+    party_id: UUID | None,
+    title: str,
+    who: str,
+    what: str,
+) -> ReportDocument:
+    """What is owed by age, for each party and then on each document."""
+    day, currency = request.period.date_to, request.currency
+
+    def ages(owed: BaseModel) -> list[Decimal]:
+        return [getattr(owed, name) for name, _ in _AGES]
+
+    def documents() -> Iterator[Row]:
+        statement = service.aged_documents(book, currency, day, party_id)
+        for row in service.repo.stream(statement):
+            yield (
+                row.reference,
+                row.date,
+                row.due_date,
+                row.party_name,
+                max(row.days_overdue, 0) or None,
+                row.total,
+                row.paid,
+                row.balance,
+            )
+
+    return request.document(
+        title,
+        title.lower().replace(" ", "-"),
+        on_one_day=True,
+        details=[(who, service.party_name(book, party_id) or f"All {who.lower()}s")],
+        figures=[
+            ReportFigure("Total owed", totals.total),
+            ReportFigure("Overdue", totals.total - totals.current),
+            *(
+                ReportFigure(label, getattr(totals, name), None, name == "days_90_plus")
+                for name, label in _AGES
+                if name != "total"
+            ),
+        ],
+        tables=[
+            ReportTable(
+                f"Owed by {who.lower()}" if book is SALES else f"Owed to {who.lower()}",
+                [
+                    Column(who, width=0.22),
+                    *(Column(label, _MONEY, 0.13) for _, label in _AGES),
+                ],
+                [(name, *ages(owed)) for name, owed in parties],
+                total=("Total", *ages(totals)),
+            ),
+            ReportTable(
+                f"Unpaid {what.lower()}s",
+                [
+                    Column(what, width=0.13),
+                    Column("Date", _DATE, 0.12),
+                    Column("Due", _DATE, 0.12),
+                    Column(who, width=0.21),
+                    Column("Days late", _COUNT, 0.1),
+                    Column("Total", _MONEY, 0.14),
+                    Column("Paid", _MONEY),
+                    Column("Balance", _MONEY, 0.14),
+                ],
+                documents(),
+                total=("Total", *[None] * 6, totals.total),
+                is_transactions=True,
+            ),
+        ],
+        note="What was paid above a document is credit and is not taken off.",
+        known_rows=len(parties),
+    )
+
+
+def aged_receivables(
+    service: ReportsService,
+    request: ReportRequest,
+    *,
+    customer_id: UUID | None = None,
+) -> ReportDocument:
+    report = service.get_aged_receivables(
+        request.currency, request.period.date_to, customer_id
+    )
+    return _ageing(
+        request,
+        service,
+        SALES,
+        report.totals,
+        [(row.customer_name, row) for row in report.customers],
+        party_id=customer_id,
+        title="Aged receivables",
+        who="Customer",
+        what="Invoice",
+    )
+
+
+def aged_payables(
+    service: ReportsService,
+    request: ReportRequest,
+    *,
+    vendor_id: UUID | None = None,
+) -> ReportDocument:
+    report = service.get_aged_payables(
+        request.currency, request.period.date_to, vendor_id
+    )
+    return _ageing(
+        request,
+        service,
+        PURCHASES,
+        report.totals,
+        [(row.vendor_name, row) for row in report.vendors],
+        party_id=vendor_id,
+        title="Aged payables",
+        who="Vendor",
+        what="Expense",
     )
 
 

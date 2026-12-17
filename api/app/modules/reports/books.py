@@ -25,7 +25,7 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, and_, case, func, literal, select
+from sqlalchemy import Date, Select, and_, case, func, literal, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
@@ -45,6 +45,9 @@ logger = logging.getLogger(__name__)
 ZERO = Decimal("0.00")
 #: The line of a document that has none.
 NO_ITEM = "No item"
+#: How many days late a balance is, up to each number; the rest is over 90.
+AGE_LIMITS = (("current", 0), ("1_30", 30), ("31_60", 60), ("61_90", 90))
+OLDEST = "90_plus"
 
 
 def customer_display_name() -> ColumnElement[str]:
@@ -258,17 +261,22 @@ class BookReader(ReportReader):
 
     def documents(
         self,
-        start: date,
+        start: date | None,
         end: date,
         as_of: date,
         *,
         search: str | None = None,
         status: str | None = None,
     ) -> Select:
-        """The documents of a period, newest first, as they stood on ``as_of``."""
+        """The documents of a period, newest first, as they stood on ``as_of``.
+
+        Without a ``start``, every document up to ``end``.
+        """
         book, document = self.book, self.book.document
         shown, balance = document.as_of_columns(as_of)
-        conditions = [*self._documents, book.dated.between(start, end)]
+        conditions = [*self._documents, book.dated <= end]
+        if start is not None:
+            conditions.append(book.dated >= start)
         if status:
             conditions.append(shown == status)
         clause = build_search_clause(
@@ -485,6 +493,34 @@ class BookReader(ReportReader):
             )
         )
         return [PartyTotals(*row) for row in rows]
+
+    # Ageing
+
+    def aged_documents(self, as_of: date) -> Select:
+        """What is still owed on each document and how late it is, oldest first.
+
+        ``days_overdue`` is negative before the due date, and not yet due is
+        ``current``. Documents dated after ``as_of`` did not exist yet.
+        """
+        document = self.book.document
+        _, balance = document.as_of_columns(as_of)
+        days_late = literal(as_of, Date()) - document.due_date
+        bucket = case(
+            *((days_late <= limit, key) for key, limit in AGE_LIMITS), else_=OLDEST
+        )
+        return (
+            self.documents(None, as_of, as_of)
+            .add_columns(days_late.label("days_overdue"), bucket.label("bucket"))
+            .where(balance > 0)
+            .order_by(None)
+            .order_by(document.due_date, document.id)
+        )
+
+    def aged_by_party(self, as_of: date) -> list[Any]:
+        """``(id, name, bucket, amount)`` for every age a party owes in."""
+        owed = self.aged_documents(as_of).order_by(None).subquery("aged")
+        party = (owed.c.party_id, owed.c.party_name, owed.c.bucket)
+        return self.rows(select(*party, func.sum(owed.c.balance)).group_by(*party))
 
     # Charts
 

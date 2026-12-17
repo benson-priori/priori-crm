@@ -167,6 +167,7 @@ class ExpenseStatisticsRepository:
                 for row in self._listed(
                     filters,
                     func.sum(Expense.total_due).label("total"),
+                    func.sum(Expense.total_due - Expense.tax_total).label("net"),
                     func.sum(Expense.total_due - balance).label("paid"),
                     func.count().label("count"),
                 )
