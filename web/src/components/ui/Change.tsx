@@ -12,6 +12,9 @@ export interface Changed {
   percent: number | null | undefined;
 }
 
+/** Which way is the good one. */
+export type Good = "up" | "down" | "neither";
+
 /**
  * How much a figure went up or down: green when that is good, red when it is
  * bad. Nothing without a comparison.
@@ -21,7 +24,12 @@ export function Change({
   previous,
   percent,
   good = "up",
-}: Changed & { good?: "up" | "down" | "neither" }) {
+  onDark = false,
+}: Changed & {
+  good?: Good;
+  /** On a dark band the arrow says it without a colour. */
+  onDark?: boolean;
+}) {
   const change = changeText(amount, previous, percent);
   if (!change) return null;
   const { text, direction } = change;
@@ -30,11 +38,13 @@ export function Change({
     <span
       className={cn(
         "figures inline-flex items-center gap-0.5 font-medium whitespace-nowrap",
-        direction === "none" || good === "neither"
-          ? "text-muted"
-          : direction === good
-            ? "text-ok"
-            : "text-bad"
+        onDark
+          ? "text-plum-text"
+          : direction === "none" || good === "neither"
+            ? "text-muted"
+            : direction === good
+              ? "text-ok"
+              : "text-bad"
       )}
     >
       {direction !== "none" && (

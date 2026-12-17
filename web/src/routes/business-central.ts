@@ -123,8 +123,18 @@ export const businessCentralRoutes: RouteObject = {
         lazy: page(() => import("@/pages/purchase-orders/EditPurchaseOrderPage")),
       },
     ]),
-    section(SECTIONS.incomeStatement),
-    section(SECTIONS.cashflow),
+    section(SECTIONS.incomeStatement, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/statements/IncomeStatementPage")),
+      },
+    ]),
+    section(SECTIONS.cashflow, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/statements/CashflowPage")),
+      },
+    ]),
     section(SECTIONS.salesReport, [
       {
         index: true,

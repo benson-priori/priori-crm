@@ -18,6 +18,12 @@ import {
   changeText,
   shareOf,
 } from "../src/lib/reports/figures.ts";
+import {
+  lineKey,
+  lineOf,
+  marginText,
+  statementLines,
+} from "../src/lib/reports/statement.ts";
 import { viewOf } from "../src/lib/reports/views.ts";
 
 const CURRENCIES = ["KES", "USD"];
@@ -184,4 +190,37 @@ test("a view the report does not have is the first one", () => {
   assert.equal(viewOf({ filter: () => "b" }, views), "b");
   assert.equal(viewOf({ filter: () => "z" }, views), "a");
   assert.equal(viewOf({ filter: () => undefined }, views), "a");
+});
+
+test("a line of a statement is found again by its key", () => {
+  const key = lineKey("revenue", "Support: gold");
+  assert.deepEqual(lineOf(key), { group: "revenue", line: "Support: gold" });
+});
+
+test("a section without lines says so", () => {
+  const total = { amount: "0.00" };
+  assert.deepEqual(
+    statementLines("Cash in", "in", { lines: [], total }, "up").map(
+      ({ kind, label }) => [kind, label]
+    ),
+    [
+      ["heading", "Cash in"],
+      ["none", "No cash in"],
+    ]
+  );
+  const line = { key: "7", label: "Acme", transaction_count: 2, ...total };
+  const [, row] = statementLines("Cash in", "in", { lines: [line], total }, "up");
+  assert.deepEqual(row, {
+    kind: "line",
+    key: "in:7",
+    label: "Acme",
+    figure: line,
+    count: 2,
+    good: "up",
+  });
+});
+
+test("there is no margin without revenue", () => {
+  assert.equal(marginText({ percent: null }), undefined);
+  assert.equal(marginText({ percent: 12 }), "12.0% margin");
 });

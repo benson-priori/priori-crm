@@ -15,6 +15,7 @@ import { formatNumber, plural } from "@/lib/formats";
 import { isZero } from "@/lib/numbers";
 import { pageAt } from "@/lib/query";
 import { shareOf } from "@/lib/reports/figures";
+import { lineKey } from "@/lib/reports/statement";
 import { viewOf } from "@/lib/reports/views";
 import { SECTIONS } from "@/lib/sections";
 import type { SalesEntry, SalesReport } from "@/services/reports";
@@ -90,7 +91,7 @@ function Body({
   const itemLink = ({ item }: SalesReport["items"][number]) =>
     pageAt(SECTIONS.incomeStatement.path, {
       ...report.carried,
-      open: `revenue:${item}`,
+      open: lineKey("revenue", item),
     });
 
   return (

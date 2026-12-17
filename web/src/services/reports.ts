@@ -12,6 +12,12 @@ export type TaxReport = Schema<"TaxReportResponse">;
 export type TaxTransaction = Schema<"TaxTransaction">;
 export type AgedReceivables = Schema<"AgedReceivablesSummaryResponse">;
 export type AgedPayables = Schema<"AgedPayablesSummaryResponse">;
+export type IncomeStatement = Schema<"IncomeStatementResponse">;
+export type IncomeTransaction = Schema<"IncomeStatementTransaction">;
+export type Cashflow = Schema<"CashflowResponse">;
+export type CashTransaction = Schema<"CashflowEntry">;
+/** An amount beside the one of the comparison period. */
+export type StatementFigure = Schema<"Figure">;
 
 /**
  * Their places in the API. Each has `/pdf` and `/export` below it, and what
