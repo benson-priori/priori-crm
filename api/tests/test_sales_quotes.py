@@ -289,6 +289,10 @@ def test_a_draft_is_saved_again_at_todays_prices(db, rep, deal, products, call):
     assert len(saved["lines"]) == 1
     call(rep, "PUT", f"/{quote.id}?expectedVersion=1", status=409, json=change)
     # A product no longer sold stays on this quote, and is not added to a new one.
+    preview = {"currency": "KES", **change}
+    call(rep, "POST", "/preview", status=400, json=preview)
+    priced = call(rep, "POST", "/preview", json={**preview, "quoteId": str(quote.id)})
+    assert priced["total"] == "360000.00"
     call(rep, "POST", status=400, json=body(deal, *change["lines"]))
 
 

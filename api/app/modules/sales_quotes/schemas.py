@@ -43,6 +43,13 @@ class SalesQuoteLineInput(_Request):
 class SalesQuotePreviewRequest(_Request):
     currency: CurrencyCode
     lines: list[SalesQuoteLineInput] = Field(max_length=MAX_LINES)
+    quote_id: UUID | None = Field(
+        None,
+        description=(
+            "The draft being changed. It can keep a product that is no longer for "
+            "sale, as when it is saved"
+        ),
+    )
 
 
 class SalesQuoteSave(_Request):
