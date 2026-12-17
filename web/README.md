@@ -39,6 +39,8 @@ The dev server passes `/api` on to `http://localhost:8000`; set `API_PROXY_TARGE
 | `src/components/documents` | Quotes, invoices, purchase orders and expenses: editor, view, list, email, attachments |
 | `src/components/payments` | Money received and money paid: the dialog, lists and totals |
 | `src/components/statements` | An account with a customer or vendor: screen, summary, print |
+| `src/components/reports` | What the reports, income statement and cashflow share: toolbar, files, chart, tables |
+| `src/components/dashboard` | The parts of the dashboard |
 | `src/components/layout`, `guards` | The two shells and who may open what |
 | `src/pages` | One default export per page, loaded when opened |
 | `src/routes` | The routes, per area |
@@ -69,6 +71,12 @@ section(SECTIONS.customers, [
 **A change that depends on what someone saw**, such as an approval, is sent with the version that was shown. A list row has no version, so load the record first. See `usePurchaseOrderActions`.
 
 **Statements** share `StatementPanel`, `StatementSummary` and `useStatementActions`. Each takes a `StatementSource`: whose account it is, its words, its currencies and how to load it. See `components/customers/customer-statement.ts`. The period and currency are in the address (`src/lib/statements/choice.ts`), and the PDF, Excel file and email are asked for with the same ones.
+
+**Reports** start with `useReport(path)`. It reads the period, comparison and currency from the address and loads the report. Show it in `ReportFrame`, with `ReportFiles` for the PDF, Excel file and print. Ask for anything that belongs to the report with `exact`, so it covers the same days. `Change` shows the difference with the period before, and `good` says whether up is good.
+
+**Figures link to their records.** Build the address with `usePageLink()`: it gives nothing when the person may not open that page. Pass the report's `days` and the statuses it counts, `COUNTED` or `UNPAID` from `src/lib/statuses.ts`. Never write those statuses out again. A list that was opened with filters it has no control for shows them as chips that can be removed.
+
+**Figures for managers** are refused to members by the API. Do not ask for them: check `can()` first, or use an answer that leaves them out, as the dashboard's does.
 
 ## Add a form
 

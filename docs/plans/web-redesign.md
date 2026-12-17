@@ -67,6 +67,18 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Vendor statements** come with the vendors module and show one currency at a time. The screen, PDF, Excel file and email use the same one.
 - **Attachments:** 10 MB on an order and 1.5 MB on an expense. They are only downloaded, never opened in the app.
 
+## Decisions (17 Dec 2026, reports and the dashboard)
+
+- **Period, comparison and currency** are in the address of every report. It starts with this financial year, the period before it and the reporting currency.
+- **One currency at a time.** Only the tax report converts, to KES. It uses a document's own rate, or else the one in Settings, and marks that as an estimate.
+- **Every figure opens what it adds up.** A list opened from a report has the same period, currency and statuses, so its total is the same figure.
+- **Ageing** is a tab of the sales and purchases reports, with its own PDF and Excel file. It is always as of today. The prototype has no screen for it.
+- **Charts** are in the reports and the cashflow, made without a package, and each can be read as a table. The dashboard has none.
+- **What is owed** on the dashboard is as of today, whatever the period. The change next to it compares with the end of the period before.
+- **The dashboard has no custom dates.** They are for the reports.
+- **Members** see receivables, payables, what needs attention, collection and bills paid. The rest is for managers and admins.
+- **Modules that are off** take their figures, chips and links with them.
+
 ## 1. What we keep from `frontend/`
 
 The plumbing is sound and already secure by design:
@@ -138,7 +150,7 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 3. **Built:** Customers, quotes, invoices and payments.
 4. **Built:** Customer statements.
 5. **Built:** Vendors, purchase orders, expenses, vendor payments and the vendor statement, on the new purchase order model.
-6. Reports, then the Dashboard.
+6. **Built:** Reports, with the income statement and cashflow, then the Dashboard.
 7. Sales Desk.
 
 Each step goes on its own branch off `develop`, as a PR with lint, typecheck and build passing, with screenshots at 1280px and 375px.
