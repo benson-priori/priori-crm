@@ -6,6 +6,17 @@ import {
   companyToForm,
   newCompany,
 } from "../src/lib/sales-desk/company-form.ts";
+import {
+  activitySchema,
+  dealChanges,
+  dealSchema,
+  dealToForm,
+  lostSchema,
+  newActivity,
+  newDeal,
+  toActivity,
+} from "../src/lib/sales-desk/deal-form.ts";
+import { dealLook } from "../src/lib/sales-desk/deals.ts";
 import { moved } from "../src/lib/sales-desk/order.ts";
 import {
   productSchema,
@@ -82,6 +93,110 @@ describe("the company form", () => {
     const form = companyToForm(company as Schema<"CompanyResponse">);
     assert.equal(form.ownerId, "");
     assert.equal(form.city, "");
+  });
+});
+
+describe("the deal form", () => {
+  const start = newDeal("2026-12-17", { currency: "KES", ownerId: "rep" });
+  const typed = { ...start, companyId: "company", name: "Premium" };
+
+  it("needs a company and a name, and a value can come later", () => {
+    assert.equal(dealSchema.safeParse(start).success, false);
+    const values = dealSchema.parse(typed);
+    assert.equal(values.value, "0");
+    assert.equal(values.expectedClose, "2027-01-16");
+    assert.equal(values.probability, null);
+    assert.equal(values.followUp, null);
+  });
+
+  it("takes a chance from 0 to 100", () => {
+    for (const [probability, fine] of [
+      ["0", true],
+      ["100", true],
+      ["101", false],
+      ["-1", false],
+      ["12.5", false],
+    ] as const) {
+      const { success } = dealSchema.safeParse({ ...typed, probability });
+      assert.equal(success, fine, probability);
+    }
+  });
+
+  it("sends only what changed, and never the follow-up", () => {
+    const opened = dealToForm({
+      company: { id: "company" },
+      owner: { id: "rep" },
+      name: "Premium",
+      value: "1200.00",
+      currency: "KES",
+      expected_close: "2027-01-16",
+      stage: "activation",
+      probability_override: 0,
+      description: null,
+    } as Schema<"DealResponse">);
+    assert.equal(opened.probability, "0");
+    const same = dealSchema.parse({ ...opened, value: "1,200" });
+    assert.deepEqual(dealChanges(opened, same), {});
+    const changed = dealSchema.parse({ ...opened, probability: "", name: "E5" });
+    assert.deepEqual(dealChanges(opened, changed), {
+      name: "E5",
+      probability: null,
+    });
+  });
+});
+
+describe("logging an activity", () => {
+  const log = (next: "keep" | "plan" | "none", date = "") =>
+    activitySchema.safeParse({
+      ...newActivity("2026-12-17"),
+      note: "Called",
+      next,
+      followUp: { date, type: "email", note: "" },
+    });
+
+  it("keeps, replaces or removes what is planned", () => {
+    const keep = log("keep");
+    assert.ok(keep.success);
+    assert.equal("followUp" in toActivity(keep.data), false);
+    const none = log("none");
+    assert.ok(none.success);
+    assert.equal(toActivity(none.data).followUp, null);
+    const plan = log("plan", "2026-12-20");
+    assert.ok(plan.success);
+    assert.deepEqual(toActivity(plan.data).followUp, {
+      date: "2026-12-20",
+      type: "email",
+      note: null,
+    });
+  });
+
+  it("needs a date to plan the next one", () => {
+    assert.equal(log("plan").success, false);
+  });
+
+  it("starts from the follow-up that is done", () => {
+    const form = newActivity("2026-12-17", {
+      date: "2026-12-17",
+      type: "meeting",
+      note: "Show the pilot",
+      overdue: false,
+    });
+    assert.equal(form.type, "meeting");
+    assert.equal(form.note, "Show the pilot");
+    assert.equal(form.next, "none");
+  });
+});
+
+describe("where a deal stands", () => {
+  it("is its stage until it is closed or parked", () => {
+    const stage = "proposal_quote";
+    assert.equal(dealLook({ status: "open", stage }).label, "Proposal & quote");
+    assert.equal(dealLook({ status: "won", stage }).label, "Won");
+    assert.equal(dealLook({ status: "parked", stage }).label, "Parked");
+  });
+
+  it("is lost only for a reason", () => {
+    assert.equal(lostSchema.safeParse({ reason: "", note: "" }).success, false);
   });
 });
 

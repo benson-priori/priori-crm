@@ -6,6 +6,7 @@ import type { List } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
 import { SECTIONS } from "@/lib/sections";
 import { useOrganisation } from "@/providers/organisation-context";
+import { getCompany, searchCompanies } from "@/services/companies";
 import {
   customerName,
   getCustomer,
@@ -17,6 +18,7 @@ const PARTIES = {
   customer: {
     filter: "customerId",
     label: "Customer",
+    all: "All customers",
     section: SECTIONS.customers,
     search: searchAllCustomers,
     name: async (id: string, signal: AbortSignal) =>
@@ -25,15 +27,25 @@ const PARTIES = {
   vendor: {
     filter: "vendorId",
     label: "Vendor",
+    all: "All vendors",
     section: SECTIONS.vendors,
     search: searchAllVendors,
     name: async (id: string, signal: AbortSignal) =>
       (await getVendor(id, signal)).vendor_name,
   },
+  company: {
+    filter: "companyId",
+    label: "Company",
+    all: "All companies",
+    section: SECTIONS.companies,
+    search: searchCompanies,
+    name: async (id: string, signal: AbortSignal) =>
+      (await getCompany(id, signal)).name,
+  },
 } as const;
 
 /**
- * Narrows a list or a report to one customer or vendor. It needs their
+ * Narrows a list or a report to one customer, vendor or company. It needs their
  * section, to choose from.
  */
 export function PartyFilter({
@@ -44,7 +56,7 @@ export function PartyFilter({
   list: Pick<List<unknown>, "filter" | "setFilters">;
 }) {
   const { can } = useOrganisation();
-  const { filter, label, section, search, name } = PARTIES[party];
+  const { filter, label, all, section, search, name } = PARTIES[party];
   const allowed = can(section);
   const id = list.filter(filter);
   const chosen = useResource(
@@ -56,7 +68,7 @@ export function PartyFilter({
     <div className="flex items-center gap-1 max-md:grow">
       <div className="w-full md:w-50">
         <Picker
-          control={{ "aria-label": label, placeholder: `All ${party}s` }}
+          control={{ "aria-label": label, placeholder: all }}
           selected={id ? { id, label: chosen.data ?? "…" } : undefined}
           source={`${party}-filter`}
           load={search}

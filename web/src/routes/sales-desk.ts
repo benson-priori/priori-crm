@@ -2,14 +2,22 @@ import type { RouteObject } from "react-router-dom";
 
 import { SECTIONS } from "@/lib/sections";
 import { page } from "@/routes/lazy";
-import { section } from "@/routes/section";
+import { guarded, section } from "@/routes/section";
 
 /** The CRM. It has its own shell and its own menu. */
 export const salesDeskRoutes: RouteObject = {
   lazy: page(() => import("@/components/layout/SalesDeskShell")),
   children: [
     section(SECTIONS.desk),
-    section(SECTIONS.pipeline),
+    section(SECTIONS.pipeline, [
+      { index: true, lazy: page(() => import("@/pages/desk/PipelinePage")) },
+      { path: ":id", lazy: page(() => import("@/pages/desk/DealPage")) },
+    ]),
+    {
+      // The address of a deal in the plan of the redesign.
+      path: "/desk/deals/:id?",
+      lazy: page(() => import("@/pages/desk/MovedDealPage")),
+    },
     section(SECTIONS.companies, [
       { index: true, lazy: page(() => import("@/pages/desk/CompaniesPage")) },
       {
@@ -17,6 +25,12 @@ export const salesDeskRoutes: RouteObject = {
         lazy: page(() => import("@/pages/desk/CompanyPage")),
         children: [
           { index: true, lazy: page(() => import("@/pages/desk/CompanyHome")) },
+          guarded(SECTIONS.pipeline, [
+            {
+              path: "deals",
+              lazy: page(() => import("@/pages/desk/CompanyDeals")),
+            },
+          ]),
           {
             path: "activity",
             lazy: page(() => import("@/pages/desk/CompanyActivity")),

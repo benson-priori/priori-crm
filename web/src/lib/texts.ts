@@ -18,6 +18,10 @@ export const optionalText = ({ least = 1, most }: { least?: number; most: number
 export const requiredText = (most: number, missing: string) =>
   z.string().trim().min(1, missing).max(most, `Use at most ${most} characters.`);
 
+/** A date, which its field leaves empty until it is whole. */
+export const requiredDate = (missing = "Enter the date.") =>
+  z.string().min(1, missing);
+
 export const optionalEmail = z
   .string()
   .trim()

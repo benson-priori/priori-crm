@@ -40,7 +40,7 @@ export const PURCHASE_CATEGORIES = [
 export const DEAL_STAGES = [
   { key: "activation", label: "Activation" },
   { key: "qualification", label: "Qualification" },
-  { key: "proposal_quote", label: "Proposal / quote" },
+  { key: "proposal_quote", label: "Proposal & quote" },
   { key: "negotiation", label: "Negotiation" },
 ] as const satisfies readonly { key: Schema<"DealStage">; label: string }[];
 

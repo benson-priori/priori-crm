@@ -1,12 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 
+import { WithReps, type Reps } from "@/components/sales-desk/WithReps";
 import { Dialog, DialogActions } from "@/components/ui/Dialog";
 import { FieldGrid } from "@/components/ui/Field";
 import { FormField } from "@/components/ui/FormField";
 import { Input, Options, Select } from "@/components/ui/Inputs";
-import { FormError, ResourceView } from "@/components/ui/States";
-import { useReps } from "@/hooks/useReps";
+import { FormError } from "@/components/ui/States";
 import { INDUSTRIES } from "@/lib/customers/form";
 import { camelPath, submitWith } from "@/lib/forms";
 import {
@@ -32,12 +32,10 @@ interface Props {
 
 /** Adds a company to the Sales Desk, or changes its details. */
 export function CompanyDialog(props: Props) {
-  const reps = useReps();
-  if (reps.loaded.data) return <CompanyForm {...props} reps={reps} />;
   return (
-    <Dialog title="Company" wide onClose={props.onClose}>
-      <ResourceView resource={reps.loaded}>{() => null}</ResourceView>
-    </Dialog>
+    <WithReps title="Company" onClose={props.onClose}>
+      {(reps) => <CompanyForm {...props} reps={reps} />}
+    </WithReps>
   );
 }
 
@@ -46,7 +44,7 @@ function CompanyForm({
   onClose,
   onSaved,
   reps,
-}: Props & { reps: ReturnType<typeof useReps> }) {
+}: Props & { reps: Reps }) {
   const { context } = useOrganisation();
   const toast = useToast();
   const form = useForm({
