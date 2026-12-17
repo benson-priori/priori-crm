@@ -14,23 +14,33 @@ import { submitWith } from "@/lib/forms";
 import { optionalDecimal, plainDecimal } from "@/lib/numbers";
 import { useToast } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
-import { setExchangeRate, type Invoice } from "@/services/invoices";
 
 const schema = z.object({
   exchangeRate: optionalDecimal({ places: 6, positive: true }),
 });
 
+interface Rated {
+  /** "invoice" or "expense". */
+  noun: string;
+  reference: string;
+  currency: string;
+  exchange_rate?: string | null | undefined;
+  status: string;
+  /** Null goes back to the rate in Settings. */
+  save: (rate: string | null) => Promise<unknown>;
+}
+
 /** What its currency is in shillings, for the VAT report. */
 export function ExchangeRateCard({
-  invoice,
+  document,
   onChanged,
 }: {
-  invoice: Invoice;
+  document: Rated;
   onChanged: () => void;
 }) {
   const { context, can } = useOrganisation();
   const [editing, setEditing] = useState(false);
-  const { currency, exchange_rate: own } = invoice;
+  const { noun, currency, exchange_rate: own } = document;
   const settings = context.kesRates[currency];
   const rate = own ?? settings;
   return (
@@ -38,7 +48,7 @@ export function ExchangeRateCard({
       title="Exchange rate"
       actions={
         can({ role: "manager" }) &&
-        invoice.status !== "canceled" && (
+        document.status !== "canceled" && (
           <Button
             size="sm"
             variant="ghost"
@@ -55,14 +65,14 @@ export function ExchangeRateCard({
       </p>
       <p className="mt-1 text-xs text-muted">
         {own
-          ? "Set for this invoice. The VAT report uses it."
+          ? `Set for this ${noun}. The VAT report uses it.`
           : rate
-            ? "Estimated with the rate in Settings. The VAT report uses it until you set the rate of this invoice."
-            : "Set one so the VAT report can count this invoice."}
+            ? `Estimated with the rate in Settings. The VAT report uses it until you set the rate of this ${noun}.`
+            : `Set one so the VAT report can count this ${noun}.`}
       </p>
       {editing && (
         <RateDialog
-          invoice={invoice}
+          document={document}
           settings={settings}
           onClose={() => setEditing(false)}
           onSaved={() => {
@@ -76,12 +86,12 @@ export function ExchangeRateCard({
 }
 
 function RateDialog({
-  invoice,
+  document,
   settings,
   onClose,
   onSaved,
 }: {
-  invoice: Invoice;
+  document: Rated;
   settings: string | undefined;
   onClose: () => void;
   onSaved: () => void;
@@ -90,20 +100,20 @@ function RateDialog({
   const form = useForm({
     resolver: zodResolver(schema),
     defaultValues: {
-      exchangeRate: invoice.exchange_rate
-        ? plainDecimal(invoice.exchange_rate)
+      exchangeRate: document.exchange_rate
+        ? plainDecimal(document.exchange_rate)
         : "",
     },
   });
   const { errors, isSubmitting } = form.formState;
   const submit = submitWith(form, async ({ exchangeRate }) => {
-    await setExchangeRate(invoice, exchangeRate);
+    await document.save(exchangeRate);
     toast.success("The exchange rate is saved.");
     onSaved();
   });
   return (
     <Dialog
-      title={`Exchange rate of ${invoice.invoice_reference}`}
+      title={`Exchange rate of ${document.reference}`}
       onClose={onClose}
       busy={isSubmitting}
       onSubmit={(event) => void submit(event)}
@@ -118,7 +128,7 @@ function RateDialog({
       <FormField
         form={form}
         name="exchangeRate"
-        label={`Shillings for 1 ${invoice.currency}`}
+        label={`Shillings for 1 ${document.currency}`}
         hint={
           settings
             ? `Empty uses ${plainDecimal(settings)} from Settings, as an estimate.`

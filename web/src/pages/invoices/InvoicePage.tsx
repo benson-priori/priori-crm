@@ -7,8 +7,8 @@ import {
   StatusSteps,
   Timeline,
 } from "@/components/documents/DocumentView";
+import { ExchangeRateCard } from "@/components/documents/ExchangeRateCard";
 import { PartyCard } from "@/components/documents/PartyCard";
-import { ExchangeRateCard } from "@/components/invoices/ExchangeRateCard";
 import { InvoicePayments } from "@/components/invoices/InvoicePayments";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button, ButtonLink } from "@/components/ui/Button";
@@ -23,7 +23,11 @@ import { isNegative, subtractAmounts } from "@/lib/numbers";
 import { SECTIONS } from "@/lib/sections";
 import type { StatusOf } from "@/lib/statuses";
 import { useOrganisation } from "@/providers/organisation-context";
-import { getInvoice, type Invoice } from "@/services/invoices";
+import {
+  getInvoice,
+  setExchangeRate,
+  type Invoice,
+} from "@/services/invoices";
 
 export default function InvoicePage() {
   const { id = "" } = useParams();
@@ -204,7 +208,15 @@ function InvoiceRecord({
               square={customer.customer_type === "business"}
             />
             {currency !== "KES" && (
-              <ExchangeRateCard invoice={invoice} onChanged={onChanged} />
+              <ExchangeRateCard
+                document={{
+                  ...invoice,
+                  noun: "invoice",
+                  reference: invoice.invoice_reference,
+                  save: (rate) => setExchangeRate(invoice, rate),
+                }}
+                onChanged={onChanged}
+              />
             )}
             <Card title="History">
               <Timeline

@@ -4,7 +4,7 @@ import { useFormState, useWatch } from "react-hook-form";
 
 import type { EditorForm } from "@/components/documents/editor-form";
 import { LineItems } from "@/components/documents/LineItems";
-import { TotalsBlock } from "@/components/documents/TotalsBlock";
+import { LiveTotals } from "@/components/documents/LiveTotals";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { FieldGrid } from "@/components/ui/Field";
 import { FormField } from "@/components/ui/FormField";
@@ -20,7 +20,6 @@ import { FormError } from "@/components/ui/States";
 import { useDocumentTotals } from "@/hooks/useDocumentTotals";
 import { documentField, type DocumentValues } from "@/lib/documents/form";
 import type { TaxType } from "@/lib/documents/tax";
-import { errorMessage } from "@/lib/errors";
 import { submitWith } from "@/lib/forms";
 import { plainDecimal } from "@/lib/numbers";
 import { toPercent } from "@/lib/settings/changes";
@@ -243,21 +242,11 @@ export function DocumentEditor({
                 </FormField>
               )}
             </div>
-            <div aria-live="polite">
-              {live.error ? (
-                <p className="text-sm text-bad">{errorMessage(live.error)}</p>
-              ) : live.totals ? (
-                <TotalsBlock
-                  currency={currency}
-                  totals={live.totals}
-                  stale={live.stale}
-                />
-              ) : (
-                <p className="text-sm text-muted">
-                  The total shows here once a line has a quantity and a price.
-                </p>
-              )}
-            </div>
+            <LiveTotals
+              live={live}
+              currency={currency}
+              empty="The total shows here once a line has a quantity and a price."
+            />
           </div>
         </Card>
       </div>

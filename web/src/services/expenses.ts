@@ -16,6 +16,9 @@ export type ExpenseSpending = Schema<"ExpenseSpending">;
 /** A payment in a list, with its expense and vendor. */
 export type ExpensePaymentRow = Schema<"VendorPayment">;
 
+/** The API takes no larger file on an expense. */
+export const EXPENSE_FILE_MEGABYTES = 1.5;
+
 export const getExpense = (id: string, signal?: AbortSignal) =>
   apiGet<Expense>(`expenses/${id}`, undefined, signal);
 

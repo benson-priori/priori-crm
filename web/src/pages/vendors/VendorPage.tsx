@@ -1,4 +1,4 @@
-import { HandCoins, Package } from "lucide-react";
+import { HandCoins, Package, Receipt } from "lucide-react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
@@ -36,7 +36,7 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
   const { can } = useOrganisation();
   const navigate = useNavigate();
   const name = vendor.vendor_name;
-  const { items, dialogs, pay } = useVendorActions({
+  const { items, dialogs, pay, addExpense } = useVendorActions({
     onChanged: reload,
     onDeleted: () => void navigate("/vendors", { replace: true }),
   });
@@ -70,6 +70,11 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
                 New order
               </ButtonLink>
             )}
+            {acted.active && expenses && (
+              <Button icon={Receipt} onClick={() => addExpense(acted)}>
+                Add expense
+              </Button>
+            )}
             {expenses && can({ role: "manager" }) && owed && (
               <Button icon={HandCoins} onClick={() => pay(acted)}>
                 Record payment
@@ -92,7 +97,12 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
             ...(orders
               ? [{ to: `${at}/orders`, label: "Purchase orders" }]
               : []),
-            ...(expenses ? [{ to: `${at}/payments`, label: "Payments" }] : []),
+            ...(expenses
+              ? [
+                  { to: `${at}/expenses`, label: "Expenses" },
+                  { to: `${at}/payments`, label: "Payments" },
+                ]
+              : []),
             { to: `${at}/statement`, label: "Statement" },
           ]}
         />

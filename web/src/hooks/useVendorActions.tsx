@@ -1,6 +1,15 @@
-import { HandCoins, Package, Pencil, Trash2, UserCheck, UserX } from "lucide-react";
+import {
+  HandCoins,
+  Package,
+  Pencil,
+  Receipt,
+  Trash2,
+  UserCheck,
+  UserX,
+} from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import { ExpenseDialog } from "@/components/expenses/ExpenseDialog";
 import { PaymentDialog } from "@/components/payments/PaymentDialog";
 import { PAID } from "@/components/payments/sides";
 import type { MenuItems } from "@/components/ui/Menu";
@@ -17,6 +26,8 @@ import {
   activateVendor,
   deactivateVendor,
   deleteVendor,
+  getVendor,
+  type Vendor,
 } from "@/services/vendors";
 
 export interface ActionVendor {
@@ -45,6 +56,13 @@ export function useVendorActions({
   const { busy, act } = useAction();
   const statements = useStatementActions();
   const [paying, setPaying] = useState<ActionVendor>();
+  const [billing, setBilling] = useState<Vendor>();
+
+  /** A row in the list does not have the terms an expense starts with. */
+  const addExpense = async ({ id }: ActionVendor) => {
+    const loaded = await act(id, () => getVendor(id), "");
+    if (loaded) setBilling(loaded.answer);
+  };
 
   const activate = async ({ id, name }: ActionVendor) => {
     if (await act(id, () => activateVendor(id), `${name} is active.`))
@@ -82,6 +100,12 @@ export function useVendorActions({
           label: "New purchase order",
           icon: Package,
           to: `/purchase-orders/new?vendor=${id}`,
+        },
+      active &&
+        expenses && {
+          label: "Add expense",
+          icon: Receipt,
+          onSelect: () => void addExpense(vendor),
         },
       expenses &&
         manager &&
@@ -122,6 +146,16 @@ export function useVendorActions({
   const dialogs: ReactNode = (
     <>
       {statements.dialogs}
+      {billing && (
+        <ExpenseDialog
+          vendor={billing}
+          onClose={() => setBilling(undefined)}
+          onSaved={() => {
+            setBilling(undefined);
+            onChanged();
+          }}
+        />
+      )}
       {paying && (
         <PaymentDialog
           side={PAID}
@@ -136,5 +170,11 @@ export function useVendorActions({
     </>
   );
 
-  return { busy, items, dialogs, pay: setPaying };
+  return {
+    busy,
+    items,
+    dialogs,
+    pay: setPaying,
+    addExpense: (vendor: ActionVendor) => void addExpense(vendor),
+  };
 }
