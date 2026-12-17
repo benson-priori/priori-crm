@@ -1,5 +1,5 @@
 /**
- * What quotes, invoices and purchase orders do the same way. `path` is their
+ * What quotes, invoices, orders and expenses do the same way. `path` is their
  * place in the API, such as "invoices". Statements are emailed this way too.
  */
 import { apiFile, apiGet, apiSend, type Query } from "@/lib/api";
@@ -8,7 +8,11 @@ import { saveFile } from "@/lib/files";
 import type { Schema } from "@/lib/schema";
 import type { StatementPath } from "@/services/statements";
 
-export type DocumentPath = "quotes" | "invoices" | "purchase-orders";
+export type DocumentPath =
+  | "quotes"
+  | "invoices"
+  | "purchase-orders"
+  | "expenses";
 
 /** One thing to email: a document, or a statement for a period. */
 export interface EmailedAt {
@@ -27,17 +31,31 @@ export interface Totals {
   lineTotals: number[];
 }
 
+/** Purchases name the date and the discount in their own way. */
+function calculationQuery(path: DocumentPath, query: Calculation["query"]) {
+  if (path === "quotes" || path === "invoices") return query;
+  return {
+    [path === "expenses" ? "expenseDate" : "orderDate"]: query.transactionDate,
+    discountPercentage: query.discount_percentage,
+    vatEnabled: query.vatEnabled,
+    vatRate: query.vatRate,
+  };
+}
+
 /** Add a document up without saving it. The API does all the arithmetic. */
 export async function calculateTotals(
   path: DocumentPath,
-  { lines, query }: Calculation,
+  { lines, query }: Pick<Calculation, "lines" | "query">,
   signal?: AbortSignal
 ): Promise<Totals> {
   const { line_items = [], ...totals } = await apiSend<
-    Schema<"InvoiceCalculationResponse">
-  >("POST", `${path}/calculate`, lines, query, signal);
+    | Schema<"InvoiceCalculationResponse">
+    | Schema<"ExpenseCalculationResponse">
+    | Schema<"PurchaseOrderCalculationResponse">
+  >("POST", `${path}/calculate`, lines, calculationQuery(path, query), signal);
   return {
     ...totals,
+    total_due: "total" in totals ? totals.total : totals.total_due,
     lineTotals: line_items.map((line) => Number(line.line_total)),
   };
 }

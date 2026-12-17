@@ -1,4 +1,4 @@
-import { HandCoins, Pencil, Trash2, UserCheck, UserX } from "lucide-react";
+import { HandCoins, Package, Pencil, Trash2, UserCheck, UserX } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { PaymentDialog } from "@/components/payments/PaymentDialog";
@@ -77,6 +77,12 @@ export function useVendorActions({
   const items = (vendor: ActionVendor): MenuItems => {
     const { id, name, active, owed } = vendor;
     return [
+      active &&
+        can(SECTIONS.purchaseOrders) && {
+          label: "New purchase order",
+          icon: Package,
+          to: `/purchase-orders/new?vendor=${id}`,
+        },
       expenses &&
         manager &&
         owed && {

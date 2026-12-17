@@ -42,15 +42,21 @@ export interface DocumentWords {
   missingParty: string;
   /** "The due date cannot be before the invoice date." */
   dueTooEarly: string;
+  /** The second date can stay empty, as the delivery date of an order. */
+  dueOptional?: boolean;
 }
 
-export const documentSchema = ({ missingParty, dueTooEarly }: DocumentWords) =>
+export const documentSchema = ({
+  missingParty,
+  dueTooEarly,
+  dueOptional = false,
+}: DocumentWords) =>
   z
     .object({
       partyId: z.string().min(1, missingParty),
       currency: z.string().min(1, "Choose a currency."),
       date: day("Enter the date."),
-      dueDate: day("Enter the date."),
+      dueDate: dueOptional ? z.string() : day("Enter the date."),
       reference: text(100),
       exchangeRate: optionalDecimal({ places: 6, digits: 8, positive: true }),
       discountType: z.enum(["percentage", "amount"]),
@@ -148,6 +154,8 @@ export function documentToForm(
   saved: SavedDocument,
   own: Pick<DocumentForm, "partyId" | "date" | "dueDate" | "reference">
 ): DocumentForm {
+  // Purchases have no type: their discount is always a percentage. On a sale
+  // the type is null when there is no discount.
   const fixed = saved.discount_type === "amount";
   const discount = fixed ? saved.discount_amount : saved.discount_percentage;
   return {
@@ -155,7 +163,8 @@ export function documentToForm(
     currency: saved.currency,
     exchangeRate: "",
     discountType: fixed ? "amount" : "percentage",
-    discount: saved.discount_type && discount ? plainDecimal(discount) : "",
+    discount:
+      saved.discount_type !== null && discount ? plainDecimal(discount) : "",
     documentVat: saved.vat_enabled,
     notes: saved.notes ?? "",
     terms: saved.terms_and_conditions ?? "",
@@ -205,6 +214,31 @@ export const documentBody = (
     taxType: taxType as TaxType,
     productId: productId || null,
   })),
+});
+
+/**
+ * The parts a purchase order sends. Its currency is always the vendor's, a
+ * discount is a percentage, and lines are not from the catalogue.
+ */
+export const purchaseBody = (
+  values: DocumentValues,
+  vatRate: string | null
+) => ({
+  notes: values.notes,
+  termsAndConditions: values.terms,
+  discountPercentage: values.discount,
+  // Always said: left out, the organisation's own VAT would be added.
+  vatEnabled: values.documentVat,
+  vatRate: values.documentVat ? vatRate : null,
+  lineItems: values.lines.map(
+    ({ itemName, description, quantity, unitPrice, taxType }) => ({
+      itemName,
+      description,
+      quantity,
+      unitPrice,
+      taxType: taxType as TaxType,
+    })
+  ),
 });
 
 export interface Calculation {
@@ -276,6 +310,9 @@ const FORM_NAMES: Record<string, string> = {
   customerId: "partyId",
   vendorId: "partyId",
   transactionDate: "date",
+  orderDate: "date",
+  deliveryDate: "dueDate",
+  vendorReference: "reference",
   lineItems: "lines",
   termsAndConditions: "terms",
   rfqNumber: "reference",

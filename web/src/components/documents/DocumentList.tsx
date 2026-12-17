@@ -18,7 +18,7 @@ import { DOCUMENT_FILTERS } from "@/lib/filters";
 import { downloadExcel, type DocumentPath } from "@/services/documents";
 
 /**
- * A list of quotes, invoices or orders: status tabs, filters, rows to tick
+ * A list of quotes, invoices, orders or expenses: status tabs, filters, rows to tick
  * for doing one thing to several, and an export of what is shown.
  */
 export function DocumentList<T extends { id: string }>({
@@ -33,6 +33,8 @@ export function DocumentList<T extends { id: string }>({
   flagged,
   empty,
   party,
+  filters = DOCUMENT_FILTERS,
+  children,
 }: {
   path: DocumentPath;
   /** "invoices". */
@@ -49,6 +51,10 @@ export function DocumentList<T extends { id: string }>({
   empty: { title: string; message?: string; action?: ReactNode };
   /** The list is only of this customer or vendor. */
   party?: Readonly<Record<string, string>> | undefined;
+  /** The query parameters the list and its export take. */
+  filters?: readonly string[];
+  /** More filters, before the currency and the dates. */
+  children?: ReactNode;
 }) {
   const { selected, clear, selection } = useSelection(
     list.items,
@@ -64,7 +70,7 @@ export function DocumentList<T extends { id: string }>({
           ...party,
           search: list.search,
           ...Object.fromEntries(
-            DOCUMENT_FILTERS.map((name) => [name, list.filter(name)])
+            filters.map((name) => [name, list.filter(name)])
           ),
         }),
       ""
@@ -73,6 +79,7 @@ export function DocumentList<T extends { id: string }>({
   return (
     <>
       <ListToolbar list={list} searchLabel={`Search ${noun}`} tabs={tabs}>
+        {children}
         <CurrencyFilter list={list} />
         <DateFilter list={list} />
         <Button

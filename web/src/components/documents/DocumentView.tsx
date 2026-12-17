@@ -3,7 +3,7 @@ import { Check } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { TotalsBlock } from "@/components/documents/TotalsBlock";
-import { DataTable } from "@/components/ui/DataTable";
+import { DataTable, type Column } from "@/components/ui/DataTable";
 import { DateText, Money } from "@/components/ui/Figures";
 import { Card } from "@/components/ui/Page";
 import { cn } from "@/lib/cn";
@@ -11,7 +11,17 @@ import { taxLabel } from "@/lib/documents/tax";
 import { plainDecimal } from "@/lib/numbers";
 import { toPercent } from "@/lib/settings/changes";
 
-interface ViewedDocument {
+interface ViewedLine {
+  id: string;
+  item_name: string;
+  description: string;
+  quantity: string;
+  unit_price: string;
+  tax_type: string;
+  line_total: string;
+}
+
+interface ViewedDocument<Line> {
   currency: string;
   subtotal: string;
   discount_value: string;
@@ -21,22 +31,17 @@ interface ViewedDocument {
   vat_rate?: string | null;
   notes?: string | null;
   terms_and_conditions?: string | null;
-  line_items?: readonly {
-    id: string;
-    item_name: string;
-    description: string;
-    quantity: string;
-    unit_price: string;
-    tax_type: string;
-    line_total: string;
-  }[];
+  line_items?: readonly Line[];
 }
 
-export function DocumentView({
+export function DocumentView<Line extends ViewedLine>({
   document,
   details,
+  progress = [],
 }: {
-  document: ViewedDocument;
+  document: ViewedDocument<Line>;
+  /** More about each line, after its quantity, such as how much arrived. */
+  progress?: readonly Column<Line>[];
   /** Who it is for and its dates, above the lines. */
   details: ReactNode;
 }) {
@@ -69,6 +74,7 @@ export function DocumentView({
             align: "end",
             cell: (line) => plainDecimal(line.quantity),
           },
+          ...progress,
           {
             key: "price",
             header: "Price",

@@ -1,8 +1,8 @@
-import { HandCoins } from "lucide-react";
+import { HandCoins, Package } from "lucide-react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
+import { Button, ButtonLink } from "@/components/ui/Button";
 import { FigureStrip, MoneyList } from "@/components/ui/Facts";
 import { DateText } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
@@ -42,6 +42,7 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
   });
   const { label, tone } = partyStatus(vendor.status);
   const expenses = can(SECTIONS.expenses);
+  const orders = can(SECTIONS.purchaseOrders);
   const owed = amountsOf(vendor.balances ?? [], "unpaid").length > 0;
   const at = `/vendors/${vendor.id}`;
   const acted = {
@@ -61,6 +62,14 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
           .join(" · ")}
         actions={
           <>
+            {acted.active && orders && (
+              <ButtonLink
+                icon={Package}
+                to={`/purchase-orders/new?vendor=${vendor.id}`}
+              >
+                New order
+              </ButtonLink>
+            )}
             {expenses && can({ role: "manager" }) && owed && (
               <Button icon={HandCoins} onClick={() => pay(acted)}>
                 Record payment
@@ -80,6 +89,9 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
           label={name}
           tabs={[
             { to: at, label: "Overview", end: true },
+            ...(orders
+              ? [{ to: `${at}/orders`, label: "Purchase orders" }]
+              : []),
             ...(expenses ? [{ to: `${at}/payments`, label: "Payments" }] : []),
             { to: `${at}/statement`, label: "Statement" },
           ]}

@@ -53,6 +53,8 @@ export function DocumentEditor({
   vatRate = null,
   startTax,
   catalogue,
+  dueOptional = false,
+  percentOnly = false,
   note,
   issued,
   issueLabel,
@@ -75,6 +77,9 @@ export function DocumentEditor({
   vatRate?: string | null;
   startTax: TaxType;
   catalogue: boolean;
+  dueOptional?: boolean;
+  /** A discount is always a percentage. */
+  percentOnly?: boolean;
   /** Above the form, such as what changing a sent invoice means. */
   note?: ReactNode;
   /** It was sent already, so there is only one way to save it. */
@@ -132,7 +137,7 @@ export function DocumentEditor({
                 form={form}
                 name="dueDate"
                 label={words.dueDate}
-                required
+                required={!dueOptional}
               >
                 {(field) => <Input {...field} type="date" />}
               </FormField>
@@ -213,7 +218,12 @@ export function DocumentEditor({
         <Card title="Totals" className="lg:sticky lg:top-18">
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-2 items-start gap-3">
-              <FormField form={form} name="discount" label="Discount">
+              <FormField
+                form={form}
+                name="discount"
+                label={percentOnly ? "Discount (%)" : "Discount"}
+                {...(percentOnly && { className: "col-span-2" })}
+              >
                 {(field) => (
                   <Input
                     {...field}
@@ -222,14 +232,16 @@ export function DocumentEditor({
                   />
                 )}
               </FormField>
-              <FormField form={form} name="discountType" label="Discount in">
-                {(field) => (
-                  <Select {...field}>
-                    <option value="percentage">Percent</option>
-                    <option value="amount">{currency}</option>
-                  </Select>
-                )}
-              </FormField>
+              {!percentOnly && (
+                <FormField form={form} name="discountType" label="Discount in">
+                  {(field) => (
+                    <Select {...field}>
+                      <option value="percentage">Percent</option>
+                      <option value="amount">{currency}</option>
+                    </Select>
+                  )}
+                </FormField>
+              )}
             </div>
             <div aria-live="polite">
               {live.error ? (

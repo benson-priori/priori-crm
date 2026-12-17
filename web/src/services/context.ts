@@ -49,8 +49,10 @@ const terms = z.string().nullable().catch(null);
 const documents = z.object({
   invoiceDueDays: days,
   quoteValidDays: days,
+  expenseDueDays: days,
   invoiceTerms: terms,
   quoteTerms: terms,
+  purchaseOrderTerms: terms,
 });
 
 type Raw = Schema<"SessionContext">;
