@@ -16832,6 +16832,19 @@
             "maxItems": 50,
             "title": "Lines",
             "type": "array"
+          },
+          "quoteId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The draft being changed. It can keep a product that is no longer for sale, as when it is saved",
+            "title": "Quoteid"
           }
         },
         "required": [

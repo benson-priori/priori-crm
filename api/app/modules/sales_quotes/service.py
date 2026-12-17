@@ -256,7 +256,10 @@ class SalesQuoteService(StateMachineMixin, ServiceBase):
     def preview(self, data: SalesQuotePreviewRequest) -> SalesQuotePreview:
         """What these lines would cost. Nothing is saved."""
         require_enabled(self._db, data.currency)
-        lines, totals = self._price(data.lines, data.currency)
+        saved = self.get_by_id(data.quote_id).lines if data.quote_id else []
+        lines, totals = self._price(
+            data.lines, data.currency, {line.product_id for line in saved}
+        )
         return SalesQuotePreview(
             **_totals(
                 data.currency,
