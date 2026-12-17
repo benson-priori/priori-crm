@@ -38,6 +38,7 @@ from app.constants.enums import (
     DiscountType,
     DocumentSource,
     ExpenseStatus,
+    PaymentMethod,
     PurchaseCategory,
 )
 from app.lib.storage import storage_service
@@ -50,13 +51,18 @@ from app.modules.expenses.schemas import (
     ExpensePaymentCreate,
     ExpensePaymentResponse,
     ExpenseResponse,
+    ExpenseSpending,
     ExpenseStatisticsResponse,
     ExpenseStatusCounts,
     ExpenseSummary,
+    ExpenseTotals,
     ExpenseUpdate,
     MarkAsPaidRequest,
+    VendorPayment,
+    VendorPaymentFilterParams,
 )
 from app.modules.expenses.service import ExpenseService
+from app.modules.invoices.schemas import PaymentTotal
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +102,73 @@ def create_expense(
 # LIST & AGGREGATES   (fixed paths before /{expense_id})
 
 
+def expense_filters(
+    statuses: Annotated[
+        list[ExpenseStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    status: Annotated[
+        ExpenseStatus | None, Query(description="Filter by status")
+    ] = None,
+    currency: CurrencyFilter = None,
+    vendor_id: Annotated[
+        UUID | None, Query(alias="vendorId", description="Filter by vendor ID")
+    ] = None,
+    category: Annotated[PurchaseCategory | None, Query()] = None,
+    purchase_order_id: Annotated[
+        UUID | None,
+        Query(alias="purchaseOrderId", description="Expenses billing this order"),
+    ] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Dated on or after this")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Dated on or before this")
+    ] = None,
+    due_date_from: Annotated[
+        date | None, Query(alias="dueDateFrom", description="Due on or after this")
+    ] = None,
+    due_date_to: Annotated[
+        date | None, Query(alias="dueDateTo", description="Due on or before this")
+    ] = None,
+    is_recurring: Annotated[
+        bool | None,
+        Query(alias="isRecurring", description="Filter by recurring flag"),
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description=(
+                "Search number, reference, description, vendor or vendor invoice number"
+            ),
+        ),
+    ] = None,
+    as_of: Annotated[
+        date | None,
+        Query(alias="asOf", description="Work out status and balance on this date"),
+    ] = None,
+) -> ExpenseFilterParams:
+    """What the expense list, its counts, totals and export are narrowed by."""
+    return ExpenseFilterParams(
+        status=status,
+        statuses=statuses,
+        currency=currency,
+        vendor_id=vendor_id,
+        category=category,
+        purchase_order_id=purchase_order_id,
+        date_from=date_from,
+        date_to=date_to,
+        due_date_from=due_date_from,
+        due_date_to=due_date_to,
+        is_recurring=is_recurring,
+        search=search,
+        as_of=as_of,
+    )
+
+
+ExpenseFilters = Annotated[ExpenseFilterParams, Depends(expense_filters)]
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[ExpenseSummary],
@@ -107,59 +180,9 @@ def create_expense(
 )
 def list_expenses(
     service: ExpenseServiceDep,
-    statuses: Annotated[
-        list[ExpenseStatus] | None, Query(description=STATUSES_HELP)
-    ] = None,
-    currency: CurrencyFilter = None,
+    filters: ExpenseFilters,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    filter_status: Annotated[
-        str | None,
-        Query(
-            alias="status", description="pending | partial | paid | overdue | canceled"
-        ),
-    ] = None,
-    vendor_id: Annotated[
-        UUID | None,
-        Query(alias="vendorId", description="Filter by vendor ID"),
-    ] = None,
-    date_from: Annotated[
-        date | None,
-        Query(alias="dateFrom", description="expense_date >= this value"),
-    ] = None,
-    date_to: Annotated[
-        date | None,
-        Query(alias="dateTo", description="expense_date <= this value"),
-    ] = None,
-    due_date_from: Annotated[
-        date | None,
-        Query(alias="dueDateFrom", description="due_date >= this value"),
-    ] = None,
-    due_date_to: Annotated[
-        date | None,
-        Query(alias="dueDateTo", description="due_date <= this value"),
-    ] = None,
-    is_recurring: Annotated[
-        bool | None,
-        Query(alias="isRecurring", description="Filter by recurring flag"),
-    ] = None,
-    search: Annotated[
-        str | None,
-        Query(
-            description=(
-                "Search number, reference, description, vendor or vendor invoice number"
-            )
-        ),
-    ] = None,
-    category: Annotated[PurchaseCategory | None, Query()] = None,
-    purchase_order_id: Annotated[
-        UUID | None,
-        Query(alias="purchaseOrderId", description="Expenses billing this order"),
-    ] = None,
-    as_of: Annotated[
-        date | None,
-        Query(alias="asOf", description="Work out status and balance on this date"),
-    ] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -169,21 +192,6 @@ def list_expenses(
     ] = False,
 ) -> PaginatedResponse[ExpenseSummary]:
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    filters = ExpenseFilterParams(
-        status=filter_status,
-        statuses=statuses,
-        currency=currency,
-        vendor_id=vendor_id,
-        date_from=date_from,
-        date_to=date_to,
-        due_date_from=due_date_from,
-        due_date_to=due_date_to,
-        is_recurring=is_recurring,
-        search=search,
-        category=category,
-        purchase_order_id=purchase_order_id,
-        as_of=as_of,
-    )
     return service.list_expenses(params, filters)
 
 
@@ -192,7 +200,7 @@ def list_expenses(
     response_model=ExpenseStatusCounts,
     summary="Get expense status counts",
     description=(
-        "Status counts for the filter-tab bar. "
+        "Status counts for the filter-tab bar, within the list's other filters. "
         "Every expense counts once, under the status it shows on the date asked."
     ),
     responses={
@@ -200,11 +208,108 @@ def list_expenses(
     },
 )
 def get_expense_counts(
-    service: ExpenseServiceDep,
-    currency: CurrencyFilter = None,
-    as_of: Annotated[date | None, Query(alias="asOf")] = None,
+    service: ExpenseServiceDep, filters: ExpenseFilters
 ) -> ExpenseStatusCounts:
-    return service.get_status_counts(as_of, currency)
+    return service.get_status_counts(filters)
+
+
+@router.get(
+    "/totals",
+    summary="What is owed on expenses",
+    description=(
+        "What is unpaid, overdue and in credit on the expenses in the list, for "
+        "each currency on its own."
+    ),
+)
+def get_expense_totals(
+    service: ExpenseServiceDep, filters: ExpenseFilters
+) -> list[ExpenseTotals]:
+    return service.get_totals(filters)
+
+
+@router.get(
+    "/spending",
+    summary="What was spent",
+    description=(
+        "What the expenses in the list come to and what is paid of it, for each "
+        "currency on its own. For managers and admins."
+    ),
+    responses={403: {"description": "Insufficient role"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_expense_spending(
+    service: ExpenseServiceDep, filters: ExpenseFilters
+) -> list[ExpenseSpending]:
+    return service.get_spending(filters)
+
+
+# PAYMENTS
+
+
+def payment_filters(
+    vendor_id: Annotated[UUID | None, Query(alias="vendorId")] = None,
+    currency: CurrencyFilter = None,
+    method: Annotated[PaymentMethod | None, Query()] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Paid on or after this date")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Paid on or before this date")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description="Search payment number, reference, expense or vendor name",
+        ),
+    ] = None,
+) -> VendorPaymentFilterParams:
+    """What the vendor payments and their totals are narrowed by."""
+    return VendorPaymentFilterParams(
+        vendor_id=vendor_id,
+        currency=currency,
+        method=method,
+        date_from=date_from,
+        date_to=date_to,
+        search=search,
+    )
+
+
+VendorPaymentFilters = Annotated[VendorPaymentFilterParams, Depends(payment_filters)]
+
+
+@router.get(
+    "/payments",
+    summary="List vendor payments",
+    description="Payments on every expense, newest first.",
+)
+def list_vendor_payments(
+    service: ExpenseServiceDep,
+    filters: VendorPaymentFilters,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 10,
+    with_total: Annotated[
+        bool, Query(alias="withTotal", description="Include total/total_pages")
+    ] = False,
+) -> PaginatedResponse[VendorPayment]:
+    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
+    return service.list_payments(params, filters)
+
+
+@router.get(
+    "/payments/totals",
+    summary="Total vendor payments",
+    description=(
+        "What the payments in the list add up to, for each currency on its own. "
+        "For managers and admins: it is the cash that went out."
+    ),
+    responses={403: {"description": "Insufficient role"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_vendor_payment_totals(
+    service: ExpenseServiceDep, filters: VendorPaymentFilters
+) -> list[PaymentTotal]:
+    return service.payment_totals(filters)
 
 
 @router.get(
@@ -280,25 +385,7 @@ def calculate_expense_totals(
 )
 async def export_expenses_to_excel(
     service: ExpenseServiceDep,
-    statuses: Annotated[
-        list[ExpenseStatus] | None, Query(description=STATUSES_HELP)
-    ] = None,
-    currency: CurrencyFilter = None,
-    filter_status: Annotated[str | None, Query(alias="status")] = None,
-    vendor_id: Annotated[UUID | None, Query(alias="vendorId")] = None,
-    date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
-    date_to: Annotated[date | None, Query(alias="dateTo")] = None,
-    is_recurring: Annotated[bool | None, Query(alias="isRecurring")] = None,
-    search: Annotated[str | None, Query()] = None,
-    category: Annotated[PurchaseCategory | None, Query()] = None,
-    purchase_order_id: Annotated[
-        UUID | None,
-        Query(alias="purchaseOrderId", description="Expenses billing this order"),
-    ] = None,
-    as_of: Annotated[
-        date | None,
-        Query(alias="asOf", description="Work out status and balance on this date"),
-    ] = None,
+    filters: ExpenseFilters,
     include_line_items: Annotated[
         bool,
         Query(
@@ -313,20 +400,6 @@ async def export_expenses_to_excel(
     from app.common.export_limiter import run_export
     from app.lib.config import settings
 
-    filters = ExpenseFilterParams(
-        status=filter_status,
-        statuses=statuses,
-        currency=currency,
-        vendor_id=vendor_id,
-        date_from=date_from,
-        date_to=date_to,
-        is_recurring=is_recurring,
-        search=search,
-        category=category,
-        purchase_order_id=purchase_order_id,
-        as_of=as_of,
-    )
-
     # Batch-load full ORM rows instead of one get_by_id per row.
     # Fetch one row beyond the cap so truncation is detectable.
     rows = service.list_for_export(
@@ -340,7 +413,7 @@ async def export_expenses_to_excel(
     # Cap concurrency and build the workbook off the event loop.
     exporter = ExcelExporter()
     xlsx_bytes = await run_export(
-        exporter.export_expenses, expenses, include_line_items, as_of
+        exporter.export_expenses, expenses, include_line_items, filters.as_of
     )
 
     filename = f"Expenses_{reporting_date().strftime('%Y%m%d')}.xlsx"

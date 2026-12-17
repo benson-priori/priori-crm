@@ -28,6 +28,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
     case,
     func,
     literal,
@@ -499,10 +500,24 @@ class PurchaseOrder(TenantScoped, Base):
         )
         return [(line, quantity) for line, quantity in pairs if quantity > 0]
 
-    @property
+    @hybrid_property
     def can_bill(self) -> bool:
         """Whether there is anything left to turn into an expense."""
         return bool(self.billable_lines)
+
+    @can_bill.inplace.expression
+    @classmethod
+    def _can_bill_expression(cls) -> ColumnElement[bool]:
+        line = PurchaseOrderLineItem
+        by_receipt = cls.line_sum(line.quantity_received) > 0
+        billable = case((by_receipt, line.quantity_received), else_=line.quantity)
+        return and_(
+            cls.stored_status.in_([status.value for status in _RECEIVABLE]),
+            select(line.id)
+            .where(line.po_id == cls.id, billable > line.quantity_billed)
+            .correlate(cls)
+            .exists(),
+        )
 
     @property
     def is_untouched(self) -> bool:

@@ -524,7 +524,7 @@ def test_status_and_balance_as_of_a_past_day(db, vendor):
         assert (row.status, row.balance_due) == (status, Decimal(balance))
         [loaded] = service.list_for_export(filters)
         assert loaded.position(day(as_of))[0] == status
-        assert getattr(service.get_status_counts(day(as_of)), status) == 1
+        assert getattr(service.get_status_counts(filters), status) == 1
 
 
 def test_a_vendor_payment_has_its_own_number(db, vendor):

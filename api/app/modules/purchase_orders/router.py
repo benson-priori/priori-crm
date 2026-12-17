@@ -64,6 +64,7 @@ from app.modules.purchase_orders.schemas import (
     PurchaseOrderSendResponse,
     PurchaseOrderStatusCounts,
     PurchaseOrderSummary,
+    PurchaseOrderTotals,
     PurchaseOrderUpdate,
 )
 
@@ -108,6 +109,56 @@ def create_purchase_order(
 # LIST & AGGREGATES  (fixed paths must precede /{po_id})
 
 
+def purchase_order_filters(
+    statuses: Annotated[
+        list[PurchaseOrderStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    status: Annotated[
+        PurchaseOrderStatus | None, Query(description="Filter by status")
+    ] = None,
+    currency: CurrencyFilter = None,
+    vendor_id: Annotated[
+        UUID | None, Query(alias="vendorId", description="Filter by vendor ID")
+    ] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Ordered on or after this")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Ordered on or before this")
+    ] = None,
+    delivery_date_from: Annotated[
+        date | None, Query(alias="deliveryDateFrom", description="Due from this date")
+    ] = None,
+    delivery_date_to: Annotated[
+        date | None, Query(alias="deliveryDateTo", description="Due up to this date")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description="Search number, reference, vendor quote number or vendor",
+        ),
+    ] = None,
+) -> PurchaseOrderFilterParams:
+    """What the order list, its counts, totals and export are narrowed by."""
+    return PurchaseOrderFilterParams(
+        status=status,
+        statuses=statuses,
+        currency=currency,
+        vendor_id=vendor_id,
+        date_from=date_from,
+        date_to=date_to,
+        delivery_date_from=delivery_date_from,
+        delivery_date_to=delivery_date_to,
+        search=search,
+    )
+
+
+PurchaseOrderFilters = Annotated[
+    PurchaseOrderFilterParams, Depends(purchase_order_filters)
+]
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[PurchaseOrderSummary],
@@ -119,43 +170,9 @@ def create_purchase_order(
 )
 def list_purchase_orders(
     service: PurchaseOrderServiceDep,
-    statuses: Annotated[
-        list[PurchaseOrderStatus] | None, Query(description=STATUSES_HELP)
-    ] = None,
-    currency: CurrencyFilter = None,
+    filters: PurchaseOrderFilters,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    filter_status: Annotated[
-        str | None,
-        Query(
-            alias="status",
-            description="draft | pending | approved | sent | partial | received | canceled",
-        ),
-    ] = None,
-    vendor_id: Annotated[
-        UUID | None,
-        Query(alias="vendorId", description="Filter by vendor ID"),
-    ] = None,
-    date_from: Annotated[
-        date | None,
-        Query(alias="dateFrom", description="order_date >= this value"),
-    ] = None,
-    date_to: Annotated[
-        date | None,
-        Query(alias="dateTo", description="order_date <= this value"),
-    ] = None,
-    delivery_date_from: Annotated[
-        date | None,
-        Query(alias="deliveryDateFrom", description="delivery_date >= this value"),
-    ] = None,
-    delivery_date_to: Annotated[
-        date | None,
-        Query(alias="deliveryDateTo", description="delivery_date <= this value"),
-    ] = None,
-    search: Annotated[
-        str | None,
-        Query(description="Search number, reference, vendor quote number or vendor"),
-    ] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -165,17 +182,6 @@ def list_purchase_orders(
     ] = False,
 ) -> PaginatedResponse[PurchaseOrderSummary]:
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    filters = PurchaseOrderFilterParams(
-        status=filter_status,
-        statuses=statuses,
-        currency=currency,
-        vendor_id=vendor_id,
-        date_from=date_from,
-        date_to=date_to,
-        delivery_date_from=delivery_date_from,
-        delivery_date_to=delivery_date_to,
-        search=search,
-    )
     return service.list_purchase_orders(params, filters)
 
 
@@ -183,16 +189,30 @@ def list_purchase_orders(
     "/counts",
     response_model=PurchaseOrderStatusCounts,
     summary="Get purchase-order status counts",
-    description="Per-status counts for the filter-tab bar badges.",
+    description="Counts for the filter tabs, within the list's other filters.",
     responses={
         200: {"description": "Counts by status"},
     },
 )
 def get_purchase_order_counts(
-    service: PurchaseOrderServiceDep,
-    currency: CurrencyFilter = None,
+    service: PurchaseOrderServiceDep, filters: PurchaseOrderFilters
 ) -> PurchaseOrderStatusCounts:
-    return service.get_status_counts(currency)
+    return service.get_status_counts(filters)
+
+
+@router.get(
+    "/totals",
+    summary="Get purchase-order totals",
+    description=(
+        "What the orders in the list come to, wait for approval and still have "
+        "to be billed, for each currency on its own. An order is a commitment "
+        "and nothing here is owed."
+    ),
+)
+def get_purchase_order_totals(
+    service: PurchaseOrderServiceDep, filters: PurchaseOrderFilters
+) -> list[PurchaseOrderTotals]:
+    return service.get_totals(filters)
 
 
 @router.get(
@@ -210,17 +230,7 @@ def get_purchase_order_counts(
 )
 async def export_purchase_orders_to_excel(
     service: PurchaseOrderServiceDep,
-    statuses: Annotated[
-        list[PurchaseOrderStatus] | None, Query(description=STATUSES_HELP)
-    ] = None,
-    currency: CurrencyFilter = None,
-    filter_status: Annotated[str | None, Query(alias="status")] = None,
-    vendor_id: Annotated[UUID | None, Query(alias="vendorId")] = None,
-    date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
-    date_to: Annotated[date | None, Query(alias="dateTo")] = None,
-    delivery_date_from: Annotated[date | None, Query(alias="deliveryDateFrom")] = None,
-    delivery_date_to: Annotated[date | None, Query(alias="deliveryDateTo")] = None,
-    search: Annotated[str | None, Query()] = None,
+    filters: PurchaseOrderFilters,
     include_line_items: Annotated[
         bool,
         Query(
@@ -234,18 +244,6 @@ async def export_purchase_orders_to_excel(
     from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
     from app.lib.config import settings
-
-    filters = PurchaseOrderFilterParams(
-        status=filter_status,
-        statuses=statuses,
-        currency=currency,
-        vendor_id=vendor_id,
-        date_from=date_from,
-        date_to=date_to,
-        delivery_date_from=delivery_date_from,
-        delivery_date_to=delivery_date_to,
-        search=search,
-    )
 
     # Batch-load full ORM rows; fetch one beyond the cap so truncation is
     # detectable, then trim to the cap for the workbook.
@@ -261,7 +259,7 @@ async def export_purchase_orders_to_excel(
     emit_event(
         PurchaseOrderEvent.PO_LIST_EXPORTED,
         {
-            "active_filter_tab": filter_status or "all",
+            "active_filter_tab": filters.status or "all",
             "row_count": len(purchase_orders),
         },
     )

@@ -68,6 +68,7 @@ from app.modules.purchase_orders.schemas import (
     PurchaseOrderReceive,
     PurchaseOrderStatusCounts,
     PurchaseOrderSummary,
+    PurchaseOrderTotals,
     PurchaseOrderUpdate,
 )
 from app.modules.vendors import billing as vendor_billing
@@ -453,6 +454,7 @@ class PurchaseOrderService(PurchaseDocumentService):
                 PurchaseOrder.line_sum(PurchaseOrderLineItem.quantity_received).label(
                     "quantity_received"
                 ),
+                PurchaseOrder.can_bill.label("can_bill"),
                 PurchaseOrder.is_recurring,
                 PurchaseOrder.created_at,
                 Vendor.vendor_name.label("vendor_name"),
@@ -490,14 +492,20 @@ class PurchaseOrderService(PurchaseDocumentService):
         """
         return PurchaseOrderExportQuery(self._db).list(filters, limit=limit)
 
+    def get_totals(
+        self, filters: PurchaseOrderFilterParams | None = None
+    ) -> list[PurchaseOrderTotals]:
+        """What the orders come to in each currency."""
+        return PurchaseOrderStatisticsRepository(self._db).totals(filters)
+
     def get_status_counts(
-        self, currency: str | None = None
+        self, filters: PurchaseOrderFilterParams | None = None
     ) -> PurchaseOrderStatusCounts:
         """Per-status counts for the filter-tab badges.
 
         Delegates to PurchaseOrderStatisticsRepository (single grouped query).
         """
-        return PurchaseOrderStatisticsRepository(self._db).status_counts(currency)
+        return PurchaseOrderStatisticsRepository(self._db).status_counts(filters)
 
     # APPROVAL
 

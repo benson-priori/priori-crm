@@ -26,4 +26,4 @@ A customer had one currency, and their balance and statement were kept in it. Sa
 ## Consequences
 - `GET /customers/{id}` returns `financial_summaries`, a list, instead of `financial_summary`. The customer list has `balances` beside `balance`. Statement figures moved into `sections`.
 - `customers.balance` used to add up every currency. The migration recomputes it for customers with an issued invoice in another one.
-- Vendors still have one currency.
+- Vendors still have one currency. Those from before that rule may still owe or have expenses in another one: what is owed to them is given per currency (`balances`), and their statement, PDF, Excel file and email take the same `?currency=`. Left out, it is the vendor's own, and only another currency is added to the number: `VST-0001-20261202-KES`.

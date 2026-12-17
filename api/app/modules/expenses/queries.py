@@ -5,8 +5,9 @@ Decomposes the read-heavy concerns out of ExpenseService:
 - ``apply_expense_filters``       — single source of truth for expense
   filtering, including the CANCELED-visibility rule, shared by
   the list view and the export so they can never drift.
-- ``ExpenseStatisticsRepository`` — the status-count and dashboard
-  statistics SQL.
+- ``ExpenseStatisticsRepository`` — the status counts, the totals and the
+  dashboard statistics SQL.
+- ``VendorPaymentQuery``          — the vendor payments and their totals.
 - ``ExpenseExportQuery``          — batch loading of full ORM rows for the
   Excel export.
 
@@ -21,14 +22,30 @@ from typing import Any
 
 from sqlalchemy import and_, case, func
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import (
+    Session,
+    contains_eager,
+    joinedload,
+    lazyload,
+    selectinload,
+)
 
 from app.common.exceptions import DatabaseException
+from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
 from app.constants.enums import ExpenseStatus
-from app.modules.expenses.models import Expense
-from app.modules.expenses.schemas import ExpenseFilterParams, ExpenseStatusCounts
+from app.modules.expenses.models import Expense, ExpensePayment
+from app.modules.expenses.schemas import (
+    ExpenseFilterParams,
+    ExpensePaymentResponse,
+    ExpenseSpending,
+    ExpenseStatusCounts,
+    ExpenseTotals,
+    VendorPayment,
+    VendorPaymentFilterParams,
+)
+from app.modules.invoices.schemas import PaymentTotal
 
 logger = logging.getLogger(__name__)
 
@@ -42,13 +59,17 @@ def apply_expense_filters(query, filters: ExpenseFilterParams | None):
     filter, on the filtered AND unfiltered paths. Callers must have
     joined Vendor.
     """
-    from app.modules.vendors.models import Vendor
-
     if filters and filters.wanted_statuses:
         status, _balance = Expense.as_of_columns(filters.as_of)
         query = query.filter(status.in_(filters.wanted_statuses))
     else:
         query = query.filter(Expense.is_posted)
+    return _narrowed(query, filters)
+
+
+def _narrowed(query, filters: ExpenseFilterParams | None):
+    """Every filter but the status, which the counts group by instead."""
+    from app.modules.vendors.models import Vendor
 
     if not filters:
         return query
@@ -95,8 +116,66 @@ class ExpenseStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
+    def _listed(self, filters: ExpenseFilterParams | None, *columns: Any):
+        """``columns`` of the expenses the list shows, by currency."""
+        query = (
+            self._db.query(Expense.currency, *columns)
+            .select_from(Expense)
+            .join(Expense.vendor)
+        )
+        query = apply_expense_filters(query, filters)
+        return query.group_by(Expense.currency).order_by(Expense.currency)
+
+    def totals(self, filters: ExpenseFilterParams | None = None) -> list[ExpenseTotals]:
+        """What is unpaid, overdue and in credit, per currency.
+
+        Credit on one expense never hides what is owed on another.
+        """
+        status, balance = Expense.as_of_columns(filters.as_of if filters else None)
+        owed = and_(Expense.is_posted, balance > 0)
+        overdue = status == ExpenseStatus.OVERDUE
+        credit = and_(Expense.is_posted, balance < 0)
+
+        def amount(column, condition):
+            return func.coalesce(func.sum(column).filter(condition), Decimal("0.00"))
+
+        try:
+            return [
+                ExpenseTotals(**row._asdict())
+                for row in self._listed(
+                    filters,
+                    amount(balance, owed).label("outstanding"),
+                    func.count().filter(owed).label("outstanding_count"),
+                    amount(balance, overdue).label("overdue"),
+                    func.count().filter(overdue).label("overdue_count"),
+                    amount(-balance, credit).label("credit"),
+                )
+            ]
+        except SQLAlchemyError as exc:
+            logger.exception("Database error totalling expenses")
+            raise DatabaseException("Failed to total the expenses") from exc
+
+    def spending(
+        self, filters: ExpenseFilterParams | None = None
+    ) -> list[ExpenseSpending]:
+        """What the expenses come to and what is paid of it, per currency."""
+        _status, balance = Expense.as_of_columns(filters.as_of if filters else None)
+        try:
+            return [
+                ExpenseSpending(**row._asdict())
+                for row in self._listed(
+                    filters,
+                    func.sum(Expense.total_due).label("total"),
+                    func.sum(Expense.total_due - balance).label("paid"),
+                    func.count().label("count"),
+                )
+            ]
+        except SQLAlchemyError as exc:
+            logger.exception("Database error adding up expenses")
+            raise DatabaseException("Failed to add up the expenses") from exc
+
     def status_counts(
-        self, as_of: date | None = None, currency: str | None = None
+        self, filters: ExpenseFilterParams | None = None
     ) -> ExpenseStatusCounts:
         """Counts for the filter-tab bar, by the status the list filters on.
 
@@ -104,15 +183,14 @@ class ExpenseStatisticsRepository:
         apart and left out of ``all``, as the unfiltered list leaves them out.
         """
         try:
-            status, _balance = Expense.as_of_columns(as_of)
+            status, _balance = Expense.as_of_columns(filters.as_of if filters else None)
             # Grouped by label: repeating the expression would give it other
             # bind parameters, which PostgreSQL treats as another expression.
             query = self._db.query(
                 status.label("shown_status"),
                 func.count(Expense.id).label("cnt"),
-            )
-            if currency:
-                query = query.filter(Expense.currency == currency)
+            ).join(Expense.vendor)
+            query = _narrowed(query, filters)
             counts: dict[str, int] = {
                 row.shown_status: row.cnt for row in query.group_by("shown_status")
             }
@@ -242,6 +320,94 @@ class ExpenseStatisticsRepository:
         except SQLAlchemyError as exc:
             logger.exception("Database error calculating expense statistics")
             raise DatabaseException("Failed to calculate statistics") from exc
+
+
+class VendorPaymentQuery:
+    """The payments made, on every expense or to one vendor."""
+
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    def page(
+        self, params: PaginationParams, filters: VendorPaymentFilterParams
+    ) -> PaginatedResponse[VendorPayment]:
+        """Newest first."""
+        query = self._filtered(self._db.query(ExpensePayment), filters).options(
+            contains_eager(ExpensePayment.expense).options(
+                lazyload("*"), contains_eager(Expense.vendor).lazyload("*")
+            )
+        )
+        total = query.count() if params.with_total else None
+        payments = (
+            query.order_by(
+                ExpensePayment.payment_date.desc(),
+                ExpensePayment.created_at.desc(),
+                ExpensePayment.id,
+            )
+            .offset(params.offset)
+            .limit(params.fetch_limit)
+            .all()
+        )
+        items = [
+            VendorPayment(
+                **ExpensePaymentResponse.model_validate(payment).model_dump(),
+                expense_reference=payment.expense.expense_reference,
+                vendor_reference=payment.expense.vendor_reference,
+                currency=payment.expense.currency,
+                vendor_id=payment.expense.vendor_id,
+                vendor_name=payment.expense.vendor.vendor_name,
+            )
+            for payment in payments
+        ]
+        return PaginatedResponse.create_from_window(
+            rows=items, params=params, total=total
+        )
+
+    def totals(self, filters: VendorPaymentFilterParams) -> list[PaymentTotal]:
+        """A total for each currency, never across them."""
+        rows = self._filtered(
+            self._db.query(
+                Expense.currency,
+                func.sum(ExpensePayment.amount),
+                func.count(ExpensePayment.id),
+            ).select_from(ExpensePayment),
+            filters,
+        )
+        return [
+            PaymentTotal(currency=currency, amount=amount, count=count)
+            for currency, amount, count in rows.group_by(Expense.currency).order_by(
+                Expense.currency
+            )
+        ]
+
+    @staticmethod
+    def _filtered(query, filters: VendorPaymentFilterParams):
+        from app.modules.vendors.models import Vendor
+
+        conditions = [Expense.is_posted]
+        if filters.vendor_id:
+            conditions.append(Expense.vendor_id == filters.vendor_id)
+        if filters.currency:
+            conditions.append(Expense.currency == filters.currency)
+        if filters.method:
+            conditions.append(ExpensePayment.payment_method == filters.method)
+        if filters.date_from:
+            conditions.append(ExpensePayment.payment_date >= filters.date_from)
+        if filters.date_to:
+            conditions.append(ExpensePayment.payment_date <= filters.date_to)
+        found = build_search_clause(
+            filters.search or "",
+            ExpensePayment.payment_number,
+            ExpensePayment.reference,
+            Expense.expense_reference,
+            Expense.vendor_reference,
+            Vendor.vendor_name,
+        )
+        if found is not None:
+            conditions.append(found)
+        return (
+            query.join(ExpensePayment.expense).join(Expense.vendor).filter(*conditions)
+        )
 
 
 class ExpenseExportQuery:

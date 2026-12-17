@@ -239,6 +239,27 @@ class ExpensePaymentResponse(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class VendorPayment(ExpensePaymentResponse):
+    """A payment in a list, with the expense it settled and who was paid."""
+
+    expense_reference: str
+    vendor_reference: str | None = None
+    currency: str
+    vendor_id: UUID
+    vendor_name: str
+
+
+class VendorPaymentFilterParams(BaseModel):
+    """What the vendor payments can be narrowed by."""
+
+    vendor_id: UUID | None = None
+    currency: CurrencyCode | None = None
+    method: PaymentMethod | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    search: str | None = None
+
+
 # EXPENSE REQUEST SCHEMAS
 
 
@@ -541,6 +562,26 @@ class ExpenseStatusCounts(BaseModel):
     paid: int = 0
     overdue: int = 0
     canceled: int = 0  # left out of `all`
+
+
+class ExpenseTotals(BaseModel):
+    """What is owed in one currency. Currencies are never added together."""
+
+    currency: str
+    outstanding: Decimal = Field(description="Owed to vendors")
+    outstanding_count: int
+    overdue: Decimal = Field(description="The part of it that is past due")
+    overdue_count: int
+    credit: Decimal = Field(description="Paid above what expenses came to")
+
+
+class ExpenseSpending(BaseModel):
+    """What was spent in one currency. Currencies are never added together."""
+
+    currency: str
+    total: Decimal
+    paid: Decimal
+    count: int
 
 
 class ExpenseStatisticsResponse(BaseModel):

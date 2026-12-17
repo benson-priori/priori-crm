@@ -569,6 +569,6 @@ class EmailOutboxService:
                 return pdf, account.statement_number
             case EmailedDocument.VENDOR_STATEMENT:
                 pdf, bills = VendorService(db).generate_statement_pdf(
-                    document_id, *period
+                    document_id, *period, currency=currency
                 )
                 return pdf, bills.statement_number

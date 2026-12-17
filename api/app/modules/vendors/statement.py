@@ -47,18 +47,23 @@ def vendor_statement(
     period_start: date | None = None,
     period_end: date | None = None,
     preset: StatementRange | None = None,
+    currency: str | None = None,
 ) -> VendorStatement:
-    """Statement of account for a vendor, in their currency only.
+    """Statement of account for a vendor in one currency, their own by default.
+
+    A vendor has one currency. Those from before that rule may have expenses
+    in another, and each currency is an account of its own.
 
     See ``resolve_statement_period`` for how the period is chosen.
     """
+    currency = currency or vendor.currency
+    on_statement = _on_statement(vendor, currency)
     start, end = resolve_statement_period(
         preset,
         period_start,
         period_end,
-        first_activity=lambda end: _first_activity(db, vendor, end),
+        first_activity=lambda end: _first_activity(db, vendor, on_statement, end),
     )
-    on_statement = _on_statement(vendor)
     expenses = {
         str(expense.id): expense
         for expense in db.query(Expense)
@@ -79,7 +84,7 @@ def vendor_statement(
         )
     }
     rows, totals = StatementGenerator.generate(
-        opening_balance=_balance_before(db, vendor, start),
+        opening_balance=_balance_before(db, on_statement, start),
         period_start=start,
         debits=[
             DebitEntry(
@@ -97,7 +102,7 @@ def vendor_statement(
             CreditEntry(
                 date=payment.payment_date,
                 description=(
-                    f"Payment Made — {vendor.currency} {payment.amount} "
+                    f"Payment Made — {currency} {payment.amount} "
                     f"for {payment.expense.expense_reference}"
                 ),
                 amount=payment.amount,
@@ -120,13 +125,19 @@ def vendor_statement(
         )
 
     position = open_position(
-        _expenses_as_of(db, vendor, end),
+        _expenses_as_of(db, on_statement, end),
         as_of=end,
         closing_balance=totals["balance_due"],
     )
     vendor_references = _vendor_references(db, position.outstanding)
     return VendorStatement(
-        statement_number=statement_number("VST", vendor.vendor_code, end),
+        statement_number=statement_number(
+            "VST",
+            vendor.vendor_code,
+            end,
+            None if currency == vendor.currency else currency,
+        ),
+        currency=currency,
         vendor=VendorResponse.model_validate(vendor),
         period_start=start,
         period_end=end,
@@ -156,12 +167,12 @@ def vendor_statement(
     )
 
 
-def _on_statement(vendor: Vendor) -> tuple[Any, ...]:
+def _on_statement(vendor: Vendor, currency: str) -> tuple[Any, ...]:
     """The expenses a statement counts, and so the payments on them."""
     return (
         Expense.vendor_id == vendor.id,
         Expense.is_posted,
-        Expense.currency == vendor.currency,
+        Expense.currency == currency,
     )
 
 
@@ -177,7 +188,9 @@ def _payment_summary(payment: ExpensePayment) -> str:
     return " · ".join(part for part in parts if part)
 
 
-def _expenses_as_of(db: Session, vendor: Vendor, as_of: date) -> list[OpenItem]:
+def _expenses_as_of(
+    db: Session, on_statement: tuple[Any, ...], as_of: date
+) -> list[OpenItem]:
     """Expenses with a balance, owed or in credit, on ``as_of``."""
     _, balance = Expense.as_of_columns(as_of)
     rows = db.query(
@@ -187,7 +200,7 @@ def _expenses_as_of(db: Session, vendor: Vendor, as_of: date) -> list[OpenItem]:
         Expense.due_date,
         Expense.total_due,
         balance.label("balance"),
-    ).filter(*_on_statement(vendor), Expense.expense_date <= as_of, balance != 0)
+    ).filter(*on_statement, Expense.expense_date <= as_of, balance != 0)
     return [
         OpenItem(
             source_id=str(row.id),
@@ -212,9 +225,10 @@ def _vendor_references(db: Session, items: list[OpenItem]) -> dict[str, str]:
     return {str(row.id): row.vendor_reference for row in rows}
 
 
-def _first_activity(db: Session, vendor: Vendor, end: date) -> date:
+def _first_activity(
+    db: Session, vendor: Vendor, on_statement: tuple[Any, ...], end: date
+) -> date:
     """First day with an entry, or the day the vendor was added."""
-    on_statement = _on_statement(vendor)
     days = (
         db.query(func.min(Expense.expense_date)).filter(*on_statement).scalar(),
         db.query(func.min(ExpensePayment.payment_date))
@@ -229,9 +243,8 @@ def _first_activity(db: Session, vendor: Vendor, end: date) -> date:
     return min(first, end)
 
 
-def _balance_before(db: Session, vendor: Vendor, day: date) -> Decimal:
+def _balance_before(db: Session, on_statement: tuple[Any, ...], day: date) -> Decimal:
     """Billed less paid on the statement's expenses, before ``day``."""
-    on_statement = _on_statement(vendor)
     billed = (
         db.query(func.sum(Expense.total_due))
         .filter(*on_statement, Expense.expense_date < day)

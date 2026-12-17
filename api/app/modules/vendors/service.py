@@ -11,7 +11,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import case, func, literal_column
+from sqlalchemy import func, literal_column
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from app.common.audit import record_audit_event
@@ -43,13 +43,13 @@ from app.common.statistics import status_counts
 from app.common.validators import validate_tax_pin
 from app.constants.enums import (
     Currency,
-    ExpenseStatus,
     PurchaseCategory,
     PurchaseOrderStatus,
     VendorStatus,
 )
 from app.modules.expenses.models import Expense, ExpensePayment
 from app.modules.purchase_orders.models import PurchaseOrder
+from app.modules.vendors import billing
 from app.modules.vendors.models import Vendor
 from app.modules.vendors.schemas import (
     ContactSearchResponse,
@@ -127,54 +127,6 @@ class VendorService(StateMachineMixin, ServiceBase):
             for model in (Expense, PurchaseOrder)
         )
 
-    def _compute_payables(
-        self, vendor_ids: list[uuid.UUID]
-    ) -> dict[uuid.UUID, dict[str, Decimal]]:
-        """What is owed, and overdue, on each vendor's expenses.
-
-        An overpaid expense owes nothing; its credit does not reduce what is
-        owed on the others here. The statement shows it as one line.
-        """
-        if not vendor_ids:
-            return {}
-        try:
-            rows = (
-                self._db.query(
-                    Expense.vendor_id,
-                    func.sum(Expense.balance_due),
-                    func.sum(
-                        case(
-                            (
-                                Expense.status == ExpenseStatus.OVERDUE,
-                                Expense.balance_due,
-                            ),
-                            else_=0,
-                        )
-                    ),
-                )
-                .filter(
-                    Expense.vendor_id.in_(vendor_ids),
-                    Expense.is_posted,
-                    Expense.balance_due > 0,
-                )
-                .group_by(Expense.vendor_id)
-                .all()
-            )
-        except SQLAlchemyError as e:
-            logger.exception("Error computing vendor payables")
-            raise DatabaseException("Failed to compute vendor payables") from e
-        return {
-            vendor_id: {
-                "total_unpaid": Decimal(str(unpaid)),
-                "overdue_total": Decimal(str(overdue)),
-            }
-            for vendor_id, unpaid, overdue in rows
-        }
-
-    def _compute_payables_for_vendor(self, vendor_id: uuid.UUID) -> dict[str, Decimal]:
-        nothing = {"total_unpaid": Decimal("0.00"), "overdue_total": Decimal("0.00")}
-        return self._compute_payables([vendor_id]).get(vendor_id, nothing)
-
     def _check_duplicate_email(
         self,
         email: str | None,
@@ -190,21 +142,19 @@ class VendorService(StateMachineMixin, ServiceBase):
             query = query.filter(Vendor.id != exclude_vendor_id)
         return query.first()
 
-    def _attach_payables(
-        self,
-        vendor: Vendor,
-        payables: dict[str, Decimal] | None = None,
-    ) -> Vendor:
-        """
-        Dynamically attach computed payables to the ORM model for serialization
-        by the router's VendorResponse schema.
-        """
-        if payables is None:
-            payables = self._compute_payables_for_vendor(vendor.id)
-
-        vendor.payables = payables["total_unpaid"]
-        vendor.total_unpaid = payables["total_unpaid"]
-        vendor.overdue_total = payables["overdue_total"]
+    def _attach_payables(self, vendor: Vendor) -> Vendor:
+        """Put what is owed on the vendor, for VendorResponse to read."""
+        try:
+            balances = billing.balances(self._db, vendor)[vendor.id]
+            used = billing.currencies_used(self._db, vendor)
+        except SQLAlchemyError as e:
+            logger.exception("Error computing vendor payables")
+            raise DatabaseException("Failed to compute vendor payables") from e
+        own = billing.own_balance(vendor, balances)
+        vendor.balances = balances
+        vendor.statement_currencies = used
+        vendor.payables = vendor.total_unpaid = own.unpaid
+        vendor.overdue_total = own.overdue
         return vendor
 
     # CREATE
@@ -248,6 +198,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                 vendor_name=data.vendor_name.strip(),
                 address=data.address,
                 email=data.email if data.email else None,
+                city=data.city,
                 country=data.country,
                 phone_primary=data.phone_primary,
                 phone_secondary=data.phone_secondary,
@@ -321,7 +272,10 @@ class VendorService(StateMachineMixin, ServiceBase):
 
             #  Apply filters
             if filters:
-                if filters.status:
+                if filters.status in ("owing", "overdue"):
+                    owed = billing.owed_vendor_ids(overdue=filters.status == "overdue")
+                    query = query.filter(Vendor.id.in_(owed))
+                elif filters.status:
                     query = query.filter(Vendor.status == filters.status)
 
                 if filters.category:
@@ -350,8 +304,7 @@ class VendorService(StateMachineMixin, ServiceBase):
             )
 
             # Batch payables lookup
-            vendor_ids = [v.id for v in vendors]
-            payables_map = self._compute_payables(vendor_ids)
+            balances = billing.balances(self._db, *vendors)
 
             items = [
                 VendorSummary(
@@ -363,9 +316,8 @@ class VendorService(StateMachineMixin, ServiceBase):
                     phone_primary=v.phone_primary,
                     status=v.status,
                     currency=v.currency,
-                    payables=payables_map.get(v.id, {}).get(
-                        "total_unpaid", Decimal("0.00")
-                    ),
+                    payables=billing.own_balance(v, balances[v.id]).unpaid,
+                    balances=balances[v.id],
                     created_at=v.created_at,
                 )
                 for v in vendors
@@ -401,12 +353,20 @@ class VendorService(StateMachineMixin, ServiceBase):
             Vendor.id,
             error_context="vendor",
         )
+        owing, overdue = (
+            self._db.query(Vendor.id)
+            .filter(Vendor.id.in_(billing.owed_vendor_ids(overdue=late)))
+            .count()
+            for late in (False, True)
+        )
         # `all` sums every returned status row rather than active + inactive,
         # so it stays correct if the status set ever expands.
         return VendorStatusCounts(
             all=sum(counts.values()),
             active=counts.get(VendorStatus.ACTIVE, 0),
             inactive=counts.get(VendorStatus.INACTIVE, 0),
+            owing=owing,
+            overdue=overdue,
         )
 
     def get_vendor_transactions(
@@ -512,11 +472,10 @@ class VendorService(StateMachineMixin, ServiceBase):
         """
         Return the payables summary
         """
-        vendor = self._get_vendor_or_404(vendor_id)
-        payables = self._compute_payables_for_vendor(vendor_id)
+        vendor = self.get_by_id(vendor_id)
         return VendorPayablesSummary(
-            total_unpaid=payables["total_unpaid"],
-            overdue_total=payables["overdue_total"],
+            total_unpaid=vendor.total_unpaid,
+            overdue_total=vendor.overdue_total,
             currency=vendor.currency,
         )
 
@@ -1225,11 +1184,14 @@ class VendorService(StateMachineMixin, ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> VendorStatement:
         """Statement of account for a vendor (see ``vendors/statement.py``)."""
         vendor = self.get_by_id(vendor_id)
         try:
-            return vendor_statement(self._db, vendor, period_start, period_end, preset)
+            return vendor_statement(
+                self._db, vendor, period_start, period_end, preset, currency
+            )
         except SQLAlchemyError as e:
             logger.exception("Error generating statement for vendor %s", vendor_id)
             raise DatabaseException("Failed to generate statement") from e
@@ -1240,9 +1202,12 @@ class VendorService(StateMachineMixin, ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> tuple[bytes, VendorStatement]:
         """The statement as a PDF, with its data."""
-        statement = self.generate_statement(vendor_id, period_start, period_end, preset)
+        statement = self.generate_statement(
+            vendor_id, period_start, period_end, preset, currency
+        )
         return render_pdf(self._db, statement), statement
 
     def statement_email_draft(
@@ -1251,10 +1216,13 @@ class VendorService(StateMachineMixin, ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> DocumentEmailDraft:
         """The statement's email as it would be sent now."""
         return self._statement_email(
-            self.generate_statement(vendor_id, period_start, period_end, preset)
+            self.generate_statement(
+                vendor_id, period_start, period_end, preset, currency
+            )
         )
 
     def send_statement(
@@ -1264,9 +1232,12 @@ class VendorService(StateMachineMixin, ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> SentEmail:
         """Email the statement to the vendor."""
-        statement = self.generate_statement(vendor_id, period_start, period_end, preset)
+        statement = self.generate_statement(
+            vendor_id, period_start, period_end, preset, currency
+        )
         return DocumentMailer(self._db, self.actor_id).send_statement(
             EmailedDocument.VENDOR_STATEMENT,
             self.get_by_id(vendor_id),
@@ -1274,6 +1245,7 @@ class VendorService(StateMachineMixin, ServiceBase):
             request,
             number=statement.statement_number,
             period=(statement.period_start, statement.period_end),
+            currency=statement.other_currency,
             who="vendor",
         )
 
@@ -1288,7 +1260,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                 period=(statement.period_start, statement.period_end),
                 sections=[
                     StatementTotals(
-                        currency=vendor.currency,
+                        currency=statement.currency,
                         opening=summary.opening_balance,
                         charged=summary.invoiced_amount,
                         paid=summary.amount_paid,
@@ -1309,12 +1281,15 @@ class VendorService(StateMachineMixin, ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> tuple[bytes, VendorStatement]:
         """The statement as an Excel workbook, with its data."""
         from app.common.excel import ExcelExporter
         from app.modules.owner.service import OwnerService
 
-        statement = self.generate_statement(vendor_id, period_start, period_end, preset)
+        statement = self.generate_statement(
+            vendor_id, period_start, period_end, preset, currency
+        )
         organisation = OwnerService(self._db).current_profile().full_name
         return (
             ExcelExporter().export_vendor_statement(statement, organisation),

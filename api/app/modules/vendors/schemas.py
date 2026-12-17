@@ -192,6 +192,14 @@ class VendorUpdate(VendorBase):
 # Vendor Response Schemas
 
 
+class VendorBalance(BaseModel):
+    """What is owed to a vendor in one currency. Never added to another."""
+
+    currency: str
+    unpaid: Decimal
+    overdue: Decimal = Field(description="The part of it that is past due")
+
+
 class VendorResponse(BaseModel):
     """
     Complete vendor responses
@@ -233,7 +241,8 @@ class VendorResponse(BaseModel):
     payables: Decimal = Field(
         default=Decimal("0.00"),
         description=(
-            "Still owed on the vendor's expenses. Purchase orders never count."
+            "Still owed on the vendor's expenses in their own currency. "
+            "Purchase orders never count."
         ),
     )
     total_unpaid: Decimal = Field(
@@ -243,6 +252,14 @@ class VendorResponse(BaseModel):
     overdue_total: Decimal = Field(
         default=Decimal("0.00"),
         description="The part of it that is past due.",
+    )
+    balances: list[VendorBalance] = Field(
+        default_factory=list,
+        description="What is owed in each currency, the vendor's own first",
+    )
+    statement_currencies: list[str] = Field(
+        default_factory=list,
+        description="Currencies the vendor has an account in, their own first",
     )
 
     model_config = {"from_attributes": True}
@@ -266,7 +283,13 @@ class VendorSummary(BaseModel):
     currency: str
 
     # Computed aggregate — injected by service
-    payables: Decimal = Field(default=Decimal("0.00"))
+    payables: Decimal = Field(
+        default=Decimal("0.00"), description="Owed in the vendor's own currency"
+    )
+    balances: list[VendorBalance] = Field(
+        default_factory=list,
+        description="What is owed in each currency, the vendor's own first",
+    )
 
     created_at: datetime
 
@@ -280,11 +303,13 @@ class VendorSummary(BaseModel):
 
 
 class VendorStatusCounts(BaseModel):
-    """Counts backing the All/Active/Inactive tabs."""
+    """Counts for the tabs. Owing and overdue vendors have a status too."""
 
     all: int = 0
     active: int = 0
     inactive: int = 0
+    owing: int = 0
+    overdue: int = 0
 
 
 # Payable statuses (expenses/bills) plus the purchase-order lifecycle
@@ -510,10 +535,14 @@ class OutstandingExpense(BaseModel):
 
 
 class VendorStatement(BaseModel):
-    """Complete vendor statement of account, in the vendor's currency only."""
+    """Complete vendor statement of account, in one currency."""
 
-    statement_number: str = Field(description="Computed, e.g. VST-0001-20261202")
+    statement_number: str = Field(
+        description="Computed, e.g. VST-0001-20261202. Ends with the currency "
+        "when that is not the vendor's own"
+    )
     vendor: "VendorResponse"
+    currency: str = Field(description="The vendor's own unless another was asked for")
     period_start: date
     period_end: date
     summary: VendorStatementSummary
@@ -538,11 +567,18 @@ class VendorStatement(BaseModel):
 
     model_config = {"from_attributes": True}
 
+    @property
+    def other_currency(self) -> str | None:
+        """The currency, when it is not the vendor's own."""
+        return None if self.currency == self.vendor.currency else self.currency
+
 
 class VendorFilterParams(BaseModel):
     """Query parameters for the vendor list endpoint."""
 
-    status: VendorStatus | None = Field(None, description="Filter by status.")
+    status: VendorStatus | Literal["owing", "overdue"] | None = Field(
+        None, description="A status, or the vendors something is owed to"
+    )
     category: PurchaseCategory | None = None
     search: str | None = Field(
         None,

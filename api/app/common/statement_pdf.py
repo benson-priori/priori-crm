@@ -233,7 +233,7 @@ def vendor_statement_pdf(
         show_payment_details=False,
         sections=[
             StatementSection(
-                currency=vendor.currency,
+                currency=statement.currency,
                 terms_days=vendor.payment_terms_days,
                 opening=statement.summary.opening_balance,
                 charged=statement.summary.invoiced_amount,

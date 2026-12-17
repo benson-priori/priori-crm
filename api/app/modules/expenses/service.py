@@ -46,6 +46,7 @@ from app.modules.expenses.models import (
 from app.modules.expenses.queries import (
     ExpenseExportQuery,
     ExpenseStatisticsRepository,
+    VendorPaymentQuery,
     apply_expense_filters,
 )
 from app.modules.expenses.schemas import (
@@ -54,10 +55,15 @@ from app.modules.expenses.schemas import (
     ExpenseFilterParams,
     ExpenseLineItemCreate,
     ExpensePaymentCreate,
+    ExpenseSpending,
     ExpenseStatusCounts,
     ExpenseSummary,
+    ExpenseTotals,
     ExpenseUpdate,
+    VendorPayment,
+    VendorPaymentFilterParams,
 )
+from app.modules.invoices.schemas import PaymentTotal
 from app.modules.purchase_orders import billing as order_billing
 from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.purchase_orders.schemas import PurchaseOrderBill
@@ -531,14 +537,36 @@ class ExpenseService(PurchaseDocumentService):
             filters, include_line_items=include_line_items, limit=limit
         )
 
+    def get_totals(
+        self, filters: ExpenseFilterParams | None = None
+    ) -> list[ExpenseTotals]:
+        """What is unpaid, overdue and in credit, per currency."""
+        return ExpenseStatisticsRepository(self._db).totals(filters)
+
+    def get_spending(
+        self, filters: ExpenseFilterParams | None = None
+    ) -> list[ExpenseSpending]:
+        """What the expenses come to and what is paid of it, per currency."""
+        return ExpenseStatisticsRepository(self._db).spending(filters)
+
+    def list_payments(
+        self, params: PaginationParams, filters: VendorPaymentFilterParams
+    ) -> PaginatedResponse[VendorPayment]:
+        """Payments on every expense, newest first."""
+        return VendorPaymentQuery(self._db).page(params, filters)
+
+    def payment_totals(self, filters: VendorPaymentFilterParams) -> list[PaymentTotal]:
+        """What those payments add up to, for each currency on its own."""
+        return VendorPaymentQuery(self._db).totals(filters)
+
     def get_status_counts(
-        self, as_of: date | None = None, currency: str | None = None
+        self, filters: ExpenseFilterParams | None = None
     ) -> ExpenseStatusCounts:
         """Status counts for the filter-tab bar.
 
         Delegates to ExpenseStatisticsRepository.
         """
-        return ExpenseStatisticsRepository(self._db).status_counts(as_of, currency)
+        return ExpenseStatisticsRepository(self._db).status_counts(filters)
 
     def get_statistics(
         self,

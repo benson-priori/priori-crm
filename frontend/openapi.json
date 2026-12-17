@@ -6285,6 +6285,37 @@
         "title": "ExpenseResponse",
         "type": "object"
       },
+      "ExpenseSpending": {
+        "description": "What was spent in one currency. Currencies are never added together.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "paid": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Paid",
+            "type": "string"
+          },
+          "total": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "total",
+          "paid",
+          "count"
+        ],
+        "title": "ExpenseSpending",
+        "type": "object"
+      },
       "ExpenseStatisticsResponse": {
         "description": "Aggregated statistics for dashboard display.",
         "properties": {
@@ -6547,6 +6578,51 @@
           "days_overdue"
         ],
         "title": "ExpenseSummary",
+        "type": "object"
+      },
+      "ExpenseTotals": {
+        "description": "What is owed in one currency. Currencies are never added together.",
+        "properties": {
+          "credit": {
+            "description": "Paid above what expenses came to",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Credit",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "outstanding": {
+            "description": "Owed to vendors",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Outstanding",
+            "type": "string"
+          },
+          "outstanding_count": {
+            "title": "Outstanding Count",
+            "type": "integer"
+          },
+          "overdue": {
+            "description": "The part of it that is past due",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue",
+            "type": "string"
+          },
+          "overdue_count": {
+            "title": "Overdue Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "outstanding",
+          "outstanding_count",
+          "overdue",
+          "overdue_count",
+          "credit"
+        ],
+        "title": "ExpenseTotals",
         "type": "object"
       },
       "ExpenseUpdate": {
@@ -10598,6 +10674,26 @@
         "title": "PaginatedResponse[TaxTransaction]",
         "type": "object"
       },
+      "PaginatedResponse_VendorPayment_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/VendorPayment"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[VendorPayment]",
+        "type": "object"
+      },
       "PaginatedResponse_VendorSummary_": {
         "properties": {
           "items": {
@@ -13376,6 +13472,11 @@
             "title": "Billed Total",
             "type": "string"
           },
+          "can_bill": {
+            "description": "Something can be turned into an expense now",
+            "title": "Can Bill",
+            "type": "boolean"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -13483,10 +13584,61 @@
           "billed_total",
           "quantity_ordered",
           "quantity_received",
+          "can_bill",
           "is_recurring",
           "created_at"
         ],
         "title": "PurchaseOrderSummary",
+        "type": "object"
+      },
+      "PurchaseOrderTotals": {
+        "description": "The orders in one currency. Currencies are never added together.",
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "pending": {
+            "description": "Waiting for approval",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Pending",
+            "type": "string"
+          },
+          "pending_count": {
+            "title": "Pending Count",
+            "type": "integer"
+          },
+          "total": {
+            "description": "Every order that is not cancelled",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Total",
+            "type": "string"
+          },
+          "unbilled": {
+            "description": "The part of approved orders that no expense bills yet",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Unbilled",
+            "type": "string"
+          },
+          "unbilled_count": {
+            "title": "Unbilled Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "currency",
+          "total",
+          "count",
+          "pending",
+          "pending_count",
+          "unbilled",
+          "unbilled_count"
+        ],
+        "title": "PurchaseOrderTotals",
         "type": "object"
       },
       "PurchaseOrderUpdate": {
@@ -18447,6 +18599,33 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "VendorBalance": {
+        "description": "What is owed to a vendor in one currency. Never added to another.",
+        "properties": {
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "overdue": {
+            "description": "The part of it that is past due",
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Overdue",
+            "type": "string"
+          },
+          "unpaid": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Unpaid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "unpaid",
+          "overdue"
+        ],
+        "title": "VendorBalance",
+        "type": "object"
+      },
       "VendorCardItem": {
         "description": "A single transaction row inside a vendor detail card.",
         "properties": {
@@ -18912,6 +19091,179 @@
         "title": "VendorPayablesSummary",
         "type": "object"
       },
+      "VendorPayment": {
+        "description": "A payment in a list, with the expense it settled and who was paid.",
+        "properties": {
+          "amount": {
+            "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+            "title": "Amount",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "exchange_rate": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exchange Rate"
+          },
+          "expense_id": {
+            "format": "uuid",
+            "title": "Expense Id",
+            "type": "string"
+          },
+          "expense_reference": {
+            "title": "Expense Reference",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "invoice_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoice Number"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "original_amount": {
+            "anyOf": [
+              {
+                "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Amount"
+          },
+          "original_currency": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Currency"
+          },
+          "payment_date": {
+            "format": "date",
+            "title": "Payment Date",
+            "type": "string"
+          },
+          "payment_method": {
+            "title": "Payment Method",
+            "type": "string"
+          },
+          "payment_number": {
+            "title": "Payment Number",
+            "type": "string"
+          },
+          "recorded_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded By"
+          },
+          "reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reference"
+          },
+          "vendor_id": {
+            "format": "uuid",
+            "title": "Vendor Id",
+            "type": "string"
+          },
+          "vendor_name": {
+            "title": "Vendor Name",
+            "type": "string"
+          },
+          "vendor_reference": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Reference"
+          }
+        },
+        "required": [
+          "id",
+          "expense_id",
+          "payment_number",
+          "amount",
+          "payment_date",
+          "payment_method",
+          "created_at",
+          "expense_reference",
+          "currency",
+          "vendor_id",
+          "vendor_name"
+        ],
+        "title": "VendorPayment",
+        "type": "object"
+      },
       "VendorResponse": {
         "description": "Complete vendor responses",
         "properties": {
@@ -18925,6 +19277,14 @@
               }
             ],
             "title": "Address"
+          },
+          "balances": {
+            "description": "What is owed in each currency, the vendor's own first",
+            "items": {
+              "$ref": "#/components/schemas/VendorBalance"
+            },
+            "title": "Balances",
+            "type": "array"
           },
           "category": {
             "title": "Category",
@@ -19026,7 +19386,7 @@
           },
           "payables": {
             "default": "0.00",
-            "description": "Still owed on the vendor's expenses. Purchase orders never count.",
+            "description": "Still owed on the vendor's expenses in their own currency. Purchase orders never count.",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Payables",
             "type": "string"
@@ -19063,6 +19423,14 @@
               }
             ],
             "title": "Phone Secondary"
+          },
+          "statement_currencies": {
+            "description": "Currencies the vendor has an account in, their own first",
+            "items": {
+              "type": "string"
+            },
+            "title": "Statement Currencies",
+            "type": "array"
           },
           "status": {
             "title": "Status",
@@ -19154,10 +19522,15 @@
         "type": "object"
       },
       "VendorStatement": {
-        "description": "Complete vendor statement of account, in the vendor's currency only.",
+        "description": "Complete vendor statement of account, in one currency.",
         "properties": {
           "ageing": {
             "$ref": "#/components/schemas/StatementAgeing"
+          },
+          "currency": {
+            "description": "The vendor's own unless another was asked for",
+            "title": "Currency",
+            "type": "string"
           },
           "generated_at": {
             "format": "date-time",
@@ -19204,7 +19577,7 @@
             "type": "string"
           },
           "statement_number": {
-            "description": "Computed, e.g. VST-0001-20261202",
+            "description": "Computed, e.g. VST-0001-20261202. Ends with the currency when that is not the vendor's own",
             "title": "Statement Number",
             "type": "string"
           },
@@ -19231,6 +19604,7 @@
         "required": [
           "statement_number",
           "vendor",
+          "currency",
           "period_start",
           "period_end",
           "summary",
@@ -19398,7 +19772,7 @@
         "type": "object"
       },
       "VendorStatusCounts": {
-        "description": "Counts backing the All/Active/Inactive tabs.",
+        "description": "Counts for the tabs. Owing and overdue vendors have a status too.",
         "properties": {
           "active": {
             "default": 0,
@@ -19413,6 +19787,16 @@
           "inactive": {
             "default": 0,
             "title": "Inactive",
+            "type": "integer"
+          },
+          "overdue": {
+            "default": 0,
+            "title": "Overdue",
+            "type": "integer"
+          },
+          "owing": {
+            "default": 0,
+            "title": "Owing",
             "type": "integer"
           }
         },
@@ -19881,6 +20265,14 @@
       "app__modules__vendors__schemas__VendorSummary": {
         "description": "Lightweight vendor row for the list view data table.\n\nExcludes verbose contact fields to keep list payloads small.\nThe `payables` aggregate is included because it is a visible column.",
         "properties": {
+          "balances": {
+            "description": "What is owed in each currency, the vendor's own first",
+            "items": {
+              "$ref": "#/components/schemas/VendorBalance"
+            },
+            "title": "Balances",
+            "type": "array"
+          },
           "category": {
             "title": "Category",
             "type": "string"
@@ -19918,6 +20310,7 @@
           },
           "payables": {
             "default": "0.00",
+            "description": "Owed in the vendor's own currency",
             "pattern": "^(?!^[-+.]*$)[+-]?0*\\d*\\.?\\d*$",
             "title": "Payables",
             "type": "string"
@@ -23300,46 +23693,6 @@
         "operationId": "list_expenses_api_v1_expenses_get",
         "parameters": [
           {
-            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
-            "in": "query",
-            "name": "statuses",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "$ref": "#/components/schemas/ExpenseStatus"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
-              "title": "Statuses"
-            }
-          },
-          {
-            "description": "Only documents in this currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only documents in this currency",
-              "title": "Currency"
-            }
-          },
-          {
             "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
@@ -23367,21 +23720,73 @@
             }
           },
           {
-            "description": "pending | partial | paid | overdue | canceled",
+            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "$ref": "#/components/schemas/ExpenseStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "pending | partial | paid | overdue | canceled",
-              "title": "Status"
+              "description": "Only documents in this currency",
+              "title": "Currency"
             }
           },
           {
@@ -23401,118 +23806,6 @@
               ],
               "description": "Filter by vendor ID",
               "title": "Vendorid"
-            }
-          },
-          {
-            "description": "expense_date >= this value",
-            "in": "query",
-            "name": "dateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "expense_date >= this value",
-              "title": "Datefrom"
-            }
-          },
-          {
-            "description": "expense_date <= this value",
-            "in": "query",
-            "name": "dateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "expense_date <= this value",
-              "title": "Dateto"
-            }
-          },
-          {
-            "description": "due_date >= this value",
-            "in": "query",
-            "name": "dueDateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "due_date >= this value",
-              "title": "Duedatefrom"
-            }
-          },
-          {
-            "description": "due_date <= this value",
-            "in": "query",
-            "name": "dueDateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "due_date <= this value",
-              "title": "Duedateto"
-            }
-          },
-          {
-            "description": "Filter by recurring flag",
-            "in": "query",
-            "name": "isRecurring",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Filter by recurring flag",
-              "title": "Isrecurring"
-            }
-          },
-          {
-            "description": "Search number, reference, description, vendor or vendor invoice number",
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Search number, reference, description, vendor or vendor invoice number",
-              "title": "Search"
             }
           },
           {
@@ -23551,6 +23844,119 @@
             }
           },
           {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Filter by recurring flag",
+            "in": "query",
+            "name": "isRecurring",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by recurring flag",
+              "title": "Isrecurring"
+            }
+          },
+          {
+            "description": "Search number, reference, description, vendor or vendor invoice number",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, description, vendor or vendor invoice number",
+              "title": "Search"
+            }
+          },
+          {
             "description": "Work out status and balance on this date",
             "in": "query",
             "name": "asOf",
@@ -23567,18 +23973,6 @@
               ],
               "description": "Work out status and balance on this date",
               "title": "Asof"
-            }
-          },
-          {
-            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-            "in": "query",
-            "name": "withTotal",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-              "title": "Withtotal",
-              "type": "boolean"
             }
           }
         ],
@@ -23796,9 +24190,48 @@
     },
     "/api/v1/expenses/counts": {
       "get": {
-        "description": "Status counts for the filter-tab bar. Every expense counts once, under the status it shows on the date asked.",
+        "description": "Status counts for the filter-tab bar, within the list's other filters. Every expense counts once, under the status it shows on the date asked.",
         "operationId": "get_expense_counts_api_v1_expenses_counts_get",
         "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ExpenseStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
           {
             "description": "Only documents in this currency",
             "in": "query",
@@ -23819,6 +24252,174 @@
             }
           },
           {
+            "description": "Filter by vendor ID",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by vendor ID",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Expenses billing this order",
+            "in": "query",
+            "name": "purchaseOrderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expenses billing this order",
+              "title": "Purchaseorderid"
+            }
+          },
+          {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Filter by recurring flag",
+            "in": "query",
+            "name": "isRecurring",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by recurring flag",
+              "title": "Isrecurring"
+            }
+          },
+          {
+            "description": "Search number, reference, description, vendor or vendor invoice number",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, description, vendor or vendor invoice number",
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Work out status and balance on this date",
             "in": "query",
             "name": "asOf",
             "required": false,
@@ -23832,6 +24433,7 @@
                   "type": "null"
                 }
               ],
+              "description": "Work out status and balance on this date",
               "title": "Asof"
             }
           }
@@ -23875,6 +24477,18 @@
         "operationId": "export_expenses_to_excel_api_v1_expenses_export_excel_get",
         "parameters": [
           {
+            "description": "Include line items in a separate sheet",
+            "in": "query",
+            "name": "includeLineItems",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include line items in a separate sheet",
+              "title": "Includelineitems",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
             "in": "query",
             "name": "statuses",
@@ -23893,6 +24507,24 @@
               ],
               "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
               "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ExpenseStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
             }
           },
           {
@@ -23915,22 +24547,7 @@
             }
           },
           {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
+            "description": "Filter by vendor ID",
             "in": "query",
             "name": "vendorId",
             "required": false,
@@ -23944,73 +24561,8 @@
                   "type": "null"
                 }
               ],
+              "description": "Filter by vendor ID",
               "title": "Vendorid"
-            }
-          },
-          {
-            "in": "query",
-            "name": "dateFrom",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Datefrom"
-            }
-          },
-          {
-            "in": "query",
-            "name": "dateTo",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "format": "date",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Dateto"
-            }
-          },
-          {
-            "in": "query",
-            "name": "isRecurring",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "boolean"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Isrecurring"
-            }
-          },
-          {
-            "in": "query",
-            "name": "search",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Search"
             }
           },
           {
@@ -24049,6 +24601,119 @@
             }
           },
           {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Filter by recurring flag",
+            "in": "query",
+            "name": "isRecurring",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by recurring flag",
+              "title": "Isrecurring"
+            }
+          },
+          {
+            "description": "Search number, reference, description, vendor or vendor invoice number",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, description, vendor or vendor invoice number",
+              "title": "Search"
+            }
+          },
+          {
             "description": "Work out status and balance on this date",
             "in": "query",
             "name": "asOf",
@@ -24065,18 +24730,6 @@
               ],
               "description": "Work out status and balance on this date",
               "title": "Asof"
-            }
-          },
-          {
-            "description": "Include line items in a separate sheet",
-            "in": "query",
-            "name": "includeLineItems",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Include line items in a separate sheet",
-              "title": "Includelineitems",
-              "type": "boolean"
             }
           }
         ],
@@ -24163,6 +24816,634 @@
         ]
       }
     },
+    "/api/v1/expenses/payments": {
+      "get": {
+        "description": "Payments on every expense, newest first.",
+        "operationId": "list_vendor_payments_api_v1_expenses_payments_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include total/total_pages",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include total/total_pages",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vendorid"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "method",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PaymentMethod"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            }
+          },
+          {
+            "description": "Paid on or after this date",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or after this date",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Paid on or before this date",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or before this date",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Search payment number, reference, expense or vendor name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search payment number, reference, expense or vendor name",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_VendorPayment_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List vendor payments",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/payments/totals": {
+      "get": {
+        "description": "What the payments in the list add up to, for each currency on its own. For managers and admins: it is the cash that went out.",
+        "operationId": "get_vendor_payment_totals_api_v1_expenses_payments_totals_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Vendorid"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "in": "query",
+            "name": "method",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PaymentMethod"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Method"
+            }
+          },
+          {
+            "description": "Paid on or after this date",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or after this date",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Paid on or before this date",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Paid on or before this date",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Search payment number, reference, expense or vendor name",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search payment number, reference, expense or vendor name",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PaymentTotal"
+                  },
+                  "title": "Response Get Vendor Payment Totals Api V1 Expenses Payments Totals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Total vendor payments",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/spending": {
+      "get": {
+        "description": "What the expenses in the list come to and what is paid of it, for each currency on its own. For managers and admins.",
+        "operationId": "get_expense_spending_api_v1_expenses_spending_get",
+        "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ExpenseStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by vendor ID",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by vendor ID",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Expenses billing this order",
+            "in": "query",
+            "name": "purchaseOrderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expenses billing this order",
+              "title": "Purchaseorderid"
+            }
+          },
+          {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Filter by recurring flag",
+            "in": "query",
+            "name": "isRecurring",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by recurring flag",
+              "title": "Isrecurring"
+            }
+          },
+          {
+            "description": "Search number, reference, description, vendor or vendor invoice number",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, description, vendor or vendor invoice number",
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Work out status and balance on this date",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date",
+              "title": "Asof"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseSpending"
+                  },
+                  "title": "Response Get Expense Spending Api V1 Expenses Spending Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What was spent",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
     "/api/v1/expenses/stats/summary": {
       "get": {
         "description": "Aggregated payables statistics for dashboard display. Defaults to the current calendar month.",
@@ -24231,6 +25512,293 @@
           }
         ],
         "summary": "Get expense statistics",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/totals": {
+      "get": {
+        "description": "What is unpaid, overdue and in credit on the expenses in the list, for each currency on its own.",
+        "operationId": "get_expense_totals_api_v1_expenses_totals_get",
+        "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/ExpenseStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by vendor ID",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by vendor ID",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseCategory"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Category"
+            }
+          },
+          {
+            "description": "Expenses billing this order",
+            "in": "query",
+            "name": "purchaseOrderId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Expenses billing this order",
+              "title": "Purchaseorderid"
+            }
+          },
+          {
+            "description": "Dated on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Dated on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Dated on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due on or after this",
+            "in": "query",
+            "name": "dueDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or after this",
+              "title": "Duedatefrom"
+            }
+          },
+          {
+            "description": "Due on or before this",
+            "in": "query",
+            "name": "dueDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due on or before this",
+              "title": "Duedateto"
+            }
+          },
+          {
+            "description": "Filter by recurring flag",
+            "in": "query",
+            "name": "isRecurring",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by recurring flag",
+              "title": "Isrecurring"
+            }
+          },
+          {
+            "description": "Search number, reference, description, vendor or vendor invoice number",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, description, vendor or vendor invoice number",
+              "title": "Search"
+            }
+          },
+          {
+            "description": "Work out status and balance on this date",
+            "in": "query",
+            "name": "asOf",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Work out status and balance on this date",
+              "title": "Asof"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ExpenseTotals"
+                  },
+                  "title": "Response Get Expense Totals Api V1 Expenses Totals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What is owed on expenses",
         "tags": [
           "Expenses"
         ]
@@ -30269,46 +31837,6 @@
         "operationId": "list_purchase_orders_api_v1_purchase_orders_get",
         "parameters": [
           {
-            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
-            "in": "query",
-            "name": "statuses",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "items": {
-                    "$ref": "#/components/schemas/PurchaseOrderStatus"
-                  },
-                  "type": "array"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
-              "title": "Statuses"
-            }
-          },
-          {
-            "description": "Only documents in this currency",
-            "in": "query",
-            "name": "currency",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "pattern": "^[A-Z]{3}$",
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Only documents in this currency",
-              "title": "Currency"
-            }
-          },
-          {
             "description": "Page number (1-indexed)",
             "in": "query",
             "name": "page",
@@ -30336,21 +31864,73 @@
             }
           },
           {
-            "description": "draft | pending | approved | sent | partial | received | canceled",
+            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/PurchaseOrderStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
             "in": "query",
             "name": "status",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "$ref": "#/components/schemas/PurchaseOrderStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
-              "description": "draft | pending | approved | sent | partial | received | canceled",
-              "title": "Status"
+              "description": "Only documents in this currency",
+              "title": "Currency"
             }
           },
           {
@@ -30373,7 +31953,7 @@
             }
           },
           {
-            "description": "order_date >= this value",
+            "description": "Ordered on or after this",
             "in": "query",
             "name": "dateFrom",
             "required": false,
@@ -30387,12 +31967,12 @@
                   "type": "null"
                 }
               ],
-              "description": "order_date >= this value",
+              "description": "Ordered on or after this",
               "title": "Datefrom"
             }
           },
           {
-            "description": "order_date <= this value",
+            "description": "Ordered on or before this",
             "in": "query",
             "name": "dateTo",
             "required": false,
@@ -30406,12 +31986,12 @@
                   "type": "null"
                 }
               ],
-              "description": "order_date <= this value",
+              "description": "Ordered on or before this",
               "title": "Dateto"
             }
           },
           {
-            "description": "delivery_date >= this value",
+            "description": "Due from this date",
             "in": "query",
             "name": "deliveryDateFrom",
             "required": false,
@@ -30425,12 +32005,12 @@
                   "type": "null"
                 }
               ],
-              "description": "delivery_date >= this value",
+              "description": "Due from this date",
               "title": "Deliverydatefrom"
             }
           },
           {
-            "description": "delivery_date <= this value",
+            "description": "Due up to this date",
             "in": "query",
             "name": "deliveryDateTo",
             "required": false,
@@ -30444,7 +32024,7 @@
                   "type": "null"
                 }
               ],
-              "description": "delivery_date <= this value",
+              "description": "Due up to this date",
               "title": "Deliverydateto"
             }
           },
@@ -30456,6 +32036,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 100,
                   "type": "string"
                 },
                 {
@@ -30464,18 +32045,6 @@
               ],
               "description": "Search number, reference, vendor quote number or vendor",
               "title": "Search"
-            }
-          },
-          {
-            "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-            "in": "query",
-            "name": "withTotal",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Include total/total_pages (runs a COUNT(*); off by default)",
-              "title": "Withtotal",
-              "type": "boolean"
             }
           }
         ],
@@ -30694,9 +32263,48 @@
     },
     "/api/v1/purchase-orders/counts": {
       "get": {
-        "description": "Per-status counts for the filter-tab bar badges.",
+        "description": "Counts for the filter tabs, within the list's other filters.",
         "operationId": "get_purchase_order_counts_api_v1_purchase_orders_counts_get",
         "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/PurchaseOrderStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseOrderStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
           {
             "description": "Only documents in this currency",
             "in": "query",
@@ -30714,6 +32322,120 @@
               ],
               "description": "Only documents in this currency",
               "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by vendor ID",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by vendor ID",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "description": "Ordered on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ordered on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Ordered on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ordered on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due from this date",
+            "in": "query",
+            "name": "deliveryDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due from this date",
+              "title": "Deliverydatefrom"
+            }
+          },
+          {
+            "description": "Due up to this date",
+            "in": "query",
+            "name": "deliveryDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due up to this date",
+              "title": "Deliverydateto"
+            }
+          },
+          {
+            "description": "Search number, reference, vendor quote number or vendor",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, vendor quote number or vendor",
+              "title": "Search"
             }
           }
         ],
@@ -30756,6 +32478,18 @@
         "operationId": "export_purchase_orders_to_excel_api_v1_purchase_orders_export_excel_get",
         "parameters": [
           {
+            "description": "Include line items in a separate sheet",
+            "in": "query",
+            "name": "includeLineItems",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include line items in a separate sheet",
+              "title": "Includelineitems",
+              "type": "boolean"
+            }
+          },
+          {
             "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
             "in": "query",
             "name": "statuses",
@@ -30774,6 +32508,24 @@
               ],
               "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
               "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseOrderStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
             }
           },
           {
@@ -30796,22 +32548,7 @@
             }
           },
           {
-            "in": "query",
-            "name": "status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Status"
-            }
-          },
-          {
+            "description": "Filter by vendor ID",
             "in": "query",
             "name": "vendorId",
             "required": false,
@@ -30825,10 +32562,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Filter by vendor ID",
               "title": "Vendorid"
             }
           },
           {
+            "description": "Ordered on or after this",
             "in": "query",
             "name": "dateFrom",
             "required": false,
@@ -30842,10 +32581,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Ordered on or after this",
               "title": "Datefrom"
             }
           },
           {
+            "description": "Ordered on or before this",
             "in": "query",
             "name": "dateTo",
             "required": false,
@@ -30859,10 +32600,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Ordered on or before this",
               "title": "Dateto"
             }
           },
           {
+            "description": "Due from this date",
             "in": "query",
             "name": "deliveryDateFrom",
             "required": false,
@@ -30876,10 +32619,12 @@
                   "type": "null"
                 }
               ],
+              "description": "Due from this date",
               "title": "Deliverydatefrom"
             }
           },
           {
+            "description": "Due up to this date",
             "in": "query",
             "name": "deliveryDateTo",
             "required": false,
@@ -30893,35 +32638,27 @@
                   "type": "null"
                 }
               ],
+              "description": "Due up to this date",
               "title": "Deliverydateto"
             }
           },
           {
+            "description": "Search number, reference, vendor quote number or vendor",
             "in": "query",
             "name": "search",
             "required": false,
             "schema": {
               "anyOf": [
                 {
+                  "maxLength": 100,
                   "type": "string"
                 },
                 {
                   "type": "null"
                 }
               ],
+              "description": "Search number, reference, vendor quote number or vendor",
               "title": "Search"
-            }
-          },
-          {
-            "description": "Include line items in a separate sheet",
-            "in": "query",
-            "name": "includeLineItems",
-            "required": false,
-            "schema": {
-              "default": false,
-              "description": "Include line items in a separate sheet",
-              "title": "Includelineitems",
-              "type": "boolean"
             }
           }
         ],
@@ -31003,6 +32740,221 @@
           }
         ],
         "summary": "Get purchase order by number",
+        "tags": [
+          "Purchase Orders"
+        ]
+      }
+    },
+    "/api/v1/purchase-orders/totals": {
+      "get": {
+        "description": "What the orders in the list come to, wait for approval and still have to be billed, for each currency on its own. An order is a commitment and nothing here is owed.",
+        "operationId": "get_purchase_order_totals_api_v1_purchase_orders_totals_get",
+        "parameters": [
+          {
+            "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+            "in": "query",
+            "name": "statuses",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "items": {
+                    "$ref": "#/components/schemas/PurchaseOrderStatus"
+                  },
+                  "type": "array"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Any of several statuses (repeat the parameter); takes precedence over `status`",
+              "title": "Statuses"
+            }
+          },
+          {
+            "description": "Filter by status",
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/PurchaseOrderStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by status",
+              "title": "Status"
+            }
+          },
+          {
+            "description": "Only documents in this currency",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only documents in this currency",
+              "title": "Currency"
+            }
+          },
+          {
+            "description": "Filter by vendor ID",
+            "in": "query",
+            "name": "vendorId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filter by vendor ID",
+              "title": "Vendorid"
+            }
+          },
+          {
+            "description": "Ordered on or after this",
+            "in": "query",
+            "name": "dateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ordered on or after this",
+              "title": "Datefrom"
+            }
+          },
+          {
+            "description": "Ordered on or before this",
+            "in": "query",
+            "name": "dateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ordered on or before this",
+              "title": "Dateto"
+            }
+          },
+          {
+            "description": "Due from this date",
+            "in": "query",
+            "name": "deliveryDateFrom",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due from this date",
+              "title": "Deliverydatefrom"
+            }
+          },
+          {
+            "description": "Due up to this date",
+            "in": "query",
+            "name": "deliveryDateTo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Due up to this date",
+              "title": "Deliverydateto"
+            }
+          },
+          {
+            "description": "Search number, reference, vendor quote number or vendor",
+            "in": "query",
+            "name": "search",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 100,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search number, reference, vendor quote number or vendor",
+              "title": "Search"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PurchaseOrderTotals"
+                  },
+                  "title": "Response Get Purchase Order Totals Api V1 Purchase Orders Totals Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get purchase-order totals",
         "tags": [
           "Purchase Orders"
         ]
@@ -39986,7 +41938,7 @@
             }
           },
           {
-            "description": "Filter by status: 'active' | 'inactive'. Omit for all.",
+            "description": "Filter: all, active, inactive, owing (an unpaid expense) or overdue (an overdue expense)",
             "in": "query",
             "name": "status",
             "required": false,
@@ -39999,7 +41951,7 @@
                   "type": "null"
                 }
               ],
-              "description": "Filter by status: 'active' | 'inactive'. Omit for all.",
+              "description": "Filter: all, active, inactive, owing (an unpaid expense) or overdue (an overdue expense)",
               "title": "Status"
             }
           },
@@ -40277,7 +42229,7 @@
     },
     "/api/v1/vendors/counts": {
       "get": {
-        "description": "Returns counts for each filter tab: All, Active, Inactive. Used to render the live-updating counts in the tab bar",
+        "description": "Returns counts for each filter tab: all, active, inactive, owing, overdue. Used to render the live-updating counts in the tab bar",
         "operationId": "get_vendor_counts_api_v1_vendors_counts_get",
         "responses": {
           "200": {
@@ -41166,7 +43118,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement": {
       "get": {
-        "description": "Statement of account for a period (the last 12 months by default): every expense and payment with a running balance, the expenses still unpaid on the last day, their ageing, and whether the two agree. Purchase orders are commitments and never appear.",
+        "description": "Statement of account for a period (the last 12 months by default): every expense and payment with a running balance, the expenses still unpaid on the last day, their ageing, and whether the two agree. Purchase orders are commitments and never appear. It is in the vendor's own currency, or in `currency` for expenses from before they had one.",
         "operationId": "get_vendor_statement_api_v1_vendors__vendor_id__statement_get",
         "parameters": [
           {
@@ -41233,6 +43185,25 @@
               ],
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
+            }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
             }
           }
         ],
@@ -41341,6 +43312,25 @@
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
             }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -41381,7 +43371,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement/excel": {
       "get": {
-        "description": "The statement as an .xlsx workbook: summary, account activity and unpaid bills. Same period parameters as the statement.",
+        "description": "The statement as an .xlsx workbook: summary, account activity and unpaid bills. Same parameters as the statement.",
         "operationId": "export_vendor_statement_excel_api_v1_vendors__vendor_id__statement_excel_get",
         "parameters": [
           {
@@ -41449,6 +43439,25 @@
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
             }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -41488,7 +43497,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement/pdf": {
       "get": {
-        "description": "The statement as an A4 document with the organisation's current branding. Same period parameters as the statement; the file is named after the statement number.",
+        "description": "The statement as an A4 document with the organisation's current branding. Same parameters as the statement; the file is named after the statement number.",
         "operationId": "download_vendor_statement_pdf_api_v1_vendors__vendor_id__statement_pdf_get",
         "parameters": [
           {
@@ -41556,6 +43565,25 @@
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
             }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -41598,7 +43626,7 @@
     },
     "/api/v1/vendors/{vendor_id}/statement/send": {
       "post": {
-        "description": "Sends the statement as a PDF, for the same period parameters as the statement. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
+        "description": "Sends the statement as a PDF, for the same parameters as the statement. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
         "operationId": "send_vendor_statement_api_v1_vendors__vendor_id__statement_send_post",
         "parameters": [
           {
@@ -41665,6 +43693,25 @@
               ],
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
+            }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
             }
           }
         ],

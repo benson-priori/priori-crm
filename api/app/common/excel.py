@@ -551,7 +551,7 @@ class ExcelExporter:
         write("Account", vendor.vendor_code)
         write("Statement no.", statement.statement_number)
         write("Period", f"{start} to {end}")
-        write("Currency", vendor.currency)
+        write("Currency", statement.currency)
         write()
         write("Opening balance", summary.opening_balance)
         write("Billed", summary.invoiced_amount)

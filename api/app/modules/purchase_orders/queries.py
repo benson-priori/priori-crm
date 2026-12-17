@@ -5,8 +5,8 @@ the expenses/quotes layout exactly:
 
 - ``apply_purchase_order_filters`` — single source of truth for purchase-order
   filtering, shared by the list view and the export so they can never drift.
-- ``PurchaseOrderStatisticsRepository`` — the status-count SQL for the
-  filter-tab badges.
+- ``PurchaseOrderStatisticsRepository`` — the totals and the status-count
+  SQL for the filter-tab badges.
 - ``PurchaseOrderExportQuery`` — batch loading of full ORM rows for the Excel
   export.
 
@@ -15,16 +15,20 @@ callers are unaffected.
 """
 
 import logging
+from decimal import Decimal
 
+from sqlalchemy import and_, func
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.common.exceptions import DatabaseException
 from app.common.search import build_search_clause
+from app.constants.enums import PurchaseOrderStatus
 from app.modules.purchase_orders.models import PurchaseOrder
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderFilterParams,
     PurchaseOrderStatusCounts,
+    PurchaseOrderTotals,
 )
 
 logger = logging.getLogger(__name__)
@@ -37,13 +41,18 @@ def apply_purchase_order_filters(query, filters: PurchaseOrderFilterParams | Non
     Excel export can never drift from the list view. Callers must have joined
     Vendor.
     """
+    if filters and filters.wanted_statuses:
+        query = query.filter(PurchaseOrder.status.in_(filters.wanted_statuses))
+    return _narrowed(query, filters)
+
+
+def _narrowed(query, filters: PurchaseOrderFilterParams | None):
+    """Every filter but the status, which the counts group by instead."""
     from app.modules.vendors.models import Vendor
 
     if not filters:
         return query
 
-    if filters.wanted_statuses:
-        query = query.filter(PurchaseOrder.status.in_(filters.wanted_statuses))
     if filters.currency:
         query = query.filter(PurchaseOrder.currency == filters.currency)
     if filters.vendor_id:
@@ -79,17 +88,59 @@ class PurchaseOrderStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def status_counts(self, currency: str | None = None) -> PurchaseOrderStatusCounts:
-        """Every order once, under the status it shows."""
-        from sqlalchemy import func
+    def totals(
+        self, filters: PurchaseOrderFilterParams | None = None
+    ) -> list[PurchaseOrderTotals]:
+        """What the orders come to, wait for and still have to be billed."""
+        status = PurchaseOrder.stored_status
+        live = status != PurchaseOrderStatus.CANCELED
+        pending = status == PurchaseOrderStatus.PENDING
+        left = PurchaseOrder.unbilled_share()
+        unbilled = and_(
+            status.in_([PurchaseOrderStatus.APPROVED, PurchaseOrderStatus.SENT]),
+            left > 0,
+        )
 
+        def amount(column, condition):
+            return func.coalesce(func.sum(column).filter(condition), Decimal("0.00"))
+
+        try:
+            query = (
+                self._db.query(
+                    PurchaseOrder.currency,
+                    amount(PurchaseOrder.total, live).label("total"),
+                    func.count().filter(live).label("count"),
+                    amount(PurchaseOrder.total, pending).label("pending"),
+                    func.count().filter(pending).label("pending_count"),
+                    amount(func.round(PurchaseOrder.total * left, 2), unbilled).label(
+                        "unbilled"
+                    ),
+                    func.count().filter(unbilled).label("unbilled_count"),
+                )
+                .select_from(PurchaseOrder)
+                .join(PurchaseOrder.vendor)
+            )
+            query = apply_purchase_order_filters(query, filters)
+            return [
+                PurchaseOrderTotals(**row._asdict())
+                for row in query.group_by(PurchaseOrder.currency).order_by(
+                    PurchaseOrder.currency
+                )
+            ]
+        except SQLAlchemyError as exc:
+            logger.exception("Database error totalling purchase orders")
+            raise DatabaseException("Failed to total the purchase orders") from exc
+
+    def status_counts(
+        self, filters: PurchaseOrderFilterParams | None = None
+    ) -> PurchaseOrderStatusCounts:
+        """Every order once, under the status it shows."""
         try:
             query = self._db.query(
                 PurchaseOrder.status.label("shown_status"),
                 func.count(PurchaseOrder.id),
-            )
-            if currency:
-                query = query.filter(PurchaseOrder.currency == currency)
+            ).join(PurchaseOrder.vendor)
+            query = _narrowed(query, filters)
             counts = {
                 str(shown): count for shown, count in query.group_by("shown_status")
             }

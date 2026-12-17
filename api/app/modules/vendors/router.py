@@ -35,6 +35,7 @@ from app.common.statement import resolve_statement_period
 from app.common.statement_api import (
     PeriodEndParam,
     PeriodStartParam,
+    StatementCurrencyParam,
     StatementRangeParam,
 )
 from app.constants.enums import PurchaseCategory, UserRole
@@ -119,7 +120,10 @@ def list_vendors(
         str | None,
         Query(
             alias="status",
-            description="Filter by status: 'active' | 'inactive'. Omit for all.",
+            description=(
+                "Filter: all, active, inactive, owing (an unpaid expense) or "
+                "overdue (an overdue expense)"
+            ),
         ),
     ] = None,
     search: Annotated[
@@ -154,7 +158,7 @@ def list_vendors(
     response_model=VendorStatusCounts,
     summary="Get vendor status counts",
     description=(
-        "Returns counts for each filter tab: All, Active, Inactive. "
+        "Returns counts for each filter tab: all, active, inactive, owing, overdue. "
         "Used to render the live-updating counts in the tab bar"
     ),
     responses={
@@ -669,7 +673,8 @@ async def export_vendor_card_pdf(
         "Statement of account for a period (the last 12 months by default): "
         "every expense and payment with a running balance, the expenses still "
         "unpaid on the last day, their ageing, and whether the two agree. "
-        "Purchase orders are commitments and never appear."
+        "Purchase orders are commitments and never appear. It is in the vendor's "
+        "own currency, or in `currency` for expenses from before they had one."
     ),
     responses={404: {"description": "Vendor not found"}},
 )
@@ -679,10 +684,11 @@ def get_vendor_statement(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> VendorStatement:
     """Generate a vendor statement."""
     statement: VendorStatement = service.generate_statement(
-        vendor_id, period_start, period_end, range_preset
+        vendor_id, period_start, period_end, range_preset, currency
     )
     return statement
 
@@ -692,7 +698,7 @@ def get_vendor_statement(
     summary="Download vendor statement as PDF",
     description=(
         "The statement as an A4 document with the organisation's current "
-        "branding. Same period parameters as the statement; the file is named "
+        "branding. Same parameters as the statement; the file is named "
         "after the statement number."
     ),
     responses={
@@ -707,6 +713,7 @@ async def download_vendor_statement_pdf(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
     pdf_data, statement = await run_export(
         service.generate_statement_pdf,
@@ -714,6 +721,7 @@ async def download_vendor_statement_pdf(
         period_start,
         period_end,
         range_preset,
+        currency,
     )
     return pdf_download(pdf_data, statement.statement_number)
 
@@ -731,9 +739,10 @@ def get_vendor_statement_email_draft(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> DocumentEmailDraft:
     return service.statement_email_draft(
-        vendor_id, period_start, period_end, range_preset
+        vendor_id, period_start, period_end, range_preset, currency
     )
 
 
@@ -742,7 +751,7 @@ def get_vendor_statement_email_draft(
     response_model=DocumentSendResponse,
     summary="Email the statement to the vendor",
     description=(
-        "Sends the statement as a PDF, for the same period parameters as the "
+        "Sends the statement as a PDF, for the same parameters as the "
         "statement. A failed first attempt is retried automatically, and "
         "repeating the same email within a minute sends nothing."
     ),
@@ -760,6 +769,7 @@ def send_vendor_statement(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> DocumentSendResponse:
     sent = service.send_statement(
         vendor_id,
@@ -767,6 +777,7 @@ def send_vendor_statement(
         period_start,
         period_end,
         range_preset,
+        currency,
     )
     return DocumentSendResponse(**sent.result("Statement"))
 
@@ -776,7 +787,7 @@ def send_vendor_statement(
     summary="Export vendor statement to Excel",
     description=(
         "The statement as an .xlsx workbook: summary, account activity and "
-        "unpaid bills. Same period parameters as the statement."
+        "unpaid bills. Same parameters as the statement."
     ),
     responses={
         200: {"description": "Excel file", "content": {XLSX_MEDIA_TYPE: {}}},
@@ -789,6 +800,7 @@ async def export_vendor_statement_excel(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
     xlsx_bytes, statement = await run_export(
         service.generate_statement_excel,
@@ -796,8 +808,11 @@ async def export_vendor_statement_excel(
         period_start,
         period_end,
         range_preset,
+        currency,
     )
     account = safe_filename_token(statement.vendor.vendor_code or "", "vendor")
+    if statement.other_currency:
+        account += f"_{statement.other_currency}"
     return file_download(
         xlsx_bytes,
         f"VendorStatement_{account}_{statement.period_start}"

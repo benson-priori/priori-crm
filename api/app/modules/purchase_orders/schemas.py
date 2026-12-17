@@ -480,10 +480,25 @@ class PurchaseOrderSummary(BaseModel):
     billed_total: Decimal
     quantity_ordered: Decimal
     quantity_received: Decimal
+    can_bill: bool = Field(description="Something can be turned into an expense now")
     is_recurring: bool
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class PurchaseOrderTotals(BaseModel):
+    """The orders in one currency. Currencies are never added together."""
+
+    currency: str
+    total: Decimal = Field(description="Every order that is not cancelled")
+    count: int
+    pending: Decimal = Field(description="Waiting for approval")
+    pending_count: int
+    unbilled: Decimal = Field(
+        description="The part of approved orders that no expense bills yet"
+    )
+    unbilled_count: int
 
 
 class PurchaseOrderStatusCounts(BaseModel):
