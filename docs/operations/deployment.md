@@ -885,14 +885,14 @@ The deploy's first step on the host runs `deploy/staging_backup.sh`: a `pg_dump`
 `~/backups/priori-crm-staging/`, newest five kept, readable by the account only. If it
 fails, nothing is shipped.
 
-To go back to a backup, first put the code it belongs to back on the host: migrations are
-not all reversible without loss, and old code does not read the new schema. Then, with the
-connection settings of `apps/priori-api/.env` in `PGHOST`, `PGUSER`, `PGPASSWORD` and
-`PGDATABASE`:
+To go back to a backup: put the code it belongs to back on the host (old code does not
+read the new schema), create a new empty database in cPanel with the same user, restore
+into it with that user's `PGHOST`, `PGUSER` and `PGPASSWORD` set, point `DATABASE_URL` in
+`apps/priori-api/.env` at it, and restart. The upgraded database stays as it was.
 
 ```bash
-PGOPTIONS="-c app.rls_bypass=on" pg_restore --clean --if-exists --no-owner \
-  --enable-row-security --single-transaction -d "$PGDATABASE" \
+PGOPTIONS="-c app.rls_bypass=on" pg_restore --no-owner --enable-row-security \
+  --single-transaction -d <new-database> \
   ~/backups/priori-crm-staging/pre-deploy-<timestamp>.dump
 touch ~/apps/priori-api/tmp/restart.txt
 ```
