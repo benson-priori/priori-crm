@@ -49,9 +49,14 @@ export default function SalesDeskShell() {
   );
 }
 
-const NEW: readonly { section: SectionKey; label: string }[] = [
+const NEW: readonly {
+  section: SectionKey;
+  label: string;
+  /** Another section it cannot do without. */
+  needs?: SectionKey;
+}[] = [
   { section: "pipeline", label: "Deal" },
-  { section: "deskQuotes", label: "Quote" },
+  { section: "deskQuotes", label: "Quote", needs: "products" },
   { section: "companies", label: "Company" },
   { section: "future", label: "Planned deal" },
   { section: "onboarding", label: "Onboarding" },
@@ -62,8 +67,9 @@ function NewMenu() {
   const { can } = useOrganisation();
   const items: MenuItems = [
     ...NEW.map(
-      ({ section, label }) =>
-        can(SECTIONS[section]) && {
+      ({ section, label, needs }) =>
+        can(SECTIONS[section]) &&
+        (!needs || can(SECTIONS[needs])) && {
           label,
           icon: SECTIONS[section].icon,
           to: `${SECTIONS[section].path}?${ADD}=1`,

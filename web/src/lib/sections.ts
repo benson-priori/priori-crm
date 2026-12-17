@@ -82,7 +82,7 @@ export const SECTIONS = {
   pipeline: section("/desk/pipeline", "Pipeline", Filter, ["sales_desk", "deals"]),
   companies: section("/desk/companies", "Companies", Building2, ["sales_desk"]),
   future: section("/desk/future", "Future pipeline", Clock, ["sales_desk", "nurture"]),
-  deskQuotes: section("/desk/quotes", "Quotes & pricing", FileText, ["sales_desk"]),
+  deskQuotes: section("/desk/quotes", "Quotes & pricing", FileText, ["sales_desk", "deals"]),
   products: section("/desk/products", "Products", Boxes, ["sales_desk", "products"]),
   onboarding: section("/desk/onboarding", "Onboarding", Flag, ["sales_desk", "onboarding"]),
 } satisfies Record<string, Section>;

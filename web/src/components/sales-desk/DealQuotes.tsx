@@ -9,6 +9,7 @@ import { ResourceView } from "@/components/ui/States";
 import { useResource } from "@/hooks/useResource";
 import { pageAt } from "@/lib/query";
 import { SECTIONS } from "@/lib/sections";
+import { useOrganisation } from "@/providers/organisation-context";
 import type { DealRow } from "@/services/deals";
 import { getQuotesOfDeal } from "@/services/sales-quotes";
 
@@ -16,6 +17,7 @@ const PATH = SECTIONS.deskQuotes.path;
 
 /** The quotes of a deal, and the way to write one while it is open. */
 export function DealQuotes({ deal }: { deal: DealRow }) {
+  const { can } = useOrganisation();
   const loaded = useResource(`sales-desk/quotes?deal=${deal.id}`, (signal) =>
     getQuotesOfDeal(deal.id, signal)
   );
@@ -23,7 +25,8 @@ export function DealQuotes({ deal }: { deal: DealRow }) {
     <Card
       title="Quotes"
       actions={
-        deal.status === "open" && (
+        deal.status === "open" &&
+        can(SECTIONS.products) && (
           <ButtonLink
             size="sm"
             icon={Plus}

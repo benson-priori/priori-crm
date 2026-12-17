@@ -16,6 +16,7 @@ import { useSalesQuoteActions } from "@/hooks/useSalesQuoteActions";
 import { SECTIONS } from "@/lib/sections";
 import { STATUSES } from "@/lib/statuses";
 import { getProduct } from "@/services/products";
+import { useOrganisation } from "@/providers/organisation-context";
 import {
   getSalesQuoteCounts,
   SALES_QUOTES,
@@ -33,6 +34,7 @@ const TABS = [
 ] as const;
 
 export default function QuotesPage() {
+  const { can } = useOrganisation();
   const list = useList<SalesQuoteRow>(SALES_QUOTES, {
     filters: ["status", "ownerId", "companyId", "productId", "currency"],
   });
@@ -55,7 +57,7 @@ export default function QuotesPage() {
   const adding = useOpenParam(ADD);
   if (adding.value) return <Navigate to={NEW} replace />;
 
-  const add = (
+  const add = can(SECTIONS.products) && (
     <ButtonLink variant="primary" icon={Plus} to={NEW}>
       New quote
     </ButtonLink>
