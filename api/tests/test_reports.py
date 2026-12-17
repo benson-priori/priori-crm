@@ -807,6 +807,21 @@ def test_pdfs_show_the_figures(client, db, books):
             assert wanted in text, (name, wanted)
 
 
+def test_a_large_amount_stays_on_one_line_of_a_pdf(client, db):
+    large = [named("Work", "1234567890.00", TaxType.VAT_16)]
+    make_invoice(db, make_customer(db), sent=True, dated=-1, lines=large)
+    make_expense(db, make_vendor(db), dated=-1, lines=large)
+    headers = auth_headers(user(db, UserRole.ADMIN))
+    for name, amount in {
+        "sales": "197,530,862.40",
+        "purchases": "1,432,098,752.40",
+        "vat": "197,530,862.40",
+    }.items():
+        printed = client.get(f"{REPORTS[name]}/pdf", params=query(), headers=headers)
+        # The row and the total below it, whole.
+        assert pdf_text(printed.content).count(amount) >= 2, name
+
+
 def test_typed_text_is_never_markup_or_a_formula(client, db):
     typed = '=1+1 <b>&<img src="x"/>'
     customer = make_customer(db, typed)

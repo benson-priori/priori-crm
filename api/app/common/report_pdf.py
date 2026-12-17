@@ -27,6 +27,7 @@ from app.common.pdf_layout import (
     panel_tint,
     rows_table,
     section_heading,
+    shrink_to,
     statement_header,
     text_style,
     total_rule,
@@ -159,6 +160,10 @@ def _cell(value: Any, column: Column, width: float, *, strong: bool) -> Any:
         text = str(value)
     if _is_number(column):
         style = _STRONG_RIGHT if strong else _CELL_RIGHT
+        # An amount is never cut or broken over two lines: it gets smaller.
+        size = shrink_to(text, width, _SIZE, style.fontName)
+        if size < _SIZE:
+            style = text_style("ReportShrunk", size, bold=strong, right=True)
         return Paragraph(text, style)
     style = _STRONG if strong else _CELL
     return Paragraph(fit(text, width, style), style)
