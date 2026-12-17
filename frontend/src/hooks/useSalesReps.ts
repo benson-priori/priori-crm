@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-import { getSalesReps, type RepPipelineCard } from "@/services/salesDeskApi";
+import { getSalesReps, type SalesRep } from "@/services/salesDeskApi";
 
 /**
  * The reps a deal, prospect or company can be assigned to.
@@ -10,11 +10,11 @@ import { getSalesReps, type RepPipelineCard } from "@/services/salesDeskApi";
  * pickers load it here and default their selection once it arrives.
  */
 export function useSalesReps(): {
-    reps: RepPipelineCard[];
+    reps: SalesRep[];
     isLoading: boolean;
     error: string | null;
 } {
-    const [reps, setReps] = useState<RepPipelineCard[]>([]);
+    const [reps, setReps] = useState<SalesRep[]>([]);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 

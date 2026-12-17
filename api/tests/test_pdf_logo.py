@@ -1,7 +1,7 @@
 """PDF owner-logo embedding
 
-Pure, DB-free checks on DocumentPDFGenerator: a valid logo produces a larger
-PDF (the image is embedded) and renders without error, while a corrupt or
+Pure, DB-free checks on DocumentPDFGenerator: a valid logo is
+embedded and renders without error, while a corrupt or
 absent logo falls back to a text-only header instead of raising.
 """
 
@@ -11,6 +11,7 @@ from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
+from pypdf import PdfReader
 
 from app.common.pdf import DocumentPDFGenerator
 from app.modules.owner.schemas import OwnerInfo
@@ -66,6 +67,10 @@ def _owner():
     )
 
 
+def _images(pdf: bytes) -> int:
+    return sum(len(page.images) for page in PdfReader(io.BytesIO(pdf)).pages)
+
+
 class TestPdfLogoEmbed:
     def test_valid_logo_is_embedded(self):
         gen = DocumentPDFGenerator()
@@ -74,8 +79,8 @@ class TestPdfLogoEmbed:
         )
         without_logo = gen.generate_invoice_pdf(_invoice(), owner=_owner())
         assert with_logo.startswith(b"%PDF")
-        # The embedded raster makes the logo PDF materially larger.
-        assert len(with_logo) > len(without_logo)
+        assert _images(with_logo) == 1
+        assert _images(without_logo) == 0
 
     def test_corrupt_logo_falls_back_to_text_header(self):
         gen = DocumentPDFGenerator()

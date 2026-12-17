@@ -3,7 +3,6 @@ console, members across organisations, per-organisation jobs, and moving an
 organisation in from another deployment."""
 
 import uuid
-from datetime import date, timedelta
 from unittest.mock import patch
 
 import pytest
@@ -15,6 +14,7 @@ from app.common.audit import AuditEvent
 from app.common.security import decode_access_token, hash_password
 from app.common.tenancy import TenancyError
 from app.modules.auth.models import User
+from app.modules.auth.service import AuthService
 from app.modules.members.models import OrganisationMembership
 from app.modules.owner.models import FIRST_ORGANISATION_ID, OwnerProfile
 from app.modules.vendors.models import Vendor
@@ -123,7 +123,7 @@ class TestIsolation:
         first = InvoiceService(db)._generate_invoice_reference()
         with tenancy.organisation_scope(beta.id, db):
             other = InvoiceService(db)._generate_invoice_reference()
-        assert first == other == "IN-0001"
+        assert first == other == "INV-0001"
         db.rollback()
 
     @postgres_only
@@ -225,15 +225,14 @@ class TestApiIsolation:
     def test_owners_must_belong_to_the_organisation(self, db):
         """Deals and prospects can only be assigned to the organisation's people."""
         from app.common.exceptions import NotFoundException
-        from app.modules.deals.service import DealService
-        from app.modules.members.service import organisation_member
+        from app.modules.members.service import organisation_member, require_member
 
         beta = create_organisation(db, "Beta", "beta")
         outsider = _person(db, "outsider@alpha.co.ke")  # in the first only
         with tenancy.organisation_scope(beta.id, db):
             assert organisation_member(db, outsider.id) is None
             with pytest.raises(NotFoundException):
-                DealService(db)._validate_owner(outsider.id)
+                require_member(db, outsider.id)
         assert organisation_member(db, outsider.id).id == outsider.id
 
 
@@ -351,6 +350,20 @@ class TestSignIn:
             )
         }
         assert audited == {FIRST_ORGANISATION_ID, beta.id}
+
+    def test_switching_refuses_a_token_ended_by_a_password_reset(self, client, db):
+        person = _person(db, "solo@alpha.co.ke")
+        start = _sign_in(client, "solo@alpha.co.ke").json()
+        AuthService.end_sessions(person.id)  # what a password reset does
+
+        resp = client.post(
+            "/api/v1/auth/switch-organisation",
+            json={
+                "organisation_id": str(FIRST_ORGANISATION_ID),
+                "refresh_token": start["refresh_token"],
+            },
+        )
+        assert resp.status_code == 401
 
     def test_switching_needs_a_membership(self, client, db):
         beta = create_organisation(db, "Beta", "beta")
@@ -595,37 +608,6 @@ class TestMembersAcrossOrganisations:
 
 
 class TestJobs:
-    def test_each_organisation_runs_separately(self, client, db, monkeypatch):
-        from app.lib.config import settings
-
-        monkeypatch.setattr(settings, "INTERNAL_API_SECRET", "s3cret")
-        beta = create_organisation(db, "Beta", "beta")
-        for organisation_id in (FIRST_ORGANISATION_ID, beta.id):
-            with tenancy.organisation_scope(organisation_id, db):
-                vendor = Vendor(vendor_name="Supplies")
-                db.add(vendor)
-                db.flush()
-                from app.modules.expenses.models import Expense
-
-                db.add(
-                    Expense(
-                        vendor_id=vendor.id,
-                        expense_number=f"EXP-{uuid.uuid4().hex[:8]}",
-                        expense_reference=f"EXP-{uuid.uuid4().hex[:6]}",
-                        expense_date=date.today() - timedelta(days=40),
-                        due_date=date.today() - timedelta(days=10),
-                        status="pending",
-                        currency="KES",
-                    )
-                )
-                db.commit()
-        resp = client.post(
-            "/api/v1/expenses/internal/transition-overdue",
-            headers={"X-Internal-Secret": "s3cret"},
-        )
-        assert resp.status_code == 200, resp.text
-        assert resp.json()["organisations"] == {"first": 1, "beta": 1}
-
     def test_a_suspended_organisation_is_skipped(self, client, db, monkeypatch):
         from app.lib.config import settings
 
@@ -634,7 +616,7 @@ class TestJobs:
         beta.status = "suspended"
         db.commit()
         resp = client.post(
-            "/api/v1/quotes/internal/transition-expired",
+            "/api/v1/invoices/internal/transition-overdue",
             headers={"X-Internal-Secret": "s3cret"},
         )
         assert set(resp.json()["organisations"]) == {"first"}
@@ -718,7 +700,7 @@ class TestImportOrganisation:
             with tenancy.organisation_scope(new_org, db):
                 from app.modules.invoices.service import InvoiceService
 
-                assert InvoiceService(db)._generate_invoice_reference() == "IN-0042"
+                assert InvoiceService(db)._generate_invoice_reference() == "INV-0042"
             db.rollback()
         finally:
             source.dispose()

@@ -1,26 +1,17 @@
 /**
- * StageSummaryStrip
- *
- * Where the book sits, stage by stage. The closed column reports a win rate
- * rather than a value, because closed money is no longer pipeline. The "avg
- * Nd" line is the mean age of deals parked at that stage, which exposes a
- * stage that has become a waiting room.
+ * Open deals by stage, in one currency. Nothing is converted, so the strip
+ * says when there are open deals in a currency it leaves out.
  */
 
-import { formatDeskMoneyCompact, type PipelineOverview } from "@/services/salesDeskApi";
-
-interface StageSummaryStripProps {
-    overview: PipelineOverview;
-}
+import { formatDeskMoneyCompact, type PipelineSummary } from "@/services/salesDeskApi";
 
 function Column({
     label,
     headline,
     caption,
-    isLast,
-}: Readonly<{ label: string; headline: string; caption: string; isLast?: boolean }>) {
+}: Readonly<{ label: string; headline: string; caption: string }>) {
     return (
-        <div className={isLast ? "px-4 py-3" : "border-sd-border px-4 py-3 lg:border-r"}>
+        <div className="border-sd-border px-4 py-3 last:border-r-0 lg:border-r">
             <p className="text-dense-xs font-bold tracking-[0.25px] text-sd-muted uppercase">
                 {label}
             </p>
@@ -30,36 +21,36 @@ function Column({
     );
 }
 
-export function StageSummaryStrip({ overview }: Readonly<StageSummaryStripProps>) {
-    const { stages, closed, currency } = overview;
+export function StageSummaryStrip({ summary }: Readonly<{ summary: PipelineSummary }>) {
+    const { stages, currency } = summary;
+    const leftOut = summary.currencies.filter((code) => code !== currency);
+    const inCurrency = stages.reduce((count, stage) => count + stage.deal_count, 0);
 
     return (
-        <div className="grid grid-cols-1 divide-y divide-sd-border rounded-2xl border border-sd-border bg-sd-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5">
-            {stages.map((column) => (
+        <div className="flex flex-col gap-1.5">
+            <div className="grid grid-cols-1 divide-y divide-sd-border rounded-2xl border border-sd-border bg-sd-card sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-5">
+                {stages.map((stage) => (
+                    <Column
+                        key={stage.key}
+                        label={stage.label}
+                        headline={formatDeskMoneyCompact(stage.value, currency)}
+                        caption={`${stage.deal_count} open`}
+                    />
+                ))}
                 <Column
-                    key={column.stage}
-                    label={column.stage}
-                    headline={`${column.deal_count} · ${formatDeskMoneyCompact(
-                        column.value,
+                    label={`Open pipeline (${currency})`}
+                    headline={formatDeskMoneyCompact(summary.open_value, currency)}
+                    caption={`${inCurrency} open · ${formatDeskMoneyCompact(
+                        summary.weighted_value,
                         currency
-                    )}`}
-                    caption={
-                        column.deal_count
-                            ? `avg ${column.average_age_days}d in stage`
-                            : "no deals here"
-                    }
+                    )} weighted`}
                 />
-            ))}
-            <Column
-                isLast
-                label="Closed"
-                headline={
-                    closed.win_rate === null
-                        ? `${closed.deal_count} · —`
-                        : `${closed.deal_count} · ${Math.round(closed.win_rate * 100)}% won`
-                }
-                caption={`${closed.won_count} won · ${closed.lost_count} lost`}
-            />
+            </div>
+            {leftOut.length > 0 && (
+                <p className="text-dense-sm text-sd-muted">
+                    Not included: open deals in {leftOut.join(", ")}.
+                </p>
+            )}
         </div>
     );
 }

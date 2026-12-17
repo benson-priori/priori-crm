@@ -27,7 +27,6 @@ from app.modules.purchase_orders import router as po_router_module
 from app.modules.purchase_orders.router import router as po_router
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderDocumentResponse,
-    PurchaseOrderPaymentResponse,
     PurchaseOrderResponse,
 )
 
@@ -35,8 +34,12 @@ from app.modules.purchase_orders.schemas import (
 # Paths are matched by suffix against the router-local path (no API prefix).
 _PRIVILEGED_ROUTES = {
     ("POST", "/{po_id}/send"),
+    ("GET", "/{po_id}/email-draft"),
     ("POST", "/{po_id}/mark-as-sent"),
-    ("POST", "/{po_id}/payments"),
+    ("POST", "/{po_id}/approve"),
+    ("POST", "/{po_id}/reject"),
+    ("POST", "/{po_id}/bill"),
+    ("POST", "/{po_id}/cancel"),
     ("DELETE", "/{po_id}"),
     ("DELETE", "/{po_id}/documents/{document_id}"),
 }
@@ -79,7 +82,7 @@ class TestEveryRouteAuthenticated:
 
 class TestPrivilegedActionsGated:
     def test_destructive_and_financial_routes_require_privileged(self) -> None:
-        """Send / Mark-as-sent / Payments / Delete are role-gated."""
+        """Deciding, sending, billing, cancelling and deleting are role-gated."""
         from app.common.dependencies import require_privileged
 
         # require_privileged() returns a fresh closure per call, so identity
@@ -108,7 +111,10 @@ class TestPrivilegedActionsGated:
         assert not missing, f"expected privileged routes not found on router: {missing}"
 
     def test_read_and_preview_routes_not_overgated(self) -> None:
-        """GET reads and the calculate preview stay authenticated-only."""
+        """GET reads and the calculate preview stay authenticated-only.
+
+        The email draft is the exception: it only serves Send.
+        """
 
         def _has_privileged_gate(route) -> bool:
             return any(
@@ -117,7 +123,11 @@ class TestPrivilegedActionsGated:
             )
 
         for route in _po_api_routes():
-            if "GET" in route.methods and _has_privileged_gate(route):
+            if (
+                "GET" in route.methods
+                and ("GET", route.path) not in _PRIVILEGED_ROUTES
+                and _has_privileged_gate(route)
+            ):
                 raise AssertionError(
                     f"GET {route.path} should not require a privileged role "
                     "(reads are authenticated-only)."
@@ -129,7 +139,6 @@ class TestNoStorageKeyExposure:
         for schema in (
             PurchaseOrderResponse,
             PurchaseOrderDocumentResponse,
-            PurchaseOrderPaymentResponse,
         ):
             assert "storage_key" not in schema.model_fields, (
                 f"{schema.__name__} must never expose storage_key"

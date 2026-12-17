@@ -26,6 +26,7 @@ from app.modules.purchase_orders.schemas import (
 from app.modules.purchase_orders.service import PurchaseOrderService
 from app.modules.vendors.models import Vendor
 from tests.conftest import USING_POSTGRES
+from tests.purchase_helpers import orders
 
 pytestmark = pytest.mark.skipif(
     not USING_POSTGRES,
@@ -70,7 +71,7 @@ def _vendor(db, *, email="acme@vendor.test") -> Vendor:
     return vendor
 
 
-def _draft_po(db, vendor):
+def _approved_po(db, vendor):
     payload = PurchaseOrderCreate(
         vendor_id=vendor.id,
         order_date=date.today(),
@@ -84,7 +85,10 @@ def _draft_po(db, vendor):
             )
         ],
     )
-    return PurchaseOrderService(db).create(payload)
+    service = orders(db)
+    po = service.create(payload)
+    service.submit(po.id)
+    return service.approve(po.id, po.version)
 
 
 def _only(events, name):
@@ -98,7 +102,7 @@ def test_successful_send_emits_po_sent_without_raw_email(
 ):
     _patch_ses(monkeypatch, fail=False)
     vendor = _vendor(db)
-    po = _draft_po(db, vendor)
+    po = _approved_po(db, vendor)
     db.commit()
     captured_events.clear()
 
@@ -121,7 +125,7 @@ def test_failed_first_attempt_emits_sanitized_po_send_failed(
 ):
     _patch_ses(monkeypatch, fail=True)
     vendor = _vendor(db)
-    po = _draft_po(db, vendor)
+    po = _approved_po(db, vendor)
     db.commit()
     captured_events.clear()
 

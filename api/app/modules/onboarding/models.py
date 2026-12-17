@@ -1,23 +1,24 @@
-"""SQLAlchemy models for the Sales Desk onboarding module.
+"""SQLAlchemy models of Sales Desk onboardings.
 
-An Onboarding is the delivery checklist created automatically — inside the
-same transaction — when a deal is closed WON (issue #41). Its tasks are
-copied verbatim from the org's onboarding task template at CREATE TIME
-ONLY and the template version is snapshotted, so editing the template
-never mutates existing checklists (template versioning).
+An onboarding is the checklist that gets a new customer live. Winning a deal
+starts one, unless the company has one under way. Its tasks are copied from the
+settings checklist, whose version it keeps.
 """
 
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     String,
+    Text,
     UniqueConstraint,
     text,
 )
@@ -29,26 +30,27 @@ from app.common.tenancy import TenantScoped
 
 
 class Onboarding(TenantScoped, Base):
-    """One delivery checklist for a won deal.
+    """One delivery to a company. Its status is worked out from its tasks.
 
-    ``plan_label`` is the display string the Onboarding screen renders
-    verbatim ("{product} · {seats} seats", e.g. "Microsoft 365 E5 · 200
-    seats"), captured from the deal at creation. Percent complete and the
-    "N of M tasks complete" counts are always computed server-side from
-    the task rows — they are never stored.
+    Active until it is marked complete; the service keeps a company to one
+    active onboarding.
     """
 
     __tablename__ = "onboardings"
 
     __table_args__ = (
-        # Exactly one checklist per won deal.
-        UniqueConstraint("deal_id", name="uq_onboardings_deal_id"),
         CheckConstraint(
             "template_version > 0",
             name="ck_onboardings_template_version_positive",
         ),
-        # Onboarding list hot path: newest checklists per customer.
-        Index("ix_onboardings_customer_created", "customer_id", "created_at"),
+        ForeignKeyConstraint(
+            ["owner_profile_id", "company_id"],
+            ["companies.owner_profile_id", "companies.id"],
+            name="fk_onboardings_company",
+            ondelete="RESTRICT",
+        ),
+        CheckConstraint("target_on >= start_on", name="target_after_start"),
+        Index("ix_onboardings_company_created", "company_id", "created_at"),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -58,29 +60,38 @@ class Onboarding(TenantScoped, Base):
         server_default=text("gen_random_uuid()"),
     )
 
-    deal_id: Mapped[uuid.UUID] = mapped_column(
+    deal_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("deals.id", ondelete="RESTRICT"),
-        nullable=False,
+        nullable=True,
         index=True,
-        comment="Won deal this checklist was created from",
+        comment="The won deal it delivers, if any",
     )
 
-    customer_id: Mapped[uuid.UUID] = mapped_column(
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), nullable=False, comment="Company being onboarded"
+    )
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
-        ForeignKey("customers.id", ondelete="RESTRICT"),
+        ForeignKey("users.id", ondelete="RESTRICT"),
         nullable=False,
         index=True,
-        comment="Customer (company) being onboarded",
+        comment="Who delivers it",
     )
 
-    plan_label: Mapped[str] = mapped_column(
-        String(300),
-        nullable=False,
-        comment=(
-            "Display plan line captured from the deal at creation: "
-            "'{product} · {seats} seats'"
-        ),
+    start_on: Mapped[date] = mapped_column(Date, nullable=False)
+
+    target_on: Mapped[date | None] = mapped_column(
+        Date,
+        nullable=True,
+        comment="Go-live date; null only on ones from before it was asked",
+    )
+
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
 
     template_version: Mapped[int] = mapped_column(
@@ -95,7 +106,7 @@ class Onboarding(TenantScoped, Base):
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
         nullable=True,
-        comment="When every task was done (cleared if a task is re-opened)",
+        comment="When it was marked complete",
     )
 
     created_at: Mapped[datetime] = mapped_column(
@@ -116,7 +127,13 @@ class Onboarding(TenantScoped, Base):
     # Relationships
     deal = relationship("Deal", lazy="joined")
 
-    customer = relationship("Customer", lazy="joined")
+    owner = relationship("User", foreign_keys=[owner_id], lazy="joined")
+
+    company = relationship(
+        "Company",
+        primaryjoin="Company.id == foreign(Onboarding.company_id)",
+        lazy="joined",
+    )
 
     tasks = relationship(
         "OnboardingTask",
@@ -127,19 +144,15 @@ class Onboarding(TenantScoped, Base):
         lazy="selectin",
     )
 
-    @property
-    def is_complete(self) -> bool:
-        return self.completed_at is not None
-
     def __repr__(self) -> str:
         return (
-            f"<Onboarding(id={self.id}, deal_id={self.deal_id}, "
-            f"plan_label='{self.plan_label}')>"
+            f"<Onboarding(id={self.id}, company_id={self.company_id}, "
+            f"deal_id={self.deal_id})>"
         )
 
 
 class OnboardingTask(TenantScoped, Base):
-    """One ordered checklist step (position, label, done, completed_at)."""
+    """One task of an onboarding."""
 
     __tablename__ = "onboarding_tasks"
 
@@ -152,6 +165,7 @@ class OnboardingTask(TenantScoped, Base):
             "length(trim(label)) > 0",
             name="ck_onboarding_tasks_label_not_empty",
         ),
+        CheckConstraint("NOT (done AND waiting)", name="waiting_only_when_open"),
         # done and completed_at always move together.
         CheckConstraint(
             "(done = true AND completed_at IS NOT NULL) OR "
@@ -199,6 +213,16 @@ class OnboardingTask(TenantScoped, Base):
         nullable=True,
         comment="When the step was completed (null while not done)",
     )
+
+    waiting: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+        comment="Waiting on the customer",
+    )
+
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

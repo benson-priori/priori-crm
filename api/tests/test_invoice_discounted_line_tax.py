@@ -31,7 +31,7 @@ from app.modules.invoices.schemas import (
 )
 from app.modules.invoices.service import InvoiceService
 from app.modules.reports.service import ReportsService
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
+from app.modules.statements.schemas import RangePreset, ReportPeriod
 
 
 def _customer(db) -> Customer:
@@ -203,7 +203,7 @@ def test_legacy_issued_discounted_tax_is_reported_without_false_rate_or_base(db)
     )
     db.commit()
 
-    period = ResolvedPeriod.resolve(
+    period = ReportPeriod.resolve(
         RangePreset.CUSTOM,
         date(2026, 7, 1),
         date(2026, 7, 31),
@@ -299,7 +299,7 @@ def test_legacy_draft_is_reconciled_before_it_becomes_issued(db):
     issued = InvoiceService(db).mark_as_sent(invoice.id)
 
     db.refresh(line)
-    assert issued.status == InvoiceStatus.SENT
+    assert issued.stored_status == InvoiceStatus.SENT
     assert line.taxable_value == Decimal("160.00")
     assert line.tax_amount == Decimal("25.60")
     assert issued.tax_total == Decimal("25.60")

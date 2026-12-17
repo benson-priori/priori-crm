@@ -2,12 +2,13 @@
  * Companies directory.
  *
  * Who the company is, who to call, which tenant they run on and how much
- * business is open with them. The billing side lives in the workspace.
+ * business is open with them. A row opens the company in the drawer, where a
+ * linked customer's billing profiles can be changed and synced.
  */
 
 import { Plus } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { ICON } from "@/components/layout/sidebar-styles";
 import { Avatar } from "@/components/ui/Avatar";
@@ -17,20 +18,38 @@ import { LoadingState } from "@/components/ui/LoadingState";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
-import { getCompanyList, type CompanyRow } from "@/services/salesDeskApi";
+import {
+    formatDeskMoneyCompact,
+    getCompanyDetail,
+    getCompanyList,
+    syncBillingProfile,
+    updateBillingProfile,
+    type BillingCurrency,
+    type CompanyDetail,
+    type CompanyRow,
+} from "@/services/salesDeskApi";
+import { CompanyDrawer } from "./components/CompanyDrawer";
 import { NewCompanyDialog } from "./components/NewCompanyDialog";
 
 const CELL_CLASS = "";
+
+const STATUS_LABELS: Record<CompanyRow["status"], string> = {
+    prospect: "Prospect",
+    onboarding: "Onboarding",
+    customer: "Customer",
+};
 
 /** First name only, since the column is narrow and the avatar disambiguates. */
 const firstNameOf = (name: string) => name.split(" ")[0];
 
 export default function SalesDeskCompaniesPage() {
-    const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const selectedId = searchParams.get("company");
 
     const [companies, setCompanies] = useState<CompanyRow[]>([]);
     const [search, setSearch] = useState("");
     const debouncedSearch = useDebounce(search, 250);
+    const [detail, setDetail] = useState<CompanyDetail | null>(null);
     const [isCreating, setIsCreating] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -41,10 +60,10 @@ export default function SalesDeskCompaniesPage() {
     useEffect(() => {
         let active = true;
 
-        getCompanyList({ search: debouncedSearch })
-            .then((list) => {
+        getCompanyList(debouncedSearch)
+            .then((rows) => {
                 if (active) {
-                    setCompanies(list.items);
+                    setCompanies(rows);
                     setError(null);
                 }
             })
@@ -61,13 +80,40 @@ export default function SalesDeskCompaniesPage() {
         };
     }, [debouncedSearch, revision]);
 
-    /*
-     * A row leads to the workspace, where the profiles are actually worked.
-     * The company is not carried across: opening a drawer the user has not
-     * asked for hides the list they arrived to read, so the workspace opens
-     * on its own list and they pick a row there.
-     */
-    const openInWorkspace = () => navigate("/sales-desk/companies/workspace");
+    useEffect(() => {
+        if (selectedId === null) {
+            setDetail(null);
+            return;
+        }
+        let active = true;
+        getCompanyDetail(selectedId)
+            .then((next) => {
+                if (active) setDetail(next);
+            })
+            .catch((err) => {
+                if (active)
+                    setError(err instanceof Error ? err.message : "Failed to load the company");
+            });
+        return () => {
+            active = false;
+        };
+    }, [selectedId, revision]);
+
+    const select = useCallback(
+        (companyId: string | null) =>
+            setSearchParams((params) => {
+                if (companyId === null) params.delete("company");
+                else params.set("company", companyId);
+                return params;
+            }),
+        [setSearchParams]
+    );
+
+    /** Run a write on a billing profile, then re-read the company. */
+    const afterWrite = async (action: Promise<void>) => {
+        await action;
+        setRevision((value) => value + 1);
+    };
 
     const columns = useMemo<Column<CompanyRow>[]>(
         () => [
@@ -132,7 +178,7 @@ export default function SalesDeskCompaniesPage() {
                 key: "currency",
                 header: "Currency",
                 className: CELL_CLASS,
-                render: (company) => <CurrencyChip currency={company.primary_currency} />,
+                render: (company) => <CurrencyChip currency={company.currency} />,
             },
             {
                 key: "owner",
@@ -156,21 +202,33 @@ export default function SalesDeskCompaniesPage() {
                 ),
             },
             {
-                key: "deals",
-                header: "Deals",
+                key: "status",
+                header: "Status",
                 className: CELL_CLASS,
                 render: (company) => (
-                    <span className="flex items-center gap-1.5">
-                        <span className="rounded-full bg-sd-brand-bg px-2 py-0.5 text-xs font-semibold text-sd-brand">
-                            {company.total_deal_count} total
-                        </span>
-                        {company.open_deal_count > 0 && (
-                            <span className="rounded-full bg-sd-info-bg px-2 py-0.5 text-xs font-semibold text-sd-info">
-                                {company.open_deal_count} open
-                            </span>
-                        )}
+                    <span className="rounded-full bg-sd-brand-bg px-2 py-0.5 text-xs font-semibold text-sd-brand">
+                        {STATUS_LABELS[company.status]}
                     </span>
                 ),
+            },
+            {
+                key: "pipeline",
+                header: "Open pipeline",
+                className: CELL_CLASS,
+                render: (company) =>
+                    company.open_pipeline.length === 0 ? (
+                        <span className="text-sd-muted">—</span>
+                    ) : (
+                        company.open_pipeline.map((total) => (
+                            <span key={total.currency} className="block text-xs text-sd-ink">
+                                {formatDeskMoneyCompact(
+                                    total.value,
+                                    total.currency as BillingCurrency
+                                )}{" "}
+                                · {total.deal_count} open
+                            </span>
+                        ))
+                    ),
             },
         ],
         []
@@ -211,9 +269,8 @@ export default function SalesDeskCompaniesPage() {
                                 columns={columns}
                                 data={companies}
                                 rowKey={(company) => String(company.id)}
-                                onRowClick={openInWorkspace}
+                                onRowClick={(company) => select(company.id)}
                                 className="[&_table]:min-w-275"
-                                    // chevron={() => "Open the companies workspace"}
                                 emptyMessage="No companies match that search."
                             />
                         </>
@@ -230,6 +287,29 @@ export default function SalesDeskCompaniesPage() {
                     setRevision((value) => value + 1);
                 }}
             />
-        </div >
+
+            {detail && selectedId && (
+                <CompanyDrawer
+                    key={detail.company.id}
+                    detail={detail}
+                    onClose={() => select(null)}
+                    onEditProfile={(profile, patch) =>
+                        afterWrite(
+                            updateBillingProfile(
+                                detail.company.customer_id ?? "",
+                                profile.currency,
+                                patch,
+                                profile.version
+                            )
+                        )
+                    }
+                    onSyncProfile={(currency) =>
+                        afterWrite(
+                            syncBillingProfile(detail.company.customer_id ?? "", currency)
+                        )
+                    }
+                />
+            )}
+        </div>
     );
 }

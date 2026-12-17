@@ -38,7 +38,7 @@ logger = logging.getLogger(__name__)
 
 
 class PurchaseOrderEvent(StrEnum):
-    """The 14 Purchase Order analytics events.
+    """Purchase order analytics events.
 
     Documented properties per event (carried in the ``properties`` dict):
 
@@ -56,9 +56,7 @@ class PurchaseOrderEvent(StrEnum):
     - PO_DOCUMENT_DOWNLOADED-> po_id, document_id
     - PO_DOCUMENT_DELETED   -> po_id, document_id
     - PO_LIST_EXPORTED      -> active_filter_tab, row_count
-    - PO_PAYMENT_RECORDED   -> po_id, settled  (PO-19; settled = balance cleared)
-    - PO_MARKED_SENT        -> po_id  (PO-20; DRAFT->SENT without email)
-    - PO_PAYMENTS_EXPORTED  -> po_id, row_count  (per-PO payments Excel export)
+    - PO_MARKED_SENT        -> po_id  (approved to sent without email)
     """
 
     PO_CREATED = "po_created"
@@ -75,9 +73,7 @@ class PurchaseOrderEvent(StrEnum):
     PO_DOCUMENT_DOWNLOADED = "po_document_downloaded"
     PO_DOCUMENT_DELETED = "po_document_deleted"
     PO_LIST_EXPORTED = "po_list_exported"
-    PO_PAYMENT_RECORDED = "po_payment_recorded"
     PO_MARKED_SENT = "po_marked_sent"
-    PO_PAYMENTS_EXPORTED = "po_payments_exported"
 
 
 # Heuristic e-mail detector used to keep raw addresses out of analytics. We

@@ -151,8 +151,10 @@ class SessionContext(_Camel):
     locale: dict[str, Any]
     # Defaults new documents start with: due days, prefixes, terms, messages.
     documents: dict[str, Any]
-    # The exchange rate and the currency reports open in.
+    # The dollar rate and the currency reports open in.
     money: dict[str, Any] = Field(default_factory=dict)
+    # Every currency set up here, whether it is on, and its shilling rate.
+    currencies: dict[str, Any] = Field(default_factory=dict)
     preferences: dict[str, Any]
     # The locale and time zone this person's screen uses: the organisation's,
     # or their own where the organisation allows it.

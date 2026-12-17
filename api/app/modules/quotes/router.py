@@ -10,15 +10,17 @@ from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.common.dependencies import (
-    DbSession,
     QuoteServiceDep,
     require_privileged,
     verify_internal_secret,
 )
+from app.common.document_email import DocumentEmailDraft
+from app.common.document_filters import STATUSES_HELP, CurrencyFilter
+from app.common.downloads import pdf_download
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import DiscountType, ModuleKey
+from app.constants.enums import DiscountType, QuoteStatus
 from app.modules.quotes.schemas import (
     QuoteApproveRequest,
     QuoteCalculationResponse,
@@ -33,6 +35,7 @@ from app.modules.quotes.schemas import (
     QuoteStatisticsResponse,
     QuoteStatusCounts,
     QuoteSummary,
+    QuoteTotals,
     QuoteUpdate,
 )
 from app.modules.quotes.service import QuoteService
@@ -61,6 +64,49 @@ def create_quote(body: QuoteCreate, service: QuoteServiceDep) -> QuoteResponse:
     return QuoteResponse.model_validate(quote)
 
 
+def quote_filters(
+    statuses: Annotated[
+        list[QuoteStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    status: Annotated[QuoteStatus | None, Query(description="Filter by status")] = None,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None, Query(alias="customerId", description="Filter by customer ID")
+    ] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Dated on or after this")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Dated on or before this")
+    ] = None,
+    due_date_from: Annotated[
+        date | None, Query(alias="dueDateFrom", description="Due on or after this")
+    ] = None,
+    due_date_to: Annotated[
+        date | None, Query(alias="dueDateTo", description="Due on or before this")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=100, description="Search number, reference, or customer name"),
+    ] = None,
+) -> QuoteFilterParams:
+    """What the quote list and its export are narrowed by."""
+    return QuoteFilterParams(
+        status=status,
+        statuses=statuses,
+        currency=currency,
+        customer_id=customer_id,
+        date_from=date_from,
+        date_to=date_to,
+        due_date_from=due_date_from,
+        due_date_to=due_date_to,
+        search=search,
+    )
+
+
+QuoteFilters = Annotated[QuoteFilterParams, Depends(quote_filters)]
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[QuoteSummary],
@@ -73,51 +119,9 @@ def create_quote(body: QuoteCreate, service: QuoteServiceDep) -> QuoteResponse:
 )
 def list_quotes(
     service: QuoteServiceDep,
+    filters: QuoteFilters,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    status: Annotated[
-        str | None,
-        Query(description="Filter by status: draft, sent, approved, invoiced, expired"),
-    ] = None,
-    statuses: Annotated[
-        list[str] | None,
-        Query(
-            description=(
-                "Filter by any of several statuses (repeat the param). "
-                "Takes precedence over `status`."
-            ),
-        ),
-    ] = None,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
-    ] = None,
-    date_from: Annotated[
-        date | None,
-        Query(
-            description="Filter quotes from this date (transaction_date)",
-            alias="dateFrom",
-        ),
-    ] = None,
-    date_to: Annotated[
-        date | None,
-        Query(
-            description="Filter quotes up to this date (transaction_date)",
-            alias="dateTo",
-        ),
-    ] = None,
-    due_date_from: Annotated[
-        date | None,
-        Query(description="Filter by due date range start", alias="dueDateFrom"),
-    ] = None,
-    due_date_to: Annotated[
-        date | None,
-        Query(description="Filter by due date range end", alias="dueDateTo"),
-    ] = None,
-    search: Annotated[
-        str | None,
-        Query(description="Search quote number, reference, or customer name"),
-    ] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -128,16 +132,6 @@ def list_quotes(
 ) -> PaginatedResponse[QuoteSummary]:
     """List quotes with pagination and filtering."""
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    filters = QuoteFilterParams(
-        status=status,
-        statuses=statuses,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-        due_date_from=due_date_from,
-        due_date_to=due_date_to,
-        search=search,
-    )
     return service.list_quotes(params, filters)
 
 
@@ -150,9 +144,36 @@ def list_quotes(
         200: {"description": "Quote counts by status"},
     },
 )
-def get_quote_counts(service: QuoteServiceDep) -> QuoteStatusCounts:
+def get_quote_counts(
+    service: QuoteServiceDep,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None,
+        Query(description="Filter by customer ID", alias="customerId"),
+    ] = None,
+) -> QuoteStatusCounts:
     """Get quote counts grouped by status."""
-    return service.get_status_counts()
+    return service.get_status_counts(customer_id, currency)
+
+
+@router.get(
+    "/totals",
+    summary="Get quote totals",
+    description=(
+        "What drafts, open, accepted and invoiced quotes come to, for each currency on its own. Amounts in different currencies "
+        "are never added together."
+    ),
+)
+def get_quote_totals(
+    service: QuoteServiceDep,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None,
+        Query(description="Filter by customer ID", alias="customerId"),
+    ] = None,
+) -> list[QuoteTotals]:
+    """Get quote totals by currency."""
+    return service.get_totals(customer_id, currency)
 
 
 @router.post(
@@ -224,10 +245,7 @@ def calculate_quote_totals(
 )
 async def export_quotes_to_excel(
     service: QuoteServiceDep,
-    status: Annotated[str | None, Query()] = None,
-    customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
-    date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
-    date_to: Annotated[date | None, Query(alias="dateTo")] = None,
+    filters: QuoteFilters,
     include_line_items: Annotated[
         bool,
         Query(
@@ -243,13 +261,6 @@ async def export_quotes_to_excel(
     from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
     from app.lib.config import settings
-
-    filters = QuoteFilterParams(
-        status=status,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-    )
 
     # Batch-load full ORM rows instead of one get_by_id per row.
     # Fetch one row beyond the cap so truncation is detectable.
@@ -340,7 +351,7 @@ def get_quote(quote_id: UUID, service: QuoteServiceDep) -> QuoteResponse:
     "/{quote_id}",
     response_model=QuoteResponse,
     summary="Update quote",
-    description="Update quote details (restrictions apply based on status).",
+    description="Change a draft or sent quote that has not expired.",
     responses={
         200: {"description": "Quote updated successfully"},
         400: {"description": "Quote not editable or validation failed"},
@@ -387,16 +398,32 @@ def mark_quote_as_sent(
     return QuoteResponse.model_validate(quote)
 
 
+@router.get(
+    "/{quote_id}/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The email that would be sent, to check first",
+    responses={404: {"description": "Quote not found"}},
+)
+def get_quote_email_draft(
+    quote_id: UUID, service: QuoteServiceDep
+) -> DocumentEmailDraft:
+    return service.email_draft(quote_id)
+
+
 @router.post(
     "/{quote_id}/send",
     response_model=QuoteSendResponse,
     summary="Send quote via email",
-    description="Send quote to customer via email with PDF attachment.",
+    description=(
+        "Sends the document as a PDF and marks it sent. One already sent can be "
+        "sent again. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
     responses={
         200: {"description": "Quote sent successfully"},
         400: {"description": "Quote already invoiced or customer has no email"},
         404: {"description": "Quote not found"},
-        502: {"description": "Email delivery failed"},
+        429: {"description": "Too many emails in the last hour"},
     },
 )
 def send_quote(
@@ -449,11 +476,14 @@ def approve_quote(
     response_model=QuoteConvertToInvoiceResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Convert quote to invoice",
-    description="Convert an approved quote to a new invoice.",
+    description=(
+        "Convert a sent or approved quote to a new draft invoice, due on the "
+        "customer's payment terms counted from today."
+    ),
     responses={
         201: {"description": "Quote converted to invoice successfully"},
         400: {
-            "description": "Quote cannot be converted (not approved, expired, or already converted)"
+            "description": "Quote cannot be converted (still a draft, expired, or already converted)"
         },
         403: {"description": "Insufficient role to convert quotes"},
         404: {"description": "Quote not found"},
@@ -469,19 +499,41 @@ def convert_quote_to_invoice(
     return QuoteConvertToInvoiceResponse(**result)
 
 
+@router.post(
+    "/{quote_id}/duplicate",
+    response_model=QuoteResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Duplicate quote",
+    description=(
+        "Copy a quote, in any status, into a new DRAFT dated today and valid "
+        "for the organisation's usual period. The way to quote again after a "
+        "quote has expired."
+    ),
+    responses={
+        201: {"description": "The new draft quote"},
+        400: {"description": "Customer inactive or quote has no line items"},
+        404: {"description": "Quote not found"},
+    },
+)
+def duplicate_quote(quote_id: UUID, service: QuoteServiceDep) -> QuoteResponse:
+    """Duplicate an existing quote."""
+    quote = service.duplicate_quote(quote_id, service.actor_id)
+    return QuoteResponse.model_validate(quote)
+
+
 @router.delete(
     "/{quote_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete quote",
-    description="Delete a quote (only DRAFT quotes can be deleted).",
+    description="Delete a quote that was never sent, also once it has expired.",
     responses={
         204: {"description": "Quote deleted successfully"},
-        400: {"description": "Quote is not in DRAFT status"},
+        400: {"description": "The quote was sent"},
         404: {"description": "Quote not found"},
     },
 )
 def delete_quote(quote_id: UUID, service: QuoteServiceDep) -> None:
-    """Delete a quote (only DRAFT quotes can be deleted)."""
+    """Delete a quote that was never sent."""
     service.delete_quote(quote_id)
 
 
@@ -499,23 +551,11 @@ def delete_quote(quote_id: UUID, service: QuoteServiceDep) -> None:
 )
 async def download_quote_pdf(quote_id: UUID, service: QuoteServiceDep):
     """Generate and download quote as PDF."""
-    import io
-
-    from fastapi.responses import StreamingResponse
-
     from app.common.export_limiter import run_export
 
-    # Cap concurrent PDF builds and run the blocking render in a worker
-    # thread. Loads the quote once (no second get_by_id for the filename).
+    # Cap concurrent PDF builds and run the blocking render in a worker thread.
     pdf_data, quote = await run_export(service.generate_pdf_for_download, quote_id)
-
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="Quote_{quote.quote_reference}.pdf"'
-        },
-    )
+    return pdf_download(pdf_data, quote.quote_reference)
 
 
 # SCHEDULER  (internal — hidden from public OpenAPI docs)
@@ -527,24 +567,15 @@ async def download_quote_pdf(quote_id: UUID, service: QuoteServiceDep):
     include_in_schema=False,
     summary="Nightly expired transition (internal)",
     description=(
-        "Bulk-transitions past-due DRAFT/SENT quotes to EXPIRED and stamps "
-        "expired_at, in every active organisation with Quotes on. Called by "
-        "the nightly scheduler. Requires the X-Internal-Secret header; not a "
-        "public client endpoint."
+        "Does nothing: expiry is worked out on every read. Kept for one "
+        "release so a scheduler that still calls it does not fail. Requires "
+        "the X-Internal-Secret header; not a public client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
 )
-def trigger_quote_expired_transition(db: DbSession) -> dict:
-    from app.common.jobs import for_each_organisation, total
-
-    results = for_each_organisation(
-        db,
-        lambda _profile: QuoteService(db).bulk_transition_expired(),
-        ModuleKey.QUOTES,
-    )
-    updated = total(results)
+def trigger_quote_expired_transition() -> dict:
     return {
-        "transitioned": updated,
-        "organisations": results,
-        "message": f"{updated} quote(s) transitioned to EXPIRED",
+        "transitioned": 0,
+        "organisations": {},
+        "message": "Quotes expire by themselves; nothing to transition",
     }

@@ -7,83 +7,41 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from openpyxl import load_workbook
 from starlette.requests import Request
 
 from app.common.dependencies import get_reports_service
-from app.common.excel import ExcelExporter
 from app.common.exceptions import BadRequestException
-from app.constants.enums import Currency, UserRole
-from app.lib.config import settings
+from app.common.report_document import Column, ReportDocument, ReportTable
+from app.constants.enums import UserRole
 from app.modules.reports import audit as report_audit
 from app.modules.reports.schemas import TaxByTypeRow
-from app.modules.reports.service import ReportsService
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
 
 
-def _period() -> ResolvedPeriod:
-    return ResolvedPeriod.resolve(
-        RangePreset.CUSTOM,
-        date(2026, 1, 1),
-        date(2026, 1, 31),
-    )
-
-
-def _sales_row(index: int) -> SimpleNamespace:
-    return SimpleNamespace(
-        id=uuid4(),
-        customer_name=f"Customer {index}",
-        reference=f"REF-{index}",
-        number=f"INV-{index}",
-        date=date(2026, 1, 1),
-        status="sent",
+def test_a_report_is_cut_off_before_or_while_it_is_written():
+    table = ReportTable("Rows", [Column("Name")], ((f"Row {n}",) for n in range(3)))
+    day = date(2026, 1, 1)
+    document = ReportDocument(
+        title="Sales report",
+        slug="sales",
+        organisation="Us",
+        period_start=day,
+        period_end=day,
+        period_label="Jan 2026",
+        compare_label=None,
         currency="KES",
-        subtotal=Decimal("100.00"),
-        discount=Decimal("0.00"),
-        net_revenue=Decimal("100.00"),
-        amount=Decimal("116.00"),
-        tax=Decimal("16.00"),
-        balance_due=Decimal("116.00"),
+        details=[],
+        figures=[],
+        tables=[table],
     )
-
-
-def test_export_size_accepts_limit_and_rejects_limit_plus_one(monkeypatch):
-    monkeypatch.setattr(settings, "REPORT_EXPORT_MAX_ROWS", 2)
-
-    ReportsService.validate_export_size(2, "Sales")
-    with pytest.raises(BadRequestException):
-        ReportsService.validate_export_size(3, "Sales")
-
-
-def test_live_sales_export_guard_rejects_rows_beyond_limit(monkeypatch):
-    monkeypatch.setattr(settings, "REPORT_EXPORT_MAX_ROWS", 2)
-    service = ReportsService.__new__(ReportsService)
-    service.repo = SimpleNamespace(
-        iter_sales_ledger=lambda *args, **kwargs: iter(
-            [_sales_row(1), _sales_row(2), _sales_row(3)]
-        )
-    )
-
-    rows = service.export_sales_ledger(_period(), Currency.KES, batch_size=100)
-    assert next(rows).number == "INV-1"
-    assert next(rows).number == "INV-2"
-    with pytest.raises(BadRequestException):
+    document.limit_rows(2, "narrow the period")
+    rows = document.rows_of(table)
+    assert [next(rows), next(rows)] == [("Row 0",), ("Row 1",)]
+    with pytest.raises(BadRequestException, match="more than 2 rows; narrow"):
         next(rows)
 
-
-def test_report_export_can_save_directly_to_file(tmp_path: Path):
-    destination = tmp_path / "sales.xlsx"
-
-    result = ExcelExporter().export_sales_report(
-        [_sales_row(1)],
-        "KES",
-        destination=str(destination),
-    )
-
-    assert result is None
-    assert destination.exists()
-    workbook = load_workbook(destination, read_only=True, data_only=False)
-    assert workbook["Sales"]["B2"].value == "REF-1"
+    document.known_rows = 3
+    with pytest.raises(BadRequestException):
+        document.limit_rows(2, "narrow the period")
 
 
 def test_tax_breakdown_requires_and_preserves_taxable_value():
@@ -96,43 +54,6 @@ def test_tax_breakdown_requires_and_preserves_taxable_value():
     )
 
     assert row.taxable_value == Decimal("1250.00")
-
-
-def test_tax_workbook_contains_taxable_value_columns(tmp_path: Path):
-    destination = tmp_path / "vat.xlsx"
-    row = TaxByTypeRow(
-        tax_type="vat_16",
-        tax_rate=Decimal("0.16"),
-        taxable_value=Decimal("100.00"),
-        tax_amount=Decimal("16.00"),
-        document_count=1,
-    )
-    report = SimpleNamespace(
-        metrics=SimpleNamespace(
-            vat_collected=Decimal("16.00"),
-            input_vat_estimate=Decimal("0.00"),
-            net_vat_estimate=Decimal("16.00"),
-        ),
-        filing_warning="VAT reconciliation estimate only",
-        completeness=SimpleNamespace(
-            status="complete",
-            excluded_document_count=0,
-            excluded_currencies=[],
-        ),
-        sales_by_tax_type=[row],
-        purchases_by_tax_type=[row],
-    )
-
-    result = ExcelExporter().export_tax_report(
-        report,
-        destination=str(destination),
-    )
-
-    assert result is None
-    workbook = load_workbook(destination, read_only=True, data_only=False)
-    assert workbook["Sales by Tax Type"]["B1"].value == "Taxable Value (KES)"
-    assert workbook["Sales by Tax Type"]["B2"].value == 100
-    assert workbook["Expense VAT by Type"]["B1"].value == "Taxable Value (KES)"
 
 
 class _FakeDialect:

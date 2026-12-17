@@ -3,39 +3,32 @@
  *
  * Displays output VAT, an expense-based input-VAT estimate, and type breakdowns.
  *
- * ALWAYS KES. This is not represented as a filing-ready VAT return.
+ * ALWAYS KES, with foreign documents converted. This is not represented as a filing-ready VAT return.
  * No currency selector on this page.
  * No charts -- MetricCards and sortable Tables only.
  */
 
 import { useReportingDate } from "@/hooks/useReportingDate";
-import type { PaginatedApiResponse } from "@/lib/types";
 import {
   exportTaxes,
   formatTaxTypeLabel,
-  getExcludedTaxTransactions,
   getTaxReport,
-  type ExcludedTaxTransaction,
   type TaxByTypeRow,
   type TaxReportResponse
 } from "@/services/reportsApi";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { MetricCard } from "@/components/ui/MetricCard";
-import { Pagination } from "@/components/ui/Pagination";
 import { ReportPeriodPicker } from "@/components/ui/ReportPeriodPicker";
 import { Table } from "@/components/ui/Table";
 import { useTableSort } from "@/hooks/useTableSort";
-import { defaultRowsPerPage } from "@/lib/formats";
 import { buildReportPeriodParams, decimalSign, defaultReportPeriod, isReportPeriodReady, type ReportPeriodFilter } from "@/lib/reportUtils";
-import { formatCurrency, formatDisplayDate } from "@/lib/utils";
+import { formatCurrency } from "@/lib/utils";
 
 export default function TaxReportPage() {
-  const navigate = useNavigate();
   const reportingDay = useReportingDate();
   const [period, setPeriod] = useState<ReportPeriodFilter>(() => defaultReportPeriod(reportingDay));
   const previousReportingDay = useRef(reportingDay);
@@ -44,12 +37,6 @@ export default function TaxReportPage() {
   const [error, setError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
-  const [excluded, setExcluded] =
-    useState<PaginatedApiResponse<ExcludedTaxTransaction> | null>(null);
-  const [excludedPage, setExcludedPage] = useState(1);
-  const [excludedPerPage, setExcludedPerPage] = useState(defaultRowsPerPage);
-  const [excludedLoading, setExcludedLoading] = useState(false);
-  const [excludedError, setExcludedError] = useState<string | null>(null);
 
   useEffect(() => {
     const previousDefault = defaultReportPeriod(previousReportingDay.current);
@@ -81,38 +68,6 @@ export default function TaxReportPage() {
 
     return () => { cancelled = true; };
   }, [periodKey]);
-
-  useEffect(() => {
-    setExcludedPage(1);
-  }, [periodKey]);
-
-  useEffect(() => {
-    if (data?.completeness.status !== "partial") {
-      setExcluded(null);
-      setExcludedError(null);
-      return;
-    }
-    let cancelled = false;
-    setExcludedLoading(true);
-    setExcludedError(null);
-    getExcludedTaxTransactions(period, { page: excludedPage }, excludedPerPage, reportingDay)
-      .then((response) => {
-        if (!cancelled) setExcluded(response);
-      })
-      .catch((err: unknown) => {
-        if (!cancelled) {
-          setExcludedError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load excluded transactions"
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setExcludedLoading(false);
-      });
-    return () => { cancelled = true; };
-  }, [data?.completeness.status, periodKey, excludedPage, excludedPerPage]);
 
   const handleExport = async () => {
     if (!isReportPeriodReady(period, reportingDay)) return;
@@ -198,94 +153,12 @@ export default function TaxReportPage() {
         </div>
       </div>
 
-      {data?.completeness.status === "partial" && (
-        <div className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-900">
-          <p className="font-semibold">Partial VAT reconciliation</p>
-          <p className="mt-1 text-sm">
-            KES transactions are shown, but {data.completeness.excluded_document_count}{" "}
-            foreign-currency VAT document(s) are excluded because historical KES
-            tax-point conversion values are unavailable. Do not use the net estimate
-            for filing.
-          </p>
-          <p className="mt-2 text-xs">
-            Affected currencies: {data.completeness.excluded_currencies.join(", ")}
-          </p>
-        </div>
-      )}
-
-      {excludedError && (
-        <div className="p-4 bg-error-50 border border-red-200 rounded-lg text-error-600">
-          {excludedError}
-        </div>
-      )}
-
-      {data?.completeness.status === "partial" && (
-        <div className="bg-white rounded-2xl border border-gray-200 p-4 overflow-hidden">
-          <h3 className="font-bold py-3 leading-6 text-lg text-gray-900">
-            Excluded Transactions
-          </h3>
-          <p className="pb-3 text-sm text-content-secondary">
-            Review these source documents and reconcile them externally. Entering
-            historical KES tax-point evidence is not yet supported in the application.
-          </p>
-          {excludedLoading ? (
-            <LoadingState message="Loading excluded transactions..." className="h-40" />
-          ) : (
-            <>
-              <Table
-                columns={[
-                  { key: "document_type", header: "Type" },
-                  { key: "reference", header: "Reference" },
-                  { key: "number", header: "Number" },
-                  {
-                    key: "transaction_date",
-                    header: "Date",
-                    render: (row) => formatDisplayDate(row.transaction_date),
-                  },
-                  { key: "currency", header: "Currency" },
-                  {
-                    key: "original_amount",
-                    header: "Original Amount",
-                    className: "text-right",
-                    render: (row) =>
-                      formatCurrency(Number(row.original_amount), row.currency),
-                  },
-                  {
-                    key: "original_vat_amount",
-                    header: "Original VAT",
-                    className: "text-right",
-                    render: (row) =>
-                      formatCurrency(Number(row.original_vat_amount), row.currency),
-                  },
-                  { key: "reason", header: "Reason" },
-                ]}
-                data={excluded?.items ?? []}
-                rowKey={(row) => `${row.document_type}:${row.document_id}`}
-                onRowClick={(row: ExcludedTaxTransaction) =>
-                  navigate(
-                    row.document_type === "invoice"
-                      ? `/invoices/${row.document_id}`
-                      : `/expenses/${row.document_id}`
-                  )
-                }
-                emptyMessage="No excluded transactions."
-              />
-              {(excluded?.metadata.total_pages ?? 0) > 1 && (
-                <div className="mt-4">
-                  <Pagination
-                    currentPage={excludedPage}
-                    totalPages={excluded?.metadata.total_pages ?? 1}
-                    perPage={excludedPerPage}
-                    onPageChange={setExcludedPage}
-                    onPerPageChange={(value) => {
-                      setExcludedPerPage(value);
-                      setExcludedPage(1);
-                    }}
-                  />
-                </div>
-              )}
-            </>
-          )}
+      {data != null && data.conversion.converted_document_count > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+          {data.conversion.converted_document_count} document(s) in{" "}
+          {data.conversion.currencies.join(", ")} are converted to KES.{" "}
+          {data.conversion.estimated_document_count} of them have no exchange rate of
+          their own, so the rate in Settings is used as an estimate.
         </div>
       )}
 
@@ -321,9 +194,7 @@ export default function TaxReportPage() {
             >
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-gray-500 text-sm leading-4.5">
-                    {data.completeness.status === "partial"
-                      ? "Net VAT Estimate - KES documents only"
-                      : "Net VAT Estimate"}
+                    Net VAT Estimate
                   </p>
                 <span
                   className={

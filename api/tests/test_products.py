@@ -58,7 +58,7 @@ def _user(db, role: UserRole, email: str | None = None) -> User:
 
 def _create(client, headers, name="Alpha", price="10.00", **extra):
     return client.post(
-        API, json={"name": name, "usdPerSeatMonth": price, **extra}, headers=headers
+        API, json={"name": name, "usdPrice": price, **extra}, headers=headers
     )
 
 
@@ -66,7 +66,7 @@ def _product(db, name, price="5.00", position=1, status="active", org=None) -> P
     with tenancy.organisation_scope(org or FIRST_ORGANISATION_ID, db):
         product = Product(
             name=name,
-            usd_per_seat_month=Decimal(price),
+            usd_price=Decimal(price),
             position=position,
             status=status,
         )
@@ -109,7 +109,7 @@ class TestCreateAndRead:
         body = resp.json()
         assert body["name"] == "Plan A"
         assert body["description"] == "Mail"
-        assert body["usd_per_seat_month"] == "10.00"
+        assert body["usd_price"] == "10.00"
         # Derived on the server, never computed by clients.
         assert body["usd_per_seat_year"] == "120.00"
         assert body["usd_ten_seat_arr"] == "1200.00"
@@ -135,11 +135,11 @@ class TestCreateAndRead:
     def test_price_field_accepts_snake_case_too(self, client, admin):
         resp = client.post(
             API,
-            json={"name": "Snake", "usd_per_seat_month": "3.50"},
+            json={"name": "Snake", "usd_price": "3.50"},
             headers=auth_headers(admin),
         )
         assert resp.status_code == 201
-        assert resp.json()["usd_per_seat_month"] == "3.50"
+        assert resp.json()["usd_price"] == "3.50"
 
     def test_blank_description_is_none(self, client, admin):
         resp = _create(client, auth_headers(admin), description="   ")
@@ -148,15 +148,15 @@ class TestCreateAndRead:
     @pytest.mark.parametrize(
         "payload",
         [
-            {"name": "", "usdPerSeatMonth": "1.00"},
-            {"name": "   ", "usdPerSeatMonth": "1.00"},
-            {"name": "x" * 121, "usdPerSeatMonth": "1.00"},
-            {"name": "A", "usdPerSeatMonth": "0"},
-            {"name": "A", "usdPerSeatMonth": "-1.00"},
-            {"name": "A", "usdPerSeatMonth": "1.005"},
-            {"name": "A", "usdPerSeatMonth": "10000000000.00"},
+            {"name": "", "usdPrice": "1.00"},
+            {"name": "   ", "usdPrice": "1.00"},
+            {"name": "x" * 121, "usdPrice": "1.00"},
+            {"name": "A", "usdPrice": "0"},
+            {"name": "A", "usdPrice": "-1.00"},
+            {"name": "A", "usdPrice": "1.005"},
+            {"name": "A", "usdPrice": "10000000000.00"},
             {"name": "A"},
-            {"name": "A", "usdPerSeatMonth": "1.00", "description": "d" * 501},
+            {"name": "A", "usdPrice": "1.00", "description": "d" * 501},
         ],
     )
     def test_invalid_input_is_rejected(self, client, admin, payload):
@@ -212,7 +212,7 @@ class TestUniqueNames:
     def test_the_database_refuses_a_duplicate_even_without_the_service(self, db):
         _product(db, "Alpha")
         with tenancy.organisation_scope(FIRST_ORGANISATION_ID, db):
-            db.add(Product(name=" alpha ", usd_per_seat_month=Decimal("1"), position=2))
+            db.add(Product(name=" alpha ", usd_price=Decimal("1"), position=2))
             with pytest.raises(sa.exc.IntegrityError):
                 db.flush()
             db.rollback()
@@ -228,13 +228,13 @@ class TestUpdate:
         product = _product(db, "Alpha", "10.00")
         resp = client.put(
             f"{API}/{product.id}?expectedVersion=1",
-            json={"usdPerSeatMonth": "12.50"},
+            json={"usdPrice": "12.50"},
             headers=auth_headers(admin),
         )
         assert resp.status_code == 200
         body = resp.json()
         assert body["name"] == "Alpha"
-        assert body["usd_per_seat_month"] == "12.50"
+        assert body["usd_price"] == "12.50"
         assert body["usd_per_seat_year"] == "150.00"
         assert body["version"] == 2
         assert body["updated_by"] == str(admin.id)
@@ -255,7 +255,7 @@ class TestUpdate:
         assert resp.json()["description"] is None
 
     @pytest.mark.parametrize(
-        "payload", [{"name": None}, {"usdPerSeatMonth": None}, {"name": " "}]
+        "payload", [{"name": None}, {"usdPrice": None}, {"name": " "}]
     )
     def test_explicit_null_on_a_required_field_is_a_422(
         self, client, db, admin, payload
@@ -272,18 +272,18 @@ class TestUpdate:
         product = _product(db, "Alpha")
         ok = client.put(
             f"{API}/{product.id}?expectedVersion=1",
-            json={"usdPerSeatMonth": "6.00"},
+            json={"usdPrice": "6.00"},
             headers=auth_headers(admin),
         )
         assert ok.status_code == 200
         stale = client.put(
             f"{API}/{product.id}?expectedVersion=1",
-            json={"usdPerSeatMonth": "7.00"},
+            json={"usdPrice": "7.00"},
             headers=auth_headers(admin),
         )
         assert stale.status_code == 409
         got = client.get(f"{API}/{product.id}", headers=auth_headers(admin)).json()
-        assert got["usd_per_seat_month"] == "6.00"
+        assert got["usd_price"] == "6.00"
 
     def test_expected_version_is_required(self, client, db, admin):
         product = _product(db, "Alpha")
@@ -296,7 +296,7 @@ class TestUpdate:
         product = _product(db, "Alpha", "10.00")
         resp = client.put(
             f"{API}/{product.id}?expectedVersion=1",
-            json={"name": "Alpha", "usdPerSeatMonth": "10.00"},
+            json={"name": "Alpha", "usdPrice": "10.00"},
             headers=auth_headers(admin),
         )
         assert resp.status_code == 200
@@ -307,14 +307,14 @@ class TestUpdate:
         product = _product(db, "Alpha", "10.00")
         client.put(
             f"{API}/{product.id}?expectedVersion=1",
-            json={"usdPerSeatMonth": "11.00"},
+            json={"usdPrice": "11.00"},
             headers=auth_headers(admin),
         )
         (event,) = _audit(db, product.id)
         assert event.action == "updated"
         assert event.actor_id == admin.id
-        assert event.before["usd_per_seat_month"] == "10.00"
-        assert event.after["usd_per_seat_month"] == "11.00"
+        assert event.before["usd_price"] == "10.00"
+        assert event.after["usd_price"] == "11.00"
         assert event.after["version"] == 2
 
 
@@ -464,7 +464,7 @@ class TestDelete:
 class TestAuthorisation:
     def _writes(self, product_id):
         return [
-            ("post", API, {"name": "N", "usdPerSeatMonth": "1.00"}),
+            ("post", API, {"name": "N", "usdPrice": "1.00"}),
             ("put", f"{API}/{product_id}?expectedVersion=1", {"name": "N"}),
             ("put", f"{API}/order", {"productIds": [str(product_id)]}),
             ("post", f"{API}/{product_id}/deactivate", None),
@@ -577,7 +577,12 @@ class TestListCountsAndSearch:
     def test_counts_equal_the_list_per_tab(self, client, admin, catalogue):
         h = auth_headers(admin)
         counts = client.get(f"{API}/counts", headers=h).json()
-        assert counts == {"all": 3, "active": 2, "inactive": 1}
+        assert counts == {
+            "all": 3,
+            "active": 2,
+            "inactive": 1,
+            "categories": ["Other"],
+        }
         for tab in ("active", "inactive"):
             assert counts[tab] == len(self._names(client, h, status=tab))
 
@@ -585,7 +590,27 @@ class TestListCountsAndSearch:
         counts = client.get(
             f"{API}/counts", params={"search": "mail"}, headers=auth_headers(admin)
         ).json()
-        assert counts == {"all": 2, "active": 2, "inactive": 0}
+        assert counts == {
+            "all": 2,
+            "active": 2,
+            "inactive": 0,
+            "categories": ["Other"],
+        }
+
+    def test_a_category_narrows_the_list_and_its_counts(self, client, admin, catalogue):
+        h = auth_headers(admin)
+        assert _create(client, h, name="Setup", category="Services").status_code == 201
+        assert self._names(client, h, category="Services") == ["Setup"]
+        assert self._names(client, h, category="Services", search="mail") == []
+        counts = client.get(
+            f"{API}/counts", params={"category": "Services"}, headers=h
+        ).json()
+        assert counts == {
+            "all": 1,
+            "active": 1,
+            "inactive": 0,
+            "categories": ["Other", "Services"],
+        }
 
     def test_paging_and_totals(self, client, admin, catalogue):
         h = auth_headers(admin)
@@ -601,7 +626,7 @@ class TestCap:
     def test_the_hundred_and_first_product_is_a_409(self, client, db, admin):
         with tenancy.organisation_scope(FIRST_ORGANISATION_ID, db):
             db.add_all(
-                Product(name=f"P{i}", usd_per_seat_month=Decimal("1"), position=i)
+                Product(name=f"P{i}", usd_price=Decimal("1"), position=i)
                 for i in range(1, MAX_PRODUCTS + 1)
             )
             db.commit()
@@ -612,7 +637,7 @@ class TestCap:
     def test_deleting_one_makes_room(self, client, db, admin):
         with tenancy.organisation_scope(FIRST_ORGANISATION_ID, db):
             db.add_all(
-                Product(name=f"P{i}", usd_per_seat_month=Decimal("1"), position=i)
+                Product(name=f"P{i}", usd_price=Decimal("1"), position=i)
                 for i in range(1, MAX_PRODUCTS + 1)
             )
             db.commit()
@@ -694,7 +719,7 @@ class TestTenancy:
         db.add(
             Product(
                 name="Smuggled",
-                usd_per_seat_month=Decimal("1"),
+                usd_price=Decimal("1"),
                 position=1,
                 owner_profile_id=beta.id,
             )
@@ -719,9 +744,7 @@ class TestConcurrency:
                     service = ProductService(session, current_user=None)
                     barrier.wait(timeout=10)
                     try:
-                        service.create(
-                            ProductCreate(name="Race", usdPerSeatMonth="1.00")
-                        )
+                        service.create(ProductCreate(name="Race", usdPrice="1.00"))
                         session.commit()
                         results.append("created")
                     except ConflictException:
@@ -747,12 +770,12 @@ class TestConcurrency:
 class TestSchema:
     def test_every_product_check_is_enforced_by_the_database(self, db):
         bad_rows = [
-            {"name": " ", "usd_per_seat_month": Decimal("1"), "position": 1},
-            {"name": "Zero", "usd_per_seat_month": Decimal("0"), "position": 1},
-            {"name": "Pos", "usd_per_seat_month": Decimal("1"), "position": 0},
+            {"name": " ", "usd_price": Decimal("1"), "position": 1},
+            {"name": "Zero", "usd_price": Decimal("0"), "position": 1},
+            {"name": "Pos", "usd_price": Decimal("1"), "position": 0},
             {
                 "name": "Status",
-                "usd_per_seat_month": Decimal("1"),
+                "usd_price": Decimal("1"),
                 "position": 1,
                 "status": "deleted",
             },

@@ -18,6 +18,7 @@
  * The stage vocabulary lives in lib/ so the shared stage components can use
  * it too.
  */
+import type { Schema } from "@/lib/apiTypes";
 import {
     DEAL_STAGES,
     type DealStage,
@@ -25,6 +26,9 @@ import {
 } from "@/lib/sales-desk-stages";
 
 export { DEAL_STAGES, type DealStage, type DealStatus };
+
+/** The stages as the API names them, in DEAL_STAGES order. */
+export type DealStageKey = Schema<"DealSummaryRow">["stage"];
 
 /** Currencies a company can actually be billed in (each has a posting profile). */
 export type BillingCurrency = "USD" | "KES";
@@ -43,8 +47,8 @@ export const CURRENCY_SYMBOLS: Record<QuoteCurrency, string> = {
     KES: "KSh ",
 };
 
-/** How the desk labels a quote's lifecycle. Mirrors the API's QuoteDisplayStatus. */
-export type QuoteStatus = "Draft" | "Pending" | "Synced";
+/** Where a Sales Desk quote is. Expired is worked out by the server. */
+export type QuoteStatus = Schema<"SalesQuoteSummary">["status"];
 
 /** Payment terms offered on a billing profile. */
 export const PAYMENT_TERMS = [
@@ -90,15 +94,6 @@ export const INDUSTRIES = [
     "NGO / Non-profit",
     "Retail",
     "Other",
-] as const;
-
-/** Closing reasons offered when a deal is won. */
-export const WON_REASONS = [
-    "Price & packaging",
-    "Relationship / trust",
-    "Product fit",
-    "Migration & support offer",
-    "Faster response than competitor",
 ] as const;
 
 /** Closing reasons offered when a deal is lost. */

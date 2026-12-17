@@ -20,7 +20,7 @@ their team.
 
 **Sales (receivables)**
 
-- **Customers** - contact records, single currency per customer, running balance.
+- **Customers** - contact records, billing profiles per currency, running balance in each.
 - **Quotes** - priced proposals that can be approved and converted to invoices.
 - **Invoices** - issued documents with payments, partial settlement, overdue tracking, PDF generation and email delivery.
 

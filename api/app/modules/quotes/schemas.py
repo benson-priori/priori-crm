@@ -12,7 +12,11 @@ from pydantic import (
     model_validator,
 )
 
-from app.common.reporting_time import check_is_overdue, reporting_date
+from app.common.currencies import CurrencyCode
+from app.common.document_email import DocumentSendRequest, DocumentSendResponse
+from app.common.document_filters import DocumentFilterParams
+from app.common.email_outbox import EmailStatus
+from app.common.reporting_time import reporting_date
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -140,7 +144,7 @@ class QuoteCreate(BaseModel):
 
     due_date: date = Field(..., description="Quote expiry date", alias="dueDate")
 
-    currency: Currency = Field(
+    currency: CurrencyCode = Field(
         default=Currency.KES, description="Quote currency", alias="currency"
     )
 
@@ -312,14 +316,13 @@ class QuoteCreate(BaseModel):
 
 
 class QuoteUpdate(BaseModel):
-    """Schema for updating an existing quote (only editable fields)."""
+    """Schema for updating a draft or sent quote (all fields)."""
 
-    # Customer can only be changed in DRAFT status
     customer_id: UUID | None = Field(None, alias="customerId")
 
     transaction_date: date | None = Field(None, alias="transactionDate")
     due_date: date | None = Field(None, alias="dueDate")
-    currency: Currency | None = None
+    currency: CurrencyCode | None = None
 
     line_items: list[QuoteLineItemCreate] | None = Field(
         None, min_length=1, alias="lineItems"
@@ -367,6 +370,14 @@ class QuoteUpdate(BaseModel):
     @model_validator(mode="after")
     def validate_discount(self) -> "QuoteUpdate":
         """Ensure discount type is consistent with the provided values."""
+        if not self.model_fields_set & {
+            "discount_type",
+            "discount_amount",
+            "discount_percentage",
+        }:
+            # Assigning below marks the fields as sent, which would clear the
+            # discount of a quote whose edit never mentioned it.
+            return self
         has_amount = self.discount_amount is not None and self.discount_amount > 0
         has_percentage = (
             self.discount_percentage is not None and self.discount_percentage > 0
@@ -416,12 +427,22 @@ class QuoteResponse(BaseModel):
     due_date: date
 
     status: str
+    is_draft: bool = Field(
+        default=False,
+        description="Never sent, so it can be deleted, also once it has expired",
+    )
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
 
     subtotal: Decimal
     discount_type: str | None = None
     discount_amount: Decimal | None = None
     discount_percentage: Decimal | None = None
+    discount_value: Decimal = Field(
+        default=Decimal("0.00"), description="What the discount comes to"
+    )
     vat_enabled: bool = False
     vat_rate: Decimal | None = None
     tax_total: Decimal
@@ -460,11 +481,7 @@ class QuoteResponse(BaseModel):
     @property
     def is_expired(self) -> bool:
         """Check if quote is expired."""
-        return check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={QuoteStatus.APPROVED, QuoteStatus.INVOICED},
-        )
+        return self.status == QuoteStatus.EXPIRED
 
     @computed_field
     @property
@@ -477,18 +494,18 @@ class QuoteResponse(BaseModel):
     def can_convert_to_invoice(self) -> bool:
         """Check if quote can be converted to invoice.
 
-        Requires: status in APPROVED/SENT, not expired, and not already converted.
+        Requires: status in APPROVED/SENT (an expired quote is neither), and
+        not already converted.
         """
         return (
             self.status in [QuoteStatus.APPROVED, QuoteStatus.SENT]
-            and not self.is_expired
             and self.related_invoice_id is None  # already-converted guard
         )
 
     @computed_field(
         description=(
             "Sales Desk display state (Quotes & pricing screen), mapped "
-            "from the persisted lifecycle: Draft <- draft|expired, "
+            "from the quote status: Draft <- draft|expired, "
             "Pending <- sent|approved, Synced <- invoiced. Display-only; "
             "`status` remains the source of truth."
         )
@@ -524,6 +541,13 @@ class QuoteSummary(BaseModel):
     due_date: date
 
     status: str
+    is_draft: bool = Field(
+        default=False,
+        description="Never sent, so it can be deleted, also once it has expired",
+    )
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
     total_due: Decimal
     total_usd_equivalent: Decimal | None = Field(
@@ -548,7 +572,7 @@ class QuoteSummary(BaseModel):
     @computed_field(
         description=(
             "Sales Desk display state (Quotes & pricing screen), mapped "
-            "from the persisted lifecycle: Draft <- draft|expired, "
+            "from the quote status: Draft <- draft|expired, "
             "Pending <- sent|approved, Synced <- invoiced. Display-only; "
             "`status` remains the source of truth."
         )
@@ -562,11 +586,7 @@ class QuoteSummary(BaseModel):
     @property
     def is_expired(self) -> bool:
         """Check if quote is expired."""
-        return check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={QuoteStatus.APPROVED, QuoteStatus.INVOICED},
-        )
+        return self.status == QuoteStatus.EXPIRED
 
     @computed_field
     @property
@@ -586,6 +606,20 @@ class QuoteStatusCounts(BaseModel):
     approved: int = 0
     invoiced: int = 0
     expired: int = 0
+
+
+class QuoteTotals(BaseModel):
+    """The quotes in one currency. Currencies are never added together."""
+
+    currency: str
+    draft: Decimal
+    draft_count: int
+    sent: Decimal = Field(description="Open: sent, and still to be answered")
+    sent_count: int
+    approved: Decimal = Field(description="Accepted, and still to be invoiced")
+    approved_count: int
+    invoiced: Decimal
+    invoiced_count: int
 
 
 class QuoteStatisticsResponse(BaseModel):
@@ -615,53 +649,12 @@ class QuoteStatisticsResponse(BaseModel):
 # ACTION SCHEMAS
 
 
-class QuoteSendRequest(BaseModel):
-    """Schema for sending a quote via email (future feature)."""
-
-    to_email: str | None = Field(
-        None,
-        description="Override recipient email (defaults to customer email)",
-        alias="toEmail",
-    )
-
-    subject: str | None = Field(
-        None,
-        max_length=200,
-        description="Email subject (auto-generated if not provided)",
-        alias="subject",
-    )
-
-    body: str | None = Field(
-        None,
-        max_length=5000,
-        description="Email body (uses template if not provided)",
-        alias="body",
-    )
-
-    attach_pdf: bool = Field(
-        default=True, description="Whether to attach quote PDF", alias="attachPdf"
-    )
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "toEmail": "customer@example.com",
-                "subject": "Quote QT-0101 from Business Central",
-                "body": "Please find attached your quote.",
-                "attachPdf": True,
-            }
-        },
-    }
+class QuoteSendRequest(DocumentSendRequest):
+    """Email the quote."""
 
 
-class QuoteSendResponse(BaseModel):
-    """Response after sending a quote."""
-
+class QuoteSendResponse(DocumentSendResponse):
     quote_id: UUID
-    sent_to: str
-    sent_at: datetime
-    message: str = "Quote sent successfully"
 
 
 class QuoteMarkSentRequest(BaseModel):
@@ -715,19 +708,8 @@ class QuoteCalculationResponse(BaseModel):
 # FILTER & SEARCH SCHEMAS
 
 
-class QuoteFilterParams(BaseModel):
+class QuoteFilterParams(DocumentFilterParams[QuoteStatus]):
     """Query parameters for filtering quotes."""
-
-    status: QuoteStatus | None = Field(None, description="Filter by status")
-
-    statuses: list[QuoteStatus] | None = Field(
-        None,
-        description=(
-            "Filter by any of several statuses (OR). Takes precedence over "
-            "`status` when both are given. Lets one tab (e.g. Sent) cover "
-            "more than one underlying status."
-        ),
-    )
 
     customer_id: UUID | None = Field(
         None, description="Filter by customer", alias="customerId"
@@ -758,5 +740,3 @@ class QuoteFilterParams(BaseModel):
         max_length=100,
         description="Search in quote number, customer name, or reference",
     )
-
-    model_config = {"populate_by_name": True}

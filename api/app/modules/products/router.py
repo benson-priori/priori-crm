@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Query, status
 from app.common.dependencies import ProductServiceDep, require_privileged
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.routing import CommitOnSuccessRoute
+from app.modules.products.models import CATEGORY_MAX_LENGTH
 from app.modules.products.schemas import (
     ProductCreate,
     ProductFilterParams,
@@ -23,6 +24,11 @@ from app.modules.products.schemas import (
 )
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
+
+CategoryFilter = Annotated[
+    str | None,
+    Query(max_length=CATEGORY_MAX_LENGTH, description="Only this category"),
+]
 
 # Declare /counts and /order before the /{product_id} routes: a literal path
 # must be matched before the one that takes an id.
@@ -52,6 +58,7 @@ def list_products(
         str | None,
         Query(max_length=100, description="Search the name and description"),
     ] = None,
+    category: CategoryFilter = None,
     with_total: Annotated[
         bool,
         Query(
@@ -63,7 +70,9 @@ def list_products(
     """List products with pagination, status filtering and search."""
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     filters = ProductFilterParams(
-        status=None if status_filter == "all" else status_filter, search=search
+        status=None if status_filter == "all" else status_filter,
+        search=search,
+        category=category,
     )
     return service.list_products(params, filters)
 
@@ -74,7 +83,8 @@ def list_products(
     summary="Get product counts",
     description=(
         "Counts for the All / Active / Inactive tabs. They follow the search "
-        "box, so the badges match the rows each tab would show."
+        "box and the category, so the badges match the rows each tab would "
+        "show. Also lists the categories to choose from."
     ),
 )
 def get_product_counts(
@@ -83,9 +93,10 @@ def get_product_counts(
         str | None,
         Query(max_length=100, description="Search the name and description"),
     ] = None,
+    category: CategoryFilter = None,
 ) -> ProductStatusCounts:
     """Get product counts by status."""
-    return service.get_status_counts(search)
+    return service.get_status_counts(search, category)
 
 
 @router.put(
@@ -110,7 +121,7 @@ def reorder_products(
 ) -> list[ProductResponse]:
     """Reorder every product in one transaction."""
     products = service.reorder(body.product_ids)
-    return [ProductResponse.model_validate(product) for product in products]
+    return service.build_responses(products)
 
 
 @router.post(
@@ -132,7 +143,7 @@ def reorder_products(
 )
 def create_product(body: ProductCreate, service: ProductServiceDep) -> ProductResponse:
     """Create a product."""
-    return ProductResponse.model_validate(service.create(body))
+    return service.build_response(service.create(body))
 
 
 @router.get(
@@ -143,7 +154,7 @@ def create_product(body: ProductCreate, service: ProductServiceDep) -> ProductRe
 )
 def get_product(product_id: UUID, service: ProductServiceDep) -> ProductResponse:
     """Get a product by ID."""
-    return ProductResponse.model_validate(service.get_by_id(product_id))
+    return service.build_response(service.get_by_id(product_id))
 
 
 @router.put(
@@ -175,9 +186,7 @@ def update_product(
     ],
 ) -> ProductResponse:
     """Update a product."""
-    return ProductResponse.model_validate(
-        service.update(product_id, body, expected_version)
-    )
+    return service.build_response(service.update(product_id, body, expected_version))
 
 
 @router.post(
@@ -194,7 +203,7 @@ def update_product(
 )
 def activate_product(product_id: UUID, service: ProductServiceDep) -> ProductResponse:
     """Activate a product."""
-    return ProductResponse.model_validate(service.activate(product_id))
+    return service.build_response(service.activate(product_id))
 
 
 @router.post(
@@ -214,7 +223,7 @@ def activate_product(product_id: UUID, service: ProductServiceDep) -> ProductRes
 )
 def deactivate_product(product_id: UUID, service: ProductServiceDep) -> ProductResponse:
     """Deactivate a product."""
-    return ProductResponse.model_validate(service.deactivate(product_id))
+    return service.build_response(service.deactivate(product_id))
 
 
 @router.delete(

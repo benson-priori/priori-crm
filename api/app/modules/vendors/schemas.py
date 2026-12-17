@@ -16,11 +16,13 @@ from pydantic import (
     field_validator,
 )
 
+from app.common.currencies import CurrencyCode
 from app.common.reporting_time import reporting_date
 from app.common.validators import (
     empty_str_to_none as _empty_str_to_none,
 )
-from app.constants.enums import Currency, VendorStatus
+from app.constants.enums import Currency, PurchaseCategory, VendorStatus
+from app.modules.customers.schemas import StatementAgeing
 
 # Helpers
 
@@ -66,8 +68,18 @@ class VendorBase(BaseModel):
     website: str | None = Field(None, max_length=500)
     vat_number: str | None = Field(None, max_length=100, alias="vatNumber")
     tax_id_pin: str | None = Field(None, max_length=100, alias="taxIdPin")
-    currency: Currency | None = Field(default=Currency.KES)
+    currency: CurrencyCode | None = Field(default=Currency.KES)
     notes: str | None = Field(None, max_length=5000, alias="notes")
+    category: PurchaseCategory | None = Field(
+        None, description="Default category of purchases from this vendor"
+    )
+    payment_terms_days: int | None = Field(
+        None,
+        ge=0,
+        le=365,
+        alias="paymentTermsDays",
+        description="Days a bill is due in; blank follows the organisation's setting",
+    )
 
     # Set only when vendor is created from an existing contact
     contact_id: UUID | None = Field(None, alias="contactId")
@@ -101,15 +113,6 @@ class VendorBase(BaseModel):
     def normalise_website(cls, v: str | None) -> str | None:
         """Normalise URL: strip, add https:// if no scheme present."""
         return _normalise_website(v)
-
-    @field_validator("currency", mode="after")
-    @classmethod
-    def validate_currency_code(cls, v: str) -> str:
-        """Ensure currency is a 3-character uppercase code."""
-        upper = v.upper()
-        if len(upper) != 3:
-            raise ValueError("currency must be a 3-character ISO 4217 code")
-        return upper
 
     @field_validator("vendor_name", mode="after")
     @classmethod
@@ -189,13 +192,24 @@ class VendorUpdate(VendorBase):
 # Vendor Response Schemas
 
 
+class VendorBalance(BaseModel):
+    """What is owed to a vendor in one currency. Never added to another."""
+
+    currency: str
+    unpaid: Decimal
+    overdue: Decimal = Field(description="The part of it that is past due")
+
+
 class VendorResponse(BaseModel):
     """
     Complete vendor responses
     """
 
     id: UUID
+    vendor_code: str | None = None
     vendor_name: str
+    category: str
+    payment_terms_days: int | None = None
     address: str | None = None
     email: str | None = None
     city: str | None = None
@@ -227,7 +241,8 @@ class VendorResponse(BaseModel):
     payables: Decimal = Field(
         default=Decimal("0.00"),
         description=(
-            "Total outstanding balance: SUM(balance) for pending + overdue transactions. "
+            "Still owed on the vendor's expenses in their own currency. "
+            "Purchase orders never count."
         ),
     )
     total_unpaid: Decimal = Field(
@@ -236,7 +251,15 @@ class VendorResponse(BaseModel):
     )
     overdue_total: Decimal = Field(
         default=Decimal("0.00"),
-        description="SUM(balance) for overdue transactions only.",
+        description="The part of it that is past due.",
+    )
+    balances: list[VendorBalance] = Field(
+        default_factory=list,
+        description="What is owed in each currency, the vendor's own first",
+    )
+    statement_currencies: list[str] = Field(
+        default_factory=list,
+        description="Currencies the vendor has an account in, their own first",
     )
 
     model_config = {"from_attributes": True}
@@ -251,14 +274,22 @@ class VendorSummary(BaseModel):
     """
 
     id: UUID
+    vendor_code: str | None = None
     vendor_name: str
+    category: str
     email: str | None = None
     phone_primary: str | None = None
     status: str
     currency: str
 
     # Computed aggregate — injected by service
-    payables: Decimal = Field(default=Decimal("0.00"))
+    payables: Decimal = Field(
+        default=Decimal("0.00"), description="Owed in the vendor's own currency"
+    )
+    balances: list[VendorBalance] = Field(
+        default_factory=list,
+        description="What is owed in each currency, the vendor's own first",
+    )
 
     created_at: datetime
 
@@ -272,11 +303,13 @@ class VendorSummary(BaseModel):
 
 
 class VendorStatusCounts(BaseModel):
-    """Counts backing the All/Active/Inactive tabs."""
+    """Counts for the tabs. Owing and overdue vendors have a status too."""
 
     all: int = 0
     active: int = 0
     inactive: int = 0
+    owing: int = 0
+    overdue: int = 0
 
 
 # Payable statuses (expenses/bills) plus the purchase-order lifecycle
@@ -286,10 +319,12 @@ class VendorStatusCounts(BaseModel):
 TransactionStatus = Literal[
     "paid",
     "pending",
+    "partial",
     "overdue",
     "draft",
+    "approved",
     "sent",
-    "billed",
+    "received",
     "canceled",
 ]
 TransactionType = Literal["expense", "bill", "purchase_order"]
@@ -343,16 +378,15 @@ class VendorTransactionSummary(BaseModel):
 
 # Vendor Detail Card Schemas (Total POs / Total Payments / Total Bills)
 
-# Each detail card renders a total plus a list of the underlying transactions,
-# every row tagged paid/pending. POs / bills carry both states; a Payment is a
-# settled event, so it is always "paid".
-CardPaymentState = Literal["paid", "pending"]
+# Each detail card renders a total plus a list of the underlying transactions.
+# A bill is paid or pending, a payment is always paid, and a purchase order,
+# which takes no payments, is billed in full or not.
+CardPaymentState = Literal["paid", "pending", "billed", "not_billed"]
 
 # Source tag on a card row — lets the frontend route a row to its document.
 CardItemSource = Literal[
     "purchase_order",
     "bill",
-    "po_payment",
     "expense_payment",
 ]
 
@@ -366,21 +400,18 @@ class VendorCardItem(BaseModel):
     transaction_date: date = Field(description="Row date", alias="date")
     amount: Decimal = Field(description="Row amount (document total or payment)")
     payment_state: CardPaymentState = Field(
-        description="'paid' | 'pending' — POs/bills derive it; payments are 'paid'"
+        description="Bills: paid | pending. Payments: paid. POs: billed | not_billed"
     )
 
-    # Payment-only columns (null on PO/bill rows). invoice_number exists only on
-    # PO payments; payment_ref is the payment's own reference; parent_id is the
-    # source document so the row can link back to it.
+    # Payment-only columns (null on PO/bill rows). payment_ref is the payment's
+    # own reference; parent_id is the expense, so the row can link back to it.
     invoice_number: str | None = Field(
-        None, description="Invoice/bill number a payment settles (PO payments only)"
+        None, description="The vendor's invoice number the payment is for"
     )
     payment_ref: str | None = Field(
         None, description="Payment reference (cheque / transaction id)"
     )
-    parent_id: UUID | None = Field(
-        None, description="Source document id (PO/Expense) for a payment row"
-    )
+    parent_id: UUID | None = Field(None, description="The expense a payment row is for")
 
     model_config = {"populate_by_name": True, "from_attributes": True}
 
@@ -398,10 +429,12 @@ class VendorCardSummary(BaseModel):
         default=Decimal("0.00"), description="Sum of document totals in range"
     )
     paid_total: Decimal = Field(
-        default=Decimal("0.00"), description="Sum of the paid portion in range"
+        default=Decimal("0.00"),
+        description="Paid so far; on the PO card, billed so far",
     )
     pending_total: Decimal = Field(
-        default=Decimal("0.00"), description="Sum of the outstanding portion in range"
+        default=Decimal("0.00"),
+        description="Still owed; on the PO card, not yet billed",
     )
     count: int = Field(default=0, description="Number of rows in the whole set")
     currency: str = Field(default="KES", description="Display currency (from vendor)")
@@ -423,7 +456,7 @@ class VendorPayablesSummary(BaseModel):
     """
 
     total_unpaid: Decimal = Field(
-        default=Decimal("0.00"), description="Sum of all pending + overdue balances"
+        default=Decimal("0.00"), description="Still owed on the vendor's expenses"
     )
     overdue_total: Decimal = Field(
         default=Decimal("0.00"), description="Sum of overdue balances only"
@@ -438,9 +471,7 @@ class VendorPayablesSummary(BaseModel):
 VendorStatementSourceType = Literal[
     "opening_balance",
     "expense",
-    "purchase_order",
     "expense_payment",
-    "po_payment",
 ]
 
 
@@ -453,9 +484,7 @@ class VendorStatementTransaction(BaseModel):
     source_id: UUID | None = Field(
         default=None, description="UUID of the source record for this ledger row"
     )
-    reference: str | None = Field(
-        default=None, description="Reference number of the source document"
-    )
+    reference: str | None = Field(default=None, description="EXP- or VP- number")
     detail: str | None = Field(
         default=None, description="Detailed description of the transaction"
     )
@@ -464,6 +493,10 @@ class VendorStatementTransaction(BaseModel):
     )
     payment: Decimal = Field(description="Amount paid. 0.00 for expense/bill lines.")
     balance: Decimal = Field(description="Running balance after this line")
+    expense_id: UUID | None = Field(
+        default=None, description="The expense, or the one a payment is for"
+    )
+    expense_reference: str | None = None
 
     model_config = {"populate_by_name": True, "from_attributes": True}
 
@@ -485,22 +518,68 @@ class VendorStatementSummary(BaseModel):
     )
 
 
-class VendorStatement(BaseModel):
-    """Complete vendor statement of account for a given period."""
+class OutstandingExpense(BaseModel):
+    """An expense still owing on the statement's last day."""
 
+    expense_id: UUID
+    expense_reference: str
+    vendor_reference: str | None = Field(
+        default=None, description="The vendor's own invoice number"
+    )
+    expense_date: date
+    due_date: date
+    total: Decimal
+    paid: Decimal = Field(description="Paid by the statement's last day")
+    balance: Decimal
+    days_overdue: int = Field(description="0 when not yet due")
+
+
+class VendorStatement(BaseModel):
+    """Complete vendor statement of account, in one currency."""
+
+    statement_number: str = Field(
+        description="Computed, e.g. VST-0001-20261202. Ends with the currency "
+        "when that is not the vendor's own"
+    )
     vendor: "VendorResponse"
+    currency: str = Field(description="The vendor's own unless another was asked for")
     period_start: date
     period_end: date
     summary: VendorStatementSummary
     transactions: list[VendorStatementTransaction]
+    outstanding_expenses: list[OutstandingExpense] = Field(
+        description="Expenses with a balance on the last day, oldest due first"
+    )
+    outstanding_total: Decimal
+    vendor_credit: Decimal = Field(
+        description="Paid beyond the total of overpaid expenses"
+    )
+    ageing: StatementAgeing
+    overdue_amount: Decimal = Field(
+        description="Overdue part of the balance owed, after vendor credit"
+    )
+    reconciled: bool = Field(
+        description="outstanding_total less vendor_credit equals balance_due. "
+        "Show a warning when false."
+    )
+    reconciliation_difference: Decimal
+    generated_at: datetime
 
     model_config = {"from_attributes": True}
+
+    @property
+    def other_currency(self) -> str | None:
+        """The currency, when it is not the vendor's own."""
+        return None if self.currency == self.vendor.currency else self.currency
 
 
 class VendorFilterParams(BaseModel):
     """Query parameters for the vendor list endpoint."""
 
-    status: VendorStatus | None = Field(None, description="Filter by status.")
+    status: VendorStatus | Literal["owing", "overdue"] | None = Field(
+        None, description="A status, or the vendors something is owed to"
+    )
+    category: PurchaseCategory | None = None
     search: str | None = Field(
         None,
         max_length=100,

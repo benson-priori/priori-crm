@@ -22,7 +22,7 @@ from app.constants.enums import (
 )
 from app.modules.customers.models import Customer
 from app.modules.invoices.models import Invoice, InvoiceLineItem
-from app.modules.statements.schemas import RangePreset, ResolvedPeriod
+from app.modules.statements.schemas import RangePreset, ReportPeriod
 from tests.conftest import DATABASE_URL, USING_POSTGRES, TestingSessionLocal
 
 pytestmark = [
@@ -33,7 +33,7 @@ pytestmark = [
     ),
 ]
 
-PERIOD = ResolvedPeriod.resolve(
+PERIOD = ReportPeriod.resolve(
     RangePreset.CUSTOM,
     date(2026, 1, 1),
     date(2026, 1, 31),
@@ -94,17 +94,12 @@ def test_count_and_export_iterator_share_repeatable_read_snapshot(db):
     writer_session = TestingSessionLocal()
     try:
         service = get_reports_service(report_session, SimpleNamespace())
-        assert service.get_sales_ledger_total(PERIOD, Currency.KES) == 1
+        assert service.get_sales_status_counts(PERIOD, Currency.KES).all == 1
 
         _insert_invoice(writer_session, customer.id, "CONCURRENT")
 
-        rows = list(
-            service.export_sales_ledger(
-                PERIOD,
-                Currency.KES,
-                batch_size=100,
-            )
-        )
+        ledger = service.sales_ledger(PERIOD, Currency.KES)
+        rows = list(service.repo.stream(ledger))
         assert [row.number for row in rows] == ["INV-SNAPSHOT-INITIAL"]
 
         report_session.commit()

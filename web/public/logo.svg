@@ -1,0 +1,16 @@
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <!--
+    Business Central logo mark — 32px rounded square, 45° #912B90 → #2456E6
+    gradient with white bold "P", per docs/sales-desk-designs/App.svg (branch
+    sales-desk-designs). Replaces the old Priori lockup (follow-up noted in !37).
+    The "P" is drawn as a path so the mark renders identically without webfonts.
+  -->
+  <rect width="32" height="32" rx="12" fill="url(#bc-mark-gradient)"/>
+  <path fill="#FFFFFF" fill-rule="evenodd" clip-rule="evenodd" d="M11.2 23V9h6.1a5 5 0 0 1 0 10h-2.9v4h-3.2Zm3.2-11v4h2.9a2 2 0 1 0 0-4h-2.9Z"/>
+  <defs>
+    <linearGradient id="bc-mark-gradient" x1="0" y1="0" x2="32" y2="32" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#912B90"/>
+      <stop offset="1" stop-color="#2456E6"/>
+    </linearGradient>
+  </defs>
+</svg>

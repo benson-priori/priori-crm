@@ -1,0 +1,116 @@
+name: Web CI
+
+# The new web app in web/ (docs/plans/web-redesign.md). It type-checks against
+# the contract exported from this very commit, the way ui-ci.yml does for
+# frontend/, so an API change that breaks the app fails here.
+#
+# The deploy workflows call it and ship the build it checked: one build for
+# every environment, because the app only talks to the address it came from.
+
+on:
+  workflow_call:
+  push:
+    branches: [main]
+    paths: ["web/**", "api/**", "deploy/nginx*", "deploy/staging.htaccess", ".github/workflows/web-ci.yml"]
+  pull_request:
+    branches: [main, develop]
+    paths: ["web/**", "api/**", "deploy/nginx*", "deploy/staging.htaccess", ".github/workflows/web-ci.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  # With its own name: called, `github.workflow` is the workflow that calls.
+  group: web-ci-${{ github.workflow }}-${{ github.ref }}
+  # A deploy is never half stopped.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  openapi-schema:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: api
+    env:
+      # app.main imports config, which validates these even though no server
+      # or database is started; app.openapi() itself makes no DB connection.
+      DATABASE_URL: postgresql+psycopg2://priori:placeholder@localhost:5432/placeholder
+      JWT_SECRET_KEY: ci-openapi-export-secret-key-at-least-32-chars # gitleaks:allow
+      SES_SENDER_EMAIL: noreply@ci.example.com
+      ENVIRONMENT: test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: api/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Export OpenAPI schema
+        run: python -m scripts.export_openapi "$RUNNER_TEMP/openapi.json"
+
+      - name: Upload schema artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-openapi-schema
+          path: ${{ runner.temp }}/openapi.json
+          retention-days: 1
+
+  check:
+    needs: openapi-schema
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      OPENAPI_SCHEMA: ${{ github.workspace }}/openapi-schema/openapi.json
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: web/package-lock.json
+
+      - name: Download schema artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-openapi-schema
+          path: openapi-schema
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      - name: Check the build behind the production web server
+        working-directory: .
+        run: bash deploy/nginx_site_check.sh web/dist
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          # Long enough to run a failed deploy again.
+          retention-days: 7

@@ -23,6 +23,13 @@ logger = logging.getLogger(__name__)
 _DEFAULT_BUTTON_COLOUR = "#3a1078"
 
 
+def one_line(text: str) -> str:
+    """Text as a header can carry it: a line break there would start a new
+    header, such as another recipient."""
+    printable = "".join(c if c.isprintable() else " " for c in text)
+    return " ".join(printable.split())
+
+
 @dataclass(frozen=True)
 class Brand:
     """How an email presents the organisation it is sent for."""
@@ -32,6 +39,7 @@ class Brand:
     button: str = _DEFAULT_BUTTON_COLOUR
     footer: str | None = None
     support_email: str | None = None
+    reply_to: str | None = None
     terms_url: str | None = None
     privacy_url: str | None = None
 
@@ -64,6 +72,7 @@ def _brand() -> Brand:
             ),
             footer=branding.email_footer,
             support_email=branding.support_email,
+            reply_to=branding.support_email or resolved.organisation_email,
             terms_url=branding.terms_url,
             privacy_url=branding.privacy_url,
         )
@@ -132,7 +141,7 @@ class EmailService:
         from email.utils import formataddr
 
         brand = _brand()
-        return formataddr((brand.sender_name or brand.name, self._sender))
+        return formataddr((one_line(brand.sender_name or brand.name), self._sender))
 
     def send_otp(self, recipient: str, otp_code: str) -> dict[str, Any]:
         """Send a 6-digit OTP code to the given email address."""
@@ -224,6 +233,7 @@ class EmailService:
             body_html=body,
             body_text=text,
             attachments=attachments,
+            reply_to=brand.reply_to,
         )
 
     def send_added_to_organisation(
@@ -313,11 +323,11 @@ class EmailService:
         body_html: str,
         body_text: str,
         attachments: list[tuple[str, bytes, str]] | None = None,
+        reply_to: str | None = None,
     ) -> dict[str, Any]:
         """Send an email via AWS SES.
 
-        In development without SES credentials the send is logged and
-        skipped so local flows never fail on missing AWS config.
+        In development and tests nothing is ever sent, whatever keys are set.
         Transient SES ``ClientError``s are retried; the retry count is read
         from ``settings.SES_MAX_RETRIES`` per call rather than
         being frozen at import time, so configuration changes take effect
@@ -330,7 +340,13 @@ class EmailService:
             reraise=True,
         )
         return retryer(
-            self._send_once, recipient, subject, body_html, body_text, attachments
+            self._send_once,
+            recipient,
+            one_line(subject),
+            body_html,
+            body_text,
+            attachments,
+            reply_to,
         )
 
     def _send_once(
@@ -340,16 +356,14 @@ class EmailService:
         body_html: str,
         body_text: str,
         attachments: list[tuple[str, bytes, str]] | None = None,
+        reply_to: str | None = None,
     ) -> dict[str, Any]:
         """Perform a single SES send attempt (wrapped with retries by _send)."""
-        if settings.ENVIRONMENT == "development" and not settings.AWS_ACCESS_KEY_ID:
-            logger.warning(
-                "DEV MODE — email to %s not sent (SES not configured). Subject: %s",
-                recipient,
-                subject,
-            )
+        if not settings.sends_email:
+            logger.warning("Email not sent: only staging and production send")
             return {"MessageId": "dev-mode-skipped", "recipient": recipient}
 
+        replies = [reply_to] if reply_to else []
         try:
             if attachments:
                 raw = self._build_raw_message(
@@ -359,6 +373,7 @@ class EmailService:
                     body_html=body_html,
                     body_text=body_text,
                     attachments=attachments,
+                    reply_to=reply_to,
                 )
                 response = self._client.send_raw_email(
                     Source=self._source(),
@@ -369,6 +384,7 @@ class EmailService:
                 response = self._client.send_email(
                     Source=self._source(),
                     Destination={"ToAddresses": [recipient]},
+                    ReplyToAddresses=replies,
                     Message={
                         "Subject": {"Data": subject, "Charset": "UTF-8"},
                         "Body": {
@@ -380,11 +396,7 @@ class EmailService:
 
             logger.info(
                 "Email sent successfully",
-                extra={
-                    "recipient": recipient,
-                    "message_id": response["MessageId"],
-                    "subject": subject,
-                },
+                extra={"message_id": response["MessageId"]},
             )
 
             return response
@@ -393,15 +405,8 @@ class EmailService:
             error_code = e.response.get("Error", {}).get("Code", "Unknown")
             error_message = e.response.get("Error", {}).get("Message", str(e))
 
-            logger.error(
-                "SES email delivery failed",
-                exc_info=e,
-                extra={
-                    "recipient": recipient,
-                    "error_code": error_code,
-                    "error_message": error_message,
-                },
-            )
+            # The provider's message can quote the address, so only its code.
+            logger.error("SES email delivery failed", extra={"error_code": error_code})
 
             raise EmailDeliveryException(
                 detail=f"Failed to send email: {error_message}",
@@ -416,6 +421,7 @@ class EmailService:
         body_html: str,
         body_text: str,
         attachments: list[tuple[str, bytes, str]],
+        reply_to: str | None = None,
     ) -> str:
         """Build a multipart/mixed MIME message with attachments for SES.
 
@@ -427,9 +433,11 @@ class EmailService:
         from email.mime.text import MIMEText
 
         msg = MIMEMultipart("mixed")
-        msg["Subject"] = subject
-        msg["From"] = sender
-        msg["To"] = recipient
+        msg["Subject"] = one_line(subject)
+        msg["From"] = one_line(sender)
+        msg["To"] = one_line(recipient)
+        if reply_to:
+            msg["Reply-To"] = one_line(reply_to)
 
         alternative = MIMEMultipart("alternative")
         alternative.attach(MIMEText(body_text, "plain", "utf-8"))

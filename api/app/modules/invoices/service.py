@@ -6,65 +6,66 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import func
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import joinedload, lazyload
+from sqlalchemy.orm import joinedload
 
 from app.common.audit import record_audit_event, status_value
 from app.common.database import assert_version
-from app.common.document_service import BaseDocumentService, document_settings
+from app.common.document_email import amount
+from app.common.document_service import document_settings
 from app.common.exceptions import (
     BadRequestException,
     DatabaseException,
     NotFoundException,
 )
-from app.common.financial import (
-    allocate_discounted_line_taxes,
-    build_line_items,
-    calculate_discount,
-    calculate_subtotal_vat,
-    neutralize_line_tax,
-    sum_line_totals,
-    validate_document_vat_rate_for_date,
-    validate_line_item_treatments_for_date,
-)
+from app.common.exchange_rate import checked_exchange_rate
+from app.common.financial import DocumentTotals
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
-from app.constants.enums import DiscountType, InvoiceStatus, TaxType, UserRole
+from app.common.sales_document import AUDITED_FIELDS, SalesDocumentService
+from app.common.voiding import audit_void, mark_voided
+from app.constants.enums import InvoiceStatus, PaymentMethod, UserRole
+from app.modules.customers import billing
 from app.modules.invoices.models import Invoice, InvoiceLineItem, Payment
 from app.modules.invoices.queries import (
     InvoiceExportQuery,
     InvoiceStatisticsRepository,
+    PaymentQuery,
     apply_invoice_filters,
 )
 from app.modules.invoices.schemas import (
+    CustomerPayment,
     InvoiceCalculationResponse,
     InvoiceCreate,
     InvoiceDuplicateResponse,
     InvoiceFilterParams,
     InvoiceStatusCounts,
     InvoiceSummary,
+    InvoiceTotals,
     InvoiceUpdate,
     PaymentCreate,
+    PaymentFilterParams,
+    PaymentTotal,
 )
-from app.modules.products.catalogue import attach_product_ids
 
 logger = logging.getLogger(__name__)
 
 
-class InvoiceService(BaseDocumentService):
+class InvoiceService(SalesDocumentService):
     """
     Service layer for invoice operations.
 
     Follows the same atomicity and race-condition contracts as QuoteService.
     Shared state-machine, reference-retry and email mechanics come from
-    BaseDocumentService; the transition table and reference formats below stay
-    invoice-specific.
+    BaseDocumentService, and what quotes do the same way (pricing, editing,
+    issuing) from SalesDocumentService; the transition table and reference
+    formats below stay invoice-specific.
     """
 
     MAX_INVOICE_NUMBER_RETRIES = 3
 
     _document_noun = "invoice"
+    _audited_fields = (*AUDITED_FIELDS, "exchange_rate")
     _reference_collision_markers = ("invoice_number", "invoice_reference")
     _email_terms: ClassVar[dict[str, str]] = {
         "noun": "invoice",
@@ -77,72 +78,34 @@ class InvoiceService(BaseDocumentService):
     _send_draft_status = InvoiceStatus.DRAFT
     _send_sent_status = InvoiceStatus.SENT
 
+    # Line items (SalesDocumentService)
+    _line_model = InvoiceLineItem
+    _line_parent = "invoice_id"
+
     # Shared preview-totals + reference-retry wiring
     _calculation_response_cls = InvoiceCalculationResponse
-    _discount_line_tax_in_preview = True
     MAX_REFERENCE_RETRIES = MAX_INVOICE_NUMBER_RETRIES
 
     # Statuses from which an invoice may be deleted. Only DRAFT is deletable:
     # once an invoice is SENT it is a durable financial record and cannot be deleted.
     _DELETABLE_STATUSES = frozenset({InvoiceStatus.DRAFT})
 
+    # Paid, partial and overdue are derived (see Invoice.status), so the only
+    # moves are to send a draft and to cancel. Cancelling also requires that
+    # no payment is recorded, which is why PARTIAL is not listed; a PAID
+    # invoice without payments is one for a zero total.
     ALLOWED_TRANSITIONS: ClassVar[dict[InvoiceStatus, list[InvoiceStatus]]] = {
         InvoiceStatus.DRAFT: [InvoiceStatus.SENT, InvoiceStatus.CANCELED],
-        InvoiceStatus.SENT: [
-            InvoiceStatus.PARTIAL,
-            InvoiceStatus.PAID,
-            InvoiceStatus.OVERDUE,
-            InvoiceStatus.CANCELED,
-        ],
-        InvoiceStatus.PARTIAL: [
-            InvoiceStatus.PAID,
-            InvoiceStatus.OVERDUE,
-            InvoiceStatus.CANCELED,
-        ],
-        InvoiceStatus.OVERDUE: [
-            InvoiceStatus.PARTIAL,
-            InvoiceStatus.PAID,
-            InvoiceStatus.CANCELED,
-        ],
+        InvoiceStatus.SENT: [InvoiceStatus.CANCELED],
+        InvoiceStatus.OVERDUE: [InvoiceStatus.CANCELED],
         InvoiceStatus.PAID: [InvoiceStatus.CANCELED],
+        InvoiceStatus.PARTIAL: [],
         InvoiceStatus.CANCELED: [],
     }
 
-    @staticmethod
-    def _line_payload(item: InvoiceLineItem) -> dict[str, Any]:
-        return {
-            "line_total": Decimal(str(item.line_total)),
-            "tax_type": item.tax_type,
-            "tax_amount": Decimal(str(item.tax_amount)),
-        }
-
-    def _recalculate_line_tax(self, invoice: Invoice) -> None:
-        """Reconcile a draft line-tax invoice from its discounted taxable bases."""
-        if invoice.status != InvoiceStatus.DRAFT or invoice.vat_enabled:
-            return
-
-        items = list(invoice.line_items)
-        discount_value = calculate_discount(
-            Decimal(str(invoice.subtotal)),
-            invoice.discount_type,
-            invoice.discount_amount,
-            invoice.discount_percentage,
-        )
-        allocated = allocate_discounted_line_taxes(
-            [self._line_payload(item) for item in items],
-            discount_value,
-        )
-        for item, values in zip(items, allocated, strict=True):
-            item.taxable_value = values["taxable_value"]
-            item.tax_amount = values["tax_amount"]
-
-        tax_total = sum(
-            (Decimal(str(item.tax_amount)) for item in items),
-            Decimal("0.00"),
-        )
-        invoice.tax_total = tax_total
-        invoice.total_due = invoice.subtotal - discount_value + tax_total
-        invoice.balance_due = invoice.total_due - invoice.amount_paid
+    def _set_totals(self, invoice: Invoice, totals: DocumentTotals) -> None:
+        super()._set_totals(invoice, totals)
+        invoice.balance_due = totals.total_due - (invoice.amount_paid or Decimal("0"))
 
     # CREATE
 
@@ -151,113 +114,23 @@ class InvoiceService(BaseDocumentService):
         Create a new invoice with line items and calculations.
         Uses bounded retry for invoice number collisions.
         """
-        # Validate customer exists and is active
-        from app.constants.enums import CustomerStatus
-        from app.modules.customers.models import Customer
-
-        customer = (
-            self._db.query(Customer).filter(Customer.id == data.customer_id).first()
-        )
-
-        if not customer:
-            raise NotFoundException(
-                detail=f"Customer with ID '{data.customer_id}' not found",
-                resource="customer",
-            )
-
-        if customer.status != CustomerStatus.ACTIVE:
-            raise BadRequestException(
-                detail=f"Cannot create invoice for inactive customer: {customer.display_name}",
-                field="customer_id",
-            )
-
-        # Single-currency-per-customer: a customer holds exactly one
-        # currency and balance summing assumes it. Reject a document whose
-        # currency was *explicitly* set to something other than the
-        # customer's; otherwise pin it to the customer's currency (the
-        # schema default must not silently override it).
-        if "currency" in data.model_fields_set and data.currency != customer.currency:
-            raise BadRequestException(
-                detail=(
-                    f"Invoice currency '{data.currency}' does not match the "
-                    f"customer's currency '{customer.currency}'. A customer "
-                    "can only transact in a single currency."
-                ),
-                field="currency",
-            )
-        invoice_currency = customer.currency
-
-        # Document-level VAT: when the client sent neither field, default
-        # from the owner profile so new invoices inherit our own VAT
-        # settings. An explicit toggle always wins.
-        vat_enabled, vat_rate = self._resolve_vat(
-            data.vat_enabled,
-            data.vat_rate,
-            fields_sent={"vat_enabled", "vat_rate"} & data.model_fields_set,
-        )
-        validate_document_vat_rate_for_date(vat_rate, data.transaction_date)
-
-        line_items_data = build_line_items(
-            data.line_items, tax_point_date=data.transaction_date
-        )
-        # The shared builder knows nothing of products: record which
-        # catalogue product each line was priced from (checked to exist here).
-        attach_product_ids(self._db, line_items_data, data.line_items)
-
-        if vat_enabled:
-            # Document-level VAT replaces per-line tax (mirrors PO-level VAT).
-            neutralize_line_tax(line_items_data)
-            for item in line_items_data:
-                item["taxable_value"] = None
-        subtotal, tax_total = sum_line_totals(line_items_data)
-
-        discount_value = calculate_discount(
-            subtotal, data.discount_type, data.discount_amount, data.discount_percentage
-        )
-        if vat_enabled:
-            # VAT is charged once on the discounted base.
-            tax_total = calculate_subtotal_vat(
-                subtotal - discount_value, vat_enabled, vat_rate
-            )
-        total_due = subtotal - discount_value + tax_total
-
-        # Left out entirely, a new invoice carries the organisation's terms.
-        terms_and_conditions = data.terms_and_conditions
-        if "terms_and_conditions" not in data.model_fields_set:
-            terms_and_conditions = document_settings(self._db).invoice_terms
+        values, lines = self._new_document(data, user_id)
 
         def _build() -> Invoice:
             invoice = Invoice(
                 invoice_number=self._generate_invoice_number(),
                 invoice_reference=self._generate_invoice_reference(),
-                customer_id=data.customer_id,
-                transaction_date=data.transaction_date,
-                due_date=data.due_date,
-                currency=invoice_currency,
-                status=InvoiceStatus.DRAFT,
-                subtotal=subtotal,
-                discount_type=data.discount_type,
-                discount_amount=data.discount_amount,
-                discount_percentage=data.discount_percentage,
-                vat_enabled=vat_enabled,
-                vat_rate=vat_rate,
-                tax_total=tax_total,
-                total_due=total_due,
                 amount_paid=Decimal("0.00"),
-                balance_due=total_due,
+                balance_due=values["total_due"],
                 rfq_number=data.rfq_number,
-                notes=data.notes,
-                terms_and_conditions=terms_and_conditions,
-                created_by=user_id,
+                exchange_rate=checked_exchange_rate(
+                    values["currency"], data.exchange_rate
+                ),
+                **values,
             )
             self._db.add(invoice)
             self._db.flush()
-            for item in line_items_data:
-                self._db.add(InvoiceLineItem(invoice_id=invoice.id, **item))
-            self._db.flush()
-            if not vat_enabled:
-                self._db.expire(invoice, ["line_items"])
-                self._recalculate_line_tax(invoice)
+            self._add_lines(invoice, lines)
             return invoice
 
         invoice = self._with_reference_retry(_build, "invoice")
@@ -291,7 +164,7 @@ class InvoiceService(BaseDocumentService):
                 self._db.query(Invoice)
                 .options(
                     joinedload(Invoice.line_items),
-                    joinedload(Invoice.payments),
+                    joinedload(Invoice.payment_records),
                     joinedload(Invoice.customer),
                 )
                 .filter(Invoice.id == invoice_id)
@@ -321,7 +194,7 @@ class InvoiceService(BaseDocumentService):
                 self._db.query(Invoice)
                 .options(
                     joinedload(Invoice.line_items),
-                    joinedload(Invoice.payments),
+                    joinedload(Invoice.payment_records),
                     joinedload(Invoice.customer),
                 )
                 .filter(Invoice.invoice_number == invoice_number)
@@ -352,6 +225,9 @@ class InvoiceService(BaseDocumentService):
         try:
             from app.modules.customers.models import Customer
 
+            as_of = filters.as_of if filters else None
+            status, balance = Invoice.as_of_columns(as_of)
+
             # Base query with customer join for display name
             query = self._db.query(
                 Invoice.id,
@@ -360,10 +236,11 @@ class InvoiceService(BaseDocumentService):
                 Invoice.customer_id,
                 Invoice.transaction_date,
                 Invoice.due_date,
-                Invoice.status,
+                status.label("shown_status"),
+                Invoice.email_status,
                 Invoice.currency,
                 Invoice.total_due,
-                Invoice.balance_due,
+                balance.label("shown_balance"),
                 Invoice.created_at,
                 Customer.company_name,
                 Customer.first_name,
@@ -391,22 +268,24 @@ class InvoiceService(BaseDocumentService):
                         f"{row.first_name or ''} {row.last_name or ''}".strip()
                     )
 
-                items.append(
-                    InvoiceSummary(
-                        id=row.id,
-                        invoice_number=row.invoice_number,
-                        invoice_reference=row.invoice_reference,
-                        customer_id=row.customer_id,
-                        customer_name=customer_name,
-                        transaction_date=row.transaction_date,
-                        due_date=row.due_date,
-                        status=row.status,
-                        currency=row.currency,
-                        total_due=row.total_due,
-                        balance_due=row.balance_due,
-                        created_at=row.created_at,
-                    )
+                summary = InvoiceSummary(
+                    id=row.id,
+                    invoice_number=row.invoice_number,
+                    invoice_reference=row.invoice_reference,
+                    customer_id=row.customer_id,
+                    customer_name=customer_name,
+                    transaction_date=row.transaction_date,
+                    due_date=row.due_date,
+                    status=row.shown_status,
+                    email_status=row.email_status,
+                    currency=row.currency,
+                    total_due=row.total_due,
+                    balance_due=row.shown_balance,
+                    created_at=row.created_at,
                 )
+                if as_of is not None:
+                    summary.set_as_of(as_of)
+                items.append(summary)
 
             logger.debug(
                 f"Listed invoices (page {params.page}, total {total})",
@@ -441,13 +320,19 @@ class InvoiceService(BaseDocumentService):
         )
 
     def get_status_counts(
-        self, customer_id: uuid.UUID | None = None
+        self, filters: InvoiceFilterParams | None = None
     ) -> InvoiceStatusCounts:
         """Get counts of invoices by status.
 
         Delegates to InvoiceStatisticsRepository.
         """
-        return InvoiceStatisticsRepository(self._db).status_counts(customer_id)
+        return InvoiceStatisticsRepository(self._db).status_counts(filters)
+
+    def get_totals(
+        self, filters: InvoiceFilterParams | None = None
+    ) -> list[InvoiceTotals]:
+        """What is owed, overdue, in credit and still a draft, per currency."""
+        return InvoiceStatisticsRepository(self._db).totals(filters)
 
     def get_invoice_statistics(
         self,
@@ -471,9 +356,9 @@ class InvoiceService(BaseDocumentService):
         """
         Update an existing invoice with optimistic locking.
 
-        Editing restrictions based on status:
-        - DRAFT: Full editing allowed.
-        - SENT/PARTIAL/PAID/OVERDUE/CANCELED: immutable; use corrective documents.
+        Everything can be changed, the customer included, until the invoice
+        is cancelled or has a payment. Changes to an issued invoice are
+        audited; the branding frozen when it was sent stays as it was.
 
         The version precondition is mandatory: omitting it would allow a
         concurrent status transition (e.g. mark-as-sent) to race past the
@@ -486,199 +371,36 @@ class InvoiceService(BaseDocumentService):
         invoice = self.get_by_id(invoice_id)
 
         if not invoice.is_editable:
+            reason = (
+                "it is cancelled"
+                if invoice.status == InvoiceStatus.CANCELED
+                else "it has payments"
+            )
             raise BadRequestException(
-                detail=(
-                    f"Cannot edit an issued invoice in '{invoice.status}' status. "
-                    "Issued invoices are immutable; record the correction through "
-                    "a credit/debit note or controlled replacement workflow."
-                ),
+                detail=f"This invoice cannot be edited because {reason}.",
                 field="status",
             )
 
-        update_data = data.model_dump(exclude_unset=True)
-
-        if not update_data:
+        changes = data.model_dump(exclude_unset=True)
+        if not changes:
             return invoice  # No updates
 
-        if "discount_type" in update_data:
-            new_type = update_data["discount_type"]
+        previous_customer_id = invoice.customer_id
+        previous_due_date = invoice.due_date
+        self._apply_edit(invoice, changes)
 
-            if new_type == DiscountType.AMOUNT:
-                update_data.setdefault("discount_percentage", None)
-            elif new_type == DiscountType.PERCENTAGE:
-                update_data.setdefault("discount_amount", None)
-            else:
-                update_data.setdefault("discount_amount", None)
-                update_data.setdefault("discount_percentage", None)
-
-        # Effective document-level VAT after this update: supplied fields
-        # win, otherwise the persisted values are kept.
-        effective_vat_enabled = bool(
-            update_data.get("vat_enabled", invoice.vat_enabled)
-        )
-        effective_vat_rate = update_data.get("vat_rate", invoice.vat_rate)
-        effective_transaction_date = update_data.get(
-            "transaction_date", invoice.transaction_date
-        )
-
-        validate_document_vat_rate_for_date(
-            effective_vat_rate, effective_transaction_date
-        )
-
-        if effective_vat_enabled and effective_vat_rate is None:
-            raise BadRequestException(
-                detail="vat_rate is required when vat_enabled is true",
-                field="vat_rate",
-            )
-
-        if "transaction_date" in update_data and "line_items" not in update_data:
-            validate_line_item_treatments_for_date(
-                invoice.line_items, effective_transaction_date
-            )
-
-        line_items_replaced = False
-        # Handle line items update (replace all)
-        if "line_items" in update_data:
-            self._db.query(InvoiceLineItem).filter(
-                InvoiceLineItem.invoice_id == invoice_id
-            ).delete()
-
-            line_items_raw: list[dict] = update_data.pop("line_items")
-            line_items_data = build_line_items(
-                line_items_raw, tax_point_date=effective_transaction_date
-            )
-            # Lines are replaced wholesale, so the product links are too: a
-            # client keeps a link by sending productId again.
-            attach_product_ids(self._db, line_items_data, line_items_raw)
-            if effective_vat_enabled:
-                # Document-level VAT replaces per-line tax (mirrors POs).
-                neutralize_line_tax(line_items_data)
-                for item in line_items_data:
-                    item["taxable_value"] = None
-            subtotal, tax_total = sum_line_totals(line_items_data)
-
-            for item in line_items_data:
-                self._db.add(InvoiceLineItem(invoice_id=invoice.id, **item))
-
-            update_data["subtotal"] = subtotal
-            update_data["tax_total"] = tax_total
-            line_items_replaced = True
-        elif "vat_enabled" in update_data:
-            if effective_vat_enabled:
-                # VAT switched on without replacing line items: neutralise
-                # the persisted per-line tax so it can never double-tax the
-                # document.
-                self._db.query(InvoiceLineItem).filter(
-                    InvoiceLineItem.invoice_id == invoice_id
-                ).update(
-                    {
-                        "tax_type": TaxType.NO_TAX.value,
-                        "taxable_value": None,
-                        "tax_amount": Decimal("0.00"),
-                    }
-                )
-            else:
-                # VAT switched off: tax falls back to the per-line sum of
-                # the persisted items.
-                update_data["tax_total"] = Decimal(
-                    str(
-                        self._db.query(
-                            func.coalesce(func.sum(InvoiceLineItem.tax_amount), 0)
-                        )
-                        .filter(InvoiceLineItem.invoice_id == invoice_id)
-                        .scalar()
-                        or 0
-                    )
-                )
-
-        # Recalculate totals if discount, subtotal or VAT changed
-        recompute_balance = any(
-            k in update_data
-            for k in [
-                "subtotal",
-                "discount_type",
-                "discount_amount",
-                "discount_percentage",
-                "vat_enabled",
-                "vat_rate",
-            ]
-        )
-        if recompute_balance:
-            subtotal = update_data.get("subtotal", invoice.subtotal)
-            tax_total = update_data.get("tax_total", invoice.tax_total)
-
-            effective_type = update_data.get("discount_type", invoice.discount_type)
-            effective_amount = update_data.get(
-                "discount_amount", invoice.discount_amount
-            )
-            effective_percentage = update_data.get(
-                "discount_percentage", invoice.discount_percentage
-            )
-
-            discount_value = calculate_discount(
-                subtotal, effective_type, effective_amount, effective_percentage
-            )
-
-            if effective_vat_enabled:
-                # Document-level VAT is charged once on the discounted base.
-                tax_total = calculate_subtotal_vat(
-                    subtotal - discount_value, True, effective_vat_rate
-                )
-                update_data["tax_total"] = tax_total
-
-            total_due = subtotal - discount_value + tax_total
-            balance_due = total_due - invoice.amount_paid
-
-            # Never let an edit drive the balance negative — that
-            # would violate the balance_due >= 0 CHECK and surface as a 500.
-            if balance_due < Decimal("0.00"):
-                raise BadRequestException(
-                    detail=(
-                        f"Cannot reduce the invoice total below the amount already "
-                        f"paid ({invoice.currency} {invoice.amount_paid}). "
-                        f"Remove or reduce payments first."
-                    ),
-                    field="line_items",
-                )
-
-            update_data["total_due"] = total_due
-            update_data["balance_due"] = balance_due
-
-        # Apply updates
-        for field, value in update_data.items():
-            setattr(invoice, field, value)
-
-        if recompute_balance and not effective_vat_enabled:
-            if line_items_replaced:
-                self._db.flush()
-                self._db.expire(invoice, ["line_items"])
-            self._recalculate_line_tax(invoice)
-            if invoice.balance_due < Decimal("0.00"):
-                raise BadRequestException(
-                    detail="Cannot reduce the invoice total below recorded payments",
-                    field="line_items",
-                )
-
-        # Increment version for optimistic locking
-        invoice.version += 1
-
-        self._db.flush()
-
-        if line_items_replaced:
-            # The collection was loaded before the rows were replaced; expire
-            # it so the response reads the lines that now exist.
-            self._db.expire(invoice, ["line_items"])
-
-        # An edit that changed the balance of a non-DRAFT invoice must resync
-        # the denormalized Customer.balance in the same unit of work.
-        if recompute_balance and invoice.status != InvoiceStatus.DRAFT:
-            self._update_customer_balance(invoice.customer_id)
+        if invoice.due_date != previous_due_date:
+            # A new due date that passes unpaid is news again.
+            invoice.overdue_notified_at = None
+            self._db.flush()
+        if invoice.is_posted:
+            billing.sync_balances(self._db, previous_customer_id, invoice.customer_id)
 
         logger.info(
             f"Updated invoice: {invoice.invoice_number}",
             extra={
                 "invoice_id": str(invoice.id),
-                "updated_fields": list(update_data.keys()),
+                "updated_fields": list(changes.keys()),
                 "new_version": invoice.version,
             },
         )
@@ -700,6 +422,11 @@ class InvoiceService(BaseDocumentService):
         snapshot = OwnerService(self._db).snapshot_current()
         invoice.owner_snapshot_id = snapshot.id
 
+    def _issue(self, invoice: Invoice, sent_at: datetime) -> None:
+        """Once sent, the invoice counts in what the customer owes."""
+        super()._issue(invoice, sent_at)
+        self._update_customer_balance(invoice.customer_id)
+
     def mark_as_sent(
         self,
         invoice_id: uuid.UUID,
@@ -711,11 +438,7 @@ class InvoiceService(BaseDocumentService):
         record_payment so a concurrent transition cannot race this one.
         """
         invoice = self._get_locked(invoice_id)
-        self._recalculate_line_tax(invoice)
-        self._transition(invoice, InvoiceStatus.SENT)
-        invoice.sent_at = sent_at or datetime.now(UTC)
-        self._capture_owner_snapshot(invoice)
-        self._db.flush()
+        self._issue(invoice, sent_at or datetime.now(UTC))
         logger.info(
             "Marked invoice as sent: %s",
             invoice.invoice_number,
@@ -731,58 +454,48 @@ class InvoiceService(BaseDocumentService):
         body: str | None = None,
         attach_pdf: bool = True,
     ) -> dict[str, Any]:
-        """
-        Send invoice via email.
+        """Email an invoice, marking a draft as sent."""
+        sent = self._send_by_email(invoice_id, to_email, subject, body, attach_pdf)
+        return {"invoice_id": invoice_id, **sent.result("Invoice")}
 
-        Split into a short locked phase and an unlocked dispatch.
-        The locked phase takes ``SELECT ... FOR UPDATE`` to serialise the
-        DRAFT->SENT transition (preventing the TOCTOU race), then *commits*
-        to release the row lock. Only afterwards is the email dispatched, so
-        the synchronous SES call (and its retries) never runs while the
-        invoices row is locked.
-        """
-        recipient, _subject, _body, sent_at, outbox_id = self._prepare_and_mark_sent(
-            invoice_id, to_email, subject, body, attach_pdf=attach_pdf
-        )
-
-        # Best-effort immediate delivery, *outside* the row lock. On failure
-        # the queued outbox row is retried by the drainer
-        # (/internal/email-outbox/drain), so the email is never lost
-        # and a slow SES call never holds a write lock.
-        from app.common.email_outbox import EmailOutboxService
-
-        delivered = EmailOutboxService(self._db).deliver_now(outbox_id)
-
-        logger.info(
-            "Sent invoice: %s",
-            invoice_id,
-            extra={
-                "invoice_id": str(invoice_id),
-                "recipient": recipient,
-                "attached_pdf": attach_pdf,
-                "delivered": delivered,
-            },
-        )
-        return {
-            "invoice_id": invoice_id,
-            "sent_to": recipient,
-            "sent_at": sent_at,
-            "message": (
-                "Invoice sent successfully"
-                if delivered
-                else "Invoice queued for delivery; the first attempt failed "
-                "and will be retried automatically"
-            ),
-        }
+    def _email_payment_note(self, invoice: Invoice) -> str:
+        """What is still owed, when part is paid, and what to quote."""
+        if invoice.balance_due <= 0:
+            return ""
+        lines = [f"Please quote {invoice.invoice_reference} with your payment."]
+        if invoice.amount_paid:
+            owed = amount(invoice.currency, invoice.balance_due)
+            lines.insert(0, f"Still outstanding: {owed}\n")
+        return "\n".join(lines) + "\n"
 
     def _validate_sendable(self, invoice: Invoice) -> None:
         """Reject sends for canceled invoices (DocumentSendMixin hook)."""
-        if invoice.status == InvoiceStatus.DRAFT:
-            self._recalculate_line_tax(invoice)
         if invoice.status == InvoiceStatus.CANCELED:
             raise BadRequestException(
                 detail="Cannot send a canceled invoice",
                 field="status",
+            )
+
+    @staticmethod
+    def _validate_payment(invoice: Invoice, data: PaymentCreate) -> None:
+        """Date between the invoice date and today; reference unless cash."""
+        if data.payment_date < invoice.transaction_date:
+            raise BadRequestException(
+                detail=(
+                    "The payment date cannot be before the invoice date "
+                    f"({invoice.transaction_date.strftime('%d %B %Y')})."
+                ),
+                field="payment_date",
+            )
+        if data.payment_date > reporting_date():
+            raise BadRequestException(
+                detail="The payment date cannot be in the future.",
+                field="payment_date",
+            )
+        if data.payment_method != PaymentMethod.CASH and not data.reference:
+            raise BadRequestException(
+                detail="A reference is required unless the payment is in cash.",
+                field="reference",
             )
 
     def record_payment(
@@ -794,28 +507,14 @@ class InvoiceService(BaseDocumentService):
         """
         Record a payment against an invoice.
 
-        Updates invoice status based on balance:
-        - If amount_paid >= total_due → PAID
-        - If amount_paid > 0 and < total_due → PARTIAL
+        The invoice then shows as partial or paid by itself, because those
+        are derived from its balance. An amount above the balance is accepted
+        on purpose: the app records money that has already arrived, mistakes
+        included, and the balance then shows the credit.
 
-        Uses SELECT FOR UPDATE to prevent the TOCTOU race where two concurrent
-        payments both pass the overpay check and overpay the invoice.
-        Mirrors the locking pattern in send_invoice.
+        The row lock makes two payments at once count one after the other.
         """
-        # Lock the bare invoices row (see send_invoice): suppress the joined
-        # customer outer join so Postgres allows FOR UPDATE.
-        invoice = (
-            self._db.query(Invoice)
-            .options(lazyload("*"))
-            .filter(Invoice.id == invoice_id)
-            .with_for_update()
-            .first()
-        )
-        if not invoice:
-            raise NotFoundException(
-                detail=f"Invoice with ID '{invoice_id}' not found",
-                resource="invoice",
-            )
+        invoice = self._get_locked(invoice_id)
 
         # Validate invoice status
         if invoice.status == InvoiceStatus.DRAFT:
@@ -829,14 +528,11 @@ class InvoiceService(BaseDocumentService):
                 detail="Cannot record payment for canceled invoice", field="status"
             )
 
-        # Overpayment is allowed: this app records payments, it does not take
-        # them, so an amount exceeding the balance is a legitimate event. It
-        # drives balance_due negative (a credit owed back), which is no longer
-        # constrained at the DB level.
+        self._validate_payment(invoice, data)
 
-        # Create payment record
         payment = Payment(
             invoice_id=invoice.id,
+            payment_number=self._ref_gen().next_number("PMT", "payment_number"),
             amount=data.amount,
             payment_date=data.payment_date,
             payment_method=data.payment_method,
@@ -847,37 +543,7 @@ class InvoiceService(BaseDocumentService):
 
         self._db.add(payment)
 
-        # Update invoice amounts
-        invoice.amount_paid += data.amount
-        invoice.balance_due = invoice.total_due - invoice.amount_paid
-
-        # Update status based on the new balance. The transition is
-        # idempotent: an extra payment recorded against an already-PAID /
-        # overpaid invoice (reconciliation use case) must NOT call
-        # _transition(PAID -> PAID), which the state machine rejects
-        # (ALLOWED_TRANSITIONS[PAID] = [CANCELED]). When the status does not
-        # change we bump the version directly so the optimistic-lock counter
-        # still advances exactly once. balance_due keeps its real signed
-        # value, so each further payment drives it further negative.
-        if invoice.balance_due <= 0:
-            # Exact or overpaid -> settled.
-            if invoice.status != InvoiceStatus.PAID:
-                self._transition(invoice, InvoiceStatus.PAID)
-                invoice.paid_at = datetime.now(UTC)
-            else:
-                invoice.version += 1
-        elif invoice.amount_paid > 0:
-            # Re-opened / partial balance remaining.
-            if invoice.status != InvoiceStatus.PARTIAL:
-                self._transition(invoice, InvoiceStatus.PARTIAL)
-            else:
-                invoice.version += 1
-        else:
-            invoice.version += 1
-
-        self._db.flush()
-
-        self._update_customer_balance(invoice.customer_id)
+        self._add_to_paid(invoice, data.amount)
 
         # Durable audit trail: commits atomically with the payment.
         record_audit_event(
@@ -888,6 +554,7 @@ class InvoiceService(BaseDocumentService):
             action="payment_recorded",
             after={
                 "payment_id": str(payment.id),
+                "payment_number": payment.payment_number,
                 "amount": str(data.amount),
                 "new_balance": str(invoice.balance_due),
                 "new_status": status_value(invoice.status),
@@ -908,14 +575,70 @@ class InvoiceService(BaseDocumentService):
 
         return payment
 
+    def _add_to_paid(self, invoice: Invoice, change: Decimal) -> None:
+        """Move what is paid on a locked invoice, and all that follows from it."""
+        invoice.amount_paid += change
+        invoice.balance_due = invoice.total_due - invoice.amount_paid
+        if invoice.balance_due > 0:
+            invoice.paid_at = None
+        elif invoice.paid_at is None:
+            invoice.paid_at = datetime.now(UTC)
+        invoice.version += 1
+        self._db.flush()
+        self._update_customer_balance(invoice.customer_id)
+
+    def void_payment(
+        self, invoice_id: uuid.UUID, payment_id: uuid.UUID, reason: str
+    ) -> Invoice:
+        """Take back a payment that was recorded by mistake.
+
+        It stays in the history with the reason, and the invoice owes the
+        amount again. Without other payments it can be edited or cancelled.
+        """
+        invoice = self._get_locked(invoice_id)
+        payment = mark_voided(
+            self._db,
+            payment_id,
+            Payment.invoice_id == invoice.id,
+            model=Payment,
+            noun="invoice",
+            reason=reason,
+            actor_id=self._actor_id,
+        )
+        if invoice.is_paid:
+            # If it is now overdue again, that is news again.
+            invoice.overdue_notified_at = None
+        self._add_to_paid(invoice, -payment.amount)
+
+        audit_void(self._db, payment, invoice, "invoice")
+        logger.warning(
+            "Voided a payment on invoice %s",
+            invoice.invoice_number,
+            extra={"invoice_id": str(invoice.id), "payment_id": str(payment.id)},
+        )
+        return invoice
+
+    def list_payments(
+        self, params: PaginationParams, filters: PaymentFilterParams
+    ) -> PaginatedResponse[CustomerPayment]:
+        """Payments on every invoice, newest first."""
+        return PaymentQuery(self._db).page(params, filters)
+
+    def payment_totals(self, filters: PaymentFilterParams) -> list[PaymentTotal]:
+        """What those payments add up to, for each currency on its own."""
+        return PaymentQuery(self._db).totals(filters)
+
     def duplicate_invoice(
         self,
         invoice_id: uuid.UUID,
         user_id: uuid.UUID | None = None,
     ) -> InvoiceDuplicateResponse:
-        """Duplicate through create() so tax eligibility and totals are rebuilt."""
-        from datetime import timedelta
+        """Copy an invoice into a new draft dated today.
 
+        Goes through create(), so tax rules and totals are worked out anew.
+        The due date follows the customer's terms. The customer's own
+        reference belongs to the original order and is left off.
+        """
         original = self.get_by_id(invoice_id)
         if not original.line_items:
             raise BadRequestException(
@@ -923,35 +646,14 @@ class InvoiceService(BaseDocumentService):
                 field="line_items",
             )
 
-        from app.modules.settings import cache
-
-        new_transaction_date = reporting_date()
-        due_days = cache.load(self._db).documents.invoice_due_days
+        today = reporting_date()
         duplicate = self.create(
             InvoiceCreate(
-                customer_id=original.customer_id,
-                transaction_date=new_transaction_date,
-                due_date=new_transaction_date + timedelta(days=due_days),
-                currency=original.currency,
-                line_items=[
-                    {
-                        "item_name": item.item_name,
-                        "description": item.description,
-                        "quantity": item.quantity,
-                        "unit_price": item.unit_price,
-                        "tax_type": item.tax_type,
-                        "product_id": item.product_id,
-                    }
-                    for item in original.line_items
-                ],
-                discount_type=original.discount_type,
-                discount_amount=original.discount_amount,
-                discount_percentage=original.discount_percentage,
-                vat_enabled=original.vat_enabled,
-                vat_rate=original.vat_rate,
-                rfq_number=original.rfq_number,
-                notes=original.notes,
-                terms_and_conditions=original.terms_and_conditions,
+                transaction_date=today,
+                due_date=self._terms_due_date(
+                    original.customer_id, original.currency, today
+                ),
+                **self._copied_values(original),
             ),
             user_id=user_id,
         )
@@ -970,7 +672,7 @@ class InvoiceService(BaseDocumentService):
         """
         Cancel an invoice (terminal state - irreversible).
 
-        Can cancel from any status except CANCELED.
+        Only while the invoice has no payments.
 
         Locked load: serializes with record_payment / mark_as_sent /
         send_invoice so the status check and the customer-balance resync
@@ -987,10 +689,17 @@ class InvoiceService(BaseDocumentService):
                 detail="Invoice is already canceled", field="status"
             )
 
+        if invoice.has_payments:
+            raise BadRequestException(
+                detail="An invoice with payments cannot be cancelled.",
+                field="status",
+            )
+
         previous_status = invoice.status
         # Route through the state machine so ALLOWED_TRANSITIONS is enforced
         # and the version bump is owned in one place.
         self._transition(invoice, InvoiceStatus.CANCELED)
+        invoice.canceled_at = datetime.now(UTC)
 
         self._db.flush()
 
@@ -1071,11 +780,16 @@ class InvoiceService(BaseDocumentService):
                 before=before_image,
             )
 
-            # 5. Hard delete from database (line items cascade via ORM)
+            # 5. A quote this draft was made from is open for conversion again
+            from app.modules.quotes.service import QuoteService
+
+            QuoteService(self._db, self._current_user).release_invoice(invoice.id)
+
+            # 6. Hard delete from database (line items cascade via ORM)
             self._db.delete(invoice)
             self._db.commit()
 
-            # 6. Purge document storage (best-effort, after commit)
+            # 7. Purge document storage (best-effort, after commit)
             if storage_keys:
                 try:
                     self._purge_storage_objects(storage_keys)
@@ -1093,7 +807,7 @@ class InvoiceService(BaseDocumentService):
                     f"Deleted invoice {invoice.invoice_number} (id={invoice_id})"
                 )
 
-            # 7. Emit analytics event
+            # 8. Emit analytics event
             from app.common.analytics import emit_event
 
             emit_event("invoice_deleted", {"invoice_id": str(invoice_id)})
@@ -1136,104 +850,40 @@ class InvoiceService(BaseDocumentService):
     # Customer balance synchronisation
 
     def _update_customer_balance(self, customer_id: uuid.UUID) -> None:
-        """
-        Recalculate and persist Customer.balance from outstanding invoices.
-
-        Called after any payment recording or status transition that changes
-        the balance_due on invoices belonging to this customer.
-        """
-        from app.modules.customers.models import Customer
-
-        outstanding = (
-            self._db.query(
-                func.coalesce(func.sum(Invoice.balance_due), Decimal("0.00"))
-            )
-            .filter(
-                Invoice.customer_id == customer_id,
-                Invoice.status.notin_([InvoiceStatus.CANCELED, InvoiceStatus.DRAFT]),
-            )
-            .scalar()
-        ) or Decimal("0.00")
-
-        # Per-invoice balance_due may now be negative (overpaid), but the
-        # denormalized customer rollup is constrained to be non-negative
-        # (ck_customers_balance_non_negative). A credit from one overpaid
-        # invoice is represented on that invoice's signed balance_due, not as
-        # a negative account-level balance, so clamp the aggregate at zero.
-        outstanding = max(outstanding, Decimal("0.00"))
-
-        customer = self._db.query(Customer).filter(Customer.id == customer_id).first()
-        if customer:
-            customer.balance = Decimal(str(outstanding))
-            self._db.flush()
-            logger.debug(
-                "Updated customer balance to %s",
-                outstanding,
-                extra={"customer_id": str(customer_id)},
-            )
+        """Bring Customer.balance in line with what their invoices owe."""
+        billing.sync_balances(self._db, customer_id)
 
     # NIGHTLY SCHEDULER
-
-    def bulk_transition_overdue(self) -> int:
-        """
-        Bulk-update past-due, unpaid invoices to OVERDUE.
-
-        Mirrors ExpenseService.bulk_transition_overdue. Matches SENT and
-        PARTIAL invoices whose due_date has passed and that still carry an
-        outstanding balance — the same predicate used by the overdue stats
-        SQL (check_is_overdue semantics: a non-terminal, past-due document).
-        Uses synchronize_session=False and expire_all so subsequent reads
-        reflect the new status. Returns the number of rows transitioned.
-
-        Deliberate exception to the locked-load transition contract: this
-        is a single atomic UPDATE whose WHERE clause re-checks eligibility
-        row-by-row, so no FOR UPDATE pre-read is needed.
-        """
-        try:
-            today = reporting_date()
-
-            updated = (
-                self._db.query(Invoice)
-                .filter(
-                    Invoice.status.in_([InvoiceStatus.SENT, InvoiceStatus.PARTIAL]),
-                    Invoice.due_date < today,
-                    Invoice.balance_due > 0,
-                )
-                .update(
-                    {
-                        Invoice.status: InvoiceStatus.OVERDUE,
-                        Invoice.version: Invoice.version + 1,
-                    },
-                    synchronize_session=False,
-                )
-            )
-            self._db.flush()
-            self._db.expire_all()
-
-            logger.info(
-                "Bulk transitioned %d invoices to OVERDUE",
-                updated,
-                extra={"count": updated, "as_of": str(today)},
-            )
-            return updated
-
-        except SQLAlchemyError as e:
-            logger.exception("Error in bulk overdue transition")
-            raise DatabaseException("Failed to transition overdue invoices") from e
 
     #: Invoices named in the overdue email; the rest are counted.
     OVERDUE_DIGEST_LIMIT = 20
 
-    def transition_overdue_and_notify(self) -> int:
-        """Nightly: mark past-due invoices overdue, then email the digest.
+    def notify_overdue(self) -> int:
+        """Nightly: email the invoices that became overdue since the last run.
 
         Admins and managers who turned on "Invoice overdue" in their
-        preferences get one email listing the invoices that became overdue.
+        preferences get one email. Overdue itself is derived; each invoice is
+        only stamped so that it is announced once. Returns how many were.
         """
         from app.modules.customers.models import Customer
 
-        today = reporting_date()
-        becoming_overdue = (
+        newly_overdue = (
+            self._db.query(Invoice.id)
+            .filter(
+                Invoice.status == InvoiceStatus.OVERDUE,
+                Invoice.overdue_notified_at.is_(None),
+            )
+            .with_for_update(skip_locked=True)
+            .all()
+        )
+        ids = [row.id for row in newly_overdue]
+        if not ids:
+            return 0
+        self._db.query(Invoice).filter(Invoice.id.in_(ids)).update(
+            {Invoice.overdue_notified_at: datetime.now(UTC)},
+            synchronize_session=False,
+        )
+        rows = (
             self._db.query(
                 Invoice.invoice_reference,
                 Invoice.currency,
@@ -1244,18 +894,13 @@ class InvoiceService(BaseDocumentService):
                 Customer.last_name,
             )
             .join(Customer, Customer.id == Invoice.customer_id)
-            .filter(
-                Invoice.status.in_([InvoiceStatus.SENT, InvoiceStatus.PARTIAL]),
-                Invoice.due_date < today,
-                Invoice.balance_due > 0,
-            )
+            .filter(Invoice.id.in_(ids))
             .order_by(Invoice.due_date, Invoice.invoice_reference)
             .all()
         )
-        updated = self.bulk_transition_overdue()
-        if becoming_overdue:
-            self._send_overdue_digest(becoming_overdue)
-        return updated
+        self._send_overdue_digest(rows)
+        logger.info("Announced %d newly overdue invoices", len(ids))
+        return len(ids)
 
     def _send_overdue_digest(self, rows) -> None:
         from app.common.notifications import notify, recipients

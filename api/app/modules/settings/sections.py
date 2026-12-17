@@ -22,7 +22,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
@@ -32,16 +32,20 @@ from pydantic import (
     Field,
     ValidationError,
     field_validator,
+    model_validator,
 )
 from pydantic.alias_generators import to_camel
 
+from app.common.currencies import CurrencyCode
 from app.common.validators import (
     PASSWORD_MIN_LENGTH,
     validate_country_code,
 )
 from app.constants.enums import (
     BillingPaymentTerms,
+    Currency,
     DealStage,
+    PurchaseCategory,
     TaxTreatment,
     UserRole,
 )
@@ -50,10 +54,11 @@ from app.constants.settings_defaults import (
     DEFAULT_BILLING_PROFILE_DEFAULTS,
     DEFAULT_DEAL_STAGE_PROBABILITIES,
     DEFAULT_FX_UNITS_PER_USD,
+    DEFAULT_HIGH_VALUE_DEALS,
     DEFAULT_ONBOARDING_TASKS,
     DEFAULT_ORG_JURISDICTION,
     DEFAULT_PURCHASE_ORDER_TERMS,
-    DEFAULT_REP_QUARTERLY_TARGET_USD,
+    DEFAULT_REP_QUOTAS,
     MAX_DEFAULT_SEND_MESSAGE_LENGTH,
     MAX_DEFAULT_TERMS_LENGTH,
     MAX_ONBOARDING_TASK_LABEL_LENGTH,
@@ -94,6 +99,21 @@ def _hex_colour(value: str) -> str:
     if not isinstance(value, str) or not _HEX_COLOUR.match(value.strip()):
         raise ValueError("Use a six-digit hex colour such as #912b90")
     return value.strip().lower()
+
+
+def single_line_text(value: str | None) -> str | None:
+    """Trimmed one-line text that is safe to print in emails and PDFs.
+
+    Line breaks, quotes and angle brackets are refused rather than escaped:
+    these values are printed in email headers and document markup, where
+    each of them can change the meaning of what surrounds it.
+    """
+    if value is None:
+        return None
+    value = value.strip()
+    if any(ch in value for ch in '\r\n<>"'):
+        raise ValueError("Names cannot contain line breaks, quotes or angle brackets")
+    return value or None
 
 
 def _text_bearing_colour(value: str) -> str:
@@ -155,18 +175,24 @@ class BrandingSettings(SectionModel):
         max_length=300,
         description="Link to the organisation's privacy notice, in emails and the app menu",
     )
+    document_name: str | None = Field(
+        None,
+        max_length=60,
+        description=(
+            "Short name printed beside the logo on documents; empty means "
+            "the logo alone (or the business name when there is no logo)"
+        ),
+    )
+    tagline: str | None = Field(
+        None,
+        max_length=120,
+        description="One line printed under the name on documents",
+    )
 
-    @field_validator("display_name", "email_sender_name")
+    @field_validator("display_name", "email_sender_name", "document_name", "tagline")
     @classmethod
     def _blank_is_none(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        value = value.strip()
-        if any(ch in value for ch in '\r\n<>"'):
-            raise ValueError(
-                "Names cannot contain line breaks, quotes or angle brackets"
-            )
-        return value or None
+        return single_line_text(value)
 
     @field_validator("email_footer")
     @classmethod
@@ -215,11 +241,17 @@ class ColourSettings(SectionModel):
     )
     document_header: str | None = Field(
         None,
-        description="Table headers on PDFs; empty means the secondary colour",
+        description=(
+            "Brand primary on documents: table headers on PDFs; empty means "
+            "the secondary colour"
+        ),
     )
     document_accent: str | None = Field(
         None,
-        description="Summary panels on PDF statements; empty means the primary colour",
+        description=(
+            "Brand accent on documents: summary panels on PDF statements; "
+            "empty means the primary colour"
+        ),
     )
 
     @field_validator("primary", "secondary")
@@ -239,6 +271,105 @@ class ColourSettings(SectionModel):
         if value is None or not str(value).strip():
             return None
         return _text_bearing_colour(value)
+
+    @property
+    def printed_header(self) -> str:
+        """The brand primary as documents print it."""
+        return self.document_header or self.secondary
+
+    @property
+    def printed_accent(self) -> str:
+        """The brand accent as documents print it."""
+        return self.document_accent or self.primary
+
+
+_PAYBILL = re.compile(r"^\d{5,7}$")
+_PAYMENT_ACCOUNT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 -]{0,33}$")
+
+
+def _payment_account(value: str) -> str:
+    value = " ".join((value or "").split())
+    if not _PAYMENT_ACCOUNT.match(value):
+        raise ValueError("Use letters, digits, spaces and hyphens only (up to 34)")
+    return value
+
+
+class MpesaDetails(SectionModel):
+    """The M-Pesa paybill a customer pays an invoice into."""
+
+    paybill: str = Field(description="Paybill (business) number, 5 to 7 digits")
+    account: str = Field(description="Account number the customer enters")
+    name: str | None = Field(None, max_length=100, description="Name shown on M-Pesa")
+
+    @field_validator("paybill")
+    @classmethod
+    def _check_paybill(cls, value: str) -> str:
+        value = (value or "").strip()
+        if not _PAYBILL.match(value):
+            raise ValueError("A paybill number is 5 to 7 digits")
+        return value
+
+    @field_validator("account")
+    @classmethod
+    def _check_account(cls, value: str) -> str:
+        return _payment_account(value)
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, value: str | None) -> str | None:
+        return single_line_text(value)
+
+
+class BankDetails(SectionModel):
+    """The bank account a customer pays an invoice into."""
+
+    account_name: str = Field(max_length=100, description="Name on the account")
+    account_number: str = Field(description="Account number or IBAN")
+    currency: CurrencyCode = Field(description="Currency of the account")
+    bank_name: str = Field(max_length=100, description="Bank")
+    branch: str | None = Field(None, max_length=100, description="Branch")
+    swift_code: str | None = Field(
+        None, description="SWIFT/BIC, for payments from abroad"
+    )
+
+    @field_validator("account_name", "bank_name", "branch")
+    @classmethod
+    def _check_text(cls, value: str | None) -> str | None:
+        return single_line_text(value)
+
+    @field_validator("account_name", "bank_name")
+    @classmethod
+    def _required(cls, value: str | None) -> str:
+        if not value:
+            raise ValueError("This is required")
+        return value
+
+    @field_validator("account_number")
+    @classmethod
+    def _check_number(cls, value: str) -> str:
+        return _payment_account(value)
+
+    @field_validator("swift_code")
+    @classmethod
+    def _check_swift(cls, value: str | None) -> str | None:
+        value = (value or "").strip().upper()
+        if not value:
+            return None
+        if not re.fullmatch(r"[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?", value):
+            raise ValueError("A SWIFT code is 8 or 11 letters and digits")
+        return value
+
+
+class PaymentSettings(SectionModel):
+    """How customers pay: printed on every invoice, never on quotes.
+
+    Admin-only, recorded in the settings history, and frozen onto each
+    invoice when it is issued, so changing the account here can never
+    redirect payment of an invoice already sent.
+    """
+
+    mpesa: MpesaDetails | None = Field(None, description="M-Pesa paybill details")
+    bank: BankDetails | None = Field(None, description="Bank transfer details")
 
 
 DateStyle = Literal["default", "day_month_year", "month_day_year", "numeric", "iso"]
@@ -370,28 +501,101 @@ class MoneySettings(SectionModel):
         default_factory=lambda: _seed_billing("KES"),
         description="A new customer's KES billing profile",
     )
-    reporting_currency: Literal["KES", "USD"] = Field(
+    reporting_currency: CurrencyCode = Field(
         "KES",
-        description="Currency reports, statements and the dashboard open in",
+        description=(
+            "Currency reports, statements and the dashboard open in; must be "
+            "turned on in Currencies"
+        ),
     )
 
-    def units_per_usd(self, currency: str) -> Decimal:
-        """Units of ``currency`` per 1 USD; ``ValueError`` for an unknown one."""
-        rates = {"USD": Decimal("1"), "KES": self.kes_per_usd}
-        try:
-            return rates[str(currency)]
-        except KeyError as exc:
-            raise ValueError(f"No FX convention for currency: {currency!r}") from exc
 
-    def fx_units_per_usd(self) -> dict[str, str]:
-        """Every rate as a decimal string, keyed by currency code."""
-        return {
-            code: str(self.units_per_usd(code)) for code in DEFAULT_FX_UNITS_PER_USD
-        }
+class CurrencyEntry(SectionModel):
+    """One currency the organisation has set up."""
 
-    def billing_defaults(self, currency: str) -> BillingDefaults:
-        """A new customer's billing profile values for ``currency`` (USD or KES)."""
-        return {"USD": self.usd_billing, "KES": self.kes_billing}[str(currency)]
+    code: CurrencyCode = Field(description="ISO 4217 code, e.g. EUR")
+    enabled: bool = Field(
+        True,
+        description=(
+            "Off: nothing new can use it; what already does can still be "
+            "edited, issued, paid and reported"
+        ),
+    )
+    kes_rate: Decimal | None = Field(
+        None,
+        gt=0,
+        max_digits=14,
+        decimal_places=6,
+        description=(
+            "Kenyan shillings for one unit. Empty for KES, and for USD, whose "
+            "rate is kesPerUsd in Money and tax"
+        ),
+    )
+    billing: BillingDefaults | None = Field(
+        None,
+        description=(
+            "What a customer's billing profile in this currency starts with. "
+            "Empty: the USD terms and tax treatment, with the USD credit limit "
+            "converted. KES and USD have theirs in Money and tax"
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _rate_in_one_place(self) -> "CurrencyEntry":
+        if self.code in tuple(Currency):
+            if self.kes_rate is not None or self.billing is not None:
+                raise ValueError(
+                    f"The {self.code} rate and billing defaults are set in "
+                    "Money and tax"
+                )
+        elif self.kes_rate is None:
+            raise ValueError(
+                f"Enter how many Kenyan shillings one {self.code} is worth"
+            )
+        return self
+
+
+class CurrencySettings(SectionModel):
+    """The currencies an organisation uses, and what each is worth in shillings.
+
+    KES is always on, because VAT is declared in it. USD is always listed,
+    because list prices and Sales Desk totals are kept in it, but can be off.
+    """
+
+    currencies: list[CurrencyEntry] = Field(
+        default_factory=lambda: [CurrencyEntry(code=code) for code in Currency],
+        description="Every currency set up here, in the order screens list them",
+    )
+    rates_as_of: date | None = Field(
+        None, description="When these rates were last checked"
+    )
+
+    @field_validator("currencies")
+    @classmethod
+    def _check_list(cls, value: list[CurrencyEntry]) -> list[CurrencyEntry]:
+        by_code = {entry.code: entry for entry in value}
+        if len(by_code) != len(value):
+            raise ValueError("Each currency can be listed only once")
+        if Currency.USD not in by_code:
+            raise ValueError("USD cannot be removed. Turn it off instead")
+        if Currency.KES not in by_code or not by_code[Currency.KES].enabled:
+            raise ValueError("KES is always on: VAT is declared in it")
+        return value
+
+    @property
+    def codes(self) -> list[str]:
+        return [entry.code for entry in self.currencies]
+
+    @property
+    def enabled_codes(self) -> list[str]:
+        return [entry.code for entry in self.currencies if entry.enabled]
+
+    def entry(self, code: str) -> CurrencyEntry:
+        """The currency set up as ``code``; ``ValueError`` for an unknown one."""
+        for entry in self.currencies:
+            if entry.code == code:
+                return entry
+        raise ValueError(f"No exchange rate for currency: {code!r}")
 
 
 _PREFIX = re.compile(r"^[A-Z][A-Z0-9]{0,7}$")
@@ -423,7 +627,7 @@ class DocumentSettings(SectionModel):
     expense_due_days: int = Field(
         30, ge=0, le=365, description="Days from the expense date to its due date"
     )
-    invoice_prefix: str = Field("IN", description="Invoice references, as in IN-0101")
+    invoice_prefix: str = Field("INV", description="Invoice references, as in INV-0101")
     quote_prefix: str = Field("QT", description="Quote references, as in QT-0101")
     expense_prefix: str = Field("EXP", description="Expense references, as in EXP-0101")
     purchase_order_prefix: str = Field(
@@ -489,8 +693,12 @@ def _seed_probabilities() -> dict[str, Decimal]:
     }
 
 
+#: Highest yearly quota that can be entered.
+MAX_REP_QUOTA = Decimal("999999999999.99")
+
+
 class SalesDeskSettings(SectionModel):
-    """Pipeline weighting, rep targets, the annual discount and the onboarding
+    """Pipeline weighting, rep quotas, the annual discount and the onboarding
     checklist.
 
     The onboarding tasks are copied onto each new checklist; the version
@@ -502,16 +710,31 @@ class SalesDeskSettings(SectionModel):
         default_factory=_seed_probabilities,
         description="Chance of winning a deal at each open stage, 0 to 1",
     )
-    default_rep_target: Decimal = Field(
-        default_factory=lambda: Decimal(DEFAULT_REP_QUARTERLY_TARGET_USD),
-        ge=0,
-        max_digits=14,
-        decimal_places=2,
-        description="Quarterly won-value target in USD for reps without their own",
+    high_value: dict[CurrencyCode, Decimal] = Field(
+        default_factory=lambda: {
+            currency: Decimal(amount)
+            for currency, amount in DEFAULT_HIGH_VALUE_DEALS.items()
+        },
+        description=(
+            "Value from which an open deal counts as high value, per currency; "
+            "a currency left out has no such deals"
+        ),
     )
-    rep_targets: dict[str, Decimal] = Field(
+    default_rep_quota: dict[CurrencyCode, Decimal] = Field(
+        default_factory=lambda: {
+            currency: Decimal(quota) for currency, quota in DEFAULT_REP_QUOTAS.items()
+        },
+        description=(
+            "Value a rep without a quota of their own should win in a year, per "
+            "currency; a currency left out has no quota"
+        ),
+    )
+    rep_quotas: dict[str, dict[CurrencyCode, Decimal]] = Field(
         default_factory=dict,
-        description="Quarterly won-value target in USD per rep (user id)",
+        description=(
+            "Yearly quotas per rep (user id) and currency; a currency left out "
+            "takes the default"
+        ),
     )
     annual_billing_discount_pct: Decimal = Field(
         default_factory=lambda: Decimal(DEFAULT_ANNUAL_BILLING_DISCOUNT_PCT),
@@ -528,7 +751,7 @@ class SalesDeskSettings(SectionModel):
         description="Tasks every new onboarding checklist starts with, in order",
     )
     onboarding_template_version: int = Field(
-        1,
+        2,
         ge=1,
         description="Moves when the tasks change; set by the server",
     )
@@ -545,18 +768,34 @@ class SalesDeskSettings(SectionModel):
         # Normalised, so 0.1 and 0.10 are the same value (no false change).
         return {stage: value[stage].normalize() for stage in sorted(value)}
 
-    @field_validator("rep_targets")
+    @field_validator("high_value")
     @classmethod
-    def _check_targets(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
-        cleaned: dict[str, Decimal] = {}
-        for key, target in value.items():
+    def _check_high_value(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
+        if any(amount <= 0 for amount in value.values()):
+            raise ValueError("High-value amounts must be more than zero")
+        return {
+            currency: value[currency].quantize(Decimal("0.01"))
+            for currency in sorted(value)
+        }
+
+    @field_validator("default_rep_quota")
+    @classmethod
+    def _check_default_quota(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
+        return _checked_quotas(value)
+
+    @field_validator("rep_quotas")
+    @classmethod
+    def _check_quotas(
+        cls, value: dict[str, dict[str, Decimal]]
+    ) -> dict[str, dict[str, Decimal]]:
+        cleaned: dict[str, dict[str, Decimal]] = {}
+        for key, quotas in value.items():
             try:
                 rep = str(uuid.UUID(str(key)))
             except ValueError as exc:
-                raise ValueError("Each target must belong to a person") from exc
-            if target < 0:
-                raise ValueError("Targets cannot be negative")
-            cleaned[rep] = target.quantize(Decimal("0.01"))
+                raise ValueError("Each quota must belong to a person") from exc
+            if quotas:
+                cleaned[rep] = _checked_quotas(quotas)
         return cleaned
 
     @field_validator("onboarding_tasks")
@@ -578,6 +817,62 @@ class SalesDeskSettings(SectionModel):
         return self.stage_probabilities.get(
             str(stage), Decimal(DEFAULT_DEAL_STAGE_PROBABILITIES[str(stage)])
         )
+
+    def yearly_quota(self, rep_id: uuid.UUID, currency: str) -> Decimal | None:
+        """The rep's own quota in the currency, else the default, else none."""
+        own = self.rep_quotas.get(str(rep_id), {})
+        return own.get(currency, self.default_rep_quota.get(currency))
+
+
+def _checked_quotas(value: dict[str, Decimal]) -> dict[str, Decimal]:
+    if any(quota < 0 or quota > MAX_REP_QUOTA for quota in value.values()):
+        raise ValueError("Quotas must be zero or more, and below a trillion")
+    return {
+        currency: value[currency].quantize(Decimal("0.01"))
+        for currency in sorted(value)
+    }
+
+
+def _no_starting_cash() -> dict[str, Decimal]:
+    return {currency.value: Decimal("0.00") for currency in Currency}
+
+
+class ReportSettings(SectionModel):
+    """What the income statement and the cashflow need to be told."""
+
+    cost_of_sales_categories: list[PurchaseCategory] = Field(
+        default_factory=lambda: [
+            PurchaseCategory.SOFTWARE_LICENCES,
+            PurchaseCategory.HARDWARE,
+        ],
+        description=(
+            "Expense categories that count as cost of sales; the others are "
+            "operating expenses"
+        ),
+    )
+    starting_cash: dict[
+        CurrencyCode, Annotated[Decimal, Field(max_digits=15, decimal_places=2)]
+    ] = Field(
+        default_factory=_no_starting_cash,
+        description=(
+            "Cash held before the first recorded payment, per currency. Added "
+            "to every opening balance; negative for an overdraft"
+        ),
+    )
+
+    @field_validator("cost_of_sales_categories")
+    @classmethod
+    def _in_list_order(cls, value: list[PurchaseCategory]) -> list[PurchaseCategory]:
+        """Each category once, in the order the app lists them."""
+        return [category for category in PurchaseCategory if category in value]
+
+    @field_validator("starting_cash")
+    @classmethod
+    def _every_currency(cls, value: dict[str, Decimal]) -> dict[str, Decimal]:
+        return {**_no_starting_cash(), **value}
+
+    def starting_cash_in(self, currency: str) -> Decimal:
+        return self.starting_cash.get(currency, Decimal("0.00"))
 
 
 class SecuritySettings(SectionModel):
@@ -660,6 +955,14 @@ SECTIONS: dict[str, SectionSpec] = {
             write_roles=frozenset({UserRole.ADMIN}),
         ),
         SectionSpec(
+            key="payments",
+            title="Payment details",
+            model=PaymentSettings,
+            # Changing where money is paid is the classic invoice-fraud
+            # move, so only admins may do it.
+            write_roles=frozenset({UserRole.ADMIN}),
+        ),
+        SectionSpec(
             key="locale",
             title="Locale and formats",
             model=LocaleSettings,
@@ -672,9 +975,21 @@ SECTIONS: dict[str, SectionSpec] = {
             write_roles=frozenset({UserRole.ADMIN, UserRole.MANAGER}),
         ),
         SectionSpec(
+            key="currencies",
+            title="Currencies",
+            model=CurrencySettings,
+            write_roles=frozenset({UserRole.ADMIN}),
+        ),
+        SectionSpec(
             key="documents",
             title="Documents",
             model=DocumentSettings,
+            write_roles=frozenset({UserRole.ADMIN, UserRole.MANAGER}),
+        ),
+        SectionSpec(
+            key="reports",
+            title="Reports",
+            model=ReportSettings,
             write_roles=frozenset({UserRole.ADMIN, UserRole.MANAGER}),
         ),
         SectionSpec(

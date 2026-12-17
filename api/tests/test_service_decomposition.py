@@ -28,7 +28,7 @@ class TestStatisticsDelegation:
         monkeypatch.setattr(
             invoice_queries.InvoiceStatisticsRepository,
             "status_counts",
-            lambda self, customer_id=None: counts,
+            lambda self, customer_id=None, as_of=None, currency=None: counts,
         )
         monkeypatch.setattr(
             invoice_queries.InvoiceStatisticsRepository,
@@ -44,7 +44,7 @@ class TestStatisticsDelegation:
         monkeypatch.setattr(
             quote_queries.QuoteStatisticsRepository,
             "status_counts",
-            lambda self: counts,
+            lambda self, customer_id=None, currency=None: counts,
         )
         monkeypatch.setattr(
             quote_queries.QuoteStatisticsRepository,
@@ -60,7 +60,7 @@ class TestStatisticsDelegation:
         monkeypatch.setattr(
             expense_queries.ExpenseStatisticsRepository,
             "status_counts",
-            lambda self: counts,
+            lambda self, as_of=None, currency=None: counts,
         )
         monkeypatch.setattr(
             expense_queries.ExpenseStatisticsRepository,

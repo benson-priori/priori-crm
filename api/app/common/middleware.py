@@ -196,6 +196,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
     def __init__(self, app: ASGIApp) -> None:
         super().__init__(app)
         self.max_requests = settings.RATE_LIMIT_PER_MINUTE
+        self.max_requests_per_person = settings.RATE_LIMIT_PER_PERSON_PER_MINUTE
         # Pluggable counter backend: per-process in-memory by default,
         # or a shared Redis window when RATE_LIMIT_BACKEND=redis.
         self._store = build_rate_limit_store(
@@ -218,16 +219,11 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         """Health/ping probes bypass the limiter."""
         return path.endswith(self.EXEMPT_PATH_SUFFIXES)
 
-    def _client_identity(self, request: Request) -> str:
-        """Resolve a stable per-client bucket key.
+    @staticmethod
+    def _person(request: Request) -> str | None:
+        """Who is signed in (JWT `sub`), in the organisation they act in.
 
-        Order of preference:
-        1. Authenticated user (JWT `sub`) - survives shared/proxy IPs - in
-           the organisation the token acts in (`org`), so traffic is
-           attributed to the organisation it is for.
-        2. First hop of X-Forwarded-For, but only when explicitly trusted
-           (behind a known proxy); the header is otherwise spoofable.
-        3. Raw socket IP.
+        Their own bucket, so people behind one address do not share it.
         """
         auth_header = request.headers.get("Authorization", "")
         if isinstance(auth_header, str) and auth_header.lower().startswith("bearer "):
@@ -247,6 +243,15 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                     # Invalid/expired token: fall through to IP-based identity.
                     pass
 
+        return None
+
+    @staticmethod
+    def _address(request: Request) -> str:
+        """Where the request comes from.
+
+        The first hop of X-Forwarded-For only when explicitly trusted (behind
+        a known proxy), as the header is otherwise spoofable.
+        """
         # Only trust X-Forwarded-For when the setting is explicitly enabled
         # (exactly True, not merely truthy) and the header is a real string.
         if settings.RATE_LIMIT_TRUST_FORWARDED_FOR is True:
@@ -263,10 +268,12 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if not settings.RATE_LIMIT_ENABLED or self._is_exempt(request.url.path):
             return await call_next(request)
 
-        client_id = self._client_identity(request)
+        person = self._person(request)
+        client_id = person or self._address(request)
+        limit = self.max_requests_per_person if person else self.max_requests
 
         # The store owns the window accounting (per-process or shared Redis).
-        result = self._store.hit(client_id, self.max_requests, self.WINDOW_SECONDS)
+        result = self._store.hit(client_id, limit, self.WINDOW_SECONDS)
 
         if not result.allowed:
             logger.warning(

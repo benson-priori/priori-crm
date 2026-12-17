@@ -23,16 +23,7 @@ def _get_cors_headers(request: Request) -> dict[str, str]:
     """
     origin = request.headers.get("origin", "")
 
-    # Check if origin is in allowed list
-    allowed = origin in settings.cors_origins_list
-    if not allowed and settings.CORS_ORIGIN_REGEX:
-        try:
-            if re.match(settings.CORS_ORIGIN_REGEX, origin):
-                allowed = True
-        except re.error:
-            pass
-
-    if allowed:
+    if origin in settings.cors_origins_list:
         return {
             "Access-Control-Allow-Origin": origin,
             "Access-Control-Allow-Credentials": "true",
@@ -56,6 +47,8 @@ class AppException(Exception):
         self.detail = detail
         self.error_code = error_code or self.__class__.__name__
         self.extra = extra or {}
+        #: Response headers to send with the error (not part of the body).
+        self.headers: dict[str, str] = {}
         super().__init__(detail)
 
 
@@ -135,6 +128,21 @@ class OrganisationMismatchException(AppException):
                 "in the organisation you are signed in to."
             ),
             error_code="ORGANISATION_MISMATCH",
+        )
+
+
+class SessionRefreshedException(AppException):
+    """The refresh token was spent a moment ago by the same browser (409).
+
+    Another tab refreshed, or a reload cut off the first response. Nothing is
+    issued; the client tries again and presents the cookie it now holds.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your session was just refreshed. Try again.",
+            error_code="SESSION_REFRESHED",
         )
 
 
@@ -490,7 +498,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
         # Surface a Retry-After header for backoff-bearing responses
         # (429 rate limit, 503 export saturation) so clients honour it.
-        headers = _get_cors_headers(request)
+        headers = {**_get_cors_headers(request), **exc.headers}
         retry_after = exc.extra.get("retry_after")
         if retry_after is not None:
             headers["Retry-After"] = str(retry_after)
@@ -608,6 +616,9 @@ def register_exception_handlers(app: FastAPI) -> None:
             error_code = "DUPLICATE_RECORD"
         elif pgcode == "23503":
             detail = "Referenced record does not exist"
+            error_code = "INVALID_REFERENCE"
+        elif pgcode == "23001":  # RESTRICT, its own code from PostgreSQL 18
+            detail = "Other records still use this one"
             error_code = "INVALID_REFERENCE"
         else:
             # Fallback for SQLite in tests

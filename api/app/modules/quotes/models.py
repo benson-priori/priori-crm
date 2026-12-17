@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     CheckConstraint,
+    ColumnElement,
     Date,
     DateTime,
     ForeignKey,
@@ -16,14 +17,20 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    and_,
+    case,
+    literal,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.common.currencies import currency_check
 from app.common.database import Base
-from app.common.financial import get_tax_rate
-from app.common.reporting_time import check_is_overdue, reporting_date
+from app.common.email_outbox import EmailedDocument, email_status_of
+from app.common.financial import calculate_discount, get_tax_rate
+from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
 from app.constants.enums import (
     Currency,
@@ -37,12 +44,12 @@ class Quote(TenantScoped, Base):
     """
     Quote entity for sales quotations with financial calculations.
 
-    Lifecycle: DRAFT → SENT → APPROVED → INVOICED
-                             ↓
-                          EXPIRED
+    Stored lifecycle (``stored_status``): DRAFT → SENT → APPROVED → INVOICED.
+    ``status`` shows a DRAFT or SENT quote as EXPIRED once its valid-until
+    date (``due_date``) has passed; that is derived on every read, in Python
+    and in SQL alike (handoff §4). An approved quote does not expire.
 
-    Conversion to an invoice requires the APPROVED state; a SENT quote must
-    be approved first (no direct SENT → INVOICED transition).
+    Converting a SENT quote approves it on the way.
 
     Financial Formula:
         subtotal = SUM(line_items.line_total)
@@ -56,7 +63,7 @@ class Quote(TenantScoped, Base):
     __table_args__ = (
         # Check constraints for data integrity
         CheckConstraint(
-            "status IN ('draft', 'sent', 'approved', 'invoiced', 'expired')",
+            "status IN ('draft', 'sent', 'approved', 'invoiced')",
             name="ck_quotes_valid_status",
         ),
         CheckConstraint(
@@ -72,7 +79,7 @@ class Quote(TenantScoped, Base):
             name="ck_quotes_total_non_negative",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_quotes_valid_currency",
         ),
         CheckConstraint(
@@ -94,6 +101,8 @@ class Quote(TenantScoped, Base):
         Index("ix_quotes_status_due_date", "status", "due_date"),
         Index("ix_quotes_transaction_date", "transaction_date"),
         Index("ix_quotes_created_at", "created_at"),
+        # Lets a Sales Desk quote reference (organisation, quote).
+        UniqueConstraint("owner_profile_id", "id", name="uq_quotes_owner_id"),
         # Numbers and references are unique within an organisation
         UniqueConstraint(
             "owner_profile_id", "quote_number", name="uq_quotes_quote_number"
@@ -110,6 +119,7 @@ class Quote(TenantScoped, Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
+    email_status: Mapped[str | None] = email_status_of(EmailedDocument.QUOTE, id)
 
     # Quote Identification
     quote_number: Mapped[str] = mapped_column(
@@ -162,13 +172,14 @@ class Quote(TenantScoped, Base):
     )
 
     # Status & Currency
-    status: Mapped[str] = mapped_column(
+    stored_status: Mapped[str] = mapped_column(
+        "status",
         String(20),
         nullable=False,
         default=QuoteStatus.DRAFT,
         server_default=text("'draft'"),
         index=True,
-        comment="Current quote status",
+        comment="draft | sent | approved | invoiced; expired is derived",
     )
 
     currency: Mapped[str] = mapped_column(
@@ -360,7 +371,48 @@ class Quote(TenantScoped, Base):
         lazy="select",
     )
 
+    # Derived status
+
+    @hybrid_property
+    def status(self) -> QuoteStatus:
+        """Status today; usable in queries, filters and constructors."""
+        stored = QuoteStatus(self.stored_status or QuoteStatus.DRAFT)
+        if (
+            stored in (QuoteStatus.DRAFT, QuoteStatus.SENT)
+            and self.due_date < reporting_date()
+        ):
+            return QuoteStatus.EXPIRED
+        return stored
+
+    @status.inplace.setter
+    def _set_status(self, value: QuoteStatus | str) -> None:
+        """Store a lifecycle status; an expired quote is one that was sent."""
+        status = QuoteStatus(value)
+        self.stored_status = (
+            QuoteStatus.SENT if status == QuoteStatus.EXPIRED else status
+        )
+
+    @status.inplace.expression
+    @classmethod
+    def _status_expression(cls) -> ColumnElement[str]:
+        """SQL twin of the rule above."""
+        return case(
+            (
+                and_(
+                    cls.stored_status.in_([QuoteStatus.DRAFT, QuoteStatus.SENT]),
+                    cls.due_date < reporting_date(),
+                ),
+                literal(QuoteStatus.EXPIRED.value),
+            ),
+            else_=cls.stored_status,
+        )
+
     # Properties
+    @property
+    def is_draft(self) -> bool:
+        """Never sent, so it can be deleted, also once it has expired."""
+        return self.stored_status == QuoteStatus.DRAFT
+
     @property
     def is_editable(self) -> bool:
         """Check if quote can be edited."""
@@ -368,13 +420,8 @@ class Quote(TenantScoped, Base):
 
     @property
     def is_expired(self) -> bool:
-        """Check if quote is past due date (centralized predicate)."""
-
-        return check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={QuoteStatus.APPROVED, QuoteStatus.INVOICED},
-        )
+        """Check if quote has lapsed."""
+        return self.status == QuoteStatus.EXPIRED
 
     @property
     def days_until_expiry(self) -> int:
@@ -383,25 +430,21 @@ class Quote(TenantScoped, Base):
 
     @property
     def can_convert_to_invoice(self) -> bool:
-        """Check if quote can be converted to invoice.
-
-        Accepts APPROVED (direct) and SENT (auto-approved during conversion)
-        quotes that are not expired and have not already been converted.
-        """
+        """SENT or APPROVED (so not expired), and not already converted."""
         return (
             self.status in (QuoteStatus.APPROVED, QuoteStatus.SENT)
-            and not self.is_expired
             and self.related_invoice_id is None
         )
 
     @property
     def discount_value(self) -> Decimal:
         """Calculate actual discount value."""
-        if self.discount_type == DiscountType.AMOUNT and self.discount_amount:
-            return self.discount_amount
-        elif self.discount_type == DiscountType.PERCENTAGE and self.discount_percentage:
-            return self.subtotal * (self.discount_percentage / Decimal("100"))
-        return Decimal("0.00")
+        return calculate_discount(
+            self.subtotal,
+            DiscountType(self.discount_type) if self.discount_type else None,
+            self.discount_amount,
+            self.discount_percentage,
+        )
 
     def __repr__(self) -> str:
         """String representation for debugging."""

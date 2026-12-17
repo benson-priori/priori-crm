@@ -31,7 +31,7 @@ export interface PaginatedProducts {
 export interface ProductPayload {
   name: string;
   description: string | null;
-  usdPerSeatMonth: string;
+  usdPrice: string;
 }
 
 export async function getProducts(params?: {

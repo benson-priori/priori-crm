@@ -26,6 +26,16 @@ from typing import Any, ClassVar
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, lazyload
 
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentMailer,
+    SentEmail,
+    amount,
+    long_day,
+    recipient_address,
+)
+from app.common.downloads import pdf_file_name
+from app.common.email_outbox import EmailedDocument
 from app.common.exceptions import (
     BadRequestException,
     ConflictException,
@@ -182,6 +192,10 @@ class DocumentEmailMixin:
         noun = self._email_terms["noun"]
         return getattr(document_settings(self._db), f"{noun}_message", None)
 
+    def _email_payment_note(self, entity: Any) -> str:
+        """Lines about paying, for a document that asks for money."""
+        return ""
+
     def _generate_email_subject(self, entity: Any) -> str:
         """Generate the email subject line for a document."""
         noun = self._email_terms["noun"].capitalize()
@@ -197,24 +211,22 @@ class DocumentEmailMixin:
         is attached when delivery will actually attach one.
         """
         terms = self._email_terms
-        reference = self._document_email_reference(entity)
-        if attached:
-            intro = (
-                f"Please find attached {terms['noun']} {reference} "
-                f"for {entity.currency} {entity.total_due}."
-            )
-        else:
-            intro = (
-                f"Please find the details of {terms['noun']} {reference} "
-                f"for {entity.currency} {entity.total_due} below."
-            )
+        about = (
+            f"{terms['noun']} {self._document_email_reference(entity)} "
+            f"for {amount(entity.currency, entity.total_due)}"
+        )
+        intro = (
+            f"Please find attached {about}."
+            if attached
+            else f"Please find the details of {about} below."
+        )
         return f"""\
 Dear {entity.customer.display_name},
 
 {intro}
 
-{terms["date_label"]}: {entity.due_date.strftime("%d %B %Y")}
-
+{terms["date_label"]}: {long_day(entity.due_date)}
+{self._email_payment_note(entity)}
 {self._organisation_message() or terms["closing"]}
 
 Best regards,
@@ -223,29 +235,24 @@ Best regards,
 
 
 class DocumentSendMixin:
-    """Two-phase email send shared by invoices and quotes.
+    """Send a document by email and mark it sent (see ``document_email``).
 
-    Phase 1 — ``_prepare_and_mark_sent`` (locked): re-read the bare row
-    ``FOR UPDATE`` (``lazyload('*')`` keeps the lock off the nullable side
-    of the customer outer join, which PostgreSQL rejects), run the
-    per-service ``_validate_sendable`` guard, transition DRAFT -> SENT,
-    capture the owner snapshot, flush and COMMIT. The commit releases the
-    row lock and makes the status change durable *before* any network I/O.
+    The locked phase re-reads the bare row ``FOR UPDATE``, checks it, moves a
+    draft to sent, queues the email and COMMITS. That releases the lock and
+    makes the status and the queued email durable together, before any network
+    call: a slow or failing provider never holds a row lock.
 
-    Phase 2 — the caller dispatches the email with no lock held, so a slow
-    or failing SES call can never hold a row lock or serialize concurrent
-    operations on the document.
-
-    Atomicity-contract note: the mid-request commit here is a deliberate,
-    documented exception to the request-scoped-commit rule (the commit is
-    normally owned by CommitOnSuccessRoute in app/common/routing.py, with
-    get_db()'s teardown commit as a safety net only); a later failure in
-    the same request cannot roll the SENT transition back.
+    The commit here is a deliberate exception to the request-scoped commit
+    (normally owned by CommitOnSuccessRoute in app/common/routing.py): a later
+    failure in the same request cannot roll the sent status back.
 
     Concrete services declare ``_send_model``, ``_send_draft_status`` and
     ``_send_sent_status``, and may override ``_validate_sendable``.
     """
 
+    _document_noun: ClassVar[str]
+    _actor_id: Any
+    _db: Session
     _send_model: ClassVar[Any] = None
     _send_draft_status: ClassVar[Any] = None
     _send_sent_status: ClassVar[Any] = None
@@ -253,22 +260,20 @@ class DocumentSendMixin:
     def _validate_sendable(self, entity: Any) -> None:
         """Per-service guard for unsendable statuses (override)."""
 
-    def _resolve_recipient(self, entity: Any, to_email: str | None) -> str:
-        """Resolve the send recipient (override per document type).
+    def _email_on_record(self, entity: Any) -> tuple[str | None, str]:
+        """The address documents go to, and whose it is."""
+        return entity.customer.email, "customer"
 
-        Default: an explicit ``to_email`` wins, else the customer's email.
-        Vendor-facing documents (purchase orders) override this to resolve
-        the vendor's email instead. Raises ``BadRequestException`` when no
-        address is available so Send is blocked server-side (defence in
-        depth alongside the disabled UI button).
-        """
-        recipient = to_email or entity.customer.email
-        if not recipient:
-            raise BadRequestException(
-                detail="No email address available for this customer",
-                field="to_email",
-            )
-        return recipient
+    def email_draft(self, entity_id: Any) -> DocumentEmailDraft:
+        """The email as it would be sent now. Nothing changes."""
+        entity = self.get_by_id(entity_id)
+        address, _ = self._email_on_record(entity)
+        return DocumentEmailDraft(
+            to_email=address,
+            subject=self._generate_email_subject(entity),
+            body=self._generate_email_body(entity, attached=True),
+            attachment_name=pdf_file_name(self._document_email_reference(entity)),
+        )
 
     def _get_locked(self, entity_id: Any) -> Any:
         """Re-read the bare row ``FOR UPDATE`` or raise 404.
@@ -293,56 +298,56 @@ class DocumentSendMixin:
             )
         return entity
 
-    def _prepare_and_mark_sent(
+    def _issue(self, entity: Any, sent_at: datetime) -> None:
+        """Move a locked draft to sent and freeze the branding it shows."""
+        self._transition(entity, self._send_sent_status)
+        entity.sent_at = sent_at
+        self._capture_owner_snapshot(entity)
+        self._db.flush()
+
+    def _send_by_email(
         self,
         entity_id: Any,
         to_email: str | None = None,
         subject: str | None = None,
         body: str | None = None,
-        attach_pdf: bool = False,
-    ) -> tuple[str, str, str, datetime, Any]:
-        """Locked phase of send: validate, transition, enqueue, then commit.
-
-        Returns the resolved recipient, subject, body, sent_at timestamp and
-        the id of the outbox row enqueued for delivery. The outbox row
-        commits atomically with the status change, so a SENT
-        document always has a durable delivery record; the commit also
-        releases the row lock ahead of any dispatch in the caller.
-        """
+        attach_pdf: bool = True,
+    ) -> SentEmail:
+        """Email the document, marking a draft as sent. One already sent keeps
+        its status, so it can be sent again."""
         entity = self._get_locked(entity_id)
-
         self._validate_sendable(entity)
+        recipient = recipient_address(to_email, *self._email_on_record(entity))
 
-        recipient = self._resolve_recipient(entity, to_email)
+        # Issue a draft before writing the email, which quotes the total.
+        if entity.stored_status == self._send_draft_status:
+            self._issue(entity, datetime.now(UTC))
 
-        email_subject = subject or self._generate_email_subject(entity)
-        email_body = body or self._generate_email_body(entity, attached=attach_pdf)
-
-        # Mark as sent if currently draft.
-        sent_at = datetime.now(UTC)
-        if entity.status == self._send_draft_status:
-            self._transition(entity, self._send_sent_status)
-            entity.sent_at = sent_at
-            self._capture_owner_snapshot(entity)
-            self._db.flush()
-
-        # Transactional outbox: queued in the SAME transaction
-        # as the status change above.
-        from app.common.email_outbox import EmailOutboxService
-
-        outbox_row = EmailOutboxService(self._db).enqueue(
+        mailer = DocumentMailer(self._db, self._actor_id)
+        row, repeated = mailer.queue(
+            EmailedDocument(self._document_noun),
+            entity.id,
+            number=self._document_email_reference(entity),
             recipient=recipient,
-            subject=email_subject,
-            body_text=email_body,
-            document_type=self._document_noun,
-            document_id=entity.id,
+            subject=subject or self._generate_email_subject(entity),
+            body=body or self._generate_email_body(entity, attached=attach_pdf),
             attach_pdf=attach_pdf,
         )
-        outbox_id = outbox_row.id
-
         self._db.commit()
 
-        return recipient, email_subject, email_body, sent_at, outbox_id
+        sent = mailer.deliver(row, repeated=repeated)
+        logger.info(
+            "Emailed %s",
+            self._document_noun,
+            extra={
+                "document_id": str(entity_id),
+                "outbox_id": str(sent.outbox_id),
+                "attached_pdf": attach_pdf,
+                "delivered": sent.delivered,
+                "repeated": sent.repeated,
+            },
+        )
+        return sent
 
 
 class ServiceBase:
@@ -448,9 +453,6 @@ class BaseDocumentService(
 
     #: Response class returned by calculate_totals (set per service).
     _calculation_response_cls: ClassVar[Any] = None
-    #: Invoice previews allocate document discounts across line-tax bases.
-    #: Quotes retain their existing gross-line-tax preview contract.
-    _discount_line_tax_in_preview: ClassVar[bool] = False
 
     @classmethod
     def calculate_totals(
@@ -466,21 +468,13 @@ class BaseDocumentService(
     ) -> Any:
         """Calculate document totals without saving (preview).
 
-        Shared by invoices and quotes: the computation was
-        duplicated verbatim, differing only in the response class, which
-        concrete services declare via ``_calculation_response_cls``.
-
-        ``vat_enabled`` / ``vat_rate`` switch on document-level VAT:
-        per-line tax is neutralised and VAT is charged once on the
-        discounted subtotal, mirroring the persisted computation.
+        Shared by invoices and quotes, and worked out by the same function
+        as a saved document (``apply_document_totals``). Concrete services
+        declare the response class via ``_calculation_response_cls``.
         """
         from app.common.financial import (
-            allocate_discounted_line_taxes,
+            apply_document_totals,
             build_line_items,
-            calculate_discount,
-            calculate_subtotal_vat,
-            neutralize_line_tax,
-            sum_line_totals,
             validate_document_vat_rate_for_date,
         )
 
@@ -494,24 +488,14 @@ class BaseDocumentService(
             line_items,
             tax_point_date=tax_point_date,
         )
-        subtotal, tax_total = sum_line_totals(built_items)
-        discount_value = calculate_discount(
-            subtotal, discount_type, discount_amount, discount_percentage
+        totals = apply_document_totals(
+            built_items,
+            discount_type=discount_type,
+            discount_amount=discount_amount,
+            discount_percentage=discount_percentage,
+            vat_enabled=vat_enabled,
+            vat_rate=vat_rate,
         )
-
-        if vat_enabled:
-            neutralize_line_tax(built_items)
-            for item in built_items:
-                item["taxable_value"] = None
-
-            tax_total = calculate_subtotal_vat(
-                subtotal - discount_value, True, vat_rate
-            )
-        elif cls._discount_line_tax_in_preview:
-            allocate_discounted_line_taxes(built_items, discount_value)
-            _, tax_total = sum_line_totals(built_items)
-        else:
-            _, tax_total = sum_line_totals(built_items)
 
         calculated_items = []
         for item in built_items:
@@ -523,19 +507,18 @@ class BaseDocumentService(
                 "line_total": float(item["line_total"]),
                 "tax_type": item["tax_type"],
                 "tax_amount": float(item["tax_amount"]),
+                "taxable_value": (
+                    float(item["taxable_value"])
+                    if item["taxable_value"] is not None
+                    else None
+                ),
             }
-            if "taxable_value" in item:
-                taxable_value = item["taxable_value"]
-                calculated_item["taxable_value"] = (
-                    float(taxable_value) if taxable_value is not None else None
-                )
             calculated_items.append(calculated_item)
 
-        total_due = subtotal - discount_value + tax_total
         return cls._calculation_response_cls(
-            subtotal=subtotal,
-            discount_value=discount_value,
-            tax_total=tax_total,
-            total_due=total_due,
+            subtotal=totals.subtotal,
+            discount_value=totals.discount_value,
+            tax_total=totals.tax_total,
+            total_due=totals.total_due,
             line_items=calculated_items,
         )

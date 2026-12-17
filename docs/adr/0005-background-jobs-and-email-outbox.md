@@ -12,11 +12,12 @@ The system needs periodic work (transition overdue invoices/expenses, expire quo
 We use a **transactional email outbox** plus **internal HTTP job endpoints driven by an external scheduler**. There is deliberately **no in-process scheduler**; jobs are idempotent, secret-gated endpoints that any external cron can call.
 
 ## What it does today
-- **Email outbox** ([api/app/common/email_outbox.py](../../api/app/common/email_outbox.py)): a document email is enqueued in the **same DB transaction** as the state change that announces it, so a delivery failure can't lose it. `deliver_now` does best-effort immediate send after the locked phase commits (synchronous happy path); `drain` retries pending/failed rows. Rows retry up to `MAX_DELIVERY_ATTEMPTS = 5`, then dead-letter (`dead`) for operator attention. PDF attachments are rendered at **delivery time** from the document reference, so the locked send phase does no PDF work and every retry attaches fresh bytes.
+- **Email outbox** ([api/app/common/email_outbox.py](../../api/app/common/email_outbox.py)): a document email is enqueued in the **same DB transaction** as the state change that announces it, so a delivery failure can't lose it. `deliver_now` does best-effort immediate send after the locked phase commits (synchronous happy path); `drain` retries pending/failed rows. Rows retry up to `MAX_DELIVERY_ATTEMPTS = 5`, then dead-letter (`dead`) for operator attention. PDF attachments are rendered at **delivery time** from the document reference, so the locked send phase does no PDF work and every retry attaches fresh bytes. Each email is claimed before it is sent, and its sender is told when it is dead-lettered ([ADR-0022](0022-documents-and-email.md)).
 - **Internal job endpoints** (all `include_in_schema=False`, gated by `X-Internal-Secret` via `verify_internal_secret`, which **fails closed** if the secret is unset and compares in constant time):
   - `POST /internal/email-outbox/drain`
   - `POST /invoices/internal/transition-overdue`
-  - `POST /quotes/internal/transition-expired`
+  - `POST /quotes/internal/transition-expired` (no longer called: since 2026-12 quote
+    expiry is derived on read, as is invoice overdue, whose job now only emails)
   - `POST /expenses/internal/transition-overdue`
   - `POST /auth/internal/purge-otps`
 - **Schedulers** (in-repo): Render cron services ([render.yaml](../../render.yaml)) — outbox drain `*/5 * * * *`, nightly `15 0 * * *`; and GitLab scheduled pipelines ([.gitlab/ci/scheduled-jobs.yml](../../.gitlab/ci/scheduled-jobs.yml)) with a helper that fails (alerts) on any non-2xx or dead-lettered rows.

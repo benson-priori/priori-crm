@@ -5,14 +5,18 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
+from sqlalchemy import update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
+from app.common.currencies import currencies_in_use
 from app.common.exceptions import (
     ForbiddenException,
     NotFoundException,
     ValidationException,
     humanize_validation_errors,
 )
+from app.common.images import RASTER_IMAGE_TYPES, StoredImage, read_image
 from app.constants.enums import UserRole
 from app.modules.settings import cache
 from app.modules.settings.models import (
@@ -40,6 +44,8 @@ from app.modules.settings.schemas import (
 )
 from app.modules.settings.sections import (
     SECTIONS,
+    CurrencySettings,
+    MoneySettings,
     model_overrides,
     overrides_for,
     resolve_model,
@@ -57,6 +63,26 @@ HISTORY_TITLES: dict[str, str] = {
     "icon": "App icon",
     "members": "Members",
 }
+
+
+def bump_settings_version(db: Session, profile) -> int:
+    """Give an organisation a new settings version and return it.
+
+    Every open tab sees it on its next request (``X-Settings-Version``) and
+    loads the organisation again. Incremented in SQL: the row lock serialises
+    two people saving at once, so every change gets its own version.
+    """
+    from app.modules.owner.models import OwnerProfile
+
+    version = db.execute(
+        update(OwnerProfile)
+        .where(OwnerProfile.id == profile.id)
+        .values(settings_version=OwnerProfile.settings_version + 1)
+        .returning(OwnerProfile.settings_version)
+        .execution_options(synchronize_session=False)
+    ).scalar_one()
+    set_committed_value(profile, "settings_version", version)
+    return version
 
 
 class SettingsService:
@@ -166,6 +192,9 @@ class SettingsService:
                 }
             )
 
+        if isinstance(updated, MoneySettings | CurrencySettings):
+            self._check_currencies(updated, profile.id)
+
         before = current.model_dump(mode="json", by_alias=True)
         after = updated.model_dump(mode="json", by_alias=True)
         if before == after:
@@ -199,6 +228,41 @@ class SettingsService:
         logger.info("Organisation settings saved", extra={"section": key})
         return self._section_state(key, overrides or None)
 
+    def _check_currencies(
+        self, updated: MoneySettings | CurrencySettings, owner_profile_id: Any
+    ) -> None:
+        """What neither section can check alone.
+
+        The reporting currency stays turned on, and a currency something uses
+        stays listed: reports still need its rate.
+        """
+        resolved = cache.load(self._db, owner_profile_id)
+        money, currencies = resolved.money, resolved.currencies
+        if isinstance(updated, MoneySettings):
+            money, field = updated, "value.reportingCurrency"
+        else:
+            removed = set(currencies.codes) - set(updated.codes)
+            currencies, field = updated, "value.currencies"
+            if used := currencies_in_use(self._db, removed):
+                message = (
+                    f"{', '.join(used)} cannot be removed while records use it. "
+                    "Turn it off instead."
+                )
+                raise ValidationException(
+                    detail=message,
+                    errors=[{"field": field, "reason": "in_use", "message": message}],
+                )
+        if money.reporting_currency not in currencies.enabled_codes:
+            message = (
+                f"Reports open in {money.reporting_currency}, so it has to be "
+                "turned on. Choose another reporting currency in Money and tax, "
+                "or turn it on in Currencies."
+            )
+            raise ValidationException(
+                detail=message,
+                errors=[{"field": field, "reason": "not_enabled", "message": message}],
+            )
+
     def record_changes(
         self,
         changes: list[tuple[str, dict | None, dict | None]],
@@ -210,25 +274,12 @@ class SettingsService:
         icon writes, so every change that affects what people see is in the
         history and reaches open tabs through ``X-Settings-Version``.
         """
-        from sqlalchemy import update
-        from sqlalchemy.orm.attributes import set_committed_value
-
         from app.common.audit import record_audit_event
-        from app.modules.owner.models import OwnerProfile
 
         if not changes:
             return self._profile().settings_version
         profile = self._profile()
-        # Incremented in SQL: the row lock serialises two admins saving at
-        # once, so every change gets its own version.
-        version = self._db.execute(
-            update(OwnerProfile)
-            .where(OwnerProfile.id == profile.id)
-            .values(settings_version=OwnerProfile.settings_version + 1)
-            .returning(OwnerProfile.settings_version)
-            .execution_options(synchronize_session=False)
-        ).scalar_one()
-        set_committed_value(profile, "settings_version", version)
+        bump_settings_version(self._db, profile)
         actor_id = getattr(self._current_user, "id", None)
         for section, before, after in changes:
             self._db.add(
@@ -402,7 +453,6 @@ class SettingsService:
         from app.common.storage_tx import schedule_delete_on_commit
         from app.common.uploads import validate_upload
         from app.lib.storage import storage_service
-        from app.modules.owner.service import RASTER_IMAGE_TYPES
 
         safe_basename, ext, _size = validate_upload(
             file_obj, filename or "avatar", content_type or "application/octet-stream"
@@ -435,22 +485,14 @@ class SettingsService:
         if old_key:
             schedule_delete_on_commit(self._db, storage_service, old_key)
 
-    def serve_avatar(self):
-        """Your picture, as a presigned URL or a stream; 404 when none is set."""
+    def serve_avatar(self) -> StoredImage:
+        """Your picture; 404 when none is set."""
         from app.lib.storage import storage_service
-        from app.modules.owner.service import RASTER_IMAGE_TYPES, LogoDownload
 
         key = self._me().avatar_storage_key
         if not key:
             raise NotFoundException(detail="No picture set", resource="avatar")
-        presigned = storage_service.presigned_url(key)
-        if presigned:
-            return LogoDownload(presigned_url=presigned)
-        extension = key.rsplit(".", 1)[-1].lower() if "." in key else ""
-        return LogoDownload(
-            stream=storage_service.download_stream(key),
-            media_type=RASTER_IMAGE_TYPES.get(extension, "application/octet-stream"),
-        )
+        return read_image(storage_service, key)
 
     # Session context
 
@@ -496,6 +538,7 @@ class SettingsService:
             locale=resolved.locale.model_dump(mode="json", by_alias=True),
             documents=resolved.documents.model_dump(mode="json", by_alias=True),
             money=resolved.money.model_dump(mode="json", by_alias=True),
+            currencies=resolved.currencies.model_dump(mode="json", by_alias=True),
             preferences=prefs.model_dump(mode="json", by_alias=True),
             screen=screen_formats(resolved.locale, prefs),
             enabled_modules=owner_service.enabled_modules_map(),

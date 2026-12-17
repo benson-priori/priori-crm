@@ -1,9 +1,7 @@
 /**
  * NewCompanyDialog
  *
- * The Companies screens carry a "+ New Company" button but the design does not
- * draw the form behind it. Both billing profiles are created unsynced, so a
- * new company lands straight in the "Needs sync" filter.
+ * Adds a company to the Sales Desk. It is a prospect, not a customer.
  */
 
 import { useEffect, useState } from "react";
@@ -27,7 +25,7 @@ interface NewCompanyDialogProps {
     isOpen: boolean;
     onClose: () => void;
     /**
-     * Handed the registered company, so a caller that opened this to fill a
+     * Handed the new company, so a caller that opened this to fill a
      * field (the deal dialog's company picker) can select it straight away.
      * Callers that only need to refresh a list can ignore the argument.
      */
@@ -37,12 +35,11 @@ interface NewCompanyDialogProps {
 const EMPTY_FORM = {
     name: "",
     industry: INDUSTRIES[0] as string,
-    firstName: "",
-    lastName: "",
+    contact: "",
     email: "",
     phone: "",
     tenant: "",
-    primaryCurrency: "USD" as BillingCurrency,
+    currency: "USD" as BillingCurrency,
     ownerId: "",
 };
 
@@ -81,7 +78,7 @@ export function NewCompanyDialog({
             setForm({ ...EMPTY_FORM, ownerId: reps[0]?.id ?? "" });
             onCreated(company);
         } catch (err) {
-            setError(err instanceof Error ? err.message : "Could not register that company.");
+            setError(err instanceof Error ? err.message : "Could not add that company.");
         } finally {
             setIsSaving(false);
         }
@@ -93,8 +90,8 @@ export function NewCompanyDialog({
             onClose={close}
             title="New company"
             size="lg"
-            description="Both USD and KES billing profiles are created unsynced. Push them to accounting once the commercial terms are agreed."
-            confirmLabel="Register company"
+            description="Only the name is needed. The company becomes a customer when it buys."
+            confirmLabel="Add company"
             onConfirm={() => void submit()}
             isLoading={isSaving}
         >
@@ -129,28 +126,14 @@ export function NewCompanyDialog({
                 />
 
                 <div>
-                    <Label htmlFor="company-first-name">Contact first name</Label>
+                    <Label htmlFor="company-contact">Contact person</Label>
                     <Input
                         wrapperClassName="h-control"
-                        id="company-first-name"
-                        value={form.firstName}
-                        onChange={(event) => set("firstName", event.target.value)}
-                        placeholder="Alice"
-                        autoComplete="given-name"
-                        required
-                    />
-                </div>
-
-                <div>
-                    <Label htmlFor="company-last-name">Contact last name</Label>
-                    <Input
-                        wrapperClassName="h-control"
-                        id="company-last-name"
-                        value={form.lastName}
-                        onChange={(event) => set("lastName", event.target.value)}
-                        placeholder="Wanjiru"
-                        autoComplete="family-name"
-                        required
+                        id="company-contact"
+                        value={form.contact}
+                        onChange={(event) => set("contact", event.target.value)}
+                        placeholder="Alice Wanjiru"
+                        autoComplete="name"
                     />
                 </div>
 
@@ -164,7 +147,6 @@ export function NewCompanyDialog({
                         onChange={(event) => set("email", event.target.value)}
                         placeholder="alice@baraka.co.ke"
                         autoComplete="email"
-                        required
                     />
                 </div>
 
@@ -184,10 +166,10 @@ export function NewCompanyDialog({
 
                 <InlineSelect
                     id="company-currency"
-                    label="Default billing currency"
-                    value={form.primaryCurrency}
+                    label="Currency of its deals"
+                    value={form.currency}
                     onChange={(value) =>
-set("primaryCurrency", value as BillingCurrency)
+                        set("currency", value as BillingCurrency)
                     }
                     options={BILLING_CURRENCIES.map((currency) => ({
                         value: currency,

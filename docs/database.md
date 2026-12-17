@@ -25,19 +25,33 @@ plus the cross-cutting models in `api/app/common/`.
 
 | Table | Purpose | Notable columns |
 |-------|---------|-----------------|
-| `customers` | Customer master | `customer_type`, `status`, `currency` (single currency per customer), `balance` (denormalized, `>= 0`), `version` |
+| `customers` | Customer master | `customer_type`, `status`, `currency` (their own, the default for documents), `balance` (owed in that currency; denormalized, `>= 0`), `version` |
 | `quotes` | Sales quotations | `quote_number`/`quote_reference` (unique), `status` (`draft|sent|approved|invoiced|expired`), `related_invoice_id`, `owner_snapshot_id`, `version` |
 | `quote_line_items` | Quote lines | `line_number` (unique per quote), `quantity > 0`, `line_total`, `tax_type`, `tax_amount`, `product_id` (nullable; composite FK `(owner_profile_id, product_id)` to `products`, `ON DELETE RESTRICT`) |
 | `invoices` | Issued invoices | `invoice_number`/`invoice_reference` (unique), `status` (`draft|sent|partial|paid|overdue|canceled`), `total_due`, `amount_paid`, `balance_due` (signed), `owner_snapshot_id`, `version` |
 | `invoice_line_items` | Invoice lines | same shape as quote lines, including `product_id` |
-| `payments` | Payments against an invoice | `amount > 0`, `payment_date`, `payment_method`, `reference` |
+| `payments` | Payments against an invoice | `amount > 0`, `payment_date`, `payment_method`, `reference`, `voided_at`, `voided_by`, `void_reason` (a voided payment stays but counts in no total) |
 
 
 ### Catalogue
 
 | Table | Purpose | Notable columns |
 |-------|---------|-----------------|
-| `products` | Price catalogue, one row per product per organisation (ADR-0017) | `name` (unique per organisation, ignoring case and spaces), `description`, `usd_per_seat_month` (`> 0`, `numeric(12,2)`), `status` (`active|inactive`), `position` (1-based, `> 0`), `version`; row-level security |
+| `products` | Price catalogue, one row per product per organisation (ADR-0017) | `name` (unique per organisation, ignoring case and spaces), `description`, `category`, `kind` (`seat` per user per month, `service` one-off), `usd_price` (`> 0`, `numeric(12,2)`), `status` (`active|inactive`), `position` (1-based, `> 0`), `version`; row-level security |
+| `product_prices` | A product's fixed price in a currency other than USD; without one the USD price is converted | `product_id`, `currency` (unique per product), `price`; composite FK to `products`, `ON DELETE CASCADE`; row-level security |
+
+### Sales Desk
+
+| Table | Purpose | Notable columns |
+|-------|---------|-----------------|
+| `companies` | Businesses the Sales Desk sells to (ADR-0018) | `name` (unique per organisation, ignoring case), `customer_id` (nullable, unique; the customer it became), `currency`, `owner_id`, `version`; row-level security |
+| `deals` | Sales opportunities | `deal_number` (unique per organisation), `company_id`, `name`, `value` + `currency`, `stage`, `status`, `probability` (nullable override), `expected_close` (nullable on old deals), `follow_up_*`, `version`; row-level security |
+| `deal_activities` | A deal's history, append-only | `type`, `stage_label`, `note`, `activity_date`, `author_id` (null when the system wrote it) |
+| `sales_quotes` | Offers on a deal, before tax (ADR-0019) | `quote_number` (unique per organisation, shared sequence with `quotes`), `deal_id`, `currency`, `status` (`draft|sent|accepted|declined|synced`), `valid_until`, `annual_discount_pct`, `list_total`, `annual_total`, `one_off_total`, `synced_quote_id` (unique; the Business Central quote), `version` |
+| `sales_quote_lines` | Their lines as priced | `product_id`, `product_name`, `kind`, `billing` (`annual|monthly|once`), `quantity`, `discount_pct`, `list_price`, `unit_price`, `line_total` |
+| `planned_deals` | Deals for later, and parked ones (ADR-0020) | `company_id`, `title`, `type` (`nurture|parked`), `engage_on`, `est_value` + `currency`, `deal_id` (nullable, unique; the deal it became or holds), `moved_at`, `version`; row-level security |
+| `onboardings` | Setting up a new customer | `company_id`, `deal_id` (nullable), `owner_id`, `start_on`, `target_on` (null on old ones), `notes`, `completed_at`, `version`; row-level security |
+| `onboarding_tasks` | Its checklist, copied from the settings | `position`, `label`, `done`, `waiting` (on the customer), `note` |
 
 ### Purchases (payables)
 
@@ -154,9 +168,11 @@ pattern so a document email is never lost.
 
 ## 6. Financial document relationships
 
-- **Customer -> Quote / Invoice**: a customer transacts in a single currency;
-  `customers.balance` is a denormalized rollup of outstanding invoice
-  `balance_due`, resynced after each payment/transition and **clamped at 0**
+- **Customer -> Quote / Invoice**: a document is in the customer's own currency or
+  another they have a billing profile in (ADR-0021). `customers.balance` is a
+  denormalized rollup of outstanding invoice `balance_due` in their own
+  currency, resynced after each payment/transition and **clamped at 0**; what
+  they owe in others is summed from the invoices when it is read
   (a per-invoice overpayment shows as that invoice's negative `balance_due`,
   not a negative account balance).
 - **Quote -> Invoice**: an `approved` quote converts to a new `draft`

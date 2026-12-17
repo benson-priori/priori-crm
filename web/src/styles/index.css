@@ -1,0 +1,234 @@
+@import "tailwindcss";
+
+/* Fonts: self-hosted, see assets/fonts for the licences. */
+@font-face {
+  font-family: "Inter";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/inter-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Inter";
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../assets/fonts/inter-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/poppins-500-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 500;
+  font-display: swap;
+  src: url("../assets/fonts/poppins-500-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/poppins-600-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 600;
+  font-display: swap;
+  src: url("../assets/fonts/poppins-600-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/poppins-700-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "Poppins";
+  font-weight: 700;
+  font-display: swap;
+  src: url("../assets/fonts/poppins-700-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+/* Design tokens: handoff §9. Text sizes are in rem so the "text size"
+   preference scales everything; the pixel value is at the normal size. */
+@theme {
+  --font-sans: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-heading: Poppins, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --text-*: initial;
+  --text-2xs: 0.625rem; /* 10px, the smallest allowed */
+  --text-2xs--line-height: 1.5;
+  --text-xs: 0.6875rem; /* 11px */
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.75rem; /* 12px */
+  --text-sm--line-height: 1.5;
+  --text-base: 0.78125rem; /* 12.5px */
+  --text-base--line-height: 1.5;
+  --text-md: 0.84375rem; /* 13.5px */
+  --text-md--line-height: 1.4;
+  --text-lg: 0.9375rem; /* 15px */
+  --text-lg--line-height: 1.3;
+  --text-xl: 1.09375rem; /* 17.5px */
+  --text-xl--line-height: 1.25;
+  --text-2xl: 1.28125rem; /* 20.5px */
+  --text-2xl--line-height: 1.25;
+  --text-3xl: 1.625rem; /* 26px */
+  --text-3xl--line-height: 1.15;
+  --text-field: 1rem; /* 16px on phones, so iOS does not zoom into a field */
+  --text-field--line-height: 1.5;
+
+  --color-*: initial;
+  --color-white: #fff;
+  --color-transparent: transparent;
+  --color-current: currentColor;
+
+  --color-accent: #912b90;
+  --color-accent-hover: #7a2379;
+  --color-accent-50: #fbf3fb;
+  --color-accent-100: #f5e4f5;
+  --color-accent-200: #e7c3e6;
+  --color-accent-glow: #e27fe0;
+
+  --color-plum-700: #3d1f50;
+  --color-plum-800: #2a1338;
+  --color-plum-900: #1c0d26;
+  --color-plum-text: #cec5da;
+  --color-plum-muted: #a597b7;
+
+  --color-bg: #f5f4f8;
+  --color-surface: #fff;
+  --color-row: #fcfbfe;
+  --color-band: #faf9fc;
+  --color-hover: #faf3fa;
+  --color-line: #eceaf1;
+  --color-line-2: #dcd8e3;
+  --color-line-3: #cfcada;
+
+  --color-head: #17112a;
+  --color-text: #3b3550;
+  --color-muted: #6e6880;
+  /* Decoration only: too faint for text people must read. */
+  --color-subtle: #a29cb1;
+
+  --color-ok: #067647;
+  --color-ok-bg: #e8f8ef;
+  --color-warn: #b54708;
+  --color-warn-bg: #fff5e1;
+  --color-bad: #c0261a;
+  --color-bad-hover: #9b1e14;
+  --color-bad-bg: #feefed;
+  --color-info: #1f5fc9;
+  --color-info-bg: #eaf3ff;
+  --color-neutral: #4f4a60;
+  --color-neutral-bg: #f0eef4;
+
+  --color-revenue: #6d4ac2;
+  --color-revenue-bg: #f3effc;
+  --color-expenses: #c65a33;
+  --color-expenses-bg: #fcefe8;
+  --color-profit: #0c8f63;
+  --color-profit-bg: #e7f6ef;
+  --color-cash: #2463c7;
+  --color-cash-bg: #eaf1fc;
+  --color-receivables: #0e7f86;
+  --color-receivables-bg: #e6f5f6;
+  --color-payables: #a86a12;
+  --color-payables-bg: #fbf2e0;
+
+  --radius-button: 9px;
+  --radius-panel: 12px;
+  --radius-card: 14px;
+  --radius-modal: 18px;
+
+  --shadow-control: 0 1px 2px rgb(23 17 42 / 0.05);
+  --shadow-card: 0 1px 2px rgb(23 17 42 / 0.04), 0 0 0 1px rgb(23 17 42 / 0.06);
+  --shadow-float:
+    0 18px 44px -14px rgb(23 17 42 / 0.28), 0 4px 10px -4px rgb(23 17 42 / 0.08);
+
+  /* The breakpoints of the design. Tailwind's max-* variants exclude the value itself. */
+  --breakpoint-*: initial;
+  --breakpoint-sm: 641px;
+  --breakpoint-md: 721px;
+  --breakpoint-lg: 1025px;
+  --breakpoint-xl: 1101px;
+  --breakpoint-2xl: 1281px;
+
+  --animate-fade: fade 0.15s ease-out;
+  @keyframes fade {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+}
+
+@layer base {
+  body {
+    @apply bg-bg font-sans text-base text-text antialiased;
+    font-feature-settings: "cv11", "ss01";
+  }
+  h1,
+  h2,
+  h3 {
+    @apply font-heading font-semibold text-head;
+    letter-spacing: -0.01em;
+  }
+  h1 {
+    @apply text-xl md:text-2xl;
+  }
+  h2 {
+    @apply text-md;
+  }
+  h3 {
+    @apply text-sm;
+  }
+  button:not(:disabled),
+  [role="button"],
+  summary,
+  select:not(:disabled),
+  label:has(input) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-accent;
+  }
+  dialog::backdrop {
+    background: rgb(23 17 42 / 0.5);
+    backdrop-filter: blur(2px);
+  }
+  [data-reduced-motion] *,
+  [data-reduced-motion] *::before,
+  [data-reduced-motion] *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* Shared shapes used by more than one component. */
+@utility figures {
+  font-variant-numeric: tabular-nums;
+}
+@utility table-head {
+  @apply bg-band text-2xs font-semibold tracking-[0.07em] text-muted uppercase;
+}
+/* "My preferences › Row height". */
+@custom-variant compact (&:where([data-density="compact"] *));

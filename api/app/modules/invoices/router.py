@@ -14,11 +14,17 @@ from app.common.dependencies import (
     require_privileged,
     verify_internal_secret,
 )
+from app.common.document_email import DocumentEmailDraft
+from app.common.document_filters import STATUSES_HELP, CurrencyFilter
+from app.common.downloads import pdf_download
+from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.constants.enums import ModuleKey
+from app.common.voiding import PaymentState, PaymentVoid
+from app.constants.enums import InvoiceStatus, ModuleKey, PaymentMethod
 from app.modules.invoices.schemas import (
+    CustomerPayment,
     InvoiceCalculationResponse,
     InvoiceCreate,
     InvoiceDuplicateResponse,
@@ -31,9 +37,12 @@ from app.modules.invoices.schemas import (
     InvoiceStatisticsResponse,
     InvoiceStatusCounts,
     InvoiceSummary,
+    InvoiceTotals,
     InvoiceUpdate,
     PaymentCreate,
+    PaymentFilterParams,
     PaymentResponse,
+    PaymentTotal,
 )
 from app.modules.invoices.service import InvoiceService
 
@@ -72,6 +81,51 @@ def create_invoice(
 # READ
 
 
+def invoice_filters(
+    statuses: Annotated[
+        list[InvoiceStatus] | None, Query(description=STATUSES_HELP)
+    ] = None,
+    status: Annotated[
+        InvoiceStatus | None, Query(description="Filter by status")
+    ] = None,
+    currency: CurrencyFilter = None,
+    customer_id: Annotated[
+        UUID | None, Query(alias="customerId", description="Filter by customer ID")
+    ] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Dated on or after this")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Dated on or before this")
+    ] = None,
+    due_date_from: Annotated[
+        date | None, Query(alias="dueDateFrom", description="Due on or after this")
+    ] = None,
+    due_date_to: Annotated[
+        date | None, Query(alias="dueDateTo", description="Due on or before this")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(max_length=100, description="Search number, reference, or customer name"),
+    ] = None,
+) -> InvoiceFilterParams:
+    """What the invoice list, its export and its figures are narrowed by."""
+    return InvoiceFilterParams(
+        status=status,
+        statuses=statuses,
+        currency=currency,
+        customer_id=customer_id,
+        date_from=date_from,
+        date_to=date_to,
+        due_date_from=due_date_from,
+        due_date_to=due_date_to,
+        search=search,
+    )
+
+
+InvoiceFilters = Annotated[InvoiceFilterParams, Depends(invoice_filters)]
+
+
 @router.get(
     "",
     response_model=PaginatedResponse[InvoiceSummary],
@@ -84,44 +138,9 @@ def create_invoice(
 )
 def list_invoices(
     service: InvoiceServiceDep,
+    filters: InvoiceFilters,
     page: Annotated[int, Query(ge=1, description="Page number (1-indexed)")] = 1,
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
-    status: Annotated[
-        str | None,
-        Query(
-            description="Filter by status: draft, sent, partial, paid, overdue, canceled"
-        ),
-    ] = None,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
-    ] = None,
-    date_from: Annotated[
-        date | None,
-        Query(
-            description="Filter invoices from this date (transaction_date)",
-            alias="dateFrom",
-        ),
-    ] = None,
-    date_to: Annotated[
-        date | None,
-        Query(
-            description="Filter invoices up to this date (transaction_date)",
-            alias="dateTo",
-        ),
-    ] = None,
-    due_date_from: Annotated[
-        date | None,
-        Query(description="Filter by due date range start", alias="dueDateFrom"),
-    ] = None,
-    due_date_to: Annotated[
-        date | None,
-        Query(description="Filter by due date range end", alias="dueDateTo"),
-    ] = None,
-    search: Annotated[
-        str | None,
-        Query(description="Search invoice number, reference, or customer name"),
-    ] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -129,22 +148,22 @@ def list_invoices(
             description="Include total/total_pages (runs a COUNT(*); off by default)",
         ),
     ] = False,
+    as_of: Annotated[
+        date | None,
+        Query(
+            alias="asOf",
+            description=(
+                "Work out status and balance on this date, counting only "
+                "payments received by then (default: today)"
+            ),
+        ),
+    ] = None,
 ) -> PaginatedResponse[InvoiceSummary]:
     """
     List invoices with pagination and filtering.
     """
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-
-    filters = InvoiceFilterParams(
-        status=status,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-        due_date_from=due_date_from,
-        due_date_to=due_date_to,
-        search=search,
-    )
-
+    filters.as_of = as_of
     return service.list_invoices(params, filters)
 
 
@@ -152,22 +171,124 @@ def list_invoices(
     "/counts",
     response_model=InvoiceStatusCounts,
     summary="Get invoice status counts",
-    description="Get count of invoices grouped by status for dashboard displays.",
+    description=(
+        "Status counts for the filter tabs, within the list's other filters. "
+        "Every invoice counts once, under the status it shows on the date asked."
+    ),
     responses={
         200: {"description": "Invoice counts by status"},
     },
 )
 def get_invoice_counts(
     service: InvoiceServiceDep,
-    customer_id: Annotated[
-        UUID | None,
-        Query(description="Filter by customer ID", alias="customerId"),
+    filters: InvoiceFilters,
+    as_of: Annotated[
+        date | None,
+        Query(
+            alias="asOf",
+            description=(
+                "Work out status and balance on this date, counting only "
+                "payments received by then (default: today)"
+            ),
+        ),
     ] = None,
 ) -> InvoiceStatusCounts:
     """
     Get invoice counts grouped by status.
     """
-    return service.get_status_counts(customer_id)
+    filters.as_of = as_of
+    return service.get_status_counts(filters)
+
+
+@router.get(
+    "/totals",
+    summary="Get invoice totals",
+    description=(
+        "What is owed, overdue, in credit and still a draft on the invoices in the "
+        "list, for each currency on its own."
+    ),
+)
+def get_invoice_totals(
+    service: InvoiceServiceDep, filters: InvoiceFilters
+) -> list[InvoiceTotals]:
+    """Get invoice totals by currency."""
+    return service.get_totals(filters)
+
+
+# PAYMENTS
+
+
+def payment_filters(
+    state: Annotated[
+        PaymentState,
+        Query(description="Recorded payments (default), voided ones, or all"),
+    ] = PaymentState.RECORDED,
+    customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
+    currency: CurrencyFilter = None,
+    method: Annotated[PaymentMethod | None, Query()] = None,
+    date_from: Annotated[
+        date | None, Query(alias="dateFrom", description="Paid on or after this date")
+    ] = None,
+    date_to: Annotated[
+        date | None, Query(alias="dateTo", description="Paid on or before this date")
+    ] = None,
+    search: Annotated[
+        str | None,
+        Query(
+            max_length=100,
+            description="Search payment number, reference, invoice or customer name",
+        ),
+    ] = None,
+) -> PaymentFilterParams:
+    """What the payments list and its totals are narrowed by."""
+    return PaymentFilterParams(
+        state=state,
+        customer_id=customer_id,
+        currency=currency,
+        method=method,
+        date_from=date_from,
+        date_to=date_to,
+        search=search,
+    )
+
+
+PaymentFilters = Annotated[PaymentFilterParams, Depends(payment_filters)]
+
+
+@router.get(
+    "/payments",
+    summary="List payments received",
+    description="Payments on every invoice, newest first.",
+)
+def list_payments(
+    service: InvoiceServiceDep,
+    filters: PaymentFilters,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 10,
+    with_total: Annotated[
+        bool, Query(alias="withTotal", description="Include total/total_pages")
+    ] = False,
+) -> PaginatedResponse[CustomerPayment]:
+    """List the payments received."""
+    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
+    return service.list_payments(params, filters)
+
+
+@router.get(
+    "/payments/totals",
+    summary="Total payments received",
+    description=(
+        "What the payments in the list add up to, for each currency on its own. "
+        "For managers and admins: it is the cash that came in."
+    ),
+    responses={403: {"description": "Insufficient role"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_payment_totals(
+    service: InvoiceServiceDep, filters: PaymentFilters
+) -> list[PaymentTotal]:
+    """Add up the payments received."""
+    return service.payment_totals(filters)
 
 
 # CALCULATIONS
@@ -263,10 +384,7 @@ def calculate_invoice_totals(
 )
 async def export_invoices_to_excel(
     service: InvoiceServiceDep,
-    status: Annotated[str | None, Query()] = None,
-    customer_id: Annotated[UUID | None, Query(alias="customerId")] = None,
-    date_from: Annotated[date | None, Query(alias="dateFrom")] = None,
-    date_to: Annotated[date | None, Query(alias="dateTo")] = None,
+    filters: InvoiceFilters,
     include_line_items: Annotated[
         bool,
         Query(
@@ -282,13 +400,6 @@ async def export_invoices_to_excel(
     from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
     from app.lib.config import settings
-
-    filters = InvoiceFilterParams(
-        status=status,
-        customer_id=customer_id,
-        date_from=date_from,
-        date_to=date_to,
-    )
 
     # Batch-load full ORM rows (customer eager-joined; line items via
     # selectinload when requested) instead of one get_by_id per row.
@@ -419,7 +530,10 @@ def get_invoice(
     "/{invoice_id}",
     response_model=InvoiceResponse,
     summary="Update invoice",
-    description="Update invoice details (restrictions apply based on status).",
+    description=(
+        "Change a draft or a sent invoice, the customer included, as long as "
+        "it is not cancelled and has no payments."
+    ),
     responses={
         200: {"description": "Invoice updated successfully"},
         400: {"description": "Invoice not editable or validation failed"},
@@ -470,16 +584,32 @@ def mark_invoice_as_sent(
     return InvoiceResponse.model_validate(invoice)
 
 
+@router.get(
+    "/{invoice_id}/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The email that would be sent, to check first",
+    responses={404: {"description": "Invoice not found"}},
+)
+def get_invoice_email_draft(
+    invoice_id: UUID, service: InvoiceServiceDep
+) -> DocumentEmailDraft:
+    return service.email_draft(invoice_id)
+
+
 @router.post(
     "/{invoice_id}/send",
     response_model=InvoiceSendResponse,
     summary="Send invoice via email",
-    description="Send invoice to customer via email with PDF attachment.",
+    description=(
+        "Sends the document as a PDF and marks it sent. One already sent can be "
+        "sent again. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
     responses={
         200: {"description": "Invoice sent successfully"},
         400: {"description": "Invoice canceled or customer has no email"},
         404: {"description": "Invoice not found"},
-        502: {"description": "Email delivery failed"},
+        429: {"description": "Too many emails in the last hour"},
     },
 )
 def send_invoice(
@@ -508,11 +638,19 @@ def send_invoice(
     response_model=PaymentResponse,
     status_code=status.HTTP_201_CREATED,
     summary="Record payment",
-    description="Record a payment against an invoice and update balance.",
+    description=(
+        "Record a payment against a sent invoice. The date must fall between "
+        "the invoice date and today, and a reference is required unless the "
+        "method is cash. An amount above the balance is accepted and leaves "
+        "a credit."
+    ),
     responses={
         201: {"description": "Payment recorded successfully"},
         400: {
-            "description": "Payment amount exceeds balance or invoice is DRAFT/CANCELED"
+            "description": (
+                "Invoice is DRAFT/CANCELED, the date is out of range or the "
+                "reference is missing"
+            )
         },
         403: {"description": "Insufficient role to record payments"},
         404: {"description": "Invoice not found"},
@@ -532,13 +670,71 @@ def record_payment(
 
 
 @router.post(
+    "/{invoice_id}/payments/{payment_id}/void",
+    response_model=InvoiceResponse,
+    summary="Void payment",
+    description=(
+        "Take back a payment recorded by mistake. It stays in the history with "
+        "the reason, counts nowhere, and the invoice owes the amount again."
+    ),
+    responses={
+        400: {"description": "The payment is already voided"},
+        403: {"description": "Insufficient role to void payments"},
+        404: {"description": "Invoice or payment not found"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def void_payment(
+    invoice_id: UUID,
+    payment_id: UUID,
+    body: PaymentVoid,
+    service: InvoiceServiceDep,
+) -> InvoiceResponse:
+    """Void a payment."""
+    invoice = service.void_payment(invoice_id, payment_id, body.reason)
+    return InvoiceResponse.model_validate(invoice)
+
+
+@router.put(
+    "/{invoice_id}/exchange-rate",
+    response_model=InvoiceResponse,
+    summary="Set the exchange rate",
+    description=(
+        "Set or clear the rate that converts a foreign-currency invoice to "
+        "shillings in the VAT report. Allowed once it is paid too, because no "
+        "amount on the invoice changes."
+    ),
+    responses={
+        200: {"description": "Exchange rate saved"},
+        400: {"description": "It is in shillings already, or cancelled"},
+        403: {"description": "Insufficient role to set exchange rates"},
+        404: {"description": "Invoice not found"},
+        409: {"description": "Version conflict (concurrent edit detected)"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def set_invoice_exchange_rate(
+    invoice_id: UUID,
+    body: ExchangeRateUpdate,
+    service: InvoiceServiceDep,
+    expected_version: Annotated[int, Query(alias="expectedVersion")],
+) -> InvoiceResponse:
+    invoice = service.set_exchange_rate(
+        invoice_id, body.exchange_rate, expected_version
+    )
+    return InvoiceResponse.model_validate(invoice)
+
+
+@router.post(
     "/{invoice_id}/cancel",
     response_model=InvoiceResponse,
     summary="Cancel invoice",
-    description="Cancel an invoice (terminal state - irreversible).",
+    description=(
+        "Cancel an invoice that has no payments (terminal state - irreversible)."
+    ),
     responses={
         200: {"description": "Invoice canceled successfully"},
-        400: {"description": "Invoice already canceled"},
+        400: {"description": "Invoice already canceled, or it has payments"},
         403: {"description": "Insufficient role to cancel invoices"},
         404: {"description": "Invoice not found"},
     },
@@ -559,7 +755,10 @@ def cancel_invoice(
     "/{invoice_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete invoice",
-    description="Delete an invoice (only DRAFT invoices can be deleted).",
+    description=(
+        "Delete an invoice (only DRAFT invoices can be deleted). A quote it "
+        "was converted from goes back to approved."
+    ),
     responses={
         204: {"description": "Invoice deleted successfully"},
         400: {"description": "Invoice is not in DRAFT status"},
@@ -595,23 +794,13 @@ async def download_invoice_pdf(
     """
     Generate and download invoice as PDF.
     """
-    import io
-
     from app.common.export_limiter import run_export
 
     # Cap concurrent PDF builds and run the blocking render in a worker
     # thread. The request-scoped Session is only used by this one thread
-    # while the handler awaits, so off-thread use is safe — the same
-    # execution model as the previous sync `def` endpoint.
+    # while the handler awaits, so off-thread use is safe.
     pdf_data, invoice = await run_export(service.generate_pdf_for_download, invoice_id)
-
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="Invoice_{invoice.invoice_reference}.pdf"'
-        },
-    )
+    return pdf_download(pdf_data, invoice.invoice_reference)
 
 
 # SCHEDULER  (internal — hidden from public OpenAPI docs)
@@ -621,12 +810,12 @@ async def download_invoice_pdf(
     "/internal/transition-overdue",
     status_code=status.HTTP_200_OK,
     include_in_schema=False,
-    summary="Nightly overdue transition (internal)",
+    summary="Nightly overdue email (internal)",
     description=(
-        "Bulk-transitions past-due, unpaid SENT/PARTIAL invoices to OVERDUE "
-        "in every active organisation with Invoices on, and emails each "
-        "organisation's opted-in admins and managers the list. Called by the "
-        "nightly scheduler. Requires the X-Internal-Secret header; not a "
+        "Emails each active organisation's opted-in admins and managers the "
+        "invoices that became overdue since the last run. Overdue itself is "
+        "worked out on every read and does not depend on this job. Called by "
+        "the nightly scheduler. Requires the X-Internal-Secret header; not a "
         "public client endpoint."
     ),
     dependencies=[Depends(verify_internal_secret)],
@@ -636,12 +825,12 @@ def trigger_invoice_overdue_transition(db: DbSession) -> dict:
 
     results = for_each_organisation(
         db,
-        lambda _profile: InvoiceService(db).transition_overdue_and_notify(),
+        lambda _profile: InvoiceService(db).notify_overdue(),
         ModuleKey.INVOICES,
     )
     updated = total(results)
     return {
         "transitioned": updated,
         "organisations": results,
-        "message": f"{updated} invoice(s) transitioned to OVERDUE",
+        "message": f"{updated} invoice(s) became overdue",
     }

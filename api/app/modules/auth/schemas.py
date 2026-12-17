@@ -8,6 +8,12 @@ from app.common.validators import (
     validate_password_strength,
 )
 
+_REMEMBER_ME = (
+    "Stay signed in after the browser closes. Only for clients that keep the "
+    "session in a cookie (X-Session-Cookie header)."
+)
+_REFRESH_FIELD = "The refresh token. Leave out when the session is in a cookie."
+
 
 # Request Schemas
 class LoginRequest(BaseModel):
@@ -38,6 +44,7 @@ class VerifyOTPRequest(BaseModel):
             "ignored when the person is not a member."
         ),
     )
+    remember_me: bool = Field(False, description=_REMEMBER_ME)
 
 
 class SelectOrganisationRequest(BaseModel):
@@ -46,13 +53,16 @@ class SelectOrganisationRequest(BaseModel):
     choice_token: str = Field(..., min_length=1, max_length=4096)
     organisation_id: UUID
     make_default: bool = False
+    remember_me: bool = Field(False, description=_REMEMBER_ME)
 
 
 class SwitchOrganisationRequest(BaseModel):
     """Move the signed-in session to another of the person's organisations."""
 
     organisation_id: UUID
-    refresh_token: str = Field(..., min_length=1, max_length=4096)
+    refresh_token: str | None = Field(
+        None, min_length=1, max_length=4096, description=_REFRESH_FIELD
+    )
 
 
 class ResendOTPRequest(BaseModel):
@@ -64,13 +74,13 @@ class ResendOTPRequest(BaseModel):
 class RefreshTokenRequest(BaseModel):
     """Token refresh request."""
 
-    refresh_token: str
+    refresh_token: str | None = Field(None, description=_REFRESH_FIELD)
 
 
 class LogoutRequest(BaseModel):
     """Logout request: the refresh token to revoke."""
 
-    refresh_token: str
+    refresh_token: str | None = Field(None, description=_REFRESH_FIELD)
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -140,10 +150,13 @@ class OrganisationOptionResponse(BaseModel):
 
 
 class TokenResponse(BaseModel):
-    """A token pair for one organisation (none for a platform operator)."""
+    """A token pair for one organisation (none for a platform operator).
+
+    ``refresh_token`` is null when the session is in a cookie.
+    """
 
     access_token: str
-    refresh_token: str
+    refresh_token: str | None = None
     token_type: str = "bearer"  # noqa: S105 — OAuth token_type label, not a secret
     user: UserResponse
     organisation: OrganisationOptionResponse | None = None
@@ -172,9 +185,10 @@ class RefreshResponse(BaseModel):
 
     Returns a rotated token pair: the presented refresh token is
     revoked server-side, so the new refresh token must be persisted by the
-    client and used for the next refresh.
+    client and used for the next refresh. It is null when the session is in a
+    cookie, which the response has already replaced.
     """
 
     access_token: str
-    refresh_token: str
+    refresh_token: str | None = None
     token_type: str = "bearer"  # noqa: S105 — OAuth token_type label, not a secret

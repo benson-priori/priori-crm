@@ -2,7 +2,7 @@
 
 import secrets
 import uuid
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 from fastapi import Depends, Header, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.common import tenancy
+from app.common.currencies import CurrencyCode, require_configured
 from app.common.database import get_db
 from app.common.exceptions import (
     ForbiddenException,
@@ -23,12 +24,20 @@ from app.common.security import bearer_scheme, decode_access_token
 from app.constants.enums import (
     ESSENTIAL_MODULES,
     PRIVILEGED_ROLES,
-    Currency,
     ModuleKey,
     OwnerStatus,
     UserRole,
 )
 from app.lib.config import settings
+
+if TYPE_CHECKING:
+    from app.modules.companies.service import CompanyService
+    from app.modules.deals.service import DealService
+    from app.modules.nurture.service import NurtureService
+    from app.modules.onboarding.service import OnboardingService
+    from app.modules.products.service import ProductService
+    from app.modules.sales_desk.service import SalesDeskService
+    from app.modules.sales_quotes.service import SalesQuoteService
 
 # Type alias for database session dependency
 DbSession = Annotated[Session, Depends(get_db)]
@@ -255,18 +264,24 @@ def require_module(module_key: ModuleKey):
         db: DbSession,
         organisation_id: uuid.UUID | None = Depends(token_organisation_id),
     ) -> None:
-        if module_key in ESSENTIAL_MODULES or organisation_id is None:
-            return
-        if not module_enabled(db, organisation_id, module_key):
-            raise ForbiddenException(
-                detail=(
-                    f"The '{module_key.value}' module is disabled for this "
-                    "organisation. Contact an administrator to enable it."
-                ),
-                required_permission=f"module:{module_key.value}",
-            )
+        if organisation_id is not None:
+            ensure_module_enabled(db, organisation_id, module_key)
 
     return _check
+
+
+def ensure_module_enabled(
+    db: Session, organisation_id: uuid.UUID, module_key: ModuleKey
+) -> None:
+    """403 when the module is off. For work that reaches into another module."""
+    if not module_enabled(db, organisation_id, module_key):
+        raise ForbiddenException(
+            detail=(
+                f"The '{module_key.value}' module is disabled for this "
+                "organisation. Contact an administrator to enable it."
+            ),
+            required_permission=f"module:{module_key.value}",
+        )
 
 
 def module_enabled(
@@ -292,7 +307,7 @@ def module_enabled(
 def report_currency(
     _user: CurrentUser,
     currency: Annotated[
-        Currency | None,
+        CurrencyCode | None,
         Query(
             description=(
                 "ISO-4217 currency to report in (single-currency); defaults to "
@@ -300,20 +315,22 @@ def report_currency(
             )
         ),
     ] = None,
-) -> Currency:
+) -> str:
     """The currency asked for, else the organisation's reporting currency.
+
+    One that is turned off can still be reported in; one never set up cannot.
 
     Depends on the signed-in user so the organisation is in scope first.
     """
     if currency is not None:
-        return currency
+        return require_configured(currency)
     from app.modules.settings import cache
 
-    return Currency(cache.current().money.reporting_currency)
+    return cache.current().money.reporting_currency
 
 
 #: A report's currency: the ``currency`` query, else the organisation's.
-ReportCurrency = Annotated[Currency, Depends(report_currency)]
+ReportCurrency = Annotated[str, Depends(report_currency)]
 
 
 def verify_internal_secret(
@@ -365,6 +382,16 @@ def get_quote_service(db: DbSession, current_user: CurrentUser):
 QuoteServiceDep = Annotated["QuoteService", Depends(get_quote_service)]  # noqa: F821
 
 
+def get_company_service(db: DbSession, current_user: CurrentUser):
+    """Provide a CompanyService scoped to the current request and acting user."""
+    from app.modules.companies.service import CompanyService
+
+    return CompanyService(db, current_user=current_user)
+
+
+CompanyServiceDep = Annotated["CompanyService", Depends(get_company_service)]
+
+
 def get_deal_service(db: DbSession, current_user: CurrentUser):
     """Provide a DealService scoped to the current request and acting user."""
     from app.modules.deals.service import DealService
@@ -372,42 +399,41 @@ def get_deal_service(db: DbSession, current_user: CurrentUser):
     return DealService(db, current_user=current_user)
 
 
-DealServiceDep = Annotated["DealService", Depends(get_deal_service)]  # noqa: F821
+DealServiceDep = Annotated["DealService", Depends(get_deal_service)]
 
 
-def get_deal_quote_service(db: DbSession, current_user: CurrentUser):
-    """Provide a DealQuoteService (deals <-> quotes integration, #44)."""
-    from app.modules.deals.quotes_integration import DealQuoteService
+def get_sales_quote_service(
+    db: DbSession, current_user: CurrentUser
+) -> "SalesQuoteService":
+    """Provide a SalesQuoteService for the current request and acting user."""
+    from app.modules.sales_quotes.service import SalesQuoteService
 
-    return DealQuoteService(db, current_user=current_user)
-
-
-DealQuoteServiceDep = Annotated[
-    "DealQuoteService",  # noqa: F821
-    Depends(get_deal_quote_service),
-]
+    return SalesQuoteService(db, current_user=current_user)
 
 
-def get_nurture_service(db: DbSession, current_user: CurrentUser):
+SalesQuoteServiceDep = Annotated["SalesQuoteService", Depends(get_sales_quote_service)]
+
+
+def get_nurture_service(db: DbSession, current_user: CurrentUser) -> "NurtureService":
     """Provide a NurtureService scoped to the current request and acting user."""
     from app.modules.nurture.service import NurtureService
 
     return NurtureService(db, current_user=current_user)
 
 
-NurtureServiceDep = Annotated["NurtureService", Depends(get_nurture_service)]  # noqa: F821
+NurtureServiceDep = Annotated["NurtureService", Depends(get_nurture_service)]
 
 
-def get_onboarding_service(db: DbSession, current_user: CurrentUser):
+def get_onboarding_service(
+    db: DbSession, current_user: CurrentUser
+) -> "OnboardingService":
     """Provide an OnboardingService scoped to the current request and acting user."""
     from app.modules.onboarding.service import OnboardingService
 
     return OnboardingService(db, current_user=current_user)
 
 
-OnboardingServiceDep = Annotated[
-    "OnboardingService", Depends(get_onboarding_service)  # noqa: F821
-]
+OnboardingServiceDep = Annotated["OnboardingService", Depends(get_onboarding_service)]
 
 
 def get_expense_service(db: DbSession, current_user: CurrentUser) -> "ExpenseService":  # noqa: F821
@@ -451,7 +477,7 @@ def get_product_service(db: DbSession, current_user: CurrentUser):
     return ProductService(db, current_user=current_user)
 
 
-ProductServiceDep = Annotated["ProductService", Depends(get_product_service)]  # noqa: F821
+ProductServiceDep = Annotated["ProductService", Depends(get_product_service)]
 
 
 def get_owner_service(db: DbSession, current_user: CurrentUser):
@@ -462,6 +488,18 @@ def get_owner_service(db: DbSession, current_user: CurrentUser):
 
 
 OwnerServiceDep = Annotated["OwnerService", Depends(get_owner_service)]  # noqa: F821
+
+
+def get_organisations_service(db: DbSession, current_user: CurrentUser):
+    """Provide an OrganisationsService acting as the signed-in admin."""
+    from app.modules.owner.organisations import OrganisationsService
+
+    return OrganisationsService(db, current_user=current_user)
+
+
+OrganisationsServiceDep = Annotated[
+    "OrganisationsService", Depends(get_organisations_service)  # noqa: F821
+]
 
 
 def get_settings_service(db: DbSession, current_user: CurrentUser):
@@ -500,22 +538,11 @@ PlatformServiceDep = Annotated[
 ]
 
 
-def get_statements_service(db: DbSession, current_user: CurrentUser):
-    """Provide a StatementsService scoped to the current request and acting user."""
-    from app.modules.statements.service import StatementsService
-
-    return StatementsService(db, current_user=current_user)
-
-
-StatementsServiceDep = Annotated[
-    "StatementsService", Depends(get_statements_service)  # noqa: F821
-]
-
-
 def get_dashboard_service(db: DbSession, current_user: CurrentUser):
-    """Provide a DashboardService scoped to the current request and acting user."""
+    """The dashboard, on the same kind of snapshot as the reports."""
     from app.modules.dashboard.service import DashboardService
 
+    _start_report_snapshot(db)
     return DashboardService(db, current_user=current_user)
 
 
@@ -554,7 +581,22 @@ def get_reports_service(db: DbSession, current_user: CurrentUser):
 ReportsServiceDep = Annotated["ReportsService", Depends(get_reports_service)]  # noqa: F821
 
 
-def get_sales_desk_service(db: DbSession, current_user: CurrentUser):
+def get_statements_service(db: DbSession, current_user: CurrentUser):
+    """The income statement and cashflow, on the same kind of snapshot."""
+    from app.modules.statements.service import StatementsService
+
+    _start_report_snapshot(db)
+    return StatementsService(db, current_user=current_user)
+
+
+StatementsServiceDep = Annotated[
+    "StatementsService", Depends(get_statements_service)  # noqa: F821
+]
+
+
+def get_sales_desk_service(
+    db: DbSession, current_user: CurrentUser
+) -> "SalesDeskService":
     """Provide the Sales Desk analytics service on one read snapshot.
 
     Same contract as :func:`get_reports_service` (issue #45 mirrors the
@@ -568,6 +610,4 @@ def get_sales_desk_service(db: DbSession, current_user: CurrentUser):
     return SalesDeskService(db, current_user=current_user)
 
 
-SalesDeskServiceDep = Annotated[
-    "SalesDeskService", Depends(get_sales_desk_service)  # noqa: F821
-]
+SalesDeskServiceDep = Annotated["SalesDeskService", Depends(get_sales_desk_service)]

@@ -63,9 +63,12 @@ class TestReading:
         assert set(sections) == {
             "branding",
             "colours",
+            "payments",
             "locale",
             "money",
+            "currencies",
             "documents",
+            "reports",
             "sales_desk",
             "security",
         }
@@ -76,6 +79,7 @@ class TestReading:
             "documentHeader": None,
             "documentAccent": None,
         }
+        assert sections["payments"]["value"] == {"mpesa": None, "bank": None}
         assert sections["locale"]["value"]["locale"] == "en-KE"
         assert sections["locale"]["value"]["timeZone"] == "Africa/Nairobi"
         assert sections["locale"]["value"]["dateStyle"] == "default"
@@ -433,7 +437,7 @@ class TestDocumentFormat:
 
         original = render(DocumentFormat())
         assert "09 Jun 2026" in original
-        assert "Ksh" in original
+        assert "Total (KES)" in original
 
         chosen = render(
             DocumentFormat(

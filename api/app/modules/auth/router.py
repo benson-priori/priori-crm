@@ -20,6 +20,7 @@ from app.modules.auth.schemas import (
     VerifyOTPRequest,
 )
 from app.modules.auth.service import AuthService, OrganisationOption, SignIn
+from app.modules.auth.session_cookie import SessionCookie, SessionCookieDep
 
 router = APIRouter(route_class=CommitOnSuccessRoute)
 
@@ -38,10 +39,10 @@ def _user(result: SignIn) -> UserResponse:
     return user
 
 
-def _tokens(result: SignIn) -> TokenResponse:
+def _tokens(result: SignIn, cookie: SessionCookie) -> TokenResponse:
     return TokenResponse(
         access_token=result.access_token,
-        refresh_token=result.refresh_token,
+        refresh_token=cookie.deliver(result.refresh_token),
         user=_user(result),
         organisation=_option(result.organisation) if result.organisation else None,
         organisations=[_option(o) for o in result.organisations],
@@ -63,7 +64,7 @@ def login(body: LoginRequest, db: DbSession):
 
 
 @router.post("/verify-otp", response_model=SignInResponse)
-def verify_otp(body: VerifyOTPRequest, db: DbSession):
+def verify_otp(body: VerifyOTPRequest, db: DbSession, cookie: SessionCookieDep):
     """Step 2: Verify OTP and sign in to an organisation.
 
     Returns tokens for the organisation named by ``organisation`` (a link's
@@ -71,10 +72,12 @@ def verify_otp(body: VerifyOTPRequest, db: DbSession):
     organisation. With several and no default it returns a ``choice_token``
     and the ``organisations`` instead; spend it at ``/select-organisation``.
     """
-    result = AuthService(db).verify_otp(body.email, body.code, body.organisation)
+    result = AuthService(db).verify_otp(
+        body.email, body.code, body.organisation, remember=body.remember_me
+    )
     return SignInResponse(
         access_token=result.access_token,
-        refresh_token=result.refresh_token,
+        refresh_token=cookie.deliver(result.refresh_token),
         user=_user(result),
         organisation=_option(result.organisation) if result.organisation else None,
         organisations=[_option(o) for o in result.organisations],
@@ -83,30 +86,40 @@ def verify_otp(body: VerifyOTPRequest, db: DbSession):
 
 
 @router.post("/select-organisation", response_model=TokenResponse)
-def select_organisation(body: SelectOrganisationRequest, db: DbSession):
+def select_organisation(
+    body: SelectOrganisationRequest, db: DbSession, cookie: SessionCookieDep
+):
     """Step 3 (several organisations): choose one and receive tokens for it.
 
     The choice token works once. ``make_default`` saves the organisation as
     the person's default so the next sign-in skips this step.
     """
     result = AuthService(db).select_organisation(
-        body.choice_token, body.organisation_id, make_default=body.make_default
+        body.choice_token,
+        body.organisation_id,
+        make_default=body.make_default,
+        remember=body.remember_me,
     )
-    return _tokens(result)
+    return _tokens(result, cookie)
 
 
 @router.post("/switch-organisation", response_model=TokenResponse)
-def switch_organisation(body: SwitchOrganisationRequest, db: DbSession):
+def switch_organisation(
+    body: SwitchOrganisationRequest, db: DbSession, cookie: SessionCookieDep
+):
     """Move the session to another of the person's organisations.
 
     Spends the presented refresh token (like ``/refresh``) and returns a pair
     for the target. The original sign-in time carries over, so the target's
     maximum session length still counts from it.
     """
-    result = AuthService(db).switch_organisation(
-        body.refresh_token, body.organisation_id
-    )
-    return _tokens(result)
+    with cookie.cleared_when_refused():
+        result = AuthService(db).switch_organisation(
+            cookie.required(body.refresh_token),
+            body.organisation_id,
+            same_browser=cookie.wanted,
+        )
+    return _tokens(result, cookie)
 
 
 @router.post("/resend-otp", response_model=MessageResponse)
@@ -149,26 +162,33 @@ def reset_password(body: ResetPasswordRequest, db: DbSession):
 
 
 @router.post("/refresh", response_model=RefreshResponse)
-def refresh_token(body: RefreshTokenRequest, db: DbSession):
+def refresh_token(body: RefreshTokenRequest, db: DbSession, cookie: SessionCookieDep):
     """Rotate tokens: issue a new access + refresh pair.
 
     The presented refresh token is revoked, so the client must store and use
-    the returned refresh token for its next refresh.
+    the returned refresh token for its next refresh. With ``X-Session-Cookie``
+    the cookie is read and replaced instead.
     """
-    auth_service = AuthService(db)
-    access_token, refresh_token = auth_service.refresh_access_token(body.refresh_token)
-    return RefreshResponse(access_token=access_token, refresh_token=refresh_token)
+    with cookie.cleared_when_refused():
+        access_token, refresh_token = AuthService(db).refresh_access_token(
+            cookie.required(body.refresh_token), same_browser=cookie.wanted
+        )
+    return RefreshResponse(
+        access_token=access_token, refresh_token=cookie.deliver(refresh_token)
+    )
 
 
 @router.post("/logout", response_model=MessageResponse)
-def logout(body: LogoutRequest, db: DbSession):
+def logout(body: LogoutRequest, db: DbSession, cookie: SessionCookieDep):
     """Revoke the presented refresh token.
 
     Idempotent: a missing/invalid/expired token still returns the same generic
     confirmation, so logout never leaks token state and never errors.
     """
-    auth_service = AuthService(db)
-    auth_service.logout(body.refresh_token)
+    presented = cookie.presented(body.refresh_token)
+    if presented:
+        AuthService(db).logout(presented)
+    cookie.clear()
     return MessageResponse(message="Logged out.")
 
 

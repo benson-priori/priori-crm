@@ -23,7 +23,16 @@ logger = logging.getLogger(__name__)
 _SALES_DESK_AUDIT_NAMESPACE = uuid.UUID("7f0c8a2e-5d31-4b7a-9c46-2f8e1a6b0d94")
 
 #: Query parameters recorded verbatim in the audit trail (active filters).
-_FILTER_KEYS = ("tab", "ownerId", "owner", "hygiene", "showClosed")
+_FILTER_KEYS = (
+    "tab",
+    "ownerId",
+    "period",
+    "companyId",
+    "stage",
+    "currency",
+    "close",
+    "focus",
+)
 
 
 def _export_type(path: str) -> str:

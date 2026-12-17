@@ -1,468 +1,472 @@
-"""Future pipeline business logic: nurture prospects, engage, due counts.
+"""The future pipeline: opportunities we will pick up later.
 
-Atomicity contract
-
-All mutating methods call ``self._db.flush()`` only; the request-scoped
-commit is owned by ``CommitOnSuccessRoute`` (``app/common/routing.py``),
-which commits before the response is sent — ``get_db()``'s teardown commit
-is a safety net only, and rollback-on-exception still lives in
-``get_db()``. The engage action additionally wraps its three
-mutations (create customer → create deal → remove prospect) in a SAVEPOINT
-so a failure at ANY step rolls all of them back — a customer can never be
-orphaned by a failed deal creation, regardless of the caller's transaction
-handling.
-
-Due logic (server-enforced — the UI only renders)
-
-``due_state`` (overdue / today / in_days: N), the ``dot_state`` status dot
-and every notification count are computed against the org-local accounting
-date boundary via ``common/reporting_time.reporting_date()``. The UI never
-does date math.
+Methods only flush; the request commits. A planned deal is outside the active
+pipeline and its totals until it is moved, which opens a deal. A parked deal has
+one too, so everything that waits is in one list. That planned deal copies the
+deal it holds (:meth:`NurtureService.hold`), and moving it resumes the deal.
 """
 
-import logging
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import case, func
+from sqlalchemy import ColumnElement, and_, func
+from sqlalchemy.orm import Query
 
+from app.common import tenancy
 from app.common.audit import record_audit_event
+from app.common.database import assert_version, lock_rows
+from app.common.dependencies import ensure_module_enabled
 from app.common.document_service import ServiceBase
-from app.common.exceptions import (
-    BadRequestException,
-    ConflictException,
-    NotFoundException,
-)
+from app.common.exceptions import BadRequestException, NotFoundException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
-from app.constants.enums import DealStatus
-from app.modules.auth.models import User
-from app.modules.customers.models import Customer
-from app.modules.customers.service import CustomerService
+from app.constants.enums import ModuleKey, PlannedDealTab, PlannedDealType
+from app.modules.companies.models import Company
+from app.modules.companies.service import CompanyService
 from app.modules.deals.models import Deal
-from app.modules.deals.schemas import DealCreate, DealOwnerResponse, DealResponse
+from app.modules.deals.schemas import DealCreate, DealResponse, DealUpdate
 from app.modules.deals.service import DealService
-from app.modules.nurture.models import NurtureProspect
+from app.modules.members.schemas import PersonResponse
+from app.modules.members.service import require_member
+from app.modules.nurture.models import PlannedDeal
 from app.modules.nurture.schemas import (
-    NurtureDueState,
-    NurtureEngageRequest,
-    NurtureNotificationCounts,
-    NurtureProspectCreate,
-    NurtureProspectResponse,
-    NurtureSummary,
+    DueState,
+    LinkedDeal,
+    PlannedDealCompany,
+    PlannedDealInput,
+    PlannedDealResponse,
+    PlannedDealSummary,
+    PlannedValue,
 )
-from app.modules.products import catalogue
 
-logger = logging.getLogger(__name__)
+#: A planned deal is due soon when its engage date is this close.
+DUE_SOON_DAYS = 14
 
-#: Server-side default for a missing engage-by date (the UI prefills +90d).
-DEFAULT_ENGAGE_IN_DAYS = 90
+#: A deal opened from here is expected to close this many days later.
+MOVED_CLOSE_DAYS = 60
 
-#: Days ahead counted as "upcoming" on the notification bell (#45).
-UPCOMING_WINDOW_DAYS = 14
+IS_WAITING = PlannedDeal.moved_at.is_(None)
 
-#: First stage-record note when the engage request carries none.
-_DEFAULT_ENGAGE_NOTE = "Engaged from the future pipeline nurture list."
+_TABS = {
+    PlannedDealTab.ALL: IS_WAITING,
+    PlannedDealTab.PARKED: and_(
+        IS_WAITING, PlannedDeal.type == PlannedDealType.PARKED.value
+    ),
+    PlannedDealTab.NURTURE: and_(
+        IS_WAITING, PlannedDeal.type == PlannedDealType.NURTURE.value
+    ),
+    PlannedDealTab.MOVED: ~IS_WAITING,
+}
+
+_AUDITED = (
+    "company_id",
+    "title",
+    "type",
+    "owner_id",
+    "engage_on",
+    "est_value",
+    "currency",
+    "why",
+    "next_step",
+    "deal_id",
+    "moved_at",
+)
 
 
-def _default_engage_product(db) -> str:
-    """First active product of the org catalogue, the default a one-click
-    engage opens on, so an org never gets a deal opened on a product it does
-    not sell. An empty catalogue falls back to a generic 'Subscription'
-    placeholder so a one-click engage can never fail on catalogue setup.
-    """
-    return catalogue.first_active_name(db) or "Subscription"
+def is_due(today: date, within_days: int = 0) -> ColumnElement[bool]:
+    """Waiting, with an engage date that has come or comes within the days."""
+    return and_(
+        IS_WAITING, PlannedDeal.engage_on <= today + timedelta(days=within_days)
+    )
 
 
 class NurtureService(ServiceBase):
-    """Service layer for the Sales Desk future pipeline."""
+    """Every read and write of planned deals."""
 
-    # CREATE
+    # Write
 
-    def create(
-        self, data: NurtureProspectCreate, user_id: uuid.UUID | None = None
-    ) -> NurtureProspect:
-        """Create a planned prospect ('+ Add planned deal')."""
-        if data.owner_id is not None:
-            self._validate_owner(data.owner_id)
+    def create(self, data: PlannedDealInput) -> PlannedDeal:
+        planned = PlannedDeal(created_by=self.actor_id)
+        self._fill(planned, data)
+        self._db.add(planned)
+        self._db.flush()
+        self._audit(planned, "created", after=self._snapshot(planned))
+        return planned
 
-        engage_on = data.engage_on or reporting_date() + timedelta(
-            days=DEFAULT_ENGAGE_IN_DAYS
+    def update(
+        self, planned_id: uuid.UUID, data: PlannedDealInput, expected_version: int
+    ) -> PlannedDeal:
+        planned = self.get_by_id(planned_id)
+        # The deal is locked first, as when it is changed itself.
+        parked = self._parked_deal(planned)
+        assert_version(self._db, PlannedDeal, planned_id, expected_version)
+        self._require_waiting(planned, "changed")
+        if parked is not None:
+            self._check_parked(planned, data)
+        before = self._snapshot(planned)
+        self._fill(planned, data)
+        if parked is not None:
+            self._update_parked(parked, data)
+        if self._snapshot(planned) == before:
+            return planned
+        planned.version += 1
+        self._db.flush()
+        self._db.refresh(planned, ["company", "owner"])
+        self._audit_change(planned, "updated", before)
+        return planned
+
+    def _fill(self, planned: PlannedDeal, data: PlannedDealInput) -> None:
+        company = CompanyService(self._db, current_user=self._current_user).get_by_id(
+            data.company_id
+        )
+        require_member(self._db, data.owner_id)
+        for key, value in data.model_dump(exclude={"type", "why", "next_step"}).items():
+            setattr(planned, key, value)
+        planned.type = data.type.value
+        planned.why = (data.why or "").strip() or None
+        planned.next_step = (data.next_step or "").strip() or None
+        if planned.deal_id is None:
+            planned.currency = company.currency
+
+    def _parked_deal(self, planned: PlannedDeal) -> Deal | None:
+        """The parked deal it holds, locked."""
+        if planned.deal_id is None or planned.moved_at is not None:
+            return None
+        return self._deals().lock(planned.deal_id)
+
+    @staticmethod
+    def _check_parked(planned: PlannedDeal, data: PlannedDealInput) -> None:
+        if data.type != PlannedDealType.PARKED or data.company_id != planned.company_id:
+            raise BadRequestException(
+                detail="This holds a parked deal, so its type and company stay.",
+                field="type",
+            )
+        if data.est_value is None:
+            raise BadRequestException(
+                detail="A parked deal keeps a value.", field="est_value"
+            )
+
+    def _update_parked(self, deal: Deal, data: PlannedDealInput) -> None:
+        """Make the same change to the parked deal."""
+        deal.parked_until = data.engage_on
+        self._deals().update(
+            deal.id,
+            DealUpdate(name=data.title, owner_id=data.owner_id, value=data.est_value),
+            deal.version,
         )
 
-        prospect = NurtureProspect(
-            owner_id=data.owner_id,
-            company_name=data.company.strip(),
-            contact=(data.contact or "").strip() or None,
-            note=(data.note or "").strip() or None,
-            engage_on=engage_on,
-            est_annual_value=data.est_arr,
-            created_by=user_id,
+    def delete(self, planned_id: uuid.UUID) -> None:
+        planned = self._lock(planned_id)
+        self._require_waiting(planned, "deleted")
+        if planned.deal_id is not None:
+            raise BadRequestException(
+                detail="This holds a parked deal. Move it back, or delete the deal.",
+                field="deal",
+            )
+        self._remove(planned)
+
+    def move(self, planned_id: uuid.UUID) -> Deal:
+        """Move it to the pipeline: open a deal, or resume the one it holds."""
+        organisation_id = tenancy.require_organisation_id(self._db)
+        ensure_module_enabled(self._db, organisation_id, ModuleKey.DEALS)
+        deals = self._deals()
+        parked = self._parked_deal(self.get_by_id(planned_id))
+        if parked is not None:
+            return deals.resume(parked.id)
+        planned = self._lock(planned_id)
+        self._require_waiting(planned, "moved")
+        if planned.owner_id is None:
+            raise BadRequestException(
+                detail="Choose who owns it before moving it.", field="owner_id"
+            )
+        deal = deals.create(
+            DealCreate(
+                company_id=planned.company_id,
+                owner_id=planned.owner_id,
+                name=planned.title,
+                value=planned.est_value or Decimal("0.00"),
+                currency=planned.currency,
+                expected_close=reporting_date() + timedelta(days=MOVED_CLOSE_DAYS),
+            ),
+            user_id=self.actor_id,
+            history="Moved from future pipeline"
+            + (f" — {planned.why}" if planned.why else ""),
         )
-        self._db.add(prospect)
+        self._moved(planned, deal)
+        return deal
+
+    def _moved(self, planned: PlannedDeal, deal: Deal) -> None:
+        before = self._snapshot(planned)
+        planned.deal_id = deal.id
+        planned.moved_at = datetime.now(UTC)
+        planned.version += 1
+        self._db.flush()
+        self._audit_change(planned, "moved", before)
+
+    # What happens to the deal it is linked to (called by DealService)
+
+    def hold(self, deal: Deal, why: str | None = None) -> None:
+        """Copy a parked deal here. A deal parked again keeps its planned deal."""
+        planned = self._of(deal)
+        new = planned is None
+        if planned is None:
+            planned = PlannedDeal(created_by=self.actor_id, deal_id=deal.id)
+            self._db.add(planned)
+        before = None if new else self._snapshot(planned)
+        planned.type = PlannedDealType.PARKED.value
+        planned.company_id = deal.company_id
+        planned.title = deal.name
+        planned.owner_id = deal.owner_id
+        planned.est_value = deal.value
+        planned.currency = deal.currency
+        planned.engage_on = deal.parked_until
+        planned.moved_at = None
+        if why is not None:
+            planned.why = why
+        if before is None:
+            self._db.flush()
+            self._audit(planned, "created", after=self._snapshot(planned))
+        elif self._snapshot(planned) != before:
+            planned.version += 1
+            self._db.flush()
+            self._audit_change(planned, "updated", before)
+
+    def resumed(self, deal: Deal) -> None:
+        """The parked deal is back in the pipeline."""
+        planned = self._of(deal)
+        if planned is not None:
+            self._moved(planned, deal)
+
+    def deal_deleted(self, deal: Deal) -> None:
+        """A moved one waits again; one that only held the deal goes with it."""
+        planned = self._of(deal)
+        if planned is None:
+            return
+        if planned.moved_at is None:
+            self._remove(planned)
+            return
+        before = self._snapshot(planned)
+        planned.deal_id = planned.moved_at = None
+        planned.version += 1
+        self._db.flush()
+        self._audit_change(planned, "returned", before)
+
+    def _of(self, deal: Deal) -> PlannedDeal | None:
+        return (
+            self._db.query(PlannedDeal).filter(PlannedDeal.deal_id == deal.id).first()
+        )
+
+    def _remove(self, planned: PlannedDeal) -> None:
+        self._audit(planned, "hard_deleted", before=self._snapshot(planned))
+        self._db.delete(planned)
         self._db.flush()
 
-        record_audit_event(
-            self._db,
-            actor_id=user_id,
-            entity_type="nurture_prospect",
-            entity_id=prospect.id,
-            action="created",
-            after=self._snapshot(prospect),
+    # Read
+
+    def get_by_id(self, planned_id: uuid.UUID) -> PlannedDeal:
+        planned = (
+            self._db.query(PlannedDeal).filter(PlannedDeal.id == planned_id).first()
         )
+        if planned is None:
+            raise self._missing(planned_id)
+        return planned
 
-        logger.info(
-            "Created nurture prospect",
-            extra={
-                "prospect_id": str(prospect.id),
-                "company": prospect.company_name,
-                "engage_on": prospect.engage_on.isoformat(),
-                "created_by": str(user_id) if user_id else None,
-            },
-        )
-        return prospect
-
-    # READ
-
-    def get_by_id(self, prospect_id: uuid.UUID) -> NurtureProspect:
-        """Retrieve a prospect by ID or raise 404."""
-        prospect = (
-            self._db.query(NurtureProspect)
-            .filter(NurtureProspect.id == prospect_id)
-            .first()
-        )
-        if not prospect:
-            raise NotFoundException(
-                detail=f"Nurture prospect with ID '{prospect_id}' not found",
-                resource="nurture_prospect",
-            )
-        return prospect
-
-    def list_prospects(
+    def list_planned(
         self,
         params: PaginationParams,
-        search: str | None = None,
+        *,
+        tab: PlannedDealTab = PlannedDealTab.ALL,
         owner_id: uuid.UUID | None = None,
-    ) -> PaginatedResponse[NurtureProspectResponse]:
-        """List prospects soonest-due first, with search + owner filters."""
-        query = self._apply_filters(self._db.query(NurtureProspect), search, owner_id)
-
+        company_id: uuid.UUID | None = None,
+        search: str | None = None,
+    ) -> PaginatedResponse[PlannedDealResponse]:
+        """Planned deals, soonest engage date first."""
+        query = self._filtered(
+            self._db.query(PlannedDeal), owner_id, company_id, search
+        ).filter(_TABS[tab])
         total = query.count() if params.with_total else None
-
         rows = (
-            query.order_by(
-                NurtureProspect.engage_on,
-                NurtureProspect.created_at,
-            )
+            query.order_by(PlannedDeal.engage_on, PlannedDeal.created_at)
             .offset(params.offset)
             .limit(params.fetch_limit)
             .all()
         )
+        return PaginatedResponse.create_from_window(
+            [self.build_response(row) for row in rows], params, total=total
+        )
 
-        today = reporting_date()
-        items = [self.build_response(p, today=today) for p in rows]
-        return PaginatedResponse.create_from_window(items, params, total=total)
-
-    def get_summary(
+    def summary(
         self,
-        search: str | None = None,
+        *,
         owner_id: uuid.UUID | None = None,
-    ) -> NurtureSummary:
-        """Header aggregates: count, total est. ARR and due-now count.
-
-        Computed over the same filtered set as the list so the header
-        ("Nurture list — 4 companies · est. $67,020 potential ARR",
-        "1 due now") always matches the rows below it.
-        """
+        company_id: uuid.UUID | None = None,
+        search: str | None = None,
+    ) -> PlannedDealSummary:
         today = reporting_date()
-        query = self._apply_filters(self._db.query(NurtureProspect), search, owner_id)
-        row = query.with_entities(
-            func.count(NurtureProspect.id),
-            func.coalesce(func.sum(NurtureProspect.est_annual_value), 0),
-            func.coalesce(
-                func.sum(case((NurtureProspect.engage_on <= today, 1), else_=0)),
-                0,
-            ),
+        count = func.count(PlannedDeal.id)
+        row = self._filtered(
+            self._db.query(
+                *(count.filter(rule).label(tab.value) for tab, rule in _TABS.items()),
+                count.filter(is_due(today)).label("due"),
+                count.filter(is_due(today, DUE_SOON_DAYS)).label("due_soon"),
+            ).select_from(PlannedDeal),
+            owner_id,
+            company_id,
+            search,
         ).one()
-        return NurtureSummary(count=row[0], total_est_arr=row[1], due_now=row[2])
-
-    def get_notification_counts(self) -> NurtureNotificationCounts:
-        """Due counts feeding the sidebar badge / notification bell (#45).
-
-        - due nurture: ``engage_on <= today`` (org-local boundary);
-        - upcoming nurture: due within the next ``UPCOMING_WINDOW_DAYS``
-          days (exclusive of today — those are already due);
-        - due parked: parked deals whose ``parked_until`` has arrived.
-        """
-        today = reporting_date()
-        upcoming_cutoff = today + timedelta(days=UPCOMING_WINDOW_DAYS)
-
-        due_nurture = (
-            self._db.query(func.count(NurtureProspect.id))
-            .filter(NurtureProspect.engage_on <= today)
-            .scalar()
-        )
-        upcoming_nurture = (
-            self._db.query(func.count(NurtureProspect.id))
-            .filter(
-                NurtureProspect.engage_on > today,
-                NurtureProspect.engage_on <= upcoming_cutoff,
+        values = (
+            self._filtered(
+                self._db.query(
+                    PlannedDeal.currency,
+                    count,
+                    func.coalesce(func.sum(PlannedDeal.est_value), Decimal("0.00")),
+                ),
+                owner_id,
+                company_id,
+                search,
             )
-            .scalar()
+            .filter(IS_WAITING)
+            .group_by(PlannedDeal.currency)
+            .order_by(PlannedDeal.currency)
         )
-        due_parked = (
-            self._db.query(func.count(Deal.id))
-            .filter(
-                Deal.status == DealStatus.PARKED.value,
-                Deal.parked_until <= today,
-            )
-            .scalar()
-        )
-        return NurtureNotificationCounts(
-            due_nurture=due_nurture or 0,
-            upcoming_nurture=upcoming_nurture or 0,
-            due_parked=due_parked or 0,
+        return PlannedDealSummary(
+            **row._mapping,
+            values=[
+                PlannedValue(currency=currency, count=number, est_value=value)
+                for currency, number, value in values
+            ],
         )
 
-    def _apply_filters(self, query, search: str | None, owner_id: uuid.UUID | None):
-        """Shared list/summary filters (single source of truth)."""
-        if owner_id:
-            query = query.filter(NurtureProspect.owner_id == owner_id)
+    @staticmethod
+    def _filtered(
+        query: Query,
+        owner_id: uuid.UUID | None,
+        company_id: uuid.UUID | None,
+        search: str | None,
+    ) -> Query:
+        if owner_id is not None:
+            query = query.filter(PlannedDeal.owner_id == owner_id)
+        if company_id is not None:
+            query = query.filter(PlannedDeal.company_id == company_id)
         clause = build_search_clause(
-            search or "",
-            NurtureProspect.company_name,
-            NurtureProspect.contact,
+            search or "", PlannedDeal.title, Company.name, PlannedDeal.why
         )
         if clause is not None:
-            query = query.filter(clause)
+            query = query.join(Company, Company.id == PlannedDeal.company_id).filter(
+                clause
+            )
         return query
 
-    # ENGAGE
-
-    def engage(self, prospect_id: uuid.UUID, data: NurtureEngageRequest) -> Deal:
-        """Engage a prospect: customer + open deal at Activation, atomically.
-
-        Creates the customer through the existing customers service
-        (reusing its validation and dedup, incl. case-insensitive email
-        uniqueness) — or links an existing one via ``customer_id`` (the
-        re-submit path offered by the duplicate 409) — then creates an open
-        deal at stage Activation and removes the prospect. All three
-        mutations share one SAVEPOINT: if deal creation fails, the customer
-        insert rolls back with it and no orphan customer remains.
-        """
-        prospect = self.get_by_id(prospect_id)
-
-        owner_id = data.owner_id or prospect.owner_id
-        if owner_id is None:
-            raise BadRequestException(
-                detail=(
-                    "An owner is required to engage — assign one on the "
-                    "prospect or pass owner_id."
-                ),
-                field="owner_id",
-            )
-
-        value = data.value if data.value is not None else prospect.est_annual_value
-        if value is None:
-            raise BadRequestException(
-                detail=(
-                    "A deal value is required to engage: the prospect has "
-                    "no est. ARR to default from."
-                ),
-                field="value",
-            )
-
-        note = (
-            (data.note or "").strip()
-            or (prospect.note or "").strip()
-            or _DEFAULT_ENGAGE_NOTE
-        )
-
-        # "Start engaging" is one click on the nurture card (#40, #48): the
-        # screen collects nothing, so the deal opens on the org's first
-        # catalogued product at a single seat and the rep adjusts both in the
-        # deal drawer. Anything the caller does send still wins.
-        product = data.product or _default_engage_product(self._db)
-        seats = data.seats or 1
-
-        customer_service = CustomerService(self._db, current_user=self._current_user)
-        deal_service = DealService(self._db, current_user=self._current_user)
-        snapshot = self._snapshot(prospect)
-
-        try:
-            with self._db.begin_nested():
-                if data.customer_id is not None:
-                    customer = customer_service.get_by_id(data.customer_id)
-                else:
-                    customer = customer_service.create(data.customer)
-
-                currency = data.currency or (
-                    customer.primary_currency or customer.currency
-                )
-
-                deal = deal_service.create(
-                    DealCreate(
-                        customer_id=customer.id,
-                        owner_id=owner_id,
-                        product=product,
-                        seats=seats,
-                        value=value,
-                        currency=currency,
-                        note=note,
-                    ),
-                    user_id=self.actor_id,
-                )
-
-                self._db.delete(prospect)
-                self._db.flush()
-
-                record_audit_event(
-                    self._db,
-                    actor_id=self.actor_id,
-                    entity_type="nurture_prospect",
-                    entity_id=prospect_id,
-                    action="engaged",
-                    before=snapshot,
-                    after={
-                        "customer_id": str(customer.id),
-                        "deal_id": str(deal.id),
-                    },
-                )
-        except ConflictException as exc:
-            raise self._duplicate_customer_conflict(exc, data) from exc
-
-        logger.info(
-            "Engaged nurture prospect",
-            extra={
-                "prospect_id": str(prospect_id),
-                "customer_id": str(deal.customer_id),
-                "deal_id": str(deal.id),
-                "linked_existing_customer": data.customer_id is not None,
-            },
-        )
-        return deal
-
-    def _duplicate_customer_conflict(
-        self, exc: ConflictException, data: NurtureEngageRequest
-    ) -> ConflictException:
-        """Enrich a duplicate-email 409 with the re-submit-linking option.
-
-        The customers service already refused the duplicate (its dedup is
-        the single source of truth); here the existing customer's id is
-        attached so the UI (#48) can offer "link the deal to the existing
-        customer" by re-submitting with ``customer_id``.
-        """
-        if data.customer is None or exc.extra.get("field") != "email":
-            return exc
-        email = str(data.customer.email).strip().lower()
-        existing = self._db.query(Customer).filter(Customer.email == email).first()
-        if existing is None:
-            return exc
-        enriched = ConflictException(
-            detail=(
-                f"Customer with email '{email}' already exists. Re-submit "
-                "with customer_id to link the deal to the existing customer."
+    def build_response(self, planned: PlannedDeal) -> PlannedDealResponse:
+        deal = planned.deal
+        return PlannedDealResponse(
+            id=planned.id,
+            company=PlannedDealCompany(
+                id=planned.company.id,
+                name=planned.company.name,
+                contact=planned.company.contact,
             ),
-            field="email",
+            title=planned.title,
+            type=PlannedDealType(planned.type),
+            owner=PersonResponse.of(planned.owner) if planned.owner else None,
+            engage_on=planned.engage_on,
+            due=due_state(planned.engage_on, reporting_date()),
+            est_value=planned.est_value,
+            currency=planned.currency,
+            why=planned.why,
+            next_step=planned.next_step,
+            is_moved=planned.moved_at is not None,
+            moved_at=planned.moved_at,
+            deal=LinkedDeal(
+                id=deal.id,
+                deal_number=deal.deal_number,
+                name=deal.name,
+                status=deal.status,
+            )
+            if deal
+            else None,
+            created_at=planned.created_at,
+            updated_at=planned.updated_at,
+            version=planned.version,
         )
-        enriched.extra["customer_id"] = str(existing.id)
-        return enriched
 
-    def build_deal_response(self, deal: Deal) -> DealResponse:
-        """Serialize the engage-created deal via the deals service.
+    def build_moved(self, deal: Deal) -> DealResponse:
+        return self._deals().build_response(deal)
 
-        The engage endpoint returns the deal exactly as the pipeline
-        consumes it, so the UI can navigate straight to it.
-        """
-        deal_service = DealService(self._db, current_user=self._current_user)
-        return deal_service.build_response(deal)
+    # Rules
 
-    # DELETE
+    def _deals(self) -> DealService:
+        return DealService(self._db, current_user=self._current_user)
 
-    def delete(self, prospect_id: uuid.UUID) -> None:
-        """Remove a prospect without engaging it."""
-        prospect = self.get_by_id(prospect_id)
+    def _lock(self, planned_id: uuid.UUID) -> PlannedDeal:
+        planned = next(iter(lock_rows(self._db, PlannedDeal, planned_id)), None)
+        if planned is None:
+            raise self._missing(planned_id)
+        return planned
+
+    @staticmethod
+    def _missing(planned_id: uuid.UUID) -> NotFoundException:
+        return NotFoundException(
+            detail=f"Planned deal with ID '{planned_id}' not found",
+            resource="planned_deal",
+        )
+
+    @staticmethod
+    def _require_waiting(planned: PlannedDeal, action: str) -> None:
+        if planned.moved_at is not None:
+            raise BadRequestException(
+                detail=f"It is in the pipeline already, so it cannot be {action}.",
+                field="status",
+            )
+
+    # Audit
+
+    @staticmethod
+    def _snapshot(planned: PlannedDeal) -> dict[str, Any]:
+        values = {name: getattr(planned, name) for name in _AUDITED}
+        return {
+            name: str(value) if isinstance(value, uuid.UUID | Decimal | date) else value
+            for name, value in values.items()
+        }
+
+    def _audit_change(
+        self, planned: PlannedDeal, action: str, before: dict[str, Any]
+    ) -> None:
+        after = self._snapshot(planned)
+        changed = [name for name in _AUDITED if after[name] != before[name]]
+        self._audit(
+            planned,
+            action,
+            before={name: before[name] for name in changed},
+            after={name: after[name] for name in changed},
+        )
+
+    def _audit(
+        self,
+        planned: PlannedDeal,
+        action: str,
+        *,
+        before: dict[str, Any] | None = None,
+        after: dict[str, Any] | None = None,
+    ) -> None:
         record_audit_event(
             self._db,
             actor_id=self.actor_id,
-            entity_type="nurture_prospect",
-            entity_id=prospect.id,
-            action="hard_deleted",
-            before=self._snapshot(prospect),
-        )
-        self._db.delete(prospect)
-        self._db.flush()
-
-    # RESPONSE BUILDING (server-computed derived fields)
-
-    def build_response(
-        self, prospect: NurtureProspect, today: date | None = None
-    ) -> NurtureProspectResponse:
-        """Serialize a prospect exactly as the screens consume it."""
-        today = today or reporting_date()
-        return NurtureProspectResponse(
-            id=prospect.id,
-            company=prospect.company_name,
-            contact=prospect.contact,
-            note=prospect.note,
-            engage_on=prospect.engage_on,
-            est_arr=prospect.est_annual_value,
-            owner=self._owner_response(prospect.owner) if prospect.owner else None,
-            due_state=self.compute_due_state(prospect.engage_on, today),
-            dot_state="due" if prospect.engage_on <= today else "planned",
-            created_at=prospect.created_at,
-            updated_at=prospect.updated_at,
+            entity_type="planned_deal",
+            entity_id=planned.id,
+            action=action,
+            before=before,
+            after=after,
         )
 
-    @staticmethod
-    def compute_due_state(engage_on: date, today: date) -> NurtureDueState:
-        """The due badge against the org-local date boundary.
 
-        overdue (< today) / today (== today) / in_days: N (> today), with
-        the chip label rendered verbatim ("Overdue" / "Today" / "45d").
-        """
-        if engage_on < today:
-            return NurtureDueState(state="overdue", in_days=None, label="Overdue")
-        if engage_on == today:
-            return NurtureDueState(state="today", in_days=None, label="Today")
-        days = (engage_on - today).days
-        return NurtureDueState(state="in_days", in_days=days, label=f"{days}d")
-
-    @staticmethod
-    def _owner_response(owner: User) -> DealOwnerResponse:
-        """Owner as the screens render it (same shape as the deals list)."""
-        name = f"{owner.first_name} {owner.last_name}".strip()
-        first_initial = (owner.first_name or " ")[0]
-        last_initial = (owner.last_name or " ")[0]
-        initials = f"{first_initial}{last_initial}".strip().upper()
-        return DealOwnerResponse(id=owner.id, name=name, initials=initials)
-
-    # INTERNALS
-
-    def _validate_owner(self, owner_id: uuid.UUID) -> User:
-        from app.modules.members.service import organisation_member
-
-        owner = organisation_member(self._db, owner_id)
-        if not owner:
-            raise NotFoundException(
-                detail=f"User with ID '{owner_id}' not found", resource="user"
-            )
-        return owner
-
-    @staticmethod
-    def _snapshot(prospect: NurtureProspect) -> dict[str, Any]:
-        """Serialisable audit snapshot of a prospect's state."""
-        return {
-            "owner_id": str(prospect.owner_id) if prospect.owner_id else None,
-            "company_name": prospect.company_name,
-            "contact": prospect.contact,
-            "note": prospect.note,
-            "engage_on": prospect.engage_on.isoformat(),
-            "est_annual_value": (
-                str(prospect.est_annual_value)
-                if prospect.est_annual_value is not None
-                else None
-            ),
-        }
+def due_state(engage_on: date, today: date) -> DueState:
+    days = (engage_on - today).days
+    if days < 0:
+        return DueState(state="overdue", days=days, label="Overdue")
+    if days == 0:
+        return DueState(state="today", days=0, label="Today")
+    return DueState(state="in_days", days=days, label=f"{days}d")

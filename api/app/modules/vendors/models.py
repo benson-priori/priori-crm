@@ -12,14 +12,16 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.common.currencies import currency_check
 from app.common.database import Base
 from app.common.tenancy import TenantScoped
-from app.constants.enums import Currency, VendorStatus
+from app.constants.enums import Currency, PurchaseCategory, VendorStatus
 
 
 class Vendor(TenantScoped, Base):
@@ -29,9 +31,8 @@ class Vendor(TenantScoped, Base):
     Lifecycle:
         [Created] → active ↔ inactive → [Deleted — service-layer enforced]
 
-    Payables Formula (computed at query time, never stored):
-        payables     = SUM(balance) WHERE transaction.status IN ('pending', 'overdue')
-        overdue_total = SUM(balance) WHERE transaction.status = 'overdue'
+    Payables (computed at query time, never stored) are the balances of the
+    vendor's open expenses. Purchase orders are commitments and never count.
     """
 
     __tablename__ = "vendors"
@@ -46,8 +47,19 @@ class Vendor(TenantScoped, Base):
             name="ck_vendors_name_non_empty",
         ),
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_vendors_valid_currency",
+        ),
+        CheckConstraint(
+            PurchaseCategory.db_check("category"),
+            name="ck_vendors_valid_category",
+        ),
+        CheckConstraint(
+            "payment_terms_days IS NULL OR payment_terms_days BETWEEN 0 AND 365",
+            name="ck_vendors_payment_terms_range",
+        ),
+        UniqueConstraint(
+            "owner_profile_id", "vendor_code", name="uq_vendors_vendor_code"
         ),
         Index("ix_vendors_status_name", "status", "vendor_name"),
         Index("ix_vendors_email", "email"),
@@ -69,6 +81,12 @@ class Vendor(TenantScoped, Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
         comment="System-generated vendor UUID",
+    )
+
+    vendor_code: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        comment="System-generated vendor number (e.g. VEN-0001)",
     )
 
     vendor_name: Mapped[str] = mapped_column(
@@ -129,6 +147,20 @@ class Vendor(TenantScoped, Base):
             "Vendor's preferred billing currency. "
             "Defaults to the organisation account currency."
         ),
+    )
+
+    category: Mapped[str] = mapped_column(
+        String(50),
+        nullable=False,
+        default=PurchaseCategory.OTHER,
+        server_default=text("'Other'"),
+        comment="Default category of purchases from this vendor",
+    )
+
+    payment_terms_days: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        comment="Days a bill is due in; NULL uses the organisation's setting",
     )
 
     vat_number: Mapped[str | None] = mapped_column(

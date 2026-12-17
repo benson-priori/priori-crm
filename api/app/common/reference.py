@@ -43,6 +43,14 @@ class ReferenceGenerator:
             {"key": key},
         )
 
+    def lock(self, key: str) -> None:
+        """Hold ``key`` for this organisation until the transaction ends.
+
+        Makes a check-then-write rule safe when no row exists yet to lock.
+        """
+        if self._db.get_bind().dialect.name == "postgresql":
+            self._advisory_lock(self._scoped(key))
+
     def next_suffix(self, scope_key: str) -> int:
         """Return the next value of a global, never-reused numeric counter.
 
@@ -57,10 +65,17 @@ class ReferenceGenerator:
         start at 1 and are thereafter driven purely by the persisted
         high-water mark.
         """
+        self.lock(scope_key)
         scope_key = self._scoped(scope_key)
-        if self._db.get_bind().dialect.name == "postgresql":
-            self._advisory_lock(scope_key)
         return self._next_with_high_water_mark(scope_key, lambda: 0)
+
+    def next_number(self, prefix: str, scope_key: str) -> str:
+        """The next ``PREFIX-0001`` number of a record that has no settings.
+
+        Customer and payment numbers start at 1 in every organisation and are
+        never reused; the UNIQUE constraint on the column is the safety net.
+        """
+        return f"{prefix}-{self.next_suffix(scope_key):04d}"
 
     def _next_with_high_water_mark(self, scope_key: str, table_max_fn) -> int:
         """Return the next value from the persisted high-water mark.

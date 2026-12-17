@@ -20,6 +20,7 @@ from decimal import Decimal
 
 import pytest
 
+from app.common.document_service import BaseDocumentService
 from app.common.exceptions import BadRequestException
 from app.constants.enums import TaxType
 from app.modules.purchase_orders.schemas import PurchaseOrderLineItemCreate
@@ -154,28 +155,12 @@ class TestPurchaseOrderCalculateTotals:
             assert -value.as_tuple().exponent == 2
 
 
-class TestDelegatesToSharedFinancial:
-    """No-duplication guard: the service must call app.common.financial."""
+class TestUsesSharedTotals:
+    """No-duplication guard: orders are totalled by the code invoices use."""
 
-    def test_build_and_sum_delegate(self, monkeypatch):
-        import app.modules.purchase_orders.service as svc
-
-        calls = {"build": 0, "sum": 0}
-        real_build = svc.build_line_items
-        real_sum = svc.sum_line_totals
-
-        def spy_build(items, *, tax_point_date=None):
-            calls["build"] += 1
-            assert tax_point_date == CURRENT_TAX_POINT
-            return real_build(items, tax_point_date=tax_point_date)
-
-        def spy_sum(data):
-            calls["sum"] += 1
-            return real_sum(data)
-
-        monkeypatch.setattr(svc, "build_line_items", spy_build)
-        monkeypatch.setattr(svc, "sum_line_totals", spy_sum)
-
-        _calculate([_po_item()])
-        assert calls["build"] == 1
-        assert calls["sum"] == 1
+    @pytest.mark.no_db
+    def test_preview_is_the_shared_implementation(self):
+        assert (
+            PurchaseOrderService.calculate_totals.__func__
+            is BaseDocumentService.calculate_totals.__func__
+        )

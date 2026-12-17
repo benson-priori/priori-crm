@@ -21,35 +21,24 @@ from app.common import tenancy
 from app.common.dependencies import get_current_user
 from app.common.exceptions import BadRequestException
 from app.common.financial import build_line_items
-from app.common.fx import units_per_usd
 from app.common.reporting_time import reporting_date
-from app.constants.enums import BillingPeriod, CustomerType, TaxType, UserRole
+from app.constants.enums import CustomerType, TaxType, UserRole
 from app.main import app
 from app.modules.auth.models import User
 from app.modules.customers.models import CustomerBillingProfile
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
-from app.modules.deals.quotes_integration import DealQuoteService
-from app.modules.deals.schemas import (
-    DealCreate,
-    DealQuoteCreateRequest,
-    DealQuoteLineInput,
-)
-from app.modules.deals.service import DealService
 from app.modules.expenses.models import ExpenseLineItem
 from app.modules.invoices.models import InvoiceLineItem
 from app.modules.invoices.service import InvoiceService
 from app.modules.owner.models import FIRST_ORGANISATION_ID
-from app.modules.products import catalogue
 from app.modules.products.models import Product
 from app.modules.purchase_orders.models import PurchaseOrderLineItem
 from app.modules.quotes.models import QuoteLineItem
 from app.modules.quotes.schemas import QuoteCreate, QuoteUpdate
 from app.modules.quotes.service import QuoteService
 from tests.conftest import (
-    DESIGN_CATALOGUE,
     create_organisation,
-    seed_design_catalogue,
 )
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
@@ -97,7 +86,7 @@ def _product(db, name, price="5.00", position=1, status="active", org=None):
     with tenancy.organisation_scope(org or FIRST_ORGANISATION_ID, db):
         product = Product(
             name=name,
-            usd_per_seat_month=Decimal(price),
+            usd_price=Decimal(price),
             position=position,
             status=status,
         )
@@ -118,21 +107,6 @@ def _owner(db) -> User:
     db.add(user)
     db.flush()
     return user
-
-
-def _deal(db, owner, customer, **overrides):
-    data = dict(
-        customer_id=customer.id,
-        owner_id=owner.id,
-        product="Microsoft 365 Business Premium",
-        seats=45,
-        value=Decimal("11880.00"),
-        currency="USD",
-    )
-    data.update(overrides)
-    return DealService(db, current_user=owner).create(
-        DealCreate(**data), user_id=owner.id
-    )
 
 
 @pytest.fixture
@@ -220,7 +194,7 @@ class TestQuoteLines:
     def test_a_product_change_never_alters_a_quote(self, db):
         product = _product(db, "Basic plan", "6.00")
         quote = make_quote(db, product.id)
-        product.usd_per_seat_month = Decimal("99.00")
+        product.usd_price = Decimal("99.00")
         product.name = "Renamed"
         db.commit()
         db.refresh(quote)
@@ -367,160 +341,13 @@ class TestSharedLineBuilder:
 # The deal desk prices from the products table
 
 
-class TestDealDesk:
-    @pytest.fixture(autouse=True)
-    def _catalogue(self, db):
-        self.products = {p.name: p for p in seed_design_catalogue(db)}
-
-    def _quote(self, db, owner, deal, *lines, **kwargs):
-        return DealQuoteService(db, current_user=owner).create_quote_for_deal(
-            deal.id,
-            DealQuoteCreateRequest(lines=list(lines), **kwargs),
-            user_id=owner.id,
-        )
-
-    def test_a_usd_quote_uses_the_list_price_and_stores_the_product(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        quote = self._quote(
-            db,
-            owner,
-            deal,
-            DealQuoteLineInput(product="Microsoft 365 E3", seats=3),
-        )
-        line = quote.line_items[0]
-        assert line.unit_price == Decimal("36.00")
-        assert line.product_id == self.products["Microsoft 365 E3"].id
-
-    def test_a_kes_quote_converts_the_usd_list_price(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db), currency="KES")
-        quote = self._quote(
-            db,
-            owner,
-            deal,
-            DealQuoteLineInput(product="Microsoft 365 Business Basic", seats=1),
-        )
-        rate = units_per_usd("KES")
-        assert quote.line_items[0].unit_price == (Decimal("6.00") * rate).quantize(
-            Decimal("0.01")
-        )
-
-    def test_the_catalogue_price_is_the_organisations_own(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        self.products["Microsoft 365 E3"].usd_per_seat_month = Decimal("40.00")
-        db.commit()
-        quote = self._quote(
-            db, owner, deal, DealQuoteLineInput(product="Microsoft 365 E3", seats=1)
-        )
-        assert quote.line_items[0].unit_price == Decimal("40.00")
-
-    def test_annual_billing_applies_the_discount_to_the_table_price(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        quote = self._quote(
-            db,
-            owner,
-            deal,
-            DealQuoteLineInput(
-                product="Microsoft 365 E5", seats=2, billing_period=BillingPeriod.ANNUAL
-            ),
-        )
-        # 57.00 less 15%, for 12 months.
-        assert quote.line_items[0].unit_price == Decimal("48.45") * 12
-
-    def test_the_id_wins_over_the_name_after_a_rename(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        product = self.products["Microsoft 365 E3"]
-        product.name = "Microsoft 365 E3 (2027)"
-        db.commit()
-        quote = self._quote(
-            db,
-            owner,
-            deal,
-            DealQuoteLineInput(
-                product="Microsoft 365 E3", product_id=product.id, seats=1
-            ),
-        )
-        line = quote.line_items[0]
-        assert line.product_id == product.id
-        assert line.item_name == "Microsoft 365 E3 (2027)"
-
-    def test_a_name_match_ignores_case_and_spaces(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        quote = self._quote(
-            db, owner, deal, DealQuoteLineInput(product="  microsoft 365 e3 ", seats=1)
-        )
-        assert quote.line_items[0].item_name == "Microsoft 365 E3"
-
-    def test_an_inactive_product_is_rejected_listing_the_active_ones(self, db):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        self.products["Microsoft 365 E3"].status = "inactive"
-        db.commit()
-        with pytest.raises(
-            BadRequestException, match="not an active product"
-        ) as caught:
-            self._quote(
-                db, owner, deal, DealQuoteLineInput(product="Microsoft 365 E3", seats=1)
-            )
-        assert caught.value.extra["field"] == "product"
-        assert "Microsoft 365 E5" in caught.value.detail
-        assert "Microsoft 365 E3'" not in caught.value.detail.split("Available")[1]
-
-    def test_an_id_naming_an_inactive_product_is_rejected_even_if_the_name_matches(
-        self, db
-    ):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        product = self.products["Microsoft 365 E3"]
-        product.status = "inactive"
-        db.commit()
-        with pytest.raises(BadRequestException):
-            self._quote(
-                db,
-                owner,
-                deal,
-                DealQuoteLineInput(
-                    product="Microsoft 365 E5", product_id=product.id, seats=1
-                ),
-            )
-
-    def test_a_new_organisation_cannot_quote_anothers_products(self, db):
-        beta = create_organisation(db, "Beta", "beta")
-        owner = _owner(db)
-        customer = _customer(db)
-        deal = _deal(db, owner, customer)
-        with tenancy.organisation_scope(beta.id, db):
-            assert catalogue.active_products(db) == []
-            assert catalogue.first_active_name(db) is None
-        assert deal.id  # the first organisation's catalogue is untouched
-        assert len(catalogue.active_products(db)) == len(DESIGN_CATALOGUE)
-
-    def test_the_preview_reports_the_resolved_product(self, client, db, actor):
-        owner = _owner(db)
-        deal = _deal(db, owner, _customer(db))
-        product = self.products["Microsoft 365 E3"]
-        resp = client.post(
-            f"/api/v1/deals/{deal.id}/quotes/preview",
-            json={"lines": [{"product": "Microsoft 365 E3", "seats": 2}]},
-        )
-        assert resp.status_code == 200, resp.text
-        line = resp.json()["lines"][0]
-        assert line["product"] == "Microsoft 365 E3"
-        assert line["product_id"] == str(product.id)
-
-
 class TestPriceListAndNurture:
     def test_the_price_list_is_the_active_products_in_order(self, client, db, actor):
         _product(db, "Second", "8.00", position=2)
         _product(db, "First", "4.00", position=1)
         _product(db, "Retired", "1.00", position=3, status="inactive")
         payload = client.get("/api/v1/owner/settings/sales-pricing").json()
-        assert [(e["name"], e["usd_per_seat_month"]) for e in payload["catalog"]] == [
+        assert [(e["name"], e["usd_price"]) for e in payload["catalog"]] == [
             ("First", "4.00"),
             ("Second", "8.00"),
         ]
@@ -574,7 +401,7 @@ def test_every_tenant_table_is_tenant_scoped_or_allow_listed():
 
 def test_products_never_import_their_consumers():
     forbidden = re.compile(
-        r"^\s*(?:from|import)\s+app\.modules\.(quotes|invoices|deals|nurture|owner)\b",
+        r"^\s*(?:from|import)\s+app\.modules\.(quotes|sales_quotes|invoices|deals|nurture|owner)\b",
         re.MULTILINE,
     )
     for path in (APP_ROOT / "modules" / "products").glob("*.py"):
@@ -585,7 +412,7 @@ def test_consumers_reach_products_only_through_the_catalogue_port():
     # The ORM models appear in the line item models' foreign keys only (as
     # table names); no consumer imports the model or the service.
     pattern = re.compile(r"app\.modules\.products\.(models|service|schemas|router)\b")
-    for module in ("quotes", "invoices", "deals", "nurture", "owner"):
+    for module in ("quotes", "sales_quotes", "invoices", "deals", "nurture", "owner"):
         for path in (APP_ROOT / "modules" / module).glob("*.py"):
             assert not pattern.search(path.read_text(encoding="utf-8")), path
 

@@ -12,7 +12,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 from app.common import tenancy
 from app.common.audit import record_audit_event
@@ -60,17 +60,34 @@ def organisation_member(db: Session, user_id: uuid.UUID) -> User | None:
     person (a deal, a prospect, a target) must check the membership, not
     just that the account exists.
     """
+    return _members(db).filter(User.id == user_id).first()
+
+
+def organisation_members(db: Session) -> list[User]:
+    """Everyone work can be assigned to in the organisation in scope, by name."""
+    return _members(db).order_by(User.first_name, User.last_name, User.id).all()
+
+
+def _members(db: Session) -> Query[User]:
     return (
         db.query(User)
         .join(OrganisationMembership, OrganisationMembership.user_id == User.id)
         .filter(
             OrganisationMembership.owner_profile_id
             == tenancy.require_organisation_id(db),
-            OrganisationMembership.user_id == user_id,
             OrganisationMembership.status.in_(("active", "invited")),
         )
-        .first()
     )
+
+
+def require_member(db: Session, user_id: uuid.UUID) -> User:
+    """:func:`organisation_member`, or 404."""
+    member = organisation_member(db, user_id)
+    if member is None:
+        raise NotFoundException(
+            detail=f"User with ID '{user_id}' not found", resource="user"
+        )
+    return member
 
 
 class MembersService:
@@ -292,9 +309,9 @@ class MembersService:
                 if inviter is not None
                 else None
             )
-            if settings.ENVIRONMENT == "development" and not settings.AWS_ACCESS_KEY_ID:
+            if settings.is_development:
                 logger.warning(
-                    "DEV MODE - invitation link for %s: %s (email not sent, SES not configured)",
+                    "DEV MODE - invitation link for %s: %s (email not sent)",
                     user.email,
                     link,
                 )

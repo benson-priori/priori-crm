@@ -1,9 +1,8 @@
 /**
  * AddProspectDialog
  *
- * The Future Pipeline screens carry an "+ Add planned deal" button but the
- * design does not draw the form behind it. This collects the minimum a
- * prospect needs to be actionable later.
+ * Plans a deal with one of the companies, for later. The estimate is in the
+ * company's currency.
  */
 
 import { useEffect, useState } from "react";
@@ -13,7 +12,8 @@ import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { Label } from "@/components/ui/Label";
 import { useSalesReps } from "@/hooks/useSalesReps";
-import { addProspect } from "@/services/salesDeskApi";
+import { addProspect, DEFAULT_DESK_CURRENCY } from "@/services/salesDeskApi";
+import { CompanyPicker } from "../../components/CompanyPicker";
 
 interface AddProspectDialogProps {
     isOpen: boolean;
@@ -36,11 +36,12 @@ export function AddProspectDialog({
     const { reps } = useSalesReps();
 
     const emptyForm = () => ({
-        company: "",
-        contact: "",
-        note: "",
+        companyId: "",
+        title: "",
+        why: "",
         engageOn: defaultEngageOn(),
-        estimatedArr: "",
+        estValue: "",
+        currency: DEFAULT_DESK_CURRENCY,
         ownerId: reps[0]?.id ?? "",
     });
 
@@ -67,15 +68,19 @@ export function AddProspectDialog({
     };
 
     const submit = async () => {
+        if (!form.companyId || !form.title.trim()) {
+            setError("Pick the company, and say what we would sell them.");
+            return;
+        }
         setIsSaving(true);
         setError(null);
         try {
             await addProspect({
-                company: form.company,
-                contact: form.contact,
-                note: form.note,
+                companyId: form.companyId,
+                title: form.title,
+                why: form.why,
                 engageOn: form.engageOn,
-                estimatedArr: Number(form.estimatedArr || 0),
+                estValue: form.estValue === "" ? null : Number(form.estValue),
                 ownerId: form.ownerId,
             });
             setForm(emptyForm());
@@ -100,27 +105,31 @@ export function AddProspectDialog({
         >
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                    <Label htmlFor="prospect-company">Company</Label>
-                    <Input
-                        wrapperClassName="h-control"
-                        id="prospect-company"
-                        value={form.company}
-                        onChange={(event) => set("company", event.target.value)}
-                        placeholder="Rift Valley Tea Co."
-                        autoComplete="organization"
-                        required
-                    />
+                    {isOpen && (
+                        <CompanyPicker
+                            id="prospect-company"
+                            value={form.companyId}
+                            onPick={(company) =>
+                                setForm((previous) => ({
+                                    ...previous,
+                                    companyId: company.id,
+                                    currency: company.currency,
+                                    ownerId: company.owner_id || previous.ownerId,
+                                }))
+                            }
+                        />
+                    )}
                 </div>
 
-                <div>
-                    <Label htmlFor="prospect-contact">Contact</Label>
+                <div className="sm:col-span-2">
+                    <Label htmlFor="prospect-title">What we would sell them</Label>
                     <Input
                         wrapperClassName="h-control"
-                        id="prospect-contact"
-                        value={form.contact}
-                        onChange={(event) => set("contact", event.target.value)}
-                        placeholder="Daniel Kiprop"
-                        autoComplete="name"
+                        id="prospect-title"
+                        value={form.title}
+                        onChange={(event) => set("title", event.target.value)}
+                        placeholder="Business Premium for 80 users"
+                        required
                     />
                 </div>
 
@@ -145,7 +154,7 @@ export function AddProspectDialog({
                 </div>
 
                 <div>
-                    <Label htmlFor="prospect-arr">Estimated ARR (USD)</Label>
+                    <Label htmlFor="prospect-arr">Estimated ARR ({form.currency})</Label>
                     <Input
                         wrapperClassName="h-control"
                         id="prospect-arr"
@@ -153,8 +162,8 @@ export function AddProspectDialog({
                         inputMode="numeric"
                         min={0}
                         step={1000}
-                        value={form.estimatedArr}
-                        onChange={(event) => set("estimatedArr", event.target.value)}
+                        value={form.estValue}
+                        onChange={(event) => set("estValue", event.target.value)}
                         placeholder="21120"
                     />
                 </div>
@@ -164,9 +173,9 @@ export function AddProspectDialog({
                     <textarea
                         id="prospect-note"
                         rows={3}
-                        value={form.note}
-                        onChange={(event) => set("note", event.target.value)}
-                        placeholder="Budget opens new FY. Wants Business Premium for 80 users."
+                        value={form.why}
+                        onChange={(event) => set("why", event.target.value)}
+                        placeholder="Budget opens new FY."
                         className="mt-1.5 w-full resize-y rounded-lg border border-gray-300 bg-gray-50 px-3 py-3 text-sm text-gray-900 placeholder:text-gray-400"
                     />
                 </div>

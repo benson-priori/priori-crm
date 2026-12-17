@@ -1,9 +1,11 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
+from app.common.currencies import CurrencyCode
 from app.common.validators import (
     capitalize_location as _capitalize_location,
 )
@@ -15,7 +17,6 @@ from app.common.validators import (
     validate_country_code,
 )
 from app.constants.enums import (
-    BillingCurrency,
     BillingPaymentTerms,
     Currency,
     CustomerType,
@@ -56,7 +57,7 @@ class CustomerCreate(BaseModel):
     vat_number: str | None = Field(
         None, max_length=50, description="VAT/Tax number", alias="vatNumber"
     )
-    currency: Currency = Field(default=Currency.KES, description="Default currency")
+    currency: CurrencyCode = Field(default=Currency.KES, description="Default currency")
     industry: Industry | None = Field(None, description="Industry classification")
     tenant_domain: str | None = Field(
         None,
@@ -67,9 +68,9 @@ class CustomerCreate(BaseModel):
     owner_id: UUID | None = Field(
         None, description="Account owner (sales rep) user ID", alias="ownerId"
     )
-    primary_currency: BillingCurrency | None = Field(
+    primary_currency: CurrencyCode | None = Field(
         None,
-        description="Which billing profile (USD|KES) is the default",
+        description="Currency of the default billing profile",
         alias="primaryCurrency",
     )
     address: str | None = Field(None, min_length=5, description="Primary address")
@@ -80,6 +81,22 @@ class CustomerCreate(BaseModel):
     city: str | None = Field(None, min_length=2, max_length=100, description="City")
     postal_code: str | None = Field(
         None, min_length=3, max_length=20, description="Postal code", alias="postalCode"
+    )
+    payment_terms_days: int | None = Field(
+        None,
+        description=(
+            "Days to pay, stored on the billing profile in the customer's own "
+            "currency: 0, 7, 14, 30, 45 or 60"
+        ),
+        alias="paymentTermsDays",
+    )
+    credit_limit: Decimal | None = Field(
+        None,
+        ge=0,
+        max_digits=15,
+        decimal_places=2,
+        description="Credit limit in the customer's currency (0 = no limit)",
+        alias="creditLimit",
     )
 
     @field_validator(
@@ -101,6 +118,12 @@ class CustomerCreate(BaseModel):
     def empty_str_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None for optional fields."""
         return _empty_str_to_none(v)
+
+    @field_validator("payment_terms_days")
+    @classmethod
+    def validate_payment_terms(cls, v: int | None) -> int | None:
+        """Only the terms the app offers."""
+        return None if v is None else BillingPaymentTerms.from_days(v).days
 
     @field_validator("phone")
     @classmethod
@@ -182,7 +205,7 @@ class CustomerCreate(BaseModel):
                     "email": "jane@acme.com",
                     "phone": "+254700000000",
                     "website": "https://acme.com",
-                    "vat_number": "KE1234567890",
+                    "vat_number": "P051234567Q",
                     "currency": "KES",
                     "address": "456 Business Ave",
                     "country": "KE",
@@ -207,16 +230,32 @@ class CustomerUpdate(BaseModel):
     phone: str | None = None
     website: str | None = Field(None, max_length=500)
     vat_number: str | None = Field(None, max_length=50, alias="vatNumber")
-    currency: Currency | None = None
+    currency: CurrencyCode | None = None
     industry: Industry | None = None
     tenant_domain: str | None = Field(None, max_length=255, alias="tenantDomain")
     owner_id: UUID | None = Field(None, alias="ownerId")
-    primary_currency: BillingCurrency | None = Field(None, alias="primaryCurrency")
+    primary_currency: CurrencyCode | None = Field(None, alias="primaryCurrency")
     address: str | None = None
     address2: str | None = None
     country: str | None = Field(None, min_length=2, max_length=2)
     city: str | None = None
     postal_code: str | None = Field(None, alias="postalCode")
+    payment_terms_days: int | None = Field(
+        None,
+        description=(
+            "Days to pay, stored on the billing profile in the customer's own "
+            "currency: 0, 7, 14, 30, 45 or 60"
+        ),
+        alias="paymentTermsDays",
+    )
+    credit_limit: Decimal | None = Field(
+        None,
+        ge=0,
+        max_digits=15,
+        decimal_places=2,
+        description="Credit limit in the customer's currency (0 = no limit)",
+        alias="creditLimit",
+    )
     # `status` is intentionally NOT editable here: lifecycle changes must
     # go through the dedicated activate/deactivate endpoints so the state
     # machine is enforced. A plain PUT must not be able to deactivate/delete.
@@ -240,6 +279,12 @@ class CustomerUpdate(BaseModel):
     def empty_str_to_none(cls, v: str | None) -> str | None:
         """Convert empty strings to None."""
         return _empty_str_to_none(v)
+
+    @field_validator("payment_terms_days")
+    @classmethod
+    def validate_payment_terms(cls, v: int | None) -> int | None:
+        """Only the terms the app offers."""
+        return None if v is None else BillingPaymentTerms.from_days(v).days
 
     @field_validator("phone")
     @classmethod
@@ -293,6 +338,15 @@ class BillingProfileUpdate(BaseModel):
     }
 
 
+class BillingProfileCreate(BillingProfileUpdate):
+    """A billing profile in one more currency.
+
+    What is left out comes from the organisation's billing settings.
+    """
+
+    currency: CurrencyCode
+
+
 # Response Schemas
 
 
@@ -319,6 +373,7 @@ class CustomerResponse(BaseModel):
     """Full customer record returned in API responses."""
 
     id: UUID
+    customer_code: str | None = Field(None, description="Such as CUS-0001")
     customer_type: str
     status: str
     company_name: str | None = None
@@ -334,6 +389,8 @@ class CustomerResponse(BaseModel):
     tenant_domain: str | None = None
     owner_id: UUID | None = None
     primary_currency: str | None = None
+    payment_terms_days: int | None = None
+    credit_limit: Decimal | None = None
     billing_profiles: list[BillingProfileResponse] = Field(default_factory=list)
     address: str | None = None
     address2: str | None = None
@@ -351,6 +408,7 @@ class CustomerSummary(BaseModel):
     """Lightweight customer summary for lists."""
 
     id: UUID
+    customer_code: str | None = Field(None, description="Such as CUS-0001")
     customer_type: str
     status: str
     display_name: str
@@ -361,9 +419,29 @@ class CustomerSummary(BaseModel):
     phone: str | None = None
     balance: Decimal
     currency: str
+    payment_terms_days: int | None = None
+    credit_limit: Decimal | None = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class CurrencyBalance(BaseModel):
+    """What a customer owes in one currency."""
+
+    currency: str
+    balance: Decimal
+
+
+class CustomerListItem(CustomerSummary):
+    """A row of the customer list."""
+
+    balance: Decimal = Field(description="Owed in the customer's own currency")
+    balances: list[CurrencyBalance] = Field(
+        default_factory=list,
+        description="Every currency the customer owes in, their own first. "
+        "Empty when nothing is owed. Never add these up.",
+    )
 
 
 class CustomerStatusCounts(BaseModel):
@@ -373,11 +451,15 @@ class CustomerStatusCounts(BaseModel):
     active: int = 0
     inactive: int = 0
     deleted: int = 0
+    # These two overlap with the ones above and are not part of ``all``.
+    owing: int = 0
+    overdue: int = 0
 
 
 class FinancialSummary(BaseModel):
-    """Financial summary for customer overview."""
+    """Financial summary for customer overview, in one currency."""
 
+    currency: str
     total_unpaid: Decimal = Field(
         default=Decimal("0.00"), description="Total unpaid invoice balance"
     )
@@ -385,10 +467,16 @@ class FinancialSummary(BaseModel):
         default=Decimal("0.00"), description="Total overdue invoice balance"
     )
     total_invoiced: Decimal = Field(
-        default=Decimal("0.00"), description="Total invoiced amount (all time)"
+        default=Decimal("0.00"),
+        description="Total of issued, not cancelled invoices (all time)",
     )
     total_paid: Decimal = Field(
-        default=Decimal("0.00"), description="Total paid amount (all time)"
+        default=Decimal("0.00"),
+        description="Total received on those invoices (all time)",
+    )
+    credit: Decimal = Field(
+        default=Decimal("0.00"),
+        description="Paid above what invoices came to. Never set against the rest",
     )
 
 
@@ -396,7 +484,10 @@ class CustomerDetailResponse(BaseModel):
     """Single customer with invoices and statements."""
 
     customer: CustomerResponse
-    financial_summary: FinancialSummary
+    financial_summaries: list[FinancialSummary] = Field(
+        description="One per currency they were invoiced in. The customer's own "
+        "comes first and is always there."
+    )
     recent_invoices: list[dict] = Field(
         default_factory=list, description="Recent 5 invoices"
     )
@@ -413,6 +504,15 @@ class StatementTransaction(BaseModel):
     amount: Decimal
     payment: Decimal
     balance: Decimal
+    source_type: Literal["opening_balance", "invoice", "payment"]
+    reference: str | None = Field(None, description="INV- or PMT- number")
+    detail: str | None = Field(
+        None, description="First item of an invoice, or how a payment was made"
+    )
+    invoice_id: UUID | None = Field(
+        None, description="The invoice, or the one a payment is for"
+    )
+    invoice_number: str | None = None
 
 
 class StatementSummary(BaseModel):
@@ -422,6 +522,31 @@ class StatementSummary(BaseModel):
     invoiced_amount: Decimal
     amount_paid: Decimal
     balance_due: Decimal
+
+
+class OutstandingInvoice(BaseModel):
+    """An invoice still owing on the statement's last day."""
+
+    invoice_id: UUID
+    invoice_number: str
+    invoice_date: date
+    due_date: date
+    total: Decimal
+    paid: Decimal = Field(description="Paid by the statement's last day")
+    balance: Decimal
+    days_overdue: int = Field(description="0 when not yet due")
+
+
+class StatementAgeing(BaseModel):
+    """What is still owed, by days past the due date (credit not deducted)."""
+
+    current: Decimal
+    days_1_30: Decimal
+    days_31_60: Decimal
+    days_61_90: Decimal
+    over_90: Decimal
+
+    model_config = {"from_attributes": True}
 
 
 class CustomerDeleteCheckResponse(BaseModel):
@@ -488,12 +613,50 @@ class CustomerDeleteResponse(BaseModel):
     }
 
 
-class CustomerStatement(BaseModel):
-    """Complete customer statement."""
+class CustomerStatementSection(BaseModel):
+    """The account in one currency. Amounts in two sections are never added up."""
 
-    customer: CustomerResponse
-    period_start: date
-    period_end: date
+    currency: str
+    payment_terms_days: int | None = Field(
+        None, description="From the billing profile in this currency"
+    )
     summary: StatementSummary
     transactions: list[StatementTransaction]
+    outstanding_invoices: list[OutstandingInvoice] = Field(
+        description="Invoices with a balance on the last day, oldest due first"
+    )
+    outstanding_total: Decimal
+    customer_credit: Decimal = Field(
+        description="Paid beyond the total of overpaid invoices"
+    )
+    ageing: StatementAgeing
+    overdue_amount: Decimal = Field(
+        description="Overdue part of the balance due, after customer credit"
+    )
+    reconciled: bool = Field(
+        description="outstanding_total less customer_credit equals balance_due. "
+        "Show a warning when false."
+    )
+    reconciliation_difference: Decimal
+
+
+class CustomerStatement(BaseModel):
+    """Complete customer statement, with a section per currency."""
+
+    statement_number: str = Field(description="Computed, e.g. SOA-0001-20261202")
+    customer: CustomerResponse
+    customer_name: str
+    period_start: date
+    period_end: date
+    sections: list[CustomerStatementSection] = Field(
+        min_length=1,
+        description="Currencies with a balance or activity, the customer's own "
+        "first. With none, one empty section in their own. Only the one asked "
+        "for when a currency was given.",
+    )
     generated_at: datetime
+
+    @property
+    def row_count(self) -> int:
+        """Ledger rows in all sections."""
+        return sum(len(section.transactions) for section in self.sections)

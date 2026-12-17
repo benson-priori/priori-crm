@@ -7,6 +7,7 @@ Decomposes the read-heavy concerns out of the ~1,000-line InvoiceService:
   can never drift.
 - ``InvoiceStatisticsRepository`` — the status-count and dashboard
   statistics SQL.
+- ``PaymentQuery``                — the payments list and its totals.
 - ``InvoiceExportQuery``          — batch loading of full ORM rows for the
   Excel export.
 
@@ -15,21 +16,36 @@ callers are unaffected.
 """
 
 import logging
-import uuid
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import and_, case, func
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, joinedload, selectinload
+from sqlalchemy.orm import (
+    Session,
+    contains_eager,
+    joinedload,
+    lazyload,
+    selectinload,
+)
 
 from app.common.exceptions import DatabaseException
+from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
+from app.common.voiding import PaymentState
 from app.constants.enums import InvoiceStatus
-from app.modules.invoices.models import Invoice
-from app.modules.invoices.schemas import InvoiceFilterParams, InvoiceStatusCounts
+from app.modules.invoices.models import Invoice, Payment
+from app.modules.invoices.schemas import (
+    CustomerPayment,
+    InvoiceFilterParams,
+    InvoiceStatusCounts,
+    InvoiceTotals,
+    PaymentFilterParams,
+    PaymentResponse,
+    PaymentTotal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,12 +56,20 @@ def apply_invoice_filters(query, filters: InvoiceFilterParams | None):
     Shared by list_invoices and InvoiceExportQuery so the Excel export can
     never drift from the list view. Callers must have joined Customer.
     """
+    if filters and filters.wanted_statuses:
+        status, _balance = Invoice.as_of_columns(filters.as_of)
+        query = query.filter(status.in_(filters.wanted_statuses))
+    return _narrowed(query, filters)
+
+
+def _narrowed(query, filters: InvoiceFilterParams | None):
+    """Every filter but the status, which the counts group by instead."""
     from app.modules.customers.models import Customer
 
     if not filters:
         return query
-    if filters.status:
-        query = query.filter(Invoice.status == filters.status)
+    if filters.currency:
+        query = query.filter(Invoice.currency == filters.currency)
     if filters.customer_id:
         query = query.filter(Invoice.customer_id == filters.customer_id)
     if filters.date_from:
@@ -80,36 +104,62 @@ class InvoiceStatisticsRepository:
     def __init__(self, db: Session) -> None:
         self._db = db
 
-    def status_counts(
-        self, customer_id: uuid.UUID | None = None
-    ) -> InvoiceStatusCounts:
-        """Get counts of invoices by status.
+    def totals(self, filters: InvoiceFilterParams | None = None) -> list[InvoiceTotals]:
+        """What the listed invoices owe, per currency, and the drafts among them.
 
-        Every bucket is the stored ``status`` column. Overdue is a real
-        transition (the internal transition-overdue job sets status to
-        OVERDUE), so it is counted like any other status rather than
-        derived from ``due_date``. Deriving it would double-count a
-        sent/partial invoice that is past due but not yet transitioned —
-        it would land in both its own bucket and overdue — so the buckets
-        would no longer sum to ``all`` and each tab's count would no
-        longer match the rows its filter returns.
+        Credit on one invoice never hides what is owed on another.
         """
+        owed = and_(Invoice.is_posted, Invoice.balance_due > 0)
+        overdue = Invoice.status == InvoiceStatus.OVERDUE
+        credit = and_(Invoice.is_posted, Invoice.balance_due < 0)
+        draft = Invoice.status == InvoiceStatus.DRAFT
+
+        def amount(column, condition):
+            return func.coalesce(func.sum(column).filter(condition), Decimal("0.00"))
+
         try:
             query = self._db.query(
-                Invoice.status,
+                Invoice.currency,
+                amount(Invoice.balance_due, owed).label("outstanding"),
+                func.count().filter(owed).label("outstanding_count"),
+                amount(Invoice.balance_due, overdue).label("overdue"),
+                func.count().filter(overdue).label("overdue_count"),
+                amount(-Invoice.balance_due, credit).label("credit"),
+                amount(Invoice.total_due, draft).label("draft"),
+                func.count().filter(draft).label("draft_count"),
+            ).join(Invoice.customer)
+            query = apply_invoice_filters(query, filters)
+            return [
+                InvoiceTotals(**row._asdict())
+                for row in query.group_by(Invoice.currency).order_by(Invoice.currency)
+            ]
+        except SQLAlchemyError as e:
+            logger.exception("Database error totalling invoices")
+            raise DatabaseException("Failed to total the invoices") from e
+
+    def status_counts(
+        self, filters: InvoiceFilterParams | None = None
+    ) -> InvoiceStatusCounts:
+        """Get counts of invoices by status, within the list's other filters.
+
+        Every invoice falls in exactly one bucket, by the same derived status
+        the list filters on, so the buckets add up to ``all`` and each tab's
+        count matches its rows.
+        """
+        try:
+            status, _balance = Invoice.as_of_columns(filters.as_of if filters else None)
+            # Grouped by label: repeating the expression would give it other
+            # bind parameters, which PostgreSQL treats as another expression.
+            query = self._db.query(
+                status.label("shown_status"),
                 func.count(Invoice.id).label("cnt"),
-            )
+            ).join(Invoice.customer)
+            query = _narrowed(query, filters)
 
-            if customer_id:
-                query = query.filter(Invoice.customer_id == customer_id)
-
-            rows = query.group_by(Invoice.status).all()
-
-            counts_dict: dict[str, int] = {}
-            total = 0
-            for status_val, cnt in rows:
-                counts_dict[status_val] = cnt
-                total += cnt
+            counts_dict: dict[str, int] = {
+                row.shown_status: row.cnt for row in query.group_by("shown_status")
+            }
+            total = sum(counts_dict.values())
 
             return InvoiceStatusCounts(
                 all=total,
@@ -186,17 +236,7 @@ class InvoiceStatisticsRepository:
                     func.count(
                         case(
                             (
-                                and_(
-                                    Invoice.status.in_(
-                                        [
-                                            InvoiceStatus.SENT,
-                                            InvoiceStatus.PARTIAL,
-                                            InvoiceStatus.OVERDUE,
-                                        ]
-                                    ),
-                                    Invoice.due_date < today,
-                                    Invoice.balance_due > 0,
-                                ),
+                                Invoice.status == InvoiceStatus.OVERDUE,
                                 Invoice.id,
                             )
                         )
@@ -205,17 +245,7 @@ class InvoiceStatisticsRepository:
                         func.sum(
                             case(
                                 (
-                                    and_(
-                                        Invoice.status.in_(
-                                            [
-                                                InvoiceStatus.SENT,
-                                                InvoiceStatus.PARTIAL,
-                                                InvoiceStatus.OVERDUE,
-                                            ]
-                                        ),
-                                        Invoice.due_date < today,
-                                        Invoice.balance_due > 0,
-                                    ),
+                                    Invoice.status == InvoiceStatus.OVERDUE,
                                     Invoice.balance_due,
                                 ),
                                 else_=0,
@@ -266,6 +296,98 @@ class InvoiceStatisticsRepository:
         except SQLAlchemyError as e:
             logger.exception("Database error calculating invoice statistics")
             raise DatabaseException("Failed to calculate statistics") from e
+
+
+class PaymentQuery:
+    """The payments received, on every invoice or on one customer's."""
+
+    def __init__(self, db: Session) -> None:
+        self._db = db
+
+    def page(
+        self, params: PaginationParams, filters: PaymentFilterParams
+    ) -> PaginatedResponse[CustomerPayment]:
+        """Newest first."""
+        query = self._filtered(self._db.query(Payment), filters).options(
+            contains_eager(Payment.invoice).options(
+                lazyload("*"), contains_eager(Invoice.customer).lazyload("*")
+            )
+        )
+        total = query.count() if params.with_total else None
+        payments = (
+            query.order_by(
+                Payment.payment_date.desc(), Payment.created_at.desc(), Payment.id
+            )
+            .offset(params.offset)
+            .limit(params.fetch_limit)
+            .all()
+        )
+        items = [
+            CustomerPayment(
+                **PaymentResponse.model_validate(payment).model_dump(),
+                invoice_id=payment.invoice_id,
+                invoice_number=payment.invoice.invoice_number,
+                invoice_reference=payment.invoice.invoice_reference,
+                currency=payment.invoice.currency,
+                customer_id=payment.invoice.customer_id,
+                customer_name=payment.invoice.customer.display_name,
+            )
+            for payment in payments
+        ]
+        return PaginatedResponse.create_from_window(
+            rows=items, params=params, total=total
+        )
+
+    def totals(self, filters: PaymentFilterParams) -> list[PaymentTotal]:
+        """A total for each currency, never across them."""
+        rows = self._filtered(
+            self._db.query(
+                Invoice.currency, func.sum(Payment.amount), func.count(Payment.id)
+            ).select_from(Payment),
+            filters,
+        )
+        return [
+            PaymentTotal(currency=currency, amount=amount, count=count)
+            for currency, amount, count in rows.group_by(Invoice.currency).order_by(
+                Invoice.currency
+            )
+        ]
+
+    @staticmethod
+    def _filtered(query, filters: PaymentFilterParams):
+        from app.modules.customers.models import Customer
+
+        conditions = []
+        if filters.state != PaymentState.ALL:
+            counted = filters.state == PaymentState.RECORDED
+            conditions.append(Payment.counts if counted else ~Payment.counts)
+        if filters.customer_id:
+            conditions.append(Invoice.customer_id == filters.customer_id)
+        if filters.currency:
+            conditions.append(Invoice.currency == filters.currency)
+        if filters.method:
+            conditions.append(Payment.payment_method == filters.method)
+        if filters.date_from:
+            conditions.append(Payment.payment_date >= filters.date_from)
+        if filters.date_to:
+            conditions.append(Payment.payment_date <= filters.date_to)
+        found = build_search_clause(
+            filters.search or "",
+            Payment.payment_number,
+            Payment.reference,
+            Invoice.invoice_number,
+            Invoice.invoice_reference,
+            Customer.company_name,
+            Customer.first_name,
+            Customer.last_name,
+        )
+        if found is not None:
+            conditions.append(found)
+        return (
+            query.join(Payment.invoice)
+            .join(Customer, Invoice.customer_id == Customer.id)
+            .filter(*conditions)
+        )
 
 
 class InvoiceExportQuery:

@@ -1,10 +1,6 @@
 /**
- * Pipeline, compact view.
- *
- * One row per deal with full annual and weighted values, filtered by status.
- * It answers what is in the book and what it is worth, without the activity
- * signals and workflow controls of the workspace. Following a row opens that
- * deal in the workspace.
+ * Pipeline: open value by stage in one currency, and one row per deal.
+ * Opening a row opens the deal in the drawer.
  */
 
 import { Plus } from "lucide-react";
@@ -15,22 +11,32 @@ import { ICON } from "@/components/layout/sidebar-styles";
 import { Button } from "@/components/ui/Button";
 import { StageChip } from "@/components/ui/Chip";
 import { FilterTabs } from "@/components/ui/FilterTabs";
+import { InlineSelect } from "@/components/ui/InlineSelect";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { Table, type Column } from "@/components/ui/Table";
+import { useSalesReps } from "@/hooks/useSalesReps";
+import { formatDate } from "@/lib/utils";
 import {
-    advanceDeal,
+    BILLING_CURRENCIES,
+    DEFAULT_DESK_CURRENCY,
     closeDeal,
     formatDeskMoney,
     getDealDetail,
     getPipelineDeals,
+    getPipelineSummary,
     logDealActivity,
+    moveDeal,
     moveDealToFuturePipeline,
+    reopenDeal,
+    type BillingCurrency,
     type DealDetail,
     type DealStatus,
     type PipelineDeal,
+    type PipelineSummary,
 } from "@/services/salesDeskApi";
 import { AddDealDialog } from "./components/AddDealDialog";
 import { DealDrawer } from "./components/DealDrawer";
+import { StageSummaryStrip } from "./components/StageSummaryStrip";
 
 /** Tab keys are strings because FilterTabs is key-agnostic. */
 type StatusTabKey = "all" | DealStatus;
@@ -56,6 +62,10 @@ export default function SalesDeskPipelinePage() {
     const selectedDealId = searchParams.get("deal");
 
     const [deals, setDeals] = useState<PipelineDeal[]>([]);
+    const [summary, setSummary] = useState<PipelineSummary | null>(null);
+    const [ownerId, setOwnerId] = useState("");
+    const [currency, setCurrency] = useState<BillingCurrency>(DEFAULT_DESK_CURRENCY);
+    const { reps } = useSalesReps();
     const [detail, setDetail] = useState<DealDetail | null>(null);
     const [tab, setTab] = useState<StatusTabKey>("all");
     const [isLoading, setIsLoading] = useState(true);
@@ -69,9 +79,15 @@ export default function SalesDeskPipelinePage() {
     useEffect(() => {
         let active = true;
 
-        getPipelineDeals()
-            .then((rows) => {
-                if (active) setDeals(rows);
+        Promise.all([
+            getPipelineDeals({ ownerId: ownerId || undefined }),
+            getPipelineSummary(currency, ownerId || undefined),
+        ])
+            .then(([rows, totals]) => {
+                if (!active) return;
+                setDeals(rows);
+                setSummary(totals);
+                setError(null);
             })
             .catch((err) => {
                 if (active)
@@ -84,7 +100,7 @@ export default function SalesDeskPipelinePage() {
         return () => {
             active = false;
         };
-    }, [revision]);
+    }, [revision, ownerId, currency]);
 
     useEffect(() => {
         if (selectedDealId === null) {
@@ -141,16 +157,10 @@ export default function SalesDeskPipelinePage() {
                 ),
             },
             {
-                key: "product",
-                header: "Product",
+                key: "name",
+                header: "Deal",
                 className: CELL_CLASS,
-                render: (deal) => <span className="text-sd-muted">{deal.product}</span>,
-            },
-            {
-                key: "seats",
-                header: "Seats",
-                className: CELL_CLASS,
-                render: (deal) => <span className="text-sd-ink">{deal.seats}</span>,
+                render: (deal) => <span className="text-sd-muted">{deal.name}</span>,
             },
             {
                 key: "value",
@@ -168,9 +178,9 @@ export default function SalesDeskPipelinePage() {
                 className: CELL_CLASS,
                 render: (deal) => (
                     <span className="text-sd-muted">
-                        {deal.weighted_value === null
-                            ? "—"
-                            : formatDeskMoney(deal.weighted_value, deal.billing_currency)}
+                        {deal.status === "open"
+                            ? formatDeskMoney(deal.weighted_value, deal.billing_currency)
+                            : "—"}
                     </span>
                 ),
             },
@@ -179,6 +189,16 @@ export default function SalesDeskPipelinePage() {
                 header: "Stage",
                 className: CELL_CLASS,
                 render: (deal) => <StageChip label={deal.stage_label} />,
+            },
+            {
+                key: "close",
+                header: "Expected close",
+                className: CELL_CLASS,
+                render: (deal) => (
+                    <span className="text-sd-muted">
+                        {deal.expected_close ? formatDate(deal.expected_close) : "—"}
+                    </span>
+                ),
             },
             {
                 key: "owner",
@@ -207,6 +227,8 @@ export default function SalesDeskPipelinePage() {
                 </div>
             )}
 
+            {summary && <StageSummaryStrip summary={summary} />}
+
             <div className="bg-white rounded-2xl border border-gray-200 p-4 flex flex-col gap-4">
                 <div className="flex flex-col xl:flex-row xl:flex-wrap justify-between items-start xl:items-center gap-4">
                     <FilterTabs
@@ -214,8 +236,28 @@ export default function SalesDeskPipelinePage() {
                         activeTab={tab}
                         onTabChange={(key) => setTab(key as StatusTabKey)}
                     />
+                    <div className="ml-auto flex gap-2">
+                        <InlineSelect
+                            aria-label="Filter by sales rep"
+                            value={ownerId}
+                            onChange={setOwnerId}
+                            options={[
+                                { value: "", label: "All reps" },
+                                ...reps.map((rep) => ({ value: rep.id, label: rep.name })),
+                            ]}
+                        />
+                        <InlineSelect
+                            aria-label="Currency of the totals"
+                            value={currency}
+                            onChange={(value) => setCurrency(value as BillingCurrency)}
+                            options={BILLING_CURRENCIES.map((code) => ({
+                                value: code,
+                                label: code,
+                            }))}
+                        />
+                    </div>
                     <Button
-                        className="ml-auto h-control"
+                        className="h-control"
                         variant="primary"
                         onClick={() => setIsAddingDeal(true)}
                     >
@@ -260,21 +302,15 @@ export default function SalesDeskPipelinePage() {
                     // loads, then remount so draft state cannot cross deals.
                     key={detail.deal.id}
                     detail={detail}
+                    stages={summary?.stages ?? []}
                     onClose={() => selectDeal(null)}
                     onLogActivity={(note) => afterWrite(logDealActivity(detail.deal.id, note))}
-                    onAdvance={(note) => afterWrite(advanceDeal(detail.deal.id, note))}
+                    onMove={(stage) => afterWrite(moveDeal(detail.deal.id, stage))}
+                    onReopen={() => afterWrite(reopenDeal(detail.deal.id))}
                     onCloseDeal={(outcome, reason, note) =>
                         afterWrite(closeDeal(detail.deal.id, outcome, reason, note))
                     }
                     onMoveToFuture={async (note) => {
-                        /*
-                         * Parking goes through the same afterWrite re-read
-                         * closing uses (finding 08: the stage strip and rep
-                         * cards kept pre-park figures). The refresh is issued
-                         * before the drawer-closing navigation rather than
-                         * behind it, so the scoreboard re-fetch can never be
-                         * lost to the URL transition that unmounts the drawer.
-                         */
                         await afterWrite(moveDealToFuturePipeline(detail.deal.id, note));
                         selectDeal(null);
                     }}

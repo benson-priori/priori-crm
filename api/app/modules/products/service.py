@@ -14,13 +14,16 @@ error first.
 
 import logging
 import uuid
+from collections.abc import Iterable
+from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import func, text
+from sqlalchemy import ColumnElement, func, text
 from sqlalchemy.exc import IntegrityError
 
 from app.common import tenancy
 from app.common.audit import record_audit_event, status_value
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
 from app.common.document_service import ServiceBase, StateMachineMixin
 from app.common.exceptions import ConflictException, NotFoundException
@@ -29,19 +32,23 @@ from app.common.reference import organisation_scope_key
 from app.common.search import build_search_clause
 from app.common.statistics import status_counts
 from app.constants.enums import ProductStatus
-from app.modules.products.models import MAX_PRODUCTS, Product
+from app.modules.products import catalogue
+from app.modules.products.models import MAX_PRODUCTS, Product, ProductPrice
 from app.modules.products.schemas import (
     ProductCreate,
     ProductFilterParams,
+    ProductListPrice,
     ProductResponse,
     ProductStatusCounts,
     ProductUpdate,
 )
+from app.modules.settings import cache
 
 logger = logging.getLogger(__name__)
 
-#: PostgreSQL error class for a foreign key violation.
-_FOREIGN_KEY_VIOLATION = "23503"
+#: PostgreSQL's codes for deleting a row something refers to: foreign key
+#: violation, and restrict violation (from version 18).
+_STILL_REFERENCED = ("23503", "23001")
 #: Name of the unique index behind the "name is taken" answer.
 _NAME_INDEX = "uq_products_owner_name"
 
@@ -120,13 +127,38 @@ class ProductService(StateMachineMixin, ServiceBase):
                 "Product data violates database constraints."
             ) from exc
 
+    def _set_prices(self, product: Product, wanted: dict[str, Decimal]) -> None:
+        """Make ``wanted`` the product's fixed prices.
+
+        A new one must be in a currency that is on. One in a currency that was
+        turned off is not shown to anybody, so leaving it out keeps it.
+        """
+        shown = cache.load(self._db).currencies.enabled_codes
+        current = {price.currency: price for price in product.prices}
+        for currency in sorted(wanted.keys() - current.keys()):
+            require_enabled(self._db, currency, field="prices")
+            product.prices.append(
+                ProductPrice(currency=currency, price=wanted[currency])
+            )
+        for currency, row in current.items():
+            if currency in wanted:
+                row.price = wanted[currency]
+            elif currency in shown:
+                product.prices.remove(row)
+
     @staticmethod
     def _snapshot(product: Product) -> dict[str, Any]:
         """The audited state of a product (decimals travel as strings)."""
         return {
             "name": product.name,
             "description": product.description,
-            "usd_per_seat_month": str(product.usd_per_seat_month),
+            "category": product.category,
+            "kind": status_value(product.kind),
+            "usd_price": str(product.usd_price),
+            "prices": {
+                currency: str(price)
+                for currency, price in sorted(product.fixed_prices.items())
+            },
             "status": status_value(product.status),
             "position": product.position,
             "version": product.version,
@@ -151,6 +183,30 @@ class ProductService(StateMachineMixin, ServiceBase):
 
     # Read
 
+    def build_responses(self, products: Iterable[Product]) -> list[ProductResponse]:
+        """Products with their list price in every currency that is on."""
+        return [
+            ProductResponse(
+                **{
+                    field: getattr(product, field)
+                    for field in ProductResponse.model_fields
+                    if field != "price_list"
+                },
+                price_list=[
+                    ProductListPrice(
+                        currency=currency,
+                        price=price,
+                        fixed=currency in product.fixed_prices,
+                    )
+                    for currency, price in prices.items()
+                ],
+            )
+            for product, prices in catalogue.list_prices(self._db, products)
+        ]
+
+    def build_response(self, product: Product) -> ProductResponse:
+        return self.build_responses([product])[0]
+
     def get_by_id(self, product_id: uuid.UUID) -> Product:
         """A product of this organisation, or 404."""
         return self._get_or_404(product_id)
@@ -162,9 +218,7 @@ class ProductService(StateMachineMixin, ServiceBase):
         query = self._db.query(Product)
         if filters.status is not None:
             query = query.filter(Product.status == filters.status)
-        clause = self._search_clause(filters.search)
-        if clause is not None:
-            query = query.filter(clause)
+        query = query.filter(*self._narrowing(filters.search, filters.category))
 
         total = query.count() if params.with_total else None
         rows = (
@@ -174,33 +228,48 @@ class ProductService(StateMachineMixin, ServiceBase):
             .all()
         )
         return PaginatedResponse.create_from_window(
-            rows=[ProductResponse.model_validate(row) for row in rows],
+            rows=self.build_responses(rows),
             params=params,
             total=total,
         )
 
-    def get_status_counts(self, search: str | None = None) -> ProductStatusCounts:
-        """Counts behind the tabs; they follow the search box, not the tab."""
-        clause = self._search_clause(search)
-        filters = [] if clause is None else [clause]
+    def get_status_counts(
+        self, search: str | None = None, category: str | None = None
+    ) -> ProductStatusCounts:
+        """Counts behind the tabs; they follow the other filters, not the tab."""
         counts = status_counts(
             self._db,
             Product.status,
             Product.id,
-            *filters,
+            *self._narrowing(search, category),
             error_context="product",
         )
         active = counts.get(ProductStatus.ACTIVE, 0)
         inactive = counts.get(ProductStatus.INACTIVE, 0)
         return ProductStatusCounts(
-            all=active + inactive, active=active, inactive=inactive
+            all=active + inactive,
+            active=active,
+            inactive=inactive,
+            categories=[
+                row[0]
+                for row in self._db.query(Product.category)
+                .distinct()
+                .order_by(Product.category)
+            ],
         )
 
     @staticmethod
-    def _search_clause(search: str | None):
-        if not search:
-            return None
-        return build_search_clause(search, Product.name, Product.description)
+    def _narrowing(
+        search: str | None, category: str | None
+    ) -> list[ColumnElement[bool]]:
+        """The search box and the category, for the list and its counts."""
+        clauses = []
+        if category:
+            clauses.append(Product.category == category)
+        clause = build_search_clause(search or "", Product.name, Product.description)
+        if clause is not None:
+            clauses.append(clause)
+        return clauses
 
     # Write
 
@@ -221,12 +290,15 @@ class ProductService(StateMachineMixin, ServiceBase):
         product = Product(
             name=data.name,
             description=data.description,
-            usd_per_seat_month=data.usd_per_seat_month,
+            category=data.category,
+            kind=data.kind,
+            usd_price=data.usd_price,
             status=ProductStatus.ACTIVE,
             position=last_position + 1,
             version=1,
             created_by=self._actor_id,
         )
+        self._set_prices(product, {row.currency: row.price for row in data.prices})
         self._db.add(product)
         self._flush()
         self._audit(product, "created")
@@ -248,12 +320,18 @@ class ProductService(StateMachineMixin, ServiceBase):
         product = self._get_or_404(product_id, for_update=True)
         assert_version(self._db, Product, product_id, expected_version)
 
+        sent = data.model_dump(exclude_unset=True, exclude={"prices"})
         changes = {
             field: value
-            for field, value in data.model_dump(exclude_unset=True).items()
+            for field, value in sent.items()
             if getattr(product, field) != value
         }
-        if not changes:
+        prices = (
+            {row.currency: row.price for row in data.prices}
+            if data.prices is not None
+            else product.fixed_prices
+        )
+        if not changes and prices == product.fixed_prices:
             return product
         if "name" in changes:
             self._ensure_name_free(changes["name"], excluding=product.id)
@@ -261,6 +339,7 @@ class ProductService(StateMachineMixin, ServiceBase):
         before = self._snapshot(product)
         for field, value in changes.items():
             setattr(product, field, value)
+        self._set_prices(product, prices)
         product.updated_by = self._actor_id
         product.version += 1
         self._flush()
@@ -347,7 +426,7 @@ class ProductService(StateMachineMixin, ServiceBase):
                 self._db.delete(product)
                 self._db.flush()
         except IntegrityError as exc:
-            if getattr(exc.orig, "pgcode", None) != _FOREIGN_KEY_VIOLATION:
+            if getattr(exc.orig, "pgcode", None) not in _STILL_REFERENCED:
                 raise
             raise ConflictException(
                 detail=(

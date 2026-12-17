@@ -104,6 +104,10 @@ jobs:
         working-directory: frontend
         run: npm audit --audit-level=high
 
+      - name: npm audit (web)
+        working-directory: web
+        run: npm audit --audit-level=high
+
   secret-detection:
     name: Secret detection
     runs-on: ubuntu-latest

@@ -22,6 +22,7 @@ build/
 # Generated API contract types (produced from the OpenAPI schema by
 # `npm run gen:api` / CI; never hand-edited or committed).
 frontend/src/lib/api-schema.d.ts
+web/src/lib/api-schema.d.ts
 # Transient schema artifact exported at the repo root during CI. The
 # committed, build-time copy lives at frontend/openapi.json (NOT ignored)
 # so Vercel can read it without a Python runtime.

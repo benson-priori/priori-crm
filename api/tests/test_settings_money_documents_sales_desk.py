@@ -20,7 +20,7 @@ import pytest
 from app.common.fx import units_per_usd, usd_equivalent
 from app.common.reporting_time import reporting_date
 from app.common.security import create_access_token, hash_password
-from app.constants.enums import BillingPeriod, CustomerType, UserRole
+from app.constants.enums import CustomerType, UserRole
 from app.constants.settings_defaults import (
     DEFAULT_FX_UNITS_PER_USD,
     DEFAULT_PURCHASE_ORDER_TERMS,
@@ -29,15 +29,9 @@ from app.modules.auth.models import User
 from app.modules.customers.models import CustomerBillingProfile
 from app.modules.customers.schemas import CustomerCreate
 from app.modules.customers.service import CustomerService
-from app.modules.deals.quotes_integration import DealQuoteService
-from app.modules.deals.schemas import (
-    DealCreate,
-    DealQuoteCreateRequest,
-    DealQuoteLineInput,
-)
-from app.modules.deals.service import DealService
 from app.modules.settings.models import OrganisationSettingsHistory
 from tests.conftest import DESIGN_CATALOGUE, seed_design_catalogue
+from tests.desk import make_deal, make_sales_quote
 
 SETTINGS = "/api/v1/settings"
 PRICING = "/api/v1/owner/settings/sales-pricing"
@@ -98,20 +92,6 @@ def _profile(db, customer_id, currency) -> CustomerBillingProfile:
     )
 
 
-def _deal(db, owner, customer):
-    return DealService(db, current_user=owner).create(
-        DealCreate(
-            customer_id=customer.id,
-            owner_id=owner.id,
-            product="Microsoft 365 Business Premium",
-            seats=5,
-            value=Decimal("1000.00"),
-            currency="USD",
-        ),
-        user_id=owner.id,
-    )
-
-
 _DAYS = ("invoiceDueDays", "quoteValidDays", "expenseDueDays")
 
 
@@ -144,7 +124,7 @@ class TestSections:
             documents["quotePrefix"],
             documents["expensePrefix"],
             documents["purchaseOrderPrefix"],
-        ) == ("IN", "QT", "EXP", "PO")
+        ) == ("INV", "QT", "EXP", "PO")
         assert documents["invoiceTerms"] is None
         assert documents["purchaseOrderTerms"] == DEFAULT_PURCHASE_ORDER_TERMS
         assert documents["jurisdiction"] == "KE"
@@ -154,11 +134,11 @@ class TestSections:
         assert "catalogue" not in sales_desk
         assert "products" not in sections
 
-    def test_managers_edit_money_documents_and_sales_desk_only(self, client, db):
+    def test_managers_edit_only_the_business_sections(self, client, db):
         manager = _seed_user(db, UserRole.MANAGER)
         sections = client.get(SETTINGS, headers=_auth(manager)).json()["sections"]
         editable = {s["key"] for s in sections if s["canEdit"]}
-        assert editable == {"money", "documents", "sales_desk"}
+        assert editable == {"money", "documents", "reports", "sales_desk"}
 
         assert (
             _save(client, manager, "documents", {"invoiceDueDays": 14}).status_code
@@ -282,23 +262,11 @@ class TestAnnualDiscount:
 
         product_name, product_price = DESIGN_CATALOGUE[0]
         owner = _seed_user(db, UserRole.MEMBER)
-        deal = _deal(db, owner, _customer(db))
-        quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
-            deal.id,
-            DealQuoteCreateRequest(
-                lines=[
-                    DealQuoteLineInput(
-                        product=product_name,
-                        seats=2,
-                        billing_period=BillingPeriod.ANNUAL,
-                    )
-                ]
-            ),
-            user_id=owner.id,
-        )
-        # List price less the 20% annual discount, for 12 months.
+        deal = make_deal(db, owner, _customer(db))
+        quote = make_sales_quote(db, owner, deal, (product_name, 2))
+        # List price less the 20% annual discount, a month.
         monthly = (Decimal(product_price) * Decimal("0.80")).quantize(Decimal("0.01"))
-        assert quote.line_items[0].unit_price == monthly * 12
+        assert quote.lines[0].unit_price == monthly
 
 
 class TestDocuments:
@@ -310,21 +278,9 @@ class TestDocuments:
         )
 
         owner = _seed_user(db, UserRole.MEMBER)
-        deal = _deal(db, owner, _customer(db))
-        quote = DealQuoteService(db, current_user=owner).create_quote_for_deal(
-            deal.id,
-            DealQuoteCreateRequest(
-                lines=[
-                    DealQuoteLineInput(
-                        product="Microsoft 365 Business Basic",
-                        seats=1,
-                        billing_period=BillingPeriod.MONTHLY,
-                    )
-                ]
-            ),
-            user_id=owner.id,
-        )
-        assert quote.due_date == reporting_date() + timedelta(days=7)
+        deal = make_deal(db, owner, _customer(db))
+        quote = make_sales_quote(db, owner, deal, ("Microsoft 365 Business Basic", 1))
+        assert quote.valid_until == reporting_date() + timedelta(days=7)
 
     def test_context_carries_the_document_days(self, client, db):
         manager = _seed_user(db, UserRole.MANAGER)
@@ -348,7 +304,7 @@ class TestSalesDeskHistory:
             manager,
             "sales_desk",
             {
-                "repTargets": {},
+                "repQuotas": {},
                 "stageProbabilities": {
                     "activation": "0.10",
                     "qualification": "0.25",
@@ -366,7 +322,7 @@ class TestSalesDeskHistory:
             manager,
             "sales_desk",
             {
-                "repTargets": {},
+                "repQuotas": {},
                 "stageProbabilities": {
                     "activation": "0.1",
                     "qualification": "0.25",
@@ -377,3 +333,25 @@ class TestSalesDeskHistory:
         )
         assert resp.status_code == 200
         assert db.query(OrganisationSettingsHistory).count() == before
+
+    def test_quotas_are_per_person_and_currency(self, client, db):
+        manager = _seed_user(db, UserRole.MANAGER)
+        rep = str(manager.id)
+        saved = _save(
+            client,
+            manager,
+            "sales_desk",
+            {
+                "defaultRepQuota": {"USD": "1000", "KES": "5000"},
+                "repQuotas": {rep: {"USD": "2000.005"}},
+            },
+        ).json()["value"]
+        assert saved["defaultRepQuota"] == {"KES": "5000.00", "USD": "1000.00"}
+        assert saved["repQuotas"] == {rep: {"USD": "2000.00"}}
+        for wrong in (
+            {"defaultRepQuota": {"USD": "-1"}},
+            {"defaultRepQuota": {"dollars": "1"}},
+            {"repQuotas": {"someone": {"USD": "1"}}},
+            {"repQuotas": {rep: {"USD": "1000000000000"}}},
+        ):
+            assert _save(client, manager, "sales_desk", wrong).status_code == 422

@@ -2,10 +2,10 @@
  * Sales Desk dashboard.
  *
  * Where the pipeline stands, how it closed over the last year, why the lost
- * deals were lost, how each rep is tracking against quota, and who has just
- * come onto the books.
+ * deals were lost, and how each rep is tracking against quota.
  *
- * The rep filter and the KES/USD currency lens (#57) are page-level state
+ * The figures are in one currency; deals in another are left out, and the page
+ * says how many. The rep filter and the currency are page-level state
  * shared by every widget — the same selector pattern as the Business Central
  * dashboard — so the widgets still load together in one effect, now behind a
  * stale-response guard.
@@ -18,9 +18,8 @@ import { InlineSelect } from "@/components/ui/InlineSelect";
 import { KpiCard } from "@/components/ui/KpiCard";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { ProgressBar } from "@/components/ui/ProgressBar";
-import { Table, type Column } from "@/components/ui/Table";
 import { useSalesReps } from "@/hooks/useSalesReps";
-import { formatDate, plural } from "@/lib/utils";
+import { plural } from "@/lib/utils";
 import {
     BILLING_CURRENCIES,
     DEFAULT_DESK_CURRENCY,
@@ -29,7 +28,6 @@ import {
     type BillingCurrency,
     type BookingsPoint,
     type CloseReasonSlice,
-    type RecentCompany,
     type RepQuotaLine,
     type SalesDeskSummary,
     type StagePipelineLine,
@@ -37,7 +35,11 @@ import {
 import { BookingsTrendChart } from "./components/BookingsTrendChart";
 import { DeskPanel } from "./components/DeskPanel";
 
-const RECENT_COMPANY_LIMIT = 4;
+/** "1 KES deal, 2 EUR deals". */
+const otherDeals = (counts: Record<string, number>) =>
+    Object.entries(counts)
+        .map(([currency, count]) => plural(count, `${currency} deal`))
+        .join(", ");
 
 /** The desk's currency lens offers the billable currencies (KES/USD). */
 const DESK_CURRENCY_OPTIONS = BILLING_CURRENCIES.map((currency) => ({
@@ -51,7 +53,6 @@ interface DashboardData {
     bookings: BookingsPoint[];
     closeReasons: CloseReasonSlice[];
     reps: RepQuotaLine[];
-    companies: RecentCompany[];
 }
 
 // Section: open pipeline broken down by stage
@@ -86,15 +87,12 @@ function PipelineByStagePanel({
     );
 }
 
-// Section: why the lost deals were lost (QA finding 05: the six enumerated
-// reasons are recorded on every lost close but never aggregated anywhere).
-// The breakdown is all-time, unlike the quarterly KPI tiles beside it, so the
-// panel carries an explicit "All time" subtitle to prevent misreading.
+// Section: why this quarter's lost deals were lost
 
 function CloseReasonsPanel({ reasons }: Readonly<{ reasons: CloseReasonSlice[] }>) {
     return (
         <DeskPanel title="Lost deals by reason">
-            <p className="-mt-3 pb-3 text-xs text-sd-muted">All time</p>
+            <p className="-mt-3 pb-3 text-xs text-sd-muted">This quarter</p>
             <div className="flex flex-col gap-3">
                 {reasons.map((line) => (
                     <div key={line.reason}>
@@ -118,14 +116,14 @@ function CloseReasonsPanel({ reasons }: Readonly<{ reasons: CloseReasonSlice[] }
     );
 }
 
-// Section: each rep's weighted pipeline against quota
+// Section: what each rep won this quarter against quota
 
 function RepQuotaPanel({
     reps,
     currency,
 }: Readonly<{ reps: RepQuotaLine[]; currency: BillingCurrency }>) {
     return (
-        <DeskPanel title="Rep pipeline vs. quota">
+        <DeskPanel title="Won vs. quota this quarter">
             <div className="flex flex-col gap-4">
                 {reps.map((rep) => (
                     <div key={rep.id} className="flex items-center gap-4">
@@ -143,86 +141,27 @@ function RepQuotaPanel({
                                 </span>
                                 <span className="shrink-0 text-xs text-sd-muted">
                                     {formatDeskMoney(rep.won_value, currency)} /{" "}
-                                    {formatDeskMoney(rep.quarter_target, currency)}
+                                    {rep.quota === null
+                                        ? "no quota"
+                                        : formatDeskMoney(rep.quota, currency)}
                                 </span>
                             </div>
                             <div className="pt-1">
                                 <ProgressBar
-                                    percent={rep.attainment * 100}
+                                    percent={rep.attainment ?? 0}
                                     height={8}
                                     color={rep.color}
-                                    aria-label={`${rep.name} pipeline against quota`}
+                                    aria-label={`${rep.name} won against quota`}
                                 />
                             </div>
                         </div>
 
                         <span className="w-10 shrink-0 text-right text-xs font-semibold text-sd-muted">
-                            {Math.round(rep.attainment * 100)}%
+                            {rep.attainment === null ? "—" : `${rep.attainment}%`}
                         </span>
                     </div>
                 ))}
             </div>
-        </DeskPanel>
-    );
-}
-
-// Section: newest companies on the books
-
-const CELL_CLASS = "";
-
-const COMPANY_COLUMNS: Column<RecentCompany>[] = [
-    {
-        key: "name",
-        header: "Company",
-        className: CELL_CLASS,
-        render: (company) => (
-            <span className="font-medium text-sd-ink">{company.name ?? "-"}</span>
-        ),
-    },
-    {
-        key: "industry",
-        header: "Industry",
-        className: CELL_CLASS,
-        render: (company) => <span className="text-sd-muted">{company.industry ?? "-"}</span>,
-    },
-    {
-        key: "contact",
-        header: "Primary contact",
-        className: CELL_CLASS,
-        render: (company) => <span className="text-sd-muted">{company.contact ?? "-"}</span>,
-    },
-    {
-        key: "currency",
-        header: "Billing",
-        className: CELL_CLASS,
-        render: (company) => (
-            <span className="rounded-full bg-sd-info-bg px-2 py-0.5 text-xs font-semibold text-sd-info">
-                {company.billing_currency ?? "-"}
-            </span>
-        ),
-    },
-    {
-        key: "registered",
-        header: "Registered",
-        className: CELL_CLASS,
-        render: (company) => (
-            <span className="text-xs text-sd-muted">
-                {company.registered_on ? formatDate(company.registered_on, "table") : "-"}
-            </span>
-        ),
-    },
-];
-
-function RecentCompaniesPanel({ companies }: Readonly<{ companies: RecentCompany[] }>) {
-    return (
-        <DeskPanel title="Recently added companies" bleed>
-            <Table
-                columns={COMPANY_COLUMNS}
-                data={companies}
-                rowKey={(company) => String(company.id)}
-                // headerHidden
-                emptyMessage="No companies registered yet."
-            />
         </DeskPanel>
     );
 }
@@ -255,7 +194,6 @@ export default function SalesDeskDashboardPage() {
                     bookings: dashboard.bookings,
                     closeReasons: dashboard.close_reasons,
                     reps: dashboard.rep_quota,
-                    companies: dashboard.recent_companies.slice(0, RECENT_COMPANY_LIMIT),
                 });
                 setError(null);
             })
@@ -294,7 +232,7 @@ export default function SalesDeskDashboardPage() {
                             setCurrency(value as BillingCurrency);
                             setIsLoading(true);
                         }}
-                        aria-label="Reporting currency"
+                        aria-label="Currency"
                         triggerClassName="bg-white px-4 py-3 rounded-2xl"
                     />
 
@@ -313,6 +251,12 @@ export default function SalesDeskDashboardPage() {
 
             {data && (
                 <>
+                    {Object.keys(data.summary.other_currencies).length > 0 && (
+                        <p className="text-xs text-sd-muted">
+                            Only {data.summary.currency} deals are counted. Also open:{" "}
+                            {otherDeals(data.summary.other_currencies)}.
+                        </p>
+                    )}
                     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                         <KpiCard
                             label="Pipeline (weighted)"
@@ -332,7 +276,7 @@ export default function SalesDeskDashboardPage() {
                             subline="Unweighted"
                         />
                         <KpiCard
-                            label="Won this period"
+                            label="Won this quarter"
                             value={formatDeskMoney(
                                 data.summary.won_amount,
                                 data.summary.currency
@@ -341,7 +285,7 @@ export default function SalesDeskDashboardPage() {
                             tone="success"
                         />
                         <KpiCard
-                            label="Lost this period"
+                            label="Lost this quarter"
                             value={formatDeskMoney(
                                 data.summary.lost_amount,
                                 data.summary.currency
@@ -368,8 +312,6 @@ export default function SalesDeskDashboardPage() {
                         <RepQuotaPanel reps={data.reps} currency={data.summary.currency} />
                         <CloseReasonsPanel reasons={data.closeReasons} />
                     </div>
-
-                    <RecentCompaniesPanel companies={data.companies} />
                 </>
             )}
         </div>

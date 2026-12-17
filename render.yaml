@@ -78,6 +78,8 @@ services:
         value: redis
       - key: RATE_LIMIT_PER_MINUTE
         value: 60
+      - key: RATE_LIMIT_PER_PERSON_PER_MINUTE
+        value: 300
 
       # CORS - update with your frontend domain
       - key: CORS_ORIGINS
@@ -151,7 +153,6 @@ services:
       sh -c 'set -e;
       H="-H \"X-Internal-Secret: $INTERNAL_API_SECRET\"";
       curl -fsS -X POST $H "$API_BASE_URL/api/v1/invoices/internal/transition-overdue";
-      curl -fsS -X POST $H "$API_BASE_URL/api/v1/quotes/internal/transition-expired";
       curl -fsS -X POST $H "$API_BASE_URL/api/v1/expenses/internal/transition-overdue";
       curl -fsS -X POST $H "$API_BASE_URL/api/v1/auth/internal/purge-otps"'
     envVars:

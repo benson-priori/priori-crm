@@ -6,24 +6,23 @@ after the transaction commits, and that logo serving goes through the public
 """
 
 import io
-from collections.abc import Iterator
 
 import pytest
 
 from app.common.exceptions import NotFoundException
 from app.modules.owner.models import OwnerProfile
-from app.modules.owner.service import LogoDownload, OwnerService
+from app.modules.owner.service import OwnerService
 
 
 class FakeStorage:
     """Minimal storage facade stand-in recording uploads/deletes.
 
-    ``presigned`` toggles the S3-style presigned-URL path; when False the
-    facade behaves like the local backend (streamed download, no URL).
+    ``content`` is what every stored file holds.
     """
 
-    def __init__(self, presigned: bool = False) -> None:
-        self._presigned = presigned
+    content = b"logo-bytes"
+
+    def __init__(self) -> None:
         self.uploaded: list[str] = []
         self.deleted: list[str] = []
         self._counter = 0
@@ -38,14 +37,8 @@ class FakeStorage:
         self.deleted.append(storage_key)
         return True
 
-    def download_stream(self, storage_key: str) -> Iterator[bytes]:
-        yield b"logo-bytes"
-
-    def presigned_url(self, storage_key: str) -> str | None:
-        return f"https://signed/{storage_key}" if self._presigned else None
-
     def open_file(self, storage_key: str):
-        return io.BytesIO(b"logo-bytes")
+        return io.BytesIO(self.content)
 
 
 def _png_upload() -> tuple[io.BytesIO, str, str]:
@@ -134,29 +127,12 @@ def test_remove_logo_defers_delete_until_commit(db):
     assert storage.deleted == [key]
 
 
-def test_serve_logo_streams_for_local_backend(db):
-    storage = FakeStorage(presigned=False)
-    service = OwnerService(db, storage=storage)
+def test_serve_logo_reads_it_through_the_storage_facade(db):
+    service = OwnerService(db, storage=FakeStorage())
     service.upload_logo(*_png_upload())
     db.commit()
 
-    download = service.serve_logo()
-    assert isinstance(download, LogoDownload)
-    assert download.presigned_url is None
-    assert download.stream is not None
-    assert b"".join(download.stream) == b"logo-bytes"
-
-
-def test_serve_logo_redirects_for_s3_backend(db):
-    storage = FakeStorage(presigned=True)
-    service = OwnerService(db, storage=storage)
-    service.upload_logo(*_png_upload())
-    db.commit()
-
-    download = service.serve_logo()
-    assert download.stream is None
-    assert download.presigned_url is not None
-    assert download.presigned_url.startswith("https://signed/")
+    assert service.serve_logo().content == FakeStorage.content
 
 
 def test_serve_logo_raises_when_no_logo(db):

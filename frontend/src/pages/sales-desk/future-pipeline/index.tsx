@@ -22,6 +22,7 @@ import { Table, type Column } from "@/components/ui/Table";
 import { useDebounce } from "@/hooks/useDebounce";
 import {
     formatDeskMoney,
+    formatEstimate,
     getParkedDeals,
     getProspects,
     resumeDeal,
@@ -42,11 +43,15 @@ const firstNameOf = (name: string) => name.split(" ")[0];
 
 
 
+/** Why a prospect waits; a parked deal shows what it is about. */
+const noteOf = (row: FuturePipelineRow) =>
+    row.kind === "parked" ? row.item.name : row.item.note;
+
 export default function SalesDeskFuturePipelinePage() {
     const navigate = useNavigate();
 
     // ?rep= scopes both the cards and the summary line to one owner, the
-    // same URL-driven mechanism the pipeline workspace uses for ?deal=.
+    // same URL-driven mechanism the pipeline uses for ?deal=.
     const [searchParams] = useSearchParams();
     const repFilter = searchParams.get("rep") ?? undefined;
 
@@ -96,7 +101,7 @@ export default function SalesDeskFuturePipelinePage() {
 
     /**
      * Resume the parked deal at its recorded stage, then follow it into the
-     * pipeline workspace — the same hand-off engaging a prospect makes.
+     * pipeline — the same hand-off engaging a prospect makes.
      */
     const resumeParkedDeal = useCallback(
         async (deal: ParkedDealRow) => {
@@ -104,7 +109,7 @@ export default function SalesDeskFuturePipelinePage() {
             setError(null);
             try {
                 await resumeDeal(deal.id);
-                navigate(`/sales-desk/pipeline/workspace?deal=${deal.id}`);
+                navigate(`/sales-desk/pipeline?deal=${deal.id}`);
             } catch (err) {
                 setError(
                     err instanceof Error ? err.message : "Could not resume that deal."
@@ -135,9 +140,9 @@ export default function SalesDeskFuturePipelinePage() {
                 const query = debouncedSearch.trim().toLowerCase();
                 const searchable = [
                     row.item.company,
-                    row.kind === "prospect" ? row.item.contact : row.item.product,
+                    row.kind === "prospect" ? row.item.contact : "",
                     row.item.owner_name,
-                    row.item.note,
+                    noteOf(row),
                 ];
                 return searchable.some((value) => value.toLowerCase().includes(query));
             }),
@@ -213,23 +218,22 @@ export default function SalesDeskFuturePipelinePage() {
                 className: "w-[130px]",
                 render: (row) => (
                     <span className="font-medium text-sd-ink">
-                        {formatDeskMoney(
-                            row.kind === "parked" ? row.item.value : row.item.estimated_arr,
-                            row.kind === "parked" ? row.item.billing_currency : undefined
-                        )}
+                        {row.kind === "parked"
+                            ? formatDeskMoney(row.item.value, row.item.billing_currency)
+                            : formatEstimate(row.item)}
                     </span>
                 ),
             },
             {
                 key: "note",
-                header: "Why we are waiting",
+                header: "Details",
                 className: "w-[280px]",
                 render: (row) => (
                     <span
                         className="block truncate text-sd-muted"
-                        title={row.item.note}
+                        title={noteOf(row)}
                     >
-                        {row.item.note || "—"}
+                        {noteOf(row) || "—"}
                     </span>
                 ),
             },

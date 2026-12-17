@@ -2,7 +2,8 @@
  * ProductModal
  *
  * Add / edit dialog for a catalogue product, framed like `VendorModal`.
- * Prices are US dollars only; the derived annual figures are the server's.
+ * Edits the US dollar price; a product's kind, category and fixed prices in
+ * other currencies are left as they are.
  * `Dialog` renders nothing while closed, so the form mounts fresh each open.
  */
 
@@ -35,14 +36,14 @@ interface ProductModalProps {
 const toFormValues = (product?: Product | null): ProductFormData => ({
     name: product?.name ?? "",
     description: product?.description ?? "",
-    usdPerSeatMonth: product?.usd_per_seat_month ?? "",
+    usdPrice: product?.usd_price ?? "",
 });
 
 const FIELD_ALIASES: Record<string, keyof ProductFormData> = {
     name: "name",
     description: "description",
-    usdPerSeatMonth: "usdPerSeatMonth",
-    usd_per_seat_month: "usdPerSeatMonth",
+    usdPrice: "usdPrice",
+    usd_price: "usdPrice",
 };
 
 const renderFieldError = (message?: string) =>
@@ -106,7 +107,7 @@ function ProductForm({
             const payload = {
                 name: data.name.trim(),
                 description: data.description.trim() || null,
-                usdPerSeatMonth: data.usdPerSeatMonth.trim(),
+                usdPrice: data.usdPrice.trim(),
             };
             if (product) {
                 if (version === null) throw new Error("Product version missing");
@@ -180,10 +181,13 @@ function ProductForm({
 
                     <div>
                         <label className="block text-sm font-semibold text-gray-900 mb-2">
-                            Monthly price per seat (USD) <span className="text-red-500">*</span>
+                            {product?.kind === "service"
+                                ? "Price per unit (USD)"
+                                : "Monthly price per seat (USD)"}{" "}
+                            <span className="text-red-500">*</span>
                         </label>
                         <Controller
-                            name="usdPerSeatMonth"
+                            name="usdPrice"
                             control={control}
                             render={({ field }) => (
                                 <>
@@ -191,9 +195,9 @@ function ProductForm({
                                         {...field}
                                         inputMode="decimal"
                                         placeholder="0.00"
-                                        error={errors.usdPerSeatMonth?.message}
+                                        error={errors.usdPrice?.message}
                                     />
-                                    {renderFieldError(errors.usdPerSeatMonth?.message)}
+                                    {renderFieldError(errors.usdPrice?.message)}
                                 </>
                             )}
                         />

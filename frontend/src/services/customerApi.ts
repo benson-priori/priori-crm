@@ -5,7 +5,7 @@ import type { CustomerStatement, PaginatedApiResponse } from "@/lib/types";
 
 // Response contracts (generated from the FastAPI OpenAPI schema).
 export type Customer = Schema<"CustomerResponse">;
-export type CustomerSummary = Schema<"CustomerSummary">;
+export type CustomerSummary = Schema<"CustomerListItem">;
 export type StatusCounts = Schema<"CustomerStatusCounts">;
 export type DeleteCheckResult = Schema<"CustomerDeleteCheckResponse">;
 export type DeleteResult = Schema<"CustomerDeleteResponse">;
@@ -31,13 +31,14 @@ export interface CustomerDetailInvoice {
   invoice_number: string;
   amount: number;
   balance: number;
+  currency: string;
   status: string;
   date: string;
 }
 
 export interface CustomerDetail {
   customer: Customer;
-  financial_summary: Schema<"FinancialSummary">;
+  financial_summaries: Schema<"FinancialSummary">[];
   recent_invoices: CustomerDetailInvoice[];
   statement: CustomerStatement | null;
 }

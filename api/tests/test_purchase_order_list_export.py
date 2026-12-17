@@ -103,12 +103,12 @@ def _seed_one_per_status(db, vendor) -> dict[str, PurchaseOrder]:
             reference="PO-000002",
             status=PurchaseOrderStatus.SENT,
         ),
-        "paid": _po(
+        "approved": _po(
             db,
             vendor,
             number=f"PO-{today}-003",
             reference="PO-000003",
-            status=PurchaseOrderStatus.PAID,
+            status=PurchaseOrderStatus.APPROVED,
         ),
     }
 
@@ -147,7 +147,7 @@ def test_list_filters_by_status(db):
 
 
 def test_list_returns_all_statuses(db):
-    """Every lifecycle status (draft/sent/paid) appears in the default list."""
+    """Every lifecycle status (draft/approved/sent) appears in the default list."""
     service = PurchaseOrderService(db)
     vendor = _vendor(db)
     seeded = _seed_one_per_status(db, vendor)
@@ -158,7 +158,7 @@ def test_list_returns_all_statuses(db):
     ids = {item.id for item in result.items}
     assert seeded["draft"].id in ids
     assert seeded["sent"].id in ids
-    assert seeded["paid"].id in ids
+    assert seeded["approved"].id in ids
 
 
 def test_list_filters_by_vendor(db):
@@ -355,45 +355,8 @@ def test_status_counts_cover_full_lifecycle(db):
     counts = service.get_status_counts()
     assert counts.draft == 1
     assert counts.sent == 1
-    assert counts.paid == 1
+    assert counts.approved == 1
     assert counts.all == 3  # every status is counted
-
-
-def test_status_counts_includes_paid_bucket(db):
-    """PAID POs appear in both the ``paid`` bucket and the ``all`` total.
-
-    Finding 2: PurchaseOrderStatusCounts was missing a ``paid`` field, so
-    PAID POs were counted in ``all`` but appeared in no named bucket.
-    """
-    service = PurchaseOrderService(db)
-    vendor = _vendor(db)
-    today = date.today().strftime("%Y%m%d")
-    _po(
-        db,
-        vendor,
-        number=f"PO-{today}-010",
-        reference="PO-000010",
-        status=PurchaseOrderStatus.DRAFT,
-    )
-    _po(
-        db,
-        vendor,
-        number=f"PO-{today}-011",
-        reference="PO-000011",
-        status=PurchaseOrderStatus.PAID,
-    )
-    _po(
-        db,
-        vendor,
-        number=f"PO-{today}-012",
-        reference="PO-000012",
-        status=PurchaseOrderStatus.PAID,
-    )
-
-    counts = service.get_status_counts()
-    assert counts.paid == 2, "PAID POs must appear in the paid bucket"
-    assert counts.draft == 1
-    assert counts.all == 3, "PAID POs must be included in the all total"
 
 
 def test_status_counts_uses_single_query(db):
@@ -416,7 +379,7 @@ def test_export_loads_line_items(db):
     _po(db, vendor, number=f"PO-{today}-001", reference="PO-000001")
     _po(db, vendor, number=f"PO-{today}-002", reference="PO-000002")
 
-    rows = service.list_for_export(PurchaseOrderFilterParams(), include_line_items=True)
+    rows = service.list_for_export(PurchaseOrderFilterParams())
     assert len(rows) == 2
     for row in rows:
         assert isinstance(row, PurchaseOrder)
@@ -463,7 +426,7 @@ def test_export_workbook_renders_filtered_rows(db):
     today = date.today().strftime("%Y%m%d")
     _po(db, vendor, number=f"PO-{today}-001", reference="PO-000001")
 
-    rows = service.list_for_export(PurchaseOrderFilterParams(), include_line_items=True)
+    rows = service.list_for_export(PurchaseOrderFilterParams())
     xlsx = ExcelExporter().export_purchase_orders(rows, include_line_items=True)
     assert isinstance(xlsx, bytes)
     # XLSX is a zip archive — starts with the PK signature.

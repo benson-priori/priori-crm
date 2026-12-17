@@ -29,15 +29,11 @@ class _FakeVendor:
 
 def _service_with(vendor: _FakeVendor) -> VendorService:
     db = MagicMock()
+    # No expenses: nothing is owed, in no other currency.
+    db.execute.return_value = []
+    db.scalars.return_value = []
     svc = VendorService(db)
     svc._get_vendor_or_404 = MagicMock(return_value=vendor)  # type: ignore[method-assign]
-    # No expense/bill data — payables computation returns safe zeros.
-    svc._compute_payables_for_vendor = MagicMock(  # type: ignore[method-assign]
-        return_value={
-            "total_unpaid": Decimal("0.00"),
-            "overdue_total": Decimal("0.00"),
-        }
-    )
     return svc
 
 
@@ -58,3 +54,5 @@ class TestVendorDetail:
         assert result.payables == Decimal("0.00")
         assert result.total_unpaid == Decimal("0.00")
         assert result.overdue_total == Decimal("0.00")
+        assert result.balances == []
+        assert result.statement_currencies == ["KES"]

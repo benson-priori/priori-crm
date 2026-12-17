@@ -1,6 +1,6 @@
 """Integration regressions for date-aware duplication and quote conversion."""
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from itertools import count
 
@@ -247,7 +247,8 @@ def test_invoice_duplicate_recalculates_and_preserves_explicit_document_vat(db):
     assert duplicate.tax_total == Decimal("14.40")
     assert duplicate.total_due == Decimal("104.40")
     assert duplicate.total_due != source.total_due
-    assert duplicate.rfq_number == "SOURCE-RFQ"
+    # The customer's reference belongs to the original order.
+    assert duplicate.rfq_number is None
 
 
 def test_invoice_duplicate_rejects_historical_8_percent_on_current_tax_point(db):
@@ -285,7 +286,8 @@ def test_expense_duplicate_recalculates_and_revalidates_vendor(db):
     db.flush()
 
     duplicate = ExpenseService(db).duplicate(source.id)
-    assert duplicate.status == ExpenseStatus.PENDING
+    # Nothing is paid on the copy; the date is fixed only inside the services.
+    assert duplicate.position(CURRENT_DATE)[0] == ExpenseStatus.PENDING
     assert duplicate.expense_date == CURRENT_DATE
     assert duplicate.subtotal == Decimal("100.00")
     assert duplicate.tax_total == Decimal("16.00")
@@ -309,7 +311,7 @@ def test_expense_duplicate_rejects_historical_8_percent_on_current_tax_point(db)
         ExpenseService(db).duplicate(source.id)
 
 
-def test_quote_conversion_recalculates_document_vat_and_preserves_due_date(db):
+def test_quote_conversion_recalculates_document_vat_and_uses_customer_terms(db):
     customer = _customer(db, "QuoteDocVat")
     quote = _quote(db, customer, "DOC", document_vat=True)
 
@@ -317,7 +319,8 @@ def test_quote_conversion_recalculates_document_vat_and_preserves_due_date(db):
     invoice = db.get(Invoice, result["invoice_id"])
 
     assert invoice.transaction_date == CURRENT_DATE
-    assert invoice.due_date == quote.due_date
+    # No terms on the customer, so the organisation's 30 days from today.
+    assert invoice.due_date == CURRENT_DATE + timedelta(days=30)
     assert invoice.vat_enabled is True
     assert invoice.vat_rate == Decimal("0.1600")
     assert invoice.subtotal == Decimal("100.00")
@@ -344,18 +347,17 @@ def test_quote_conversion_recalculates_line_vat_and_preserves_currency(db):
     assert invoice.line_items[0].tax_amount == Decimal("14.40")
 
 
-def test_quote_conversion_rejects_a_due_date_before_the_invoice_date(db):
+def test_an_approved_quote_converts_after_its_valid_until_date(db):
     customer = _customer(db, "QuotePastDue")
     quote = _quote(db, customer, "PAST-DUE")
     quote.transaction_date = date(2026, 1, 1)
     quote.due_date = date(2026, 1, 14)
     db.flush()
 
-    with pytest.raises(BadRequestException, match="before the new invoice date"):
-        QuoteService(db).convert_to_invoice(quote.id)
+    result = QuoteService(db).convert_to_invoice(quote.id)
 
-    assert quote.status == QuoteStatus.APPROVED
-    assert quote.related_invoice_id is None
+    assert db.get(Invoice, result["invoice_id"]).transaction_date == CURRENT_DATE
+    assert quote.status == QuoteStatus.INVOICED
 
 
 def test_quote_conversion_rejects_expired_petroleum_vat_8(db):

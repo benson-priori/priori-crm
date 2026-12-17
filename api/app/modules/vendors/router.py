@@ -11,13 +11,34 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import StreamingResponse
 
-from app.common.dependencies import VendorServiceDep, require_role
+from app.common.dependencies import (
+    VendorServiceDep,
+    require_privileged,
+    require_role,
+)
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentSendRequest,
+    DocumentSendResponse,
+)
+from app.common.downloads import (
+    XLSX_MEDIA_TYPE,
+    file_download,
+    pdf_download,
+    safe_filename_token,
+)
 from app.common.export_limiter import run_export
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.common.statement import default_statement_period
-from app.constants.enums import UserRole
+from app.common.statement import resolve_statement_period
+from app.common.statement_api import (
+    PeriodEndParam,
+    PeriodStartParam,
+    StatementCurrencyParam,
+    StatementRangeParam,
+)
+from app.constants.enums import PurchaseCategory, UserRole
 from app.lib.config import settings
 from app.modules.vendors.schemas import (
     ContactSearchResponse,
@@ -35,8 +56,6 @@ from app.modules.vendors.schemas import (
     VendorTransactionSummary,
     VendorUpdate,
 )
-
-_XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +81,7 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
             "description": "Validation failed (e.g. blank vendor name, invalid email)"
         },
         404: {"description": "Linked contact not found (when contactId is supplied)"},
-        409: {"description": "A vendor with this email already exists"},
+        409: {"description": "A vendor with this name or email already exists"},
     },
 )
 def create_vendor(
@@ -101,7 +120,10 @@ def list_vendors(
         str | None,
         Query(
             alias="status",
-            description="Filter by status: 'active' | 'inactive'. Omit for all.",
+            description=(
+                "Filter: all, active, inactive, owing (an unpaid expense) or "
+                "overdue (an overdue expense)"
+            ),
         ),
     ] = None,
     search: Annotated[
@@ -113,6 +135,7 @@ def list_vendors(
             )
         ),
     ] = None,
+    category: Annotated[PurchaseCategory | None, Query()] = None,
     with_total: Annotated[
         bool,
         Query(
@@ -123,7 +146,7 @@ def list_vendors(
 ) -> PaginatedResponse[VendorSummary]:
     """List vendors with pagination, status filtering, and search."""
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
-    filters = VendorFilterParams(status=status_filter, search=search)
+    filters = VendorFilterParams(status=status_filter, search=search, category=category)
     return service.list_vendors(params, filters)
 
 
@@ -135,7 +158,7 @@ def list_vendors(
     response_model=VendorStatusCounts,
     summary="Get vendor status counts",
     description=(
-        "Returns counts for each filter tab: All, Active, Inactive. "
+        "Returns counts for each filter tab: all, active, inactive, owing, overdue. "
         "Used to render the live-updating counts in the tab bar"
     ),
     responses={
@@ -257,13 +280,13 @@ def get_vendor(
     summary="Update vendor",
     description=(
         "Partial update — only supplied fields are written. "
-        "Pass X-Expected-Version header for optimistic locking."
+        "The currency is locked after the first purchase order or expense."
     ),
     responses={
         200: {"description": "Vendor updated successfully"},
         400: {"description": "Validation failed"},
         404: {"description": "Vendor not found"},
-        409: {"description": "Version conflict or duplicate email"},
+        409: {"description": "Version conflict, or name or email in use"},
     },
 )
 def update_vendor(
@@ -298,13 +321,13 @@ def update_vendor(
     summary="Delete vendor",
     description=(
         "Permanently delete a vendor. "
-        "Blocked if the vendor has any open (pending or overdue) transactions — "
+        "Blocked once it has any purchase order or expense: deactivate it then. "
         "The caller should show the Delete Confirmation modal "
         "before calling this endpoint."
     ),
     responses={
         200: {"description": "Vendor deleted successfully"},
-        400: {"description": "Vendor has open transactions — deletion blocked"},
+        400: {"description": "Vendor has purchase orders or expenses"},
         403: {"description": "Insufficient role to delete vendors"},
         404: {"description": "Vendor not found"},
     },
@@ -385,7 +408,7 @@ def deactivate_vendor(
     summary="Get vendor transaction list",
     description=(
         "Paginated list of the vendor's transactions — expenses and purchase "
-        "orders (and bills once that module lands) — in one source-tagged "
+        "orders — in one source-tagged "
         "list. Each row carries transaction_type ('expense' | "
         "'purchase_order') plus computed days_overdue and status_display "
         "fields. Purchase orders are non-payable commitments and report a "
@@ -407,7 +430,8 @@ def get_vendor_transactions(
             alias="status",
             description=(
                 "Filter by transaction status. Payable: 'paid' | 'pending' | "
-                "'overdue'. Purchase order: 'draft' | 'sent' | 'billed' | "
+                "'partial' | 'overdue'. Purchase order: 'draft' | 'pending' | "
+                "'approved' | 'sent' | 'partial' | 'received'. Either: "
                 "'canceled'. Omit for all."
             ),
         ),
@@ -471,7 +495,9 @@ def _card_period(
     period_start: date | None, period_end: date | None
 ) -> tuple[date, date]:
     """Resolve the card date filter, defaulting to the last 12 months."""
-    return default_statement_period(period_start, period_end)
+    return resolve_statement_period(
+        None, period_start, period_end, first_activity=lambda end: end
+    )
 
 
 @router.get(
@@ -480,7 +506,8 @@ def _card_period(
     summary="Total POs card",
     description=(
         "Aggregate + paginated list of the vendor's purchase orders in the "
-        "period (DRAFT excluded), each row tagged paid/pending."
+        "period, from approval on. They take no payments: paid_total is what has "
+        "been billed and pending_total what has not."
     ),
     responses={
         200: {"description": "PO card"},
@@ -505,7 +532,7 @@ def get_vendor_po_card(
     summary="Total Payments card",
     description=(
         "Aggregate + paginated list of all payments made to the vendor in the "
-        "period — PO payments and expense payments combined. Every row is paid."
+        "period, on its expenses. Every row is paid."
     ),
     responses={
         200: {"description": "Payments card"},
@@ -567,7 +594,7 @@ async def _card_excel(
     filename = f"{stem}_{reporting_date().strftime('%Y%m%d')}.xlsx"
     return StreamingResponse(
         io.BytesIO(xlsx),
-        media_type=_XLSX_MEDIA_TYPE,
+        media_type=XLSX_MEDIA_TYPE,
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',
             "X-Truncated": "true" if truncated else "false",
@@ -599,7 +626,7 @@ async def _card_pdf(
     summary="Export a vendor card to Excel",
     description="Export a detail card (purchase-orders | payments | bills) as .xlsx.",
     responses={
-        200: {"description": "Excel file", "content": {_XLSX_MEDIA_TYPE: {}}},
+        200: {"description": "Excel file", "content": {XLSX_MEDIA_TYPE: {}}},
         404: {"description": "Vendor not found"},
     },
 )
@@ -641,67 +668,38 @@ async def export_vendor_card_pdf(
 
 @router.get(
     "/{vendor_id}/statement",
-    response_model=VendorStatement,
     summary="Generate vendor statement",
     description=(
-        "Generates a statement of account for a period. "
-        "If period_start / period_end are omitted, defaults to the last "
-        "12 months, mirroring the customer statement endpoint."
+        "Statement of account for a period (the last 12 months by default): "
+        "every expense and payment with a running balance, the expenses still "
+        "unpaid on the last day, their ageing, and whether the two agree. "
+        "Purchase orders are commitments and never appear. It is in the vendor's "
+        "own currency, or in `currency` for expenses from before they had one."
     ),
-    responses={
-        200: {"description": "Vendor statement"},
-        404: {"description": "Vendor not found"},
-    },
+    responses={404: {"description": "Vendor not found"}},
 )
 def get_vendor_statement(
     vendor_id: UUID,
     service: VendorServiceDep,
-    period_start: Annotated[
-        date | None,
-        Query(
-            alias="period_start",
-            description="Start date for the statement period",
-        ),
-    ] = None,
-    period_end: Annotated[
-        date | None,
-        Query(
-            alias="period_end",
-            description="End date for the statement period",
-        ),
-    ] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> VendorStatement:
-    """Generate a vendor statement, defaulting to the last 12 months."""
-    period_start, period_end = default_statement_period(period_start, period_end)
-    return service.generate_statement(
-        vendor_id=vendor_id,
-        period_start=period_start,
-        period_end=period_end,
+    """Generate a vendor statement."""
+    statement: VendorStatement = service.generate_statement(
+        vendor_id, period_start, period_end, range_preset, currency
     )
-
-
-def _safe_filename_token(value: str) -> str:
-    """Reduce free text to a safe Content-Disposition filename token."""
-    import re
-
-    token = re.sub(r"[^A-Za-z0-9_-]+", "_", value).strip("_")
-    return token or "vendor"
-
-
-def _statement_display_name(statement: VendorStatement) -> str:
-    """Resolve the vendor display name used in statement export filenames."""
-    vendor = statement.vendor
-    return vendor.vendor_name or vendor.email or str(vendor.id)
+    return statement
 
 
 @router.get(
     "/{vendor_id}/statement/pdf",
     summary="Download vendor statement as PDF",
     description=(
-        "Generate and stream the vendor statement-of-accounts PDF for a date "
-        "range (defaults to the last 12 months). Renders the same ledger data "
-        "as the Statement tab: owner branding header, account summary and "
-        "chronological transactions with a running balance."
+        "The statement as an A4 document with the organisation's current "
+        "branding. Same parameters as the statement; the file is named "
+        "after the statement number."
     ),
     responses={
         200: {"description": "PDF file", "content": {"application/pdf": {}}},
@@ -712,73 +710,112 @@ def _statement_display_name(statement: VendorStatement) -> str:
 async def download_vendor_statement_pdf(
     vendor_id: UUID,
     service: VendorServiceDep,
-    period_start: Annotated[
-        date | None,
-        Query(alias="period_start", description="Start date for the statement period"),
-    ] = None,
-    period_end: Annotated[
-        date | None,
-        Query(alias="period_end", description="End date for the statement period"),
-    ] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
-    """Download a vendor statement PDF, defaulting to the last 12 months."""
-    period_start, period_end = default_statement_period(period_start, period_end)
-
     pdf_data, statement = await run_export(
-        service.generate_statement_pdf, vendor_id, period_start, period_end
+        service.generate_statement_pdf,
+        vendor_id,
+        period_start,
+        period_end,
+        range_preset,
+        currency,
+    )
+    return pdf_download(pdf_data, statement.statement_number)
+
+
+@router.get(
+    "/{vendor_id}/statement/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The statement email that would be sent, to check first",
+    responses={404: {"description": "Vendor not found"}},
+    dependencies=[Depends(require_privileged())],
+)
+def get_vendor_statement_email_draft(
+    vendor_id: UUID,
+    service: VendorServiceDep,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
+) -> DocumentEmailDraft:
+    return service.statement_email_draft(
+        vendor_id, period_start, period_end, range_preset, currency
     )
 
-    display_name = _statement_display_name(statement)
-    filename = (
-        f"VendorStatement_{_safe_filename_token(display_name)}_"
-        f"{period_start.isoformat()}_to_{period_end.isoformat()}.pdf"
+
+@router.post(
+    "/{vendor_id}/statement/send",
+    response_model=DocumentSendResponse,
+    summary="Email the statement to the vendor",
+    description=(
+        "Sends the statement as a PDF, for the same parameters as the "
+        "statement. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
+    responses={
+        400: {"description": "No email address, or not a valid one"},
+        404: {"description": "Vendor not found"},
+        429: {"description": "Too many emails in the last hour"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def send_vendor_statement(
+    vendor_id: UUID,
+    service: VendorServiceDep,
+    body: DocumentSendRequest | None = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
+) -> DocumentSendResponse:
+    sent = service.send_statement(
+        vendor_id,
+        body or DocumentSendRequest(),
+        period_start,
+        period_end,
+        range_preset,
+        currency,
     )
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
-    )
+    return DocumentSendResponse(**sent.result("Statement"))
 
 
 @router.get(
     "/{vendor_id}/statement/excel",
     summary="Export vendor statement to Excel",
     description=(
-        "Export the vendor statement-of-accounts for a date range "
-        "(defaults to the last 12 months) as an .xlsx workbook: period and "
-        "account summary block plus one row per ledger transaction."
+        "The statement as an .xlsx workbook: summary, account activity and "
+        "unpaid bills. Same parameters as the statement."
     ),
     responses={
-        200: {"description": "Excel file", "content": {_XLSX_MEDIA_TYPE: {}}},
+        200: {"description": "Excel file", "content": {XLSX_MEDIA_TYPE: {}}},
         404: {"description": "Vendor not found"},
     },
 )
 async def export_vendor_statement_excel(
     vendor_id: UUID,
     service: VendorServiceDep,
-    period_start: Annotated[
-        date | None,
-        Query(alias="period_start", description="Start date for the statement period"),
-    ] = None,
-    period_end: Annotated[
-        date | None,
-        Query(alias="period_end", description="End date for the statement period"),
-    ] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
-    """Export a vendor statement workbook, defaulting to the last 12 months."""
-    period_start, period_end = default_statement_period(period_start, period_end)
-
     xlsx_bytes, statement = await run_export(
-        service.generate_statement_excel, vendor_id, period_start, period_end
+        service.generate_statement_excel,
+        vendor_id,
+        period_start,
+        period_end,
+        range_preset,
+        currency,
     )
-
-    display_name = _statement_display_name(statement)
-    filename = (
-        f"VendorStatement_{_safe_filename_token(display_name)}_"
-        f"{period_start.isoformat()}_to_{period_end.isoformat()}.xlsx"
-    )
-    return StreamingResponse(
-        io.BytesIO(xlsx_bytes),
-        media_type=_XLSX_MEDIA_TYPE,
-        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    account = safe_filename_token(statement.vendor.vendor_code or "", "vendor")
+    if statement.other_currency:
+        account += f"_{statement.other_currency}"
+    return file_download(
+        xlsx_bytes,
+        f"VendorStatement_{account}_{statement.period_start}"
+        f"_to_{statement.period_end}.xlsx",
+        XLSX_MEDIA_TYPE,
     )

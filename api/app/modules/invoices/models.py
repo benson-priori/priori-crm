@@ -1,9 +1,11 @@
 import uuid
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 
 from sqlalchemy import (
     CheckConstraint,
+    ColumnElement,
     Date,
     DateTime,
     ForeignKey,
@@ -14,15 +16,23 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    func,
+    select,
     text,
 )
 from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
+from app.common.currencies import currency_check
 from app.common.database import Base
-from app.common.financial import get_tax_rate
-from app.common.reporting_time import calculate_days_overdue, check_is_overdue
+from app.common.email_outbox import EmailedDocument, email_status_of
+from app.common.exchange_rate import HasExchangeRate, exchange_rate_check
+from app.common.financial import calculate_discount, get_tax_rate
+from app.common.payment_status import payment_status, payment_status_case
+from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
+from app.common.voiding import Voidable, void_check
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -31,11 +41,15 @@ from app.constants.enums import (
 )
 
 
-class Invoice(TenantScoped, Base):
+class Invoice(HasExchangeRate, TenantScoped, Base):
     """
     Invoice entity with financial calculations and state machine.
 
-    Lifecycle: DRAFT → SENT → (PARTIAL →) PAID | OVERDUE | CANCELED
+    Stored lifecycle (``stored_status``): DRAFT → SENT → CANCELED.
+    ``status`` is what the invoice shows as: a SENT invoice is PAID, OVERDUE,
+    PARTIAL or SENT depending on its balance and due date (handoff §4). It is
+    derived on every read, in Python and in SQL alike, so no job has to keep
+    it up to date.
 
     Financial Formula:
         subtotal = SUM(line_items.line_total)
@@ -50,7 +64,7 @@ class Invoice(TenantScoped, Base):
     __table_args__ = (
         # Check constraints for data integrity
         CheckConstraint(
-            "status IN ('draft', 'sent', 'partial', 'paid', 'overdue', 'canceled')",
+            "status IN ('draft', 'sent', 'canceled')",
             name="ck_invoices_valid_status",
         ),
         CheckConstraint(
@@ -75,7 +89,7 @@ class Invoice(TenantScoped, Base):
         # amount_paid) is allowed to go negative to represent a credit owed
         # back. See migration a6b7c8d9e0f1.
         CheckConstraint(
-            "currency IN ('KES', 'USD')",
+            currency_check(),
             name="ck_invoices_valid_currency",
         ),
         CheckConstraint(
@@ -92,6 +106,7 @@ class Invoice(TenantScoped, Base):
             "vat_enabled = false OR vat_rate IS NOT NULL",
             name="ck_invoices_vat_rate_present_when_enabled",
         ),
+        exchange_rate_check("invoices"),
         # Indexes for common queries
         Index("ix_invoices_customer_status", "customer_id", "status"),
         Index("ix_invoices_status_due_date", "status", "due_date"),
@@ -115,6 +130,7 @@ class Invoice(TenantScoped, Base):
         default=uuid.uuid4,
         server_default=text("gen_random_uuid()"),
     )
+    email_status: Mapped[str | None] = email_status_of(EmailedDocument.INVOICE, id)
 
     # Invoice Identification
     invoice_number: Mapped[str] = mapped_column(
@@ -155,13 +171,14 @@ class Invoice(TenantScoped, Base):
     )
 
     # Status & Currency
-    status: Mapped[str] = mapped_column(
+    stored_status: Mapped[str] = mapped_column(
+        "status",
         String(20),
         nullable=False,
         default=InvoiceStatus.DRAFT,
         server_default=text("'draft'"),
         index=True,
-        comment="Current invoice status",
+        comment="draft | sent | canceled; paid, partial and overdue are derived",
     )
 
     currency: Mapped[str] = mapped_column(
@@ -297,6 +314,18 @@ class Invoice(TenantScoped, Base):
         comment="When invoice was fully paid",
     )
 
+    canceled_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When invoice was cancelled (NULL if before this was recorded)",
+    )
+
+    overdue_notified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="When the nightly overdue email covered this invoice",
+    )
+
     # Audit Fields
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -337,7 +366,8 @@ class Invoice(TenantScoped, Base):
         lazy="selectin",
     )
 
-    payments = relationship(
+    #: Every payment, the voided ones included: see payments, voided_payments.
+    payment_records = relationship(
         "Payment",
         back_populates="invoice",
         cascade="all, delete-orphan",
@@ -345,49 +375,140 @@ class Invoice(TenantScoped, Base):
         lazy="selectin",
     )
 
+    # The quote this invoice was converted from, if any (the link is stored
+    # on the quote).
+    source_quote = relationship(
+        "Quote",
+        foreign_keys="Quote.related_invoice_id",
+        uselist=False,
+        viewonly=True,
+        lazy="selectin",
+    )
+
+    # Derived status
+
+    @hybrid_property
+    def status(self) -> InvoiceStatus:
+        """Status today; usable in queries, filters and constructors."""
+        return self._derive_status(
+            self.amount_paid or Decimal("0"), self.balance_due, reporting_date()
+        )
+
+    @status.inplace.setter
+    def _set_status(self, value: InvoiceStatus | str) -> None:
+        """Store the lifecycle status behind ``value`` (see InvoiceStatus)."""
+        self.stored_status = InvoiceStatus(value).stored
+
+    @status.inplace.expression
+    @classmethod
+    def _status_expression(cls) -> ColumnElement[str]:
+        return cls._status_case(cls.amount_paid, cls.balance_due, reporting_date())
+
+    @hybrid_property
+    def is_posted(self) -> bool:
+        """Issued and not cancelled: counts in balances and reports."""
+        return self.stored_status == InvoiceStatus.SENT
+
+    def _derive_status(
+        self, paid: Decimal, balance: Decimal | None, as_of: date
+    ) -> InvoiceStatus:
+        """First rule that matches, handoff §4. Keep in step with _status_case."""
+        stored = InvoiceStatus(self.stored_status or InvoiceStatus.DRAFT)
+        if stored != InvoiceStatus.SENT:
+            return stored
+        return payment_status(
+            InvoiceStatus.SENT,
+            paid=paid,
+            balance=balance,
+            due_date=self.due_date,
+            as_of=as_of,
+        )
+
+    @classmethod
+    def _status_case(cls, paid: Any, balance: Any, as_of: date) -> ColumnElement[str]:
+        """SQL twin of _derive_status."""
+        return payment_status_case(
+            cls.stored_status,
+            InvoiceStatus.SENT,
+            paid=paid,
+            balance=balance,
+            due_date=cls.due_date,
+            as_of=as_of,
+        )
+
+    @classmethod
+    def as_of_columns(cls, as_of: date | None) -> tuple[Any, Any]:
+        """``(status, balance)`` SQL expressions on a past date.
+
+        The balance counts only payments dated on or before ``as_of``, so a
+        period-end view stays the same whatever is paid later. ``None`` means
+        today, answered from the running totals on the invoice.
+        """
+        if as_of is None:
+            return cls.status, cls.balance_due
+        paid = (
+            select(func.coalesce(func.sum(Payment.amount), 0))
+            .where(
+                Payment.invoice_id == cls.id,
+                Payment.counts,
+                Payment.payment_date <= as_of,
+            )
+            .correlate(cls)
+            .scalar_subquery()
+        )
+        balance = cls.total_due - paid
+        return cls._status_case(paid, balance, as_of), balance
+
     # Properties
     @property
     def is_editable(self) -> bool:
-        """Check if invoice can be edited."""
-        return self.status == InvoiceStatus.DRAFT
+        """Editable until it is cancelled or has a payment (handoff §4)."""
+        return self.stored_status != InvoiceStatus.CANCELED and not self.has_payments
+
+    @property
+    def payments(self) -> "list[Payment]":
+        """The payments that count, newest first."""
+        return [payment for payment in self.payment_records if payment.counts]
+
+    @property
+    def voided_payments(self) -> "list[Payment]":
+        """Payments recorded by mistake. They are only shown, never counted."""
+        return [payment for payment in self.payment_records if not payment.counts]
+
+    @property
+    def has_payments(self) -> bool:
+        """Whether any payment is recorded (a payment is always positive)."""
+        return (self.amount_paid or Decimal("0")) > 0
+
+    @property
+    def quote_id(self) -> uuid.UUID | None:
+        """The quote this invoice was converted from."""
+        return self.source_quote.id if self.source_quote else None
 
     @property
     def is_paid(self) -> bool:
         """Check if invoice is fully paid."""
-        return self.status == InvoiceStatus.PAID or self.balance_due <= 0
+        return self.status == InvoiceStatus.PAID
 
     @property
     def is_overdue(self) -> bool:
-        """Check if invoice is past due date (centralized predicate)."""
-
-        # is_paid also covers balance_due <= 0, which the status-only predicate
-        # cannot see, so keep it as an additional guard.
-        return not self.is_paid and check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={InvoiceStatus.PAID, InvoiceStatus.CANCELED},
-        )
+        """Check if invoice is past due date with a balance."""
+        return self.status == InvoiceStatus.OVERDUE
 
     @property
     def days_overdue(self) -> int:
         """Calculate days overdue (0 if not overdue)."""
-
-        if not self.is_overdue:
-            return 0
-        return calculate_days_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={InvoiceStatus.PAID, InvoiceStatus.CANCELED},
-        )
+        return (reporting_date() - self.due_date).days if self.is_overdue else 0
 
     @property
     def discount_value(self) -> Decimal:
         """Calculate actual discount value."""
-        if self.discount_type == DiscountType.AMOUNT and self.discount_amount:
-            return self.discount_amount
-        elif self.discount_type == DiscountType.PERCENTAGE and self.discount_percentage:
-            return self.subtotal * (self.discount_percentage / Decimal("100"))
-        return Decimal("0.00")
+        return calculate_discount(
+            self.subtotal,
+            DiscountType(self.discount_type) if self.discount_type else None,
+            self.discount_amount,
+            self.discount_percentage,
+        )
 
     def __repr__(self) -> str:
         """String representation for debugging."""
@@ -560,11 +681,15 @@ class InvoiceLineItem(TenantScoped, Base):
         )
 
 
-class Payment(TenantScoped, Base):
+class Payment(Voidable, TenantScoped, Base):
     """
     Payment record against an invoice.
 
     Multiple payments can be applied to a single invoice (partial payments).
+
+    A payment recorded by mistake is voided, not deleted. It stays in the
+    history with the reason and counts nowhere, in any period: whatever adds
+    payments up filters on ``counts``.
     """
 
     __tablename__ = "payments"
@@ -574,8 +699,13 @@ class Payment(TenantScoped, Base):
             "amount > 0",
             name="ck_payments_amount_positive",
         ),
+        void_check("payments"),
         Index("ix_payments_invoice_id", "invoice_id"),
         Index("ix_payments_payment_date", "payment_date"),
+        # Receipt numbers are unique within an organisation
+        UniqueConstraint(
+            "owner_profile_id", "payment_number", name="uq_payments_payment_number"
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(
@@ -589,6 +719,12 @@ class Payment(TenantScoped, Base):
         UUID(as_uuid=True),
         ForeignKey("invoices.id", ondelete="CASCADE"),
         nullable=False,
+    )
+
+    payment_number: Mapped[str | None] = mapped_column(
+        String(50),
+        nullable=True,
+        comment="System-generated payment number (e.g. PMT-0001)",
     )
 
     amount: Mapped[Decimal] = mapped_column(
@@ -635,7 +771,7 @@ class Payment(TenantScoped, Base):
     )
 
     # Relationships
-    invoice = relationship("Invoice", back_populates="payments")
+    invoice = relationship("Invoice", back_populates="payment_records")
 
     def __repr__(self) -> str:
         return (

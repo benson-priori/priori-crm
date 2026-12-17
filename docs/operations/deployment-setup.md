@@ -461,7 +461,7 @@ Merge to `develop` (or push any commit to it). Then watch:
 gh run watch -R benson-priori/priori-crm
 ```
 
-The run is: `api-ci`, `ui-ci`, `security` in parallel → `deploy`.
+The run is: `api-ci`, `web-ci`, `security` in parallel → `deploy`.
 
 ### 1.7 Verify staging
 
@@ -705,7 +705,9 @@ If you do use `EnvironmentFile=` anyway, verify what systemd actually parsed:
 systemctl show priori-api --property=Environment | tr ' ' '\n' | grep -E 'ENVIRONMENT|API_V1_PREFIX'
 ```
 
-nginx: change the SPA root to the symlink, leave the `/api` proxy as it is.
+nginx: change the SPA root to the symlink, leave the `/api` proxy as it is. The
+`location /` block now carries the app's security headers too: take it from
+`deploy/nginx-site.conf`, in the order of [deployment.md §5.5](deployment.md).
 
 ```nginx
 root /srv/priori/current/frontend/dist;

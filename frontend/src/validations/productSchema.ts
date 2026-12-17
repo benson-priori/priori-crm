@@ -9,7 +9,7 @@ export const productSchema = z.object({
     .max(120, "Name must be at most 120 characters"),
   description: z.string().max(500, "Description must be at most 500 characters"),
   // Kept as text so the amount is never turned into a float.
-  usdPerSeatMonth: z
+  usdPrice: z
     .string()
     .trim()
     .regex(/^\d{1,10}(\.\d{1,2})?$/, "Enter an amount with at most 2 decimals")

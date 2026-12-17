@@ -1,5 +1,8 @@
 """W3.6 - owner profile, immutable snapshots, render DTO."""
 
+import pytest
+from pydantic import ValidationError
+
 from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
 
@@ -60,3 +63,10 @@ def test_unchanged_profile_reuses_snapshot_row(db):
 def test_to_owner_info_falls_back_to_settings_when_none(db):
     info = OwnerService(db).to_owner_info(None)
     assert info.full_name  # settings.APP_NAME fallback
+
+
+def test_a_vat_rate_is_a_fraction():
+    """16 instead of 0.16 would make every document of the organisation fail."""
+    assert OwnerProfileUpdate(fullName="Acme", vatRate=0.16).vat_rate == 0.16
+    with pytest.raises(ValidationError):
+        OwnerProfileUpdate(fullName="Acme", vatRate=16)

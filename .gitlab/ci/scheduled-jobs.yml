@@ -11,14 +11,12 @@
 #
 #   - POST /api/v1/internal/email-outbox/drain          (frequent: ~every 5 min)
 #   - POST /api/v1/invoices/internal/transition-overdue (nightly)
-#   - POST /api/v1/quotes/internal/transition-expired   (nightly)
-#   - POST /api/v1/expenses/internal/transition-overdue (nightly)
 #   - POST /api/v1/auth/internal/purge-otps             (nightly)
 #
 # Set up one GitLab pipeline schedule per task
 # (CI/CD > Schedules), each with a SCHEDULED_TASK variable selecting the job:
 #
-#   SCHEDULED_TASK=nightly-transitions   cron: 0 2 * * *   (drives all 3 nightly jobs
+#   SCHEDULED_TASK=nightly-transitions   cron: 0 2 * * *   (drives both nightly jobs
 #                                                            + the outbox drain)
 #
 # The standalone SCHEDULED_TASK=drain schedule (cron: */5 * * * *) has been
@@ -101,8 +99,6 @@ scheduled:nightly-transitions:
   script:
     - *call-internal
     - call_internal "/api/v1/invoices/internal/transition-overdue"
-    - call_internal "/api/v1/quotes/internal/transition-expired"
-    - call_internal "/api/v1/expenses/internal/transition-overdue"
     - call_internal "/api/v1/auth/internal/purge-otps"
     - call_internal "/api/v1/internal/email-outbox/drain?limit=200"
 

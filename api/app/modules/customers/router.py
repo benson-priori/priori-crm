@@ -11,7 +11,19 @@ from fastapi import APIRouter, Query, status
 from fastapi.responses import StreamingResponse
 
 from app.common.analytics import emit_event
+from app.common.currencies import CurrencyCode
 from app.common.dependencies import CurrentUser, CustomerServiceDep
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentSendRequest,
+    DocumentSendResponse,
+)
+from app.common.downloads import (
+    XLSX_MEDIA_TYPE,
+    file_download,
+    pdf_download,
+    safe_filename_token,
+)
 from app.common.exceptions import (
     DatabaseException,
     ForbiddenException,
@@ -20,21 +32,29 @@ from app.common.exceptions import (
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
-from app.common.statement import default_statement_period
-from app.constants.enums import BillingCurrency, UserRole
+from app.common.statement_api import (
+    PeriodEndParam,
+    PeriodStartParam,
+    StatementCurrencyParam,
+    StatementRangeParam,
+)
+from app.constants.enums import UserRole
 from app.modules.customers.schemas import (
+    BillingProfileCreate,
     BillingProfileResponse,
     BillingProfileUpdate,
     CustomerCreate,
     CustomerDeleteCheckResponse,
     CustomerDeleteResponse,
     CustomerDetailResponse,
+    CustomerListItem,
     CustomerResponse,
+    CustomerStatement,
     CustomerStatusCounts,
-    CustomerSummary,
     CustomerUpdate,
     FinancialSummary,
 )
+from app.modules.invoices.schemas import CustomerPayment
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +69,7 @@ router = APIRouter(route_class=CommitOnSuccessRoute)
     responses={
         201: {"description": "Customer created successfully"},
         400: {"description": "Invalid request data"},
-        409: {"description": "Customer with email already exists"},
+        409: {"description": "Customer with this name or email already exists"},
     },
 )
 def create_customer(
@@ -76,11 +96,16 @@ def list_customers(
     per_page: Annotated[int, Query(ge=1, le=100, description="Items per page")] = 10,
     status: Annotated[
         str | None,
-        Query(description="Filter by status: all, active, inactive, deleted"),
+        Query(
+            description=(
+                "Filter: all, active, inactive, deleted, owing (unpaid "
+                "balance) or overdue (an overdue invoice)"
+            )
+        ),
     ] = None,
     search: Annotated[
         str | None,
-        Query(description="Search in name, email, or company name"),
+        Query(description="Search in name, company name, email, code or phone"),
     ] = None,
     with_total: Annotated[
         bool,
@@ -98,7 +123,7 @@ def list_customers(
             ),
         ),
     ] = False,
-) -> PaginatedResponse[CustomerSummary]:
+) -> PaginatedResponse[CustomerListItem]:
     """List customers with pagination, status filter, and search."""
     params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
     return service.list_customers(
@@ -134,7 +159,7 @@ def get_customer(
 ) -> CustomerDetailResponse:
     """Get a single customer by ID with real invoices and statement."""
     customer = service.get_by_id(customer_id)
-    financial = service.get_financial_summary(customer_id)
+    financial = service.get_financial_summaries(customer)
 
     # Fetch recent invoices (first page, 5 items)
     recent_invoices_page = service.get_invoices(
@@ -148,6 +173,7 @@ def get_customer(
             "invoice_reference": inv.invoice_reference,
             "amount": float(inv.total_due),
             "balance": float(inv.balance_due),
+            "currency": inv.currency,
             "status": inv.status,
             "date": inv.transaction_date.strftime("%d %b %Y"),
         }
@@ -171,7 +197,7 @@ def get_customer(
 
     return CustomerDetailResponse(
         customer=CustomerResponse.model_validate(customer),
-        financial_summary=financial,
+        financial_summaries=financial,
         recent_invoices=recent_invoices,
         statement=statement,
     )
@@ -184,7 +210,7 @@ def get_customer(
     responses={
         200: {"description": "Customer updated successfully"},
         404: {"description": "Customer not found"},
-        409: {"description": "Email already in use by another customer"},
+        409: {"description": "Name or email already in use by another customer"},
     },
 )
 def update_customer(
@@ -207,6 +233,28 @@ def update_customer(
     return CustomerResponse.model_validate(customer)
 
 
+@router.post(
+    "/{customer_id}/profiles",
+    status_code=status.HTTP_201_CREATED,
+    summary="Add a billing profile",
+    description=(
+        "Let the customer be billed in one more of the currencies the "
+        "organisation uses. What is left out comes from the billing settings."
+    ),
+    responses={
+        400: {"description": "The organisation does not use this currency"},
+        404: {"description": "Customer not found"},
+        409: {"description": "The customer already has a profile in this currency"},
+    },
+)
+def add_billing_profile(
+    customer_id: UUID, body: BillingProfileCreate, service: CustomerServiceDep
+) -> BillingProfileResponse:
+    """Add a billing profile in another currency."""
+    profile = service.add_profile(customer_id, body)
+    return BillingProfileResponse.model_validate(profile)
+
+
 @router.patch(
     "/{customer_id}/profiles/{currency}",
     summary="Edit a billing profile",
@@ -223,7 +271,7 @@ def update_customer(
 )
 def update_billing_profile(
     customer_id: UUID,
-    currency: BillingCurrency,
+    currency: CurrencyCode,
     body: BillingProfileUpdate,
     service: CustomerServiceDep,
     expected_version: Annotated[
@@ -238,9 +286,7 @@ def update_billing_profile(
     ],
 ) -> BillingProfileResponse:
     """Edit a billing profile with optimistic locking; resets its sync flag."""
-    profile = service.update_profile(
-        customer_id, currency.value, body, expected_version
-    )
+    profile = service.update_profile(customer_id, currency, body, expected_version)
     return BillingProfileResponse.model_validate(profile)
 
 
@@ -260,11 +306,11 @@ def update_billing_profile(
 )
 def sync_billing_profile(
     customer_id: UUID,
-    currency: BillingCurrency,
+    currency: CurrencyCode,
     service: CustomerServiceDep,
 ) -> BillingProfileResponse:
     """Mark one billing profile as pushed to accounting."""
-    profile = service.sync_profile(customer_id, currency.value)
+    profile = service.sync_profile(customer_id, currency)
     return BillingProfileResponse.model_validate(profile)
 
 
@@ -404,14 +450,17 @@ def delete_customer(
 @router.get(
     "/{customer_id}/financial-summary",
     summary="Get customer financial summary",
-    description="Get aggregated financial metrics for customer overview.",
+    description=(
+        "What the customer was invoiced, paid and owes, one entry per currency. "
+        "Their own currency comes first and is always there."
+    ),
 )
 def get_customer_financial_summary(
     customer_id: UUID,
     service: CustomerServiceDep,
-) -> FinancialSummary:
+) -> list[FinancialSummary]:
     """Get financial summary for customer overview."""
-    return service.get_financial_summary(customer_id)
+    return service.get_financial_summaries(service.get_by_id(customer_id))
 
 
 @router.get(
@@ -432,55 +481,62 @@ def get_customer_invoices(
 
 
 @router.get(
+    "/{customer_id}/payments",
+    summary="Get customer payments",
+    description="Payments received on the customer's invoices, newest first.",
+    responses={404: {"description": "Customer not found"}},
+)
+def get_customer_payments(
+    customer_id: UUID,
+    service: CustomerServiceDep,
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 10,
+    with_total: Annotated[
+        bool,
+        Query(alias="withTotal", description="Include total/total_pages"),
+    ] = False,
+) -> PaginatedResponse[CustomerPayment]:
+    """Get a customer's payment history."""
+    params = PaginationParams(page=page, per_page=per_page, with_total=with_total)
+    payments: PaginatedResponse[CustomerPayment] = service.get_payments(
+        customer_id, params
+    )
+    return payments
+
+
+@router.get(
     "/{customer_id}/statement",
     summary="Generate customer statement",
-    description="Generate statement of accounts for a date range.",
+    description=(
+        "Statement of account for a period (the last 12 months by default), with "
+        "a section for each currency or for one only: every invoice and payment with a running "
+        "balance, the invoices still unpaid on the last day, their ageing, and "
+        "whether the two agree."
+    ),
+    responses={404: {"description": "Customer not found"}},
 )
 def generate_customer_statement(
     customer_id: UUID,
     service: CustomerServiceDep,
-    period_start: Annotated[date | None, Query(description="Period start date")] = None,
-    period_end: Annotated[date | None, Query(description="Period end date")] = None,
-):
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
+) -> CustomerStatement:
     """Generate a statement of accounts."""
-    # Default to the last 12 months (shared with the vendor statement).
-    period_start, period_end = default_statement_period(period_start, period_end)
-
-    return service.generate_statement(customer_id, period_start, period_end)
-
-
-def _safe_filename_token(value: str) -> str:
-    """Reduce a free-text value to a safe Content-Disposition filename token.
-
-    Keeps alphanumerics, dash and underscore; collapses everything else to
-    underscores so a customer name with spaces, slashes or quotes can never
-    break the header or escape the filename.
-    """
-    import re
-
-    token = re.sub(r"[^A-Za-z0-9_-]+", "_", value).strip("_")
-    return token or "customer"
-
-
-def _statement_display_name(statement) -> str:
-    """Resolve the customer display name used in export filenames."""
-    customer = statement.customer
-    return (
-        customer.company_name
-        or f"{customer.first_name or ''} {customer.last_name or ''}".strip()
-        or customer.email
+    statement: CustomerStatement = service.generate_statement(
+        customer_id, period_start, period_end, range_preset, currency
     )
+    return statement
 
 
 @router.get(
     "/{customer_id}/statement/pdf",
     summary="Download customer statement as PDF",
     description=(
-        "Generate and stream the customer statement-of-accounts PDF for a "
-        "date range (defaults to the last 12 months). Renders the same "
-        "content as the Statements tab: owner branding header, account "
-        "summary and the chronological transactions ledger with a running "
-        "balance. Owner branding always comes from the live profile."
+        "The statement as an A4 document with the organisation's current "
+        "branding and payment details. Same parameters as the "
+        "statement; the file is named after the statement number."
     ),
     responses={
         200: {"description": "PDF file", "content": {"application/pdf": {}}},
@@ -491,57 +547,95 @@ def _statement_display_name(statement) -> str:
 async def download_customer_statement_pdf(
     customer_id: UUID,
     service: CustomerServiceDep,
-    period_start: Annotated[date | None, Query(description="Period start date")] = None,
-    period_end: Annotated[date | None, Query(description="Period end date")] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
-    import io
-
     from app.common.export_limiter import run_export
 
-    # Default to the last 12 months (shared with the vendor statement).
-    period_start, period_end = default_statement_period(period_start, period_end)
-
-    # Cap concurrent PDF builds and run the statement build + blocking
-    # render in a worker thread. The statement is returned too, so the
-    # filename never needs a second query.
+    # Cap concurrent builds and run the queries and the blocking render in a
+    # worker thread. The statement comes back too, for the file name.
     pdf_data, statement = await run_export(
-        service.generate_statement_pdf, customer_id, period_start, period_end
+        service.generate_statement_pdf,
+        customer_id,
+        period_start,
+        period_end,
+        range_preset,
+        currency,
     )
-
     emit_event(
         "customer_statement_pdf_downloaded",
-        {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
+        {"customer_id": str(customer_id), "row_count": statement.row_count},
+    )
+    return pdf_download(pdf_data, statement.statement_number)
+
+
+@router.get(
+    "/{customer_id}/statement/email-draft",
+    response_model=DocumentEmailDraft,
+    summary="The statement email that would be sent, to check first",
+    responses={404: {"description": "Customer not found"}},
+)
+def get_customer_statement_email_draft(
+    customer_id: UUID,
+    service: CustomerServiceDep,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
+) -> DocumentEmailDraft:
+    return service.statement_email_draft(
+        customer_id, period_start, period_end, range_preset, currency
     )
 
-    display_name = _statement_display_name(statement)
-    filename = (
-        f"CustomerStatement_{_safe_filename_token(display_name)}_"
-        f"{period_start.isoformat()}_to_{period_end.isoformat()}.pdf"
+
+@router.post(
+    "/{customer_id}/statement/send",
+    response_model=DocumentSendResponse,
+    summary="Email the statement to the customer",
+    description=(
+        "Sends the statement as a PDF, for the same parameters as the "
+        "statement. A failed first attempt is retried automatically, and "
+        "repeating the same email within a minute sends nothing."
+    ),
+    responses={
+        400: {"description": "No email address, or not a valid one"},
+        404: {"description": "Customer not found"},
+        429: {"description": "Too many emails in the last hour"},
+    },
+)
+def send_customer_statement(
+    customer_id: UUID,
+    service: CustomerServiceDep,
+    body: DocumentSendRequest | None = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
+) -> DocumentSendResponse:
+    sent = service.send_statement(
+        customer_id,
+        body or DocumentSendRequest(),
+        period_start,
+        period_end,
+        range_preset,
+        currency,
     )
-    return StreamingResponse(
-        io.BytesIO(pdf_data),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
-    )
+    return DocumentSendResponse(**sent.result("Statement"))
 
 
 @router.get(
     "/{customer_id}/statement/excel",
     summary="Export customer statement to Excel",
     description=(
-        "Export the customer statement-of-accounts for a date range "
-        "(defaults to the last 12 months) as an .xlsx workbook: period and "
-        "account summary block plus one row per ledger transaction. The "
-        "workbook is rendered off the event loop."
+        "The statement as an .xlsx workbook: summary, account activity, unpaid "
+        "invoices and ageing. Same parameters as the statement."
     ),
     responses={
         200: {
             "description": "Excel file",
-            "content": {
-                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {}
-            },
+            "content": {XLSX_MEDIA_TYPE: {}},
         },
         404: {"description": "Customer not found"},
     },
@@ -549,37 +643,30 @@ async def download_customer_statement_pdf(
 async def export_customer_statement_excel(
     customer_id: UUID,
     service: CustomerServiceDep,
-    period_start: Annotated[date | None, Query(description="Period start date")] = None,
-    period_end: Annotated[date | None, Query(description="Period end date")] = None,
+    period_start: PeriodStartParam = None,
+    period_end: PeriodEndParam = None,
+    range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
-    import io
-
-    from app.common.excel import ExcelExporter
     from app.common.export_limiter import run_export
 
-    # Default to the last 12 months (shared with the vendor statement).
-    period_start, period_end = default_statement_period(period_start, period_end)
-
-    statement = service.generate_statement(customer_id, period_start, period_end)
-
-    # Cap concurrency and build the workbook off the event loop.
-    exporter = ExcelExporter()
-    xlsx_bytes = await run_export(exporter.export_customer_statement, statement)
-
+    xlsx_bytes, statement = await run_export(
+        service.generate_statement_excel,
+        customer_id,
+        period_start,
+        period_end,
+        range_preset,
+        currency,
+    )
     emit_event(
         "customer_statement_excel_exported",
-        {"customer_id": str(customer_id), "row_count": len(statement.transactions)},
+        {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
-
-    display_name = _statement_display_name(statement)
-    filename = (
-        f"CustomerStatement_{_safe_filename_token(display_name)}_"
-        f"{period_start.isoformat()}_to_{period_end.isoformat()}.xlsx"
-    )
-    return StreamingResponse(
-        io.BytesIO(xlsx_bytes),
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-        },
+    account = safe_filename_token(statement.customer.customer_code or "", "customer")
+    if currency:
+        account += f"_{currency}"
+    return file_download(
+        xlsx_bytes,
+        f"Statement_{account}_{statement.period_start}_to_{statement.period_end}.xlsx",
+        XLSX_MEDIA_TYPE,
     )

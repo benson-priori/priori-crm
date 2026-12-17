@@ -4,7 +4,8 @@ import type { components } from "../api-schema";
 export type UserRole = "admin" | "manager" | "member";
 export type CustomerStatus = "active" | "inactive" | "deleted";
 export type CustomerType = components["schemas"]["CustomerType"];
-export type Currency = components["schemas"]["Currency"];
+/** An ISO 4217 code: any currency the organisation has set up. */
+export type Currency = string;
 export type TransactionType = "sale" | "refund" | "payment" | "adjustment";
 export type InvoiceStatus = "draft" | "sent" | "partial" | "paid" | "overdue" | "canceled";
 export type PaymentMethod = "cash" | "bank_transfer" | "check" | "card" | "mobile_money" | "other";
@@ -15,7 +16,7 @@ export type VendorStatus = "active" | "inactive" | "deleted";
 export type PayableTransactionStatus = "paid" | "pending" | "overdue";
 export type ExpenseStatus = "pending" | "paid" | "overdue" | "canceled";
 export type DocumentSource = "form" | "view" | "payment_modal" | "upload" | "generated" | "system";
-export type PurchaseOrderStatus = "draft" | "sent" | "paid" | "partially_billed" | "billed" | "closed" | "canceled";
+export type PurchaseOrderStatus = "draft" | "pending" | "approved" | "sent" | "partial" | "received" | "canceled";
 
 export const userRoleOptions = [
      { value: "admin", label: "Admin" },
@@ -112,6 +113,10 @@ export const documentSourceOptions = [
 
 export const purchaseOrderStatusOptions = [
      { value: "draft", label: "Draft" },
+     { value: "pending", label: "Pending" },
+     { value: "approved", label: "Approved" },
      { value: "sent", label: "Sent" },
-     { value: "paid", label: "Paid" },
+     { value: "partial", label: "Partial" },
+     { value: "received", label: "Received" },
+     { value: "canceled", label: "Canceled" },
 ] satisfies Array<{ value: PurchaseOrderStatus; label: string }>;

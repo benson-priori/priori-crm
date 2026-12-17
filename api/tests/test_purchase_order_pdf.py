@@ -5,16 +5,24 @@ PO is read through Postgres UUID columns / server defaults, so the suite is
 Postgres-guarded (DoD H1 — SQLite fallback is not sufficient).
 """
 
+import io
 from datetime import date, timedelta
 from decimal import Decimal
 
 import pytest
+from pypdf import PdfReader
 
+from app.common.downloads import safe_filename_token
 from app.common.exceptions import AppException
-from app.constants.enums import Currency, PurchaseOrderStatus, TaxType, VendorStatus
+from app.constants.enums import (
+    Currency,
+    PurchaseOrderStatus,
+    TaxType,
+    VendorStatus,
+)
 from app.modules.owner.models import OwnerProfileSnapshot
+from app.modules.owner.service import OwnerService
 from app.modules.purchase_orders.models import PurchaseOrder, PurchaseOrderLineItem
-from app.modules.purchase_orders.router import _safe_filename_token
 from app.modules.purchase_orders.service import PurchaseOrderService
 from app.modules.vendors.models import Vendor
 from tests.conftest import USING_POSTGRES
@@ -51,6 +59,7 @@ def _po(
     terms=None,
     delivery_date=None,
     owner_snapshot_id=None,
+    **values,
 ) -> PurchaseOrder:
     today = date.today()
     po = PurchaseOrder(
@@ -68,6 +77,7 @@ def _po(
         notes=notes,
         terms_and_conditions=terms,
         owner_snapshot_id=owner_snapshot_id,
+        **values,
     )
     db.add(po)
     db.flush()
@@ -136,9 +146,7 @@ def test_branding_uses_owner_snapshot_when_present(db, monkeypatch):
 
     captured = {}
 
-    def _fake_generate(
-        self, purchase_order, owner=None, logo_bytes=None, include_balance=False
-    ):
+    def _fake_generate(self, purchase_order, owner=None, logo_bytes=None):
         captured["owner_name"] = owner.full_name
         return b"%PDF-fake"
 
@@ -159,9 +167,7 @@ def test_branding_falls_back_to_live_profile_for_draft(db, monkeypatch):
 
     captured = {}
 
-    def _fake_generate(
-        self, purchase_order, owner=None, logo_bytes=None, include_balance=False
-    ):
+    def _fake_generate(self, purchase_order, owner=None, logo_bytes=None):
         captured["owner_name"] = owner.full_name
         return b"%PDF-fake"
 
@@ -186,9 +192,7 @@ def test_compliance_ref_passed_through_when_set(db, monkeypatch):
 
     captured = {}
 
-    def _fake_generate(
-        self, purchase_order, owner=None, logo_bytes=None, include_balance=False
-    ):
+    def _fake_generate(self, purchase_order, owner=None, logo_bytes=None):
         captured["compliance_ref"] = purchase_order.compliance_ref
         return b"%PDF-fake"
 
@@ -207,9 +211,7 @@ def test_compliance_ref_absent_when_blank(db, monkeypatch):
 
     captured = {}
 
-    def _fake_generate(
-        self, purchase_order, owner=None, logo_bytes=None, include_balance=False
-    ):
+    def _fake_generate(self, purchase_order, owner=None, logo_bytes=None):
         captured["compliance_ref"] = purchase_order.compliance_ref
         return b"%PDF-fake"
 
@@ -241,10 +243,10 @@ def test_pdf_renders_with_delivery_date_and_compliance_ref(db):
 
 
 def test_safe_filename_token_strips_unsafe_chars():
-    assert _safe_filename_token("Acme / Supplies Ltd.") == "Acme_Supplies_Ltd"
-    assert _safe_filename_token('Bad"name\\path') == "Bad_name_path"
-    assert _safe_filename_token("   ") == "vendor"  # empty -> fallback
-    assert _safe_filename_token("Clean-Name_1") == "Clean-Name_1"
+    assert safe_filename_token("Acme / Supplies Ltd.", "vendor") == "Acme_Supplies_Ltd"
+    assert safe_filename_token('Bad"name\\path', "vendor") == "Bad_name_path"
+    assert safe_filename_token("   ", "vendor") == "vendor"  # empty -> fallback
+    assert safe_filename_token("Clean-Name_1", "vendor") == "Clean-Name_1"
 
 
 # ERROR HANDLING (no silent failure)
@@ -266,3 +268,26 @@ def test_render_failure_raises_typed_500(db, monkeypatch):
         service.generate_pdf(po.id)
     assert exc_info.value.status_code == 500
     assert "PDF could not be generated" in exc_info.value.detail
+
+
+def test_the_order_tells_the_vendor_what_they_need(db):
+    owner = OwnerService(db).current_profile()
+    owner.location_watermark = "Mirage Tower 2"
+    vendor = _vendor(db)
+    po = _po(
+        db,
+        vendor,
+        vendor_reference="Q-77",
+        discount_percentage=Decimal("10"),
+    )
+    pages = PdfReader(io.BytesIO(PurchaseOrderService(db).generate_pdf(po.id))).pages
+    text = " ".join(" ".join(page.extract_text() for page in pages).split())
+    for expected in (
+        "DELIVER TO",
+        "Mirage Tower 2",
+        "Q-77",
+        "Discount (10%)",
+        f"Please quote {po.po_reference} on your invoice and delivery note.",
+    ):
+        assert expected in text, expected
+    assert "Balance" not in text

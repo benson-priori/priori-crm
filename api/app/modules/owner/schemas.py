@@ -7,10 +7,12 @@ normaliser) rather than re-implementing them.
 import re
 import uuid
 from datetime import date, datetime
+from decimal import Decimal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.common.validators import empty_str_to_none, normalize_phone
+from app.constants.enums import ProductKind
 
 _URL_SCHEME_RE = re.compile(r"^https?://", re.IGNORECASE)
 
@@ -38,7 +40,8 @@ class OwnerProfileUpdate(BaseModel):
     email: EmailStr | None = Field(None, max_length=255)
     phone: str | None = Field(None, max_length=30)
     vat_enabled: bool = Field(False, alias="vatEnabled")
-    vat_rate: float | None = Field(None, alias="vatRate")
+    # A fraction, as on every document: 0.16 is 16%.
+    vat_rate: float | None = Field(None, ge=0, le=1, alias="vatRate")
     tax_pin: str | None = Field(None, max_length=50, alias="taxPin")
     website: str | None = Field(None, max_length=255)
 
@@ -159,6 +162,61 @@ class PlatformOwnerSummary(BaseModel):
     model_config = {"populate_by_name": True, "from_attributes": True}
 
 
+class OrganisationSelfCreate(BaseModel):
+    """POST /owner/organisations: a new organisation the caller will run."""
+
+    name: str = Field(..., min_length=1, max_length=255)
+    slug: str | None = Field(
+        None,
+        max_length=40,
+        description="Short name used in links; derived from the name when empty",
+    )
+
+    @field_validator("name")
+    @classmethod
+    def _name(cls, value: str) -> str:
+        from app.modules.platform.schemas import _check_name
+
+        return _check_name(value)
+
+    @field_validator("slug")
+    @classmethod
+    def _slug(cls, value: str | None) -> str | None:
+        from app.modules.platform.schemas import _check_slug
+
+        return _check_slug(value) if value and value.strip() else None
+
+
+class OrganisationSummary(BaseModel):
+    """An organisation the caller belongs to, with their role there."""
+
+    id: uuid.UUID
+    slug: str
+    name: str
+    role: str
+
+
+class OrganisationDetails(OrganisationSummary):
+    """An organisation the caller runs, as the Settings list shows it."""
+
+    address: str | None = None
+    city: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    tax_pin: str | None = Field(None, alias="taxPin")
+    primary_colour: str = Field(
+        alias="primaryColour", description="Brand primary on documents"
+    )
+    accent_colour: str = Field(
+        alias="accentColour", description="Brand accent on documents"
+    )
+    has_logo: bool = Field(False, alias="hasLogo")
+    # Changes whenever the logo changes, so clients can re-fetch it.
+    updated_at: datetime | None = Field(None, alias="updatedAt")
+
+    model_config = {"populate_by_name": True}
+
+
 class PlatformOwnersResponse(BaseModel):
     """Every owner profile (GET /platform/owners)."""
 
@@ -187,21 +245,13 @@ class OwnerInfo(BaseModel):
     # resolve the jurisdiction-aware compliance-reference label (PO-10)
     # without reading the live profile.
     jurisdiction: str | None = None
+    # Brand line and payment details (Settings > Branding / Payment
+    # details), frozen on the snapshot for issued documents.
+    document_name: str | None = None
+    tagline: str | None = None
+    payment_details: dict | None = None
 
     model_config = {"populate_by_name": True, "from_attributes": True}
-
-
-class OnboardingTemplate(BaseModel):
-    """Resolved onboarding task template + its version (issue #41).
-
-    Built by the owner service from the live profile, with the built-in
-    ``DEFAULT_ONBOARDING_TASKS`` substituted when the org never configured
-    its own. Consumed by ``OnboardingService.create_for_won_deal``, which
-    copies the labels (and snapshots the version) at create time only.
-    """
-
-    tasks: list[str]
-    version: int
 
 
 class PurchaseOrderSettingsDefaults(BaseModel):
@@ -218,24 +268,23 @@ class PurchaseOrderSettingsDefaults(BaseModel):
 
 
 class SalesPriceListEntry(BaseModel):
-    """One product row of the Sales Desk price list (issue #44).
-
-    Raw catalogue value plus the two derived display columns of
-    ``Quotes___Pricing.svg`` ("Annual / seat" = monthly x 12 at list,
-    "10-seat ARR" = monthly x 12 x 10), server-derived so the UI renders
-    them verbatim.
-    """
+    """One product row of the Sales Desk price list, worked out on the server."""
 
     id: uuid.UUID = Field(description="Catalogue product id")
     name: str
-    usd_per_seat_month: str = Field(
-        description="List price per seat per month in USD (decimal string)"
+    category: str
+    kind: ProductKind
+    usd_price: Decimal = Field(
+        description="List price in USD, per user per month or per unit"
     )
-    usd_per_seat_year: str = Field(
-        description="Annual / seat column: usd_per_seat_month x 12 (list, decimal string)"
+    usd_per_seat_year: Decimal | None = Field(
+        description="Annual / seat column: monthly price x 12; null for a service"
     )
-    usd_ten_seat_arr: str = Field(
-        description="10-seat ARR column: usd_per_seat_month x 12 x 10 (decimal string)"
+    usd_ten_seat_arr: Decimal | None = Field(
+        description="10-seat ARR column: monthly price x 12 x 10; null for a service"
+    )
+    prices: dict[str, Decimal] = Field(
+        description="List price by currency, for every currency that is on"
     )
 
 
@@ -259,7 +308,7 @@ class SalesPricingSettings(BaseModel):
     )
     fx_units_per_usd: dict[str, str] = Field(
         description=(
-            "Display-only FX convention: units of each currency (USD, KES) per 1 USD."
+            "Display-only FX convention: units of each currency set up here per 1 USD."
         )
     )
     rates_as_of: date | None = Field(

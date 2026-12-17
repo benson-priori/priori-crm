@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import app.common.reporting_time as accounting_time
+import app.modules.invoices.models as invoice_models
 import app.modules.quotes.models as quote_models
 import app.modules.quotes.schemas as quote_schemas
 from app.common.reporting_time import (
@@ -41,6 +42,7 @@ def test_overdue_helpers_use_organization_date(monkeypatch):
 def test_invoice_overdue_values_use_organization_date(monkeypatch):
     today = date(2026, 7, 22)
     monkeypatch.setattr(accounting_time, "reporting_date", lambda: today)
+    monkeypatch.setattr(invoice_models, "reporting_date", lambda: today)
 
     invoice = Invoice(
         status=InvoiceStatus.SENT,
@@ -58,7 +60,7 @@ def test_invoice_overdue_values_use_organization_date(monkeypatch):
         customer_name="Local Date Customer",
         transaction_date=date(2026, 7, 1),
         due_date=date(2026, 7, 21),
-        status=InvoiceStatus.SENT,
+        status=InvoiceStatus.OVERDUE,
         currency=Currency.KES,
         total_due=Decimal("1.00"),
         balance_due=Decimal("1.00"),
@@ -91,7 +93,7 @@ def test_quote_expiry_values_use_organization_date(monkeypatch):
         customer_name="Local Date Customer",
         transaction_date=date(2026, 7, 1),
         due_date=date(2026, 7, 21),
-        status=QuoteStatus.SENT,
+        status=QuoteStatus.EXPIRED,
         currency=Currency.KES,
         total_due=Decimal("1.00"),
         created_at=datetime(2026, 7, 1, tzinfo=UTC),

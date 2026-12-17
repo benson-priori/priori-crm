@@ -27,13 +27,12 @@ import pytest
 from pydantic import ValidationError
 
 from app.common.exceptions import BadRequestException
-from app.constants.enums import Currency, PurchaseOrderStatus, TaxType, VendorStatus
+from app.constants.enums import Currency, TaxType, VendorStatus
 from app.modules.owner.schemas import OwnerProfileUpdate
 from app.modules.owner.service import OwnerService
 from app.modules.purchase_orders.schemas import (
     PurchaseOrderCreate,
     PurchaseOrderLineItemCreate,
-    PurchaseOrderPaymentCreate,
     PurchaseOrderUpdate,
 )
 from app.modules.purchase_orders.service import PurchaseOrderService
@@ -143,7 +142,7 @@ class TestVatComplianceRefDefault:
         # must default from it when the client omits it.
         owner = OwnerService(db)
         owner.current_profile()
-        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
+        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="P051234567Q"))
         db.flush()
 
         vendor = _vendor(db)
@@ -151,12 +150,12 @@ class TestVatComplianceRefDefault:
         po = svc.create(
             _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
         )
-        assert po.vat_compliance_ref == "OWNER-PIN-999"
+        assert po.vat_compliance_ref == "P051234567Q"
 
     def test_explicit_ref_overrides_owner_default(self, db):
         owner = OwnerService(db)
         owner.current_profile()
-        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
+        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="P051234567Q"))
         db.flush()
 
         vendor = _vendor(db)
@@ -176,7 +175,7 @@ class TestVatComplianceRefDefault:
         # new owner-derived vat_compliance_ref.
         owner = OwnerService(db)
         owner.current_profile()
-        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="OWNER-PIN-999"))
+        owner.update(OwnerProfileUpdate(fullName="Acme Ltd", taxPin="P051234567Q"))
         db.flush()
 
         vendor = _vendor(db, tax_id_pin="VENDOR-PIN-777")
@@ -185,7 +184,7 @@ class TestVatComplianceRefDefault:
             _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
         )
         assert po.compliance_ref == "VENDOR-PIN-777"
-        assert po.vat_compliance_ref == "OWNER-PIN-999"
+        assert po.vat_compliance_ref == "P051234567Q"
 
 
 # UPDATE-TIME RECOMPUTE
@@ -274,68 +273,6 @@ class TestVatUpdate:
                 expected_version=1,
             )
 
-    def test_disabling_vat_below_amount_paid_is_blocked(self, db):
-        # The amount-paid floor guard must hold when a VAT change would drop
-        # the total below what has already been paid.
-        vendor = _vendor(db)
-        svc = PurchaseOrderService(db)
-        po = svc.create(
-            _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
-        )
-        po.status = PurchaseOrderStatus.SENT
-        db.flush()
-        # Pay the full VAT-inclusive total (232), then try to remove VAT which
-        # would reduce the total to 200 < 232 paid.
-        svc.record_payment(
-            po.id,
-            PurchaseOrderPaymentCreate(
-                amount=Decimal("232.00"),
-                paymentDate=date.today(),
-                reference="TXN-VAT",
-                currency="KES",
-                exchangeRate=Decimal("1"),
-            ),
-        )
-        db.flush()
-        po.status = PurchaseOrderStatus.DRAFT  # re-open to allow edit attempt
-        db.flush()
-        with pytest.raises(BadRequestException):
-            svc.update(
-                po.id,
-                PurchaseOrderUpdate(vat_enabled=False),
-                expected_version=po.version,
-            )
-
-
-# OVERPAYMENT WITH VAT
-
-
-@pg_only
-class TestOverpaidWithVat:
-    def test_overpayment_drives_balance_negative(self, db):
-        vendor = _vendor(db)
-        svc = PurchaseOrderService(db)
-        po = svc.create(
-            _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
-        )
-        po.status = PurchaseOrderStatus.SENT
-        db.flush()
-        svc.record_payment(
-            po.id,
-            PurchaseOrderPaymentCreate(
-                amount=Decimal("250.00"),
-                paymentDate=date.today(),
-                reference="TXN-OVER",
-                currency="KES",
-                exchangeRate=Decimal("1"),
-            ),
-        )
-        db.flush()
-        # total 232, paid 250 -> balance -18 (credit owed back), settled PAID.
-        assert po.amount_paid == Decimal("250.00")
-        assert po.balance_due == Decimal("-18.00")
-        assert po.status == PurchaseOrderStatus.PAID
-
 
 # EFFECTIVE-DATE PREVIEW VALIDATION
 
@@ -396,47 +333,6 @@ class TestVatNeutralUpdate:
             "vat_rate must not change on notes-only update"
         )
         assert po.version == 2
-
-    def test_vat_toggle_off_below_amount_paid_no_line_items(self, db):
-        """VAT-only toggle-off that drops total below amount_paid must 400.
-
-        Regression guard: the floor guard was previously only reachable via
-        the line_items branch. This test exercises the VAT-only path (no
-        line_items key in the payload) to confirm the guard runs whenever
-        total is recomputed (gate E).
-        """
-        vendor = _vendor(db)
-        svc = PurchaseOrderService(db)
-        # Create with VAT on: total = 232.00 (subtotal 200 + 16% VAT 32).
-        po = svc.create(
-            _create_payload(vendor_id=vendor.id, vat_enabled=True, vat_rate=VAT_16)
-        )
-        po.status = PurchaseOrderStatus.SENT
-        db.flush()
-        # Record a payment of 220 — more than the no-VAT total (200) but less
-        # than the VAT-inclusive total (232), so toggling VAT off would drop
-        # total to 200 < 220 paid.
-        svc.record_payment(
-            po.id,
-            PurchaseOrderPaymentCreate(
-                amount=Decimal("220.00"),
-                paymentDate=date.today(),
-                reference="TXN-FLOOR",
-                currency="KES",
-                exchangeRate=Decimal("1"),
-            ),
-        )
-        db.flush()
-        po.status = PurchaseOrderStatus.DRAFT  # re-open to allow edit
-        db.flush()
-
-        # Toggle VAT off with NO line_items in the payload — must still 400.
-        with pytest.raises(BadRequestException):
-            svc.update(
-                po.id,
-                PurchaseOrderUpdate(vat_enabled=False),
-                expected_version=po.version,
-            )
 
 
 # PREVIEW / PERSIST PARITY

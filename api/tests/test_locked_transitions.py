@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from app.common.exceptions import BadRequestException
 from app.constants.enums import (
     Currency,
     CustomerStatus,
@@ -87,6 +88,7 @@ class TestCancelInvoiceAcquiresLock:
             id=uuid.uuid4(),
             customer_id=uuid.uuid4(),
             status=InvoiceStatus.SENT,
+            has_payments=False,
             version=1,
             invoice_number="INV-0001",
         )
@@ -107,7 +109,7 @@ class TestCancelInvoiceAcquiresLock:
         assert result.status == InvoiceStatus.CANCELED
 
 
-class TestExpenseCancelDeleteAcquireLock:
+class TestExpenseCancelAcquiresLock:
     def _fake_expense(self, status=ExpenseStatus.PENDING):
         return SimpleNamespace(
             id=uuid.uuid4(),
@@ -116,8 +118,8 @@ class TestExpenseCancelDeleteAcquireLock:
             expense_number="EXP-0001",
             expense_reference="EXP-0001",
             total_due=Decimal("100.00"),
-            payments=[],
-            documents=[],
+            purchase_order_id=None,
+            has_payments=False,
         )
 
     def test_cancel_loads_for_update(self):
@@ -131,18 +133,6 @@ class TestExpenseCancelDeleteAcquireLock:
 
         for_update.assert_called()
         assert result.status == ExpenseStatus.CANCELED
-
-    def test_delete_loads_for_update(self):
-        from app.modules.expenses.service import ExpenseService
-
-        expense = self._fake_expense()
-        db, for_update = _locked_db(expense)
-        svc = ExpenseService(db)
-        svc._purge_storage_objects = MagicMock()  # type: ignore[method-assign]
-
-        svc.delete(expense.id)
-
-        for_update.assert_called()
 
 
 # fixtures for the two-session concurrency tests
@@ -299,17 +289,18 @@ class TestLockedTransitionConcurrency:
             amount=Decimal("100.00"),
             payment_date=date.today(),
             payment_method="bank_transfer",
-            reference=None,
+            reference="TRX-1",
             notes=None,
         )
         InvoiceService(db).record_payment(invoice.id, payment)
 
         thread = self._run_blocked(cancel_worker)
 
-        db.commit()  # release the lock; cancel now observes PAID
+        db.commit()  # release the lock; cancel now observes the payment
         thread.join(timeout=self.JOIN_TIMEOUT)
         assert not thread.is_alive()
-        assert errors == []
+        # cancel read the committed payment, not the stale unpaid row.
+        assert [type(error) for error in errors] == [BadRequestException]
 
         check = TestingSessionLocal()
         try:
@@ -317,18 +308,50 @@ class TestLockedTransitionConcurrency:
             from app.modules.invoices.models import Invoice
 
             fresh = check.query(Invoice).filter(Invoice.id == invoice.id).one()
-            # cancel observed the committed PAID row (no stale read) and
-            # took the legal PAID -> CANCELED edge; the payment survived.
-            assert fresh.status == InvoiceStatus.CANCELED
+            assert fresh.status == InvoiceStatus.PAID
             assert fresh.amount_paid == Decimal("100.00")
-            # Balance resyncs applied in lock order: a canceled invoice
-            # carries no outstanding customer balance.
             fresh_customer = (
                 check.query(Customer).filter(Customer.id == customer.id).one()
             )
             assert fresh_customer.balance == Decimal("0.00")
         finally:
             check.close()
+
+    def test_payments_on_two_invoices_both_count_in_the_balance(self, db):
+        """Different invoice rows, one customer: the customer lock decides."""
+        from app.modules.customers.models import Customer
+        from tests.sales_helpers import make_customer, make_invoice, pay
+
+        customer = make_customer(db)
+        first = make_invoice(db, customer, sent=True)
+        second = make_invoice(db, customer, sent=True)
+        db.commit()
+        second_id = second.id
+
+        errors: list[Exception] = []
+
+        def pay_second() -> None:
+            from app.modules.invoices.models import Invoice
+
+            session = TestingSessionLocal()
+            try:
+                pay(session, session.get(Invoice, second_id), "30.00")
+                session.commit()
+            except Exception as exc:
+                session.rollback()
+                errors.append(exc)
+            finally:
+                session.close()
+
+        pay(db, first, "50.00")
+        thread = self._run_blocked(pay_second)
+        db.commit()
+        thread.join(timeout=self.JOIN_TIMEOUT)
+        assert not thread.is_alive()
+        assert errors == []
+
+        db.expire_all()
+        assert db.get(Customer, customer.id).balance == Decimal("120.00")
 
 
 @pytest.mark.skipif(
@@ -395,17 +418,16 @@ class TestExpenseLockedTransitionConcurrency:
         time.sleep(0.5)
         assert thread.is_alive(), "expected cancel to block on the lock"
 
-        db.commit()  # release the lock; cancel now observes PAID
+        db.commit()  # release the lock; cancel now sees the payment
         thread.join(timeout=self.JOIN_TIMEOUT)
         assert not thread.is_alive()
-        assert errors == []
+        assert [type(error) for error in errors] == [BadRequestException]
 
         check = TestingSessionLocal()
         try:
             fresh = check.query(Expense).filter(Expense.id == expense.id).one()
-            # cancel saw the committed PAID row and voided it (legal edge);
-            # the settlement payment is preserved on the audit trail.
-            assert fresh.status == ExpenseStatus.CANCELED
+            # A paid expense cannot be cancelled, so the payment stands.
+            assert fresh.status == ExpenseStatus.PAID
             assert fresh.amount_paid == total
         finally:
             check.close()

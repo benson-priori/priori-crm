@@ -18,8 +18,7 @@ endpoints (all `POST`, all gated by `X-Internal-Secret`):
 | Job | Endpoint | Cadence |
 | --- | --- | --- |
 | Email outbox drain | `/api/v1/internal/email-outbox/drain` | ~every 5 min |
-| Invoice overdue transition | `/api/v1/invoices/internal/transition-overdue` | nightly |
-| Quote expired transition | `/api/v1/quotes/internal/transition-expired` | nightly |
+| Invoice overdue email | `/api/v1/invoices/internal/transition-overdue` | nightly |
 | OTP purge | `/api/v1/auth/internal/purge-otps` | nightly |
 
 ### GitLab CI/CD Schedules (default mechanism)

@@ -13,11 +13,16 @@ from pydantic import (
     model_validator,
 )
 
+from app.common.currencies import CurrencyCode
+from app.common.document_email import DocumentSendRequest, DocumentSendResponse
+from app.common.document_filters import DocumentFilterParams
+from app.common.email_outbox import EmailStatus
+from app.common.exchange_rate import ExchangeRate
 from app.common.reporting_time import (
     calculate_days_overdue,
-    check_is_overdue,
     reporting_date,
 )
+from app.common.voiding import PaymentState, VoidDetails
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -176,10 +181,11 @@ class PaymentCreate(BaseModel):
     }
 
 
-class PaymentResponse(BaseModel):
+class PaymentResponse(VoidDetails, BaseModel):
     """Schema for payment in responses."""
 
     id: UUID
+    payment_number: str | None = Field(None, description="Such as PMT-0001")
     amount: Decimal
     payment_date: date
     payment_method: str
@@ -189,6 +195,37 @@ class PaymentResponse(BaseModel):
     recorded_by: UUID | None = None
 
     model_config = {"from_attributes": True}
+
+
+class CustomerPayment(PaymentResponse):
+    """A payment in a list, with the invoice it settled and who paid."""
+
+    invoice_id: UUID
+    invoice_number: str
+    invoice_reference: str
+    currency: str
+    customer_id: UUID
+    customer_name: str
+
+
+class PaymentFilterParams(BaseModel):
+    """What the payments list can be narrowed by."""
+
+    state: PaymentState = PaymentState.RECORDED
+    customer_id: UUID | None = None
+    currency: CurrencyCode | None = None
+    method: PaymentMethod | None = None
+    date_from: date | None = None
+    date_to: date | None = None
+    search: str | None = None
+
+
+class PaymentTotal(BaseModel):
+    """The payments in one currency. Currencies are never added together."""
+
+    currency: str
+    amount: Decimal
+    count: int
 
 
 # INVOICE REQUEST SCHEMAS
@@ -210,7 +247,7 @@ class InvoiceCreate(BaseModel):
 
     due_date: date = Field(..., description="Payment due date", alias="dueDate")
 
-    currency: Currency = Field(
+    currency: CurrencyCode = Field(
         default=Currency.KES, description="Invoice currency", alias="currency"
     )
 
@@ -239,6 +276,15 @@ class InvoiceCreate(BaseModel):
         max_length=MAX_TERMS_AND_CONDITIONS_LENGTH,
         alias="termsAndConditions",
         description="Terms & conditions — max 2000 characters",
+    )
+
+    exchange_rate: ExchangeRate | None = Field(
+        None,
+        alias="exchangeRate",
+        description=(
+            "Shillings per unit of a foreign document currency, for the VAT "
+            "report. Left out, the organisation's rate is used as an estimate."
+        ),
     )
 
     # Discount (optional)
@@ -381,14 +427,13 @@ class InvoiceCreate(BaseModel):
 
 
 class InvoiceUpdate(BaseModel):
-    """Schema for updating an existing invoice (only editable fields)."""
+    """Schema for updating an invoice that has no payments (all fields)."""
 
-    # Customer can only be changed in DRAFT status
     customer_id: UUID | None = Field(None, alias="customerId")
 
     transaction_date: date | None = Field(None, alias="transactionDate")
     due_date: date | None = Field(None, alias="dueDate")
-    currency: Currency | None = None
+    currency: CurrencyCode | None = None
 
     line_items: list[InvoiceLineItemCreate] | None = Field(
         None, min_length=1, alias="lineItems"
@@ -451,14 +496,21 @@ class InvoiceResponse(BaseModel):
     due_date: date
 
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
 
     subtotal: Decimal
     discount_type: str | None = None
     discount_amount: Decimal | None = None
     discount_percentage: Decimal | None = None
+    discount_value: Decimal = Field(
+        default=Decimal("0.00"), description="What the discount comes to"
+    )
     vat_enabled: bool = False
     vat_rate: Decimal | None = None
+    exchange_rate: Decimal | None = None
     tax_total: Decimal
     total_due: Decimal
     amount_paid: Decimal
@@ -472,6 +524,10 @@ class InvoiceResponse(BaseModel):
     updated_at: datetime
     sent_at: datetime | None = None
     paid_at: datetime | None = None
+    canceled_at: datetime | None = None
+    quote_id: UUID | None = Field(
+        None, description="The quote this invoice was converted from, if any"
+    )
 
     created_by: UUID | None = None
     version: int
@@ -480,23 +536,23 @@ class InvoiceResponse(BaseModel):
     customer: CustomerSummary
     line_items: list[InvoiceLineItemResponse] = Field(default_factory=list)
     payments: list[PaymentResponse] = Field(default_factory=list)
+    voided_payments: list[PaymentResponse] = Field(
+        default_factory=list,
+        description="Payments recorded by mistake. They count nowhere",
+    )
 
     # Computed fields
     @computed_field
     @property
     def is_editable(self) -> bool:
-        """Check if invoice can be edited."""
-        return self.status == InvoiceStatus.DRAFT
+        """Editable until it is cancelled or has a payment."""
+        return self.status != InvoiceStatus.CANCELED and self.amount_paid <= 0
 
     @computed_field
     @property
     def is_overdue(self) -> bool:
         """Check if invoice is overdue."""
-        return self.balance_due > 0 and check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={InvoiceStatus.PAID, InvoiceStatus.CANCELED},
-        )
+        return self.status == InvoiceStatus.OVERDUE
 
     @computed_field
     @property
@@ -526,6 +582,9 @@ class InvoiceSummary(BaseModel):
     due_date: date
 
     status: str
+    email_status: EmailStatus | None = Field(
+        default=None, description="How its last email did. Null when never emailed"
+    )
     currency: str
     total_due: Decimal
     balance_due: Decimal
@@ -534,16 +593,15 @@ class InvoiceSummary(BaseModel):
 
     _as_of_date: date = PrivateAttr(default_factory=reporting_date)
 
+    def set_as_of(self, as_of: date) -> None:
+        """Count days overdue from ``as_of`` instead of today."""
+        self._as_of_date = as_of
+
     @computed_field
     @property
     def is_overdue(self) -> bool:
         """Check if invoice is overdue."""
-        return self.balance_due > 0 and check_is_overdue(
-            self.status,
-            self.due_date,
-            terminal_statuses={InvoiceStatus.PAID, InvoiceStatus.CANCELED},
-            as_of_date=self._as_of_date,
-        )
+        return self.status == InvoiceStatus.OVERDUE
 
     @computed_field
     @property
@@ -573,6 +631,19 @@ class InvoiceStatusCounts(BaseModel):
     canceled: int = 0
 
 
+class InvoiceTotals(BaseModel):
+    """The invoices in one currency. Currencies are never added together."""
+
+    currency: str
+    outstanding: Decimal = Field(description="Owed on issued invoices")
+    outstanding_count: int
+    overdue: Decimal = Field(description="The part of it that is past due")
+    overdue_count: int
+    credit: Decimal = Field(description="Paid above what invoices came to")
+    draft: Decimal = Field(description="Not issued yet, so not owed")
+    draft_count: int
+
+
 class InvoiceStatisticsResponse(BaseModel):
     """Response schema for invoice statistics."""
 
@@ -595,53 +666,12 @@ class InvoiceStatisticsResponse(BaseModel):
 # ACTION SCHEMAS
 
 
-class InvoiceSendRequest(BaseModel):
-    """Schema for sending an invoice via email."""
-
-    to_email: str | None = Field(
-        None,
-        description="Override recipient email (defaults to customer email)",
-        alias="toEmail",
-    )
-
-    subject: str | None = Field(
-        None,
-        max_length=200,
-        description="Email subject (auto-generated if not provided)",
-        alias="subject",
-    )
-
-    body: str | None = Field(
-        None,
-        max_length=5000,
-        description="Email body (uses template if not provided)",
-        alias="body",
-    )
-
-    attach_pdf: bool = Field(
-        default=True, description="Whether to attach invoice PDF", alias="attachPdf"
-    )
-
-    model_config = {
-        "populate_by_name": True,
-        "json_schema_extra": {
-            "example": {
-                "toEmail": "customer@example.com",
-                "subject": "Invoice IN-0101 from Business Central",
-                "body": "Please find attached your invoice.",
-                "attachPdf": True,
-            }
-        },
-    }
+class InvoiceSendRequest(DocumentSendRequest):
+    """Email the invoice."""
 
 
-class InvoiceSendResponse(BaseModel):
-    """Response after sending an invoice."""
-
+class InvoiceSendResponse(DocumentSendResponse):
     invoice_id: UUID
-    sent_to: str
-    sent_at: datetime
-    message: str = "Invoice sent successfully"
 
 
 class InvoiceMarkSentRequest(BaseModel):
@@ -681,10 +711,14 @@ class InvoiceCalculationResponse(BaseModel):
 # FILTER & SEARCH SCHEMAS
 
 
-class InvoiceFilterParams(BaseModel):
+class InvoiceFilterParams(DocumentFilterParams[InvoiceStatus]):
     """Query parameters for filtering invoices."""
 
-    status: InvoiceStatus | None = Field(None, description="Filter by status")
+    as_of: date | None = Field(
+        None,
+        description="Work out status and balance on this date (default: today)",
+        alias="asOf",
+    )
 
     customer_id: UUID | None = Field(
         None, description="Filter by customer", alias="customerId"
@@ -715,8 +749,6 @@ class InvoiceFilterParams(BaseModel):
         max_length=100,
         description="Search in invoice number, customer name, or reference",
     )
-
-    model_config = {"populate_by_name": True}
 
 
 # DETAIL VIEW SCHEMAS

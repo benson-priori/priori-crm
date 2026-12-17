@@ -6,6 +6,15 @@ from enum import StrEnum
 from app.constants.settings_defaults import DEFAULT_DEAL_STAGE_PROBABILITIES
 
 
+class _StoredEnum(StrEnum):
+    """An enum whose values a database CHECK lists."""
+
+    @classmethod
+    def db_check(cls, column: str) -> str:
+        """The CHECK condition that limits ``column`` to these."""
+        return f"{column} IN ({', '.join(f"'{c.value}'" for c in cls)})"
+
+
 class UserRole(StrEnum):
     """Authorization roles for application users.
 
@@ -36,11 +45,14 @@ class OwnerStatus(StrEnum):
     """Lifecycle of an organisation (owner profile).
 
     A suspended organisation keeps its data but nobody can sign in to it or
-    use it; only the platform operator (super admin) changes this.
+    use it; only the platform operator (super admin) changes this. A removed
+    organisation is one its own admin took away: it keeps its data too, is
+    hidden from everyone, and only the platform operator can restore it.
     """
 
     ACTIVE = "active"
     SUSPENDED = "suspended"
+    REMOVED = "removed"
 
 
 #: Single source of truth for the roles allowed to perform destructive /
@@ -118,21 +130,20 @@ class CustomerType(StrEnum):
 
 
 class Currency(StrEnum):
-    """Supported currencies (ISO 4217): Kenyan shillings and US dollars only."""
+    """The two currencies every organisation starts with.
+
+    The code names them because VAT is declared in one and list prices are
+    kept in the other. An organisation can set up more (Settings >
+    Currencies), so a field that holds any currency is a ``CurrencyCode``
+    (``app.common.currencies``), not this.
+    """
 
     KES = "KES"  # Kenyan Shilling
     USD = "USD"  # US Dollar
 
 
-class BillingCurrency(StrEnum):
-    """Currencies for which a customer billing profile exists in accounting.
-
-    The same two as :class:`Currency`: every customer is registered once
-    with exactly one USD and one KES billing profile (deal-desk parity).
-    """
-
-    USD = "USD"
-    KES = "KES"
+#: VAT is declared to KRA in shillings, whatever currency a document is in.
+TAX_CURRENCY = Currency.KES
 
 
 class Industry(StrEnum):
@@ -182,34 +193,42 @@ class BillingPaymentTerms(StrEnum):
     """Payment-terms options offered on a customer billing profile."""
 
     ON_RECEIPT = "On receipt"
+    NET_7 = "7 days"
     NET_14 = "14 days"
     NET_30 = "30 days"
     NET_45 = "45 days"
     NET_60 = "60 days"
 
+    @property
+    def days(self) -> int:
+        """Days from the invoice date to its due date."""
+        if self is BillingPaymentTerms.ON_RECEIPT:
+            return 0
+        return int(self.value.split()[0])
+
+    @classmethod
+    def from_days(cls, days: int) -> "BillingPaymentTerms":
+        """The option for a number of days; ValueError if there is none."""
+        for terms in cls:
+            if terms.days == days:
+                return terms
+        raise ValueError(
+            "Payment terms must be one of "
+            f"{', '.join(str(terms.days) for terms in cls)} days"
+        )
+
 
 class DealStage(StrEnum):
     """Open-pipeline stages of a Sales Desk deal, in order.
 
-    A deal moves strictly one stage at a time (no skipping) and every
-    advance requires a note. The UI renders "Stage N of 5" where the fifth
-    step is the closed (won/lost) state carried by :class:`DealStatus`, so
-    the stage enum itself only holds the four open stages.
+    An open deal can move to any of them, forwards or back. Won and lost are
+    :class:`DealStatus` values, so the enum only holds the open stages.
     """
 
     ACTIVATION = "activation"
     QUALIFICATION = "qualification"
     PROPOSAL_QUOTE = "proposal_quote"
     NEGOTIATION = "negotiation"
-
-    @property
-    def pipeline_index(self) -> int:
-        """1-based position in the pipeline (UI: "Stage N of 5").
-
-        Named ``pipeline_index`` (not ``index``) to avoid shadowing
-        ``str.index`` on this str-mixin enum.
-        """
-        return _DEAL_STAGE_ORDER.index(self) + 1
 
     @property
     def label(self) -> str:
@@ -226,22 +245,6 @@ class DealStage(StrEnum):
         """
         return _DEAL_STAGE_PROBABILITIES[self]
 
-    @property
-    def next_stage(self) -> "DealStage | None":
-        """The following stage, or None from the final open stage."""
-        idx = _DEAL_STAGE_ORDER.index(self)
-        if idx + 1 >= len(_DEAL_STAGE_ORDER):
-            return None
-        return _DEAL_STAGE_ORDER[idx + 1]
-
-
-#: Canonical stage ordering — the single source for index/next-stage logic.
-_DEAL_STAGE_ORDER: tuple["DealStage", ...] = (
-    DealStage.ACTIVATION,
-    DealStage.QUALIFICATION,
-    DealStage.PROPOSAL_QUOTE,
-    DealStage.NEGOTIATION,
-)
 
 _DEAL_STAGE_LABELS: dict["DealStage", str] = {
     DealStage.ACTIVATION: "Activation",
@@ -250,27 +253,19 @@ _DEAL_STAGE_LABELS: dict["DealStage", str] = {
     DealStage.NEGOTIATION: "Negotiation",
 }
 
-# Built-in default probabilities, derived from the org-settings seed values
-# (issue #45: probabilities are configurable via the owner settings; this
-# enum property only ever expresses the built-in default so the two layers
-# cannot drift). Org-resolved values live in
-# ``app.modules.owner.service.resolve_deal_stage_probabilities``.
+# The built-in defaults; an organisation's own are in its Sales Desk settings.
 _DEAL_STAGE_PROBABILITIES: dict["DealStage", Decimal] = {
     DealStage(stage): Decimal(probability)
     for stage, probability in DEFAULT_DEAL_STAGE_PROBABILITIES.items()
 }
-
-#: Total steps the pipeline UI renders ("Stage N of 5"): the four open
-#: stages plus the terminal closed (won/lost) step.
-DEAL_PIPELINE_TOTAL_STEPS: int = len(_DEAL_STAGE_ORDER) + 1
 
 
 class DealStatus(StrEnum):
     """Lifecycle status of a deal.
 
     OPEN deals sit in the pipeline; PARKED deals live in the future
-    pipeline (with ``parked_until``/``resume_stage``); WON/LOST are the
-    terminal closed states carrying a close reason + note.
+    pipeline (with ``parked_until``/``resume_stage``); WON/LOST are closed,
+    and can be reopened. A lost deal always has a reason.
     """
 
     OPEN = "open"
@@ -280,7 +275,7 @@ class DealStatus(StrEnum):
 
 
 class DealWonReason(StrEnum):
-    """Enumerated 'main reason we won' options (deal-desk parity)."""
+    """Reasons recorded on deals won before a win stopped needing one."""
 
     PRICE_PACKAGING = "Price & packaging"
     RELATIONSHIP_TRUST = "Relationship / trust"
@@ -300,17 +295,109 @@ class DealLostReason(StrEnum):
     NO_DECISION = "No decision / went silent"
 
 
-class DealHygieneBucket(StrEnum):
-    """Activity-hygiene list filters for the pipeline (open deals only).
+class DealActivityType(StrEnum):
+    """What a line in a deal's history is about.
 
-    Mirrors the design's filter chips: Active this week / 8-30 days quiet /
-    No activity 30d+ / Open 45d+.
+    Only a call, an email, a meeting or a note is logged by a person; the
+    rest are written when the deal or one of its quotes changes.
     """
 
-    ACTIVE_WEEK = "active_week"  # last activity within 7 days
-    QUIET_8_30 = "quiet_8_30"  # last activity 8-30 days ago
-    NO_ACTIVITY_30 = "no_activity_30"  # last activity more than 30 days ago
-    OPEN_45 = "open_45"  # in the pipeline for more than 45 days
+    CALL = "call"
+    EMAIL = "email"
+    MEETING = "meeting"
+    NOTE = "note"
+    STAGE = "stage"
+    QUOTE = "quote"
+    WON = "won"
+    LOST = "lost"
+
+
+class LoggedActivityType(StrEnum):
+    """The activities a person can log on a deal."""
+
+    CALL = "call"
+    EMAIL = "email"
+    MEETING = "meeting"
+    NOTE = "note"
+
+
+class FollowUpType(StrEnum):
+    """How the next contact on a deal will happen."""
+
+    CALL = "call"
+    EMAIL = "email"
+    MEETING = "meeting"
+
+
+class DealCloseWindow(StrEnum):
+    """Pipeline filter on the close date (expected, or actual once closed)."""
+
+    OVERDUE = "overdue"
+    NEXT_30_DAYS = "next_30_days"
+    THIS_MONTH = "this_month"
+    THIS_QUARTER = "this_quarter"
+    NEXT_QUARTER = "next_quarter"
+
+
+class DealFocus(StrEnum):
+    """Pipeline filter on open deals that stand out."""
+
+    ATTENTION = "attention"
+    HIGH_VALUE = "high_value"
+    FOLLOW_UP_OVERDUE = "follow_up_overdue"
+    CLOSING_SOON = "closing_soon"
+    STALLED = "stalled"
+
+
+class OnboardingStatus(StrEnum):
+    """Where an onboarding stands. Worked out from its tasks, never stored."""
+
+    NOT_STARTED = "not_started"
+    IN_PROGRESS = "in_progress"
+    WAITING = "waiting"
+    DONE = "done"
+
+
+class OnboardingTab(StrEnum):
+    """Onboarding list tabs. Waiting ones are active too."""
+
+    ACTIVE = "active"
+    WAITING = "waiting"
+    DONE = "done"
+    ALL = "all"
+
+
+class PlannedDealType(StrEnum):
+    """Why a planned deal is in the future pipeline."""
+
+    NURTURE = "nurture"
+    PARKED = "parked"
+
+
+class PlannedDealTab(StrEnum):
+    """Future pipeline tabs. Only ``moved`` shows those in the pipeline."""
+
+    ALL = "all"
+    PARKED = "parked"
+    NURTURE = "nurture"
+    MOVED = "moved"
+
+
+class DashboardPeriod(StrEnum):
+    """Sales Desk dashboard periods."""
+
+    MONTH = "month"
+    QUARTER = "quarter"
+    YEAR = "year"
+    LAST_12_MONTHS = "last_12_months"
+
+
+class CompanyStatus(StrEnum):
+    """Where a Sales Desk company stands. Always derived, never stored."""
+
+    PROSPECT = "prospect"
+    ONBOARDING = "onboarding"
+    CUSTOMER = "customer"
 
 
 class DealTab(StrEnum):
@@ -332,17 +419,30 @@ class TransactionType(StrEnum):
 
 
 class InvoiceStatus(StrEnum):
-    """Invoice lifecycle status with strict state machine."""
+    """Invoice status.
+
+    Only DRAFT, SENT and CANCELED are stored (:attr:`stored`). PARTIAL, PAID
+    and OVERDUE are what a SENT invoice *shows as* on a given date; they are
+    worked out from its payments and due date and never written down, so the
+    status of a past date can always be reproduced.
+    """
 
     DRAFT = "draft"  # Created but not sent
     SENT = "sent"  # Sent to customer, awaiting payment
-    PARTIAL = "partial"  # Partially paid
-    PAID = "paid"  # Fully paid
-    OVERDUE = "overdue"  # Past due date, unpaid
+    PARTIAL = "partial"  # Derived: part paid, not yet past due
+    PAID = "paid"  # Derived: nothing left to pay
+    OVERDUE = "overdue"  # Derived: past the due date with a balance
     CANCELED = "canceled"  # Voided/cancelled (immutable)
 
+    @property
+    def stored(self) -> "InvoiceStatus":
+        """The stored status behind this one (derived ones are all SENT)."""
+        if self in (InvoiceStatus.DRAFT, InvoiceStatus.CANCELED):
+            return self
+        return InvoiceStatus.SENT
 
-class PaymentMethod(StrEnum):
+
+class PaymentMethod(_StoredEnum):
     """Payment method types."""
 
     CASH = "cash"
@@ -351,6 +451,15 @@ class PaymentMethod(StrEnum):
     CARD = "card"
     MOBILE_MONEY = "mobile_money"
     OTHER = "other"
+
+    @property
+    def label(self) -> str:
+        """How the method reads on statements and exports."""
+        return (
+            "Cheque"
+            if self is PaymentMethod.CHECK
+            else self.value.capitalize().replace("_", " ")
+        )
 
 
 class TaxType(StrEnum):
@@ -383,7 +492,12 @@ class DiscountType(StrEnum):
 
 
 class QuoteStatus(StrEnum):
-    """Quote status values."""
+    """Quote status.
+
+    EXPIRED is derived, never stored: it is what a DRAFT or SENT quote shows
+    as once its valid-until date has passed. APPROVED is the design's
+    "Accepted".
+    """
 
     DRAFT = "draft"
     SENT = "sent"
@@ -430,21 +544,53 @@ _QUOTE_STATUS_TO_DISPLAY: dict[QuoteStatus, QuoteDisplayStatus] = {
 }
 
 
-class BillingPeriod(StrEnum):
-    """Billing period of a quote-builder line (Sales Desk, issue #44).
+class SalesQuoteStatus(StrEnum):
+    """Where a Sales Desk quote is: draft, sent, answered, then synced."""
 
-    ``annual`` applies the org's annual billing discount
-    (``annual_billing_discount_pct``, default 15) to the per-user/month
-    price and bills 12 months per seat; ``monthly`` bills 1 month at list.
+    DRAFT = "draft"
+    SENT = "sent"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    SYNCED = "synced"
+
+
+class SalesQuoteDisplayStatus(StrEnum):
+    """:class:`SalesQuoteStatus` plus expired, which is worked out from the
+    valid-until date and never stored."""
+
+    DRAFT = "draft"
+    SENT = "sent"
+    EXPIRED = "expired"
+    ACCEPTED = "accepted"
+    DECLINED = "declined"
+    SYNCED = "synced"
+
+
+class SalesQuoteBilling(StrEnum):
+    """How a Sales Desk quote line is billed.
+
+    Seats are billed annually, with the organisation's discount, or monthly. A
+    service is billed once.
     """
 
-    MONTHLY = "monthly"
     ANNUAL = "annual"
+    MONTHLY = "monthly"
+    ONCE = "once"
 
 
 class VendorStatus(StrEnum):
     ACTIVE = "active"
     INACTIVE = "inactive"
+
+
+class ProductKind(StrEnum):
+    """How a product is priced.
+
+    SEAT: per user per month. SERVICE: a one-off amount per unit.
+    """
+
+    SEAT = "seat"
+    SERVICE = "service"
 
 
 class ProductStatus(StrEnum):
@@ -463,13 +609,56 @@ class PayableTransactionStatus(StrEnum):
     OVERDUE = "overdue"
 
 
-class ExpenseStatus(StrEnum):
-    """Expense lifecycle states."""
+class PurchaseCategory(_StoredEnum):
+    """What a purchase is for (handoff §3). Drives cost of sales and reports."""
 
-    PENDING = "pending"
-    PAID = "paid"
-    OVERDUE = "overdue"
+    SOFTWARE_LICENCES = "Software & licences"
+    CLOUD_HOSTING = "Cloud & hosting"
+    HARDWARE = "Hardware"
+    INTERNET_TELECOMS = "Internet & telecoms"
+    RENT_UTILITIES = "Rent & utilities"
+    PROFESSIONAL_FEES = "Professional fees"
+    OFFICE_SUPPLIES = "Office supplies"
+    TRAVEL = "Travel"
+    MARKETING = "Marketing"
+    OTHER = "Other"
+
+
+class ExpenseStatus(StrEnum):
+    """Expense status.
+
+    Only PENDING (the design's "Unpaid") and CANCELED are stored
+    (:attr:`stored`). The others are what an open expense *shows as* on a
+    given date, worked out from its payments and due date, as for
+    :class:`InvoiceStatus`.
+    """
+
+    PENDING = "pending"  # Nothing paid, not yet past due
+    PARTIAL = "partial"  # Derived: part paid, not yet past due
+    PAID = "paid"  # Derived: nothing left to pay
+    OVERDUE = "overdue"  # Derived: past the due date with a balance
     CANCELED = "canceled"
+
+    @property
+    def stored(self) -> "ExpenseStatus":
+        """The stored status behind this one."""
+        if self is ExpenseStatus.CANCELED:
+            return self
+        return ExpenseStatus.PENDING
+
+    @property
+    def label(self) -> str:
+        """How the status reads on exports."""
+        return _EXPENSE_STATUS_LABELS[self]
+
+
+_EXPENSE_STATUS_LABELS: dict[ExpenseStatus, str] = {
+    ExpenseStatus.PENDING: "Unpaid",
+    ExpenseStatus.PARTIAL: "Partially paid",
+    ExpenseStatus.PAID: "Paid",
+    ExpenseStatus.OVERDUE: "Overdue",
+    ExpenseStatus.CANCELED: "Cancelled",
+}
 
 
 class DocumentSource(StrEnum):
@@ -481,19 +670,41 @@ class DocumentSource(StrEnum):
 
 
 class PurchaseOrderStatus(StrEnum):
-    """Purchase Order lifecycle states.
+    """Purchase order status.
 
-    Lifecycle: DRAFT -> SENT -> PAID. There are no billed or canceled
-    states for purchase orders.
+    Draft, pending, approved, sent, or cancelled is stored. PARTIAL and
+    RECEIVED are derived from the quantities received against an approved or
+    sent order. A purchase order is a commitment, never a payable: it takes
+    no payments, and is billed by turning it into an expense.
     """
 
-    DRAFT = "draft"  # Created but not yet sent
-    SENT = "sent"  # Sent to the vendor (emailed or marked sent)
-    PAID = "paid"  # Fully settled via recorded payments
+    DRAFT = "draft"
+    PENDING = "pending"  # Submitted, waiting for approval
+    APPROVED = "approved"  # Approved, not yet sent to the vendor
+    SENT = "sent"
+    PARTIAL = "partial"  # Derived: some of it received
+    RECEIVED = "received"  # Derived: all of it received
+    CANCELED = "canceled"
+
+    @property
+    def label(self) -> str:
+        """How the status reads on exports."""
+        return _PURCHASE_ORDER_STATUS_LABELS[self]
+
+
+_PURCHASE_ORDER_STATUS_LABELS: dict[PurchaseOrderStatus, str] = {
+    PurchaseOrderStatus.DRAFT: "Draft",
+    PurchaseOrderStatus.PENDING: "Pending approval",
+    PurchaseOrderStatus.APPROVED: "Approved",
+    PurchaseOrderStatus.SENT: "Sent",
+    PurchaseOrderStatus.PARTIAL: "Partially received",
+    PurchaseOrderStatus.RECEIVED: "Received",
+    PurchaseOrderStatus.CANCELED: "Cancelled",
+}
 
 
 class DocumentType(StrEnum):
-    """Classification for purchase-order payment-modal attachments.
+    """Classification for attachments of purchase orders and expenses.
 
     Single source of truth consumed by the ORM model CHECK constraint,
     the Alembic migration, and the router validation — no raw string

@@ -4,12 +4,24 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, case, func
+from sqlalchemy import ColumnElement, and_, case, exists, func, or_, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.orm import contains_eager, lazyload, selectinload
 
 from app.common.audit import record_audit_event, status_value
+from app.common.currencies import require_enabled
 from app.common.database import assert_version
-from app.common.document_service import ServiceBase
+from app.common.document_email import (
+    DocumentEmailDraft,
+    DocumentMailer,
+    DocumentSendRequest,
+    SentEmail,
+    StatementTotals,
+    statement_body,
+)
+from app.common.document_service import ServiceBase, sender_name
+from app.common.downloads import pdf_file_name
+from app.common.email_outbox import EmailedDocument
 from app.common.exceptions import (
     AppException,
     BadRequestException,
@@ -19,17 +31,32 @@ from app.common.exceptions import (
     ValidationException,
 )
 from app.common.pagination import PaginatedResponse, PaginationParams
+from app.common.priced_document import items_summary
 from app.common.reference import ReferenceGenerator
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
 from app.common.statement import (
-    EXCLUDED_STATEMENT_STATUSES,
     CreditEntry,
     DebitEntry,
+    OpenItem,
     StatementGenerator,
+    StatementRange,
+    open_position,
+    resolve_statement_period,
+    statement_number,
 )
 from app.common.statistics import status_counts
-from app.constants.enums import BillingCurrency, CustomerStatus, CustomerType
+from app.common.validators import validate_tax_pin
+from app.constants.enums import (
+    BillingPaymentTerms,
+    Currency,
+    CustomerStatus,
+    CustomerType,
+    PaymentMethod,
+)
+from app.modules.companies.models import Company
+from app.modules.customers import billing
+from app.modules.customers.billing import lock_customers
 from app.modules.customers.models import Customer, CustomerBillingProfile
 from app.modules.customers.profile_backfill import (
     PROFILE_CODE_SCOPE_KEY,
@@ -37,22 +64,45 @@ from app.modules.customers.profile_backfill import (
     profile_code_slug,
 )
 from app.modules.customers.schemas import (
+    BillingProfileCreate,
     BillingProfileUpdate,
+    CurrencyBalance,
     CustomerCreate,
+    CustomerListItem,
     CustomerResponse,
     CustomerStatement,
+    CustomerStatementSection,
     CustomerStatusCounts,
-    CustomerSummary,
     CustomerUpdate,
     FinancialSummary,
+    OutstandingInvoice,
+    StatementAgeing,
     StatementSummary,
     StatementTransaction,
 )
-from app.modules.invoices.models import Invoice, InvoiceStatus, Payment
-from app.modules.invoices.schemas import InvoiceResponse
+from app.modules.deals.models import Deal
+from app.modules.invoices.models import (
+    Invoice,
+    InvoiceLineItem,
+    InvoiceStatus,
+    Payment,
+)
+from app.modules.invoices.queries import PaymentQuery
+from app.modules.invoices.schemas import (
+    CustomerPayment,
+    InvoiceResponse,
+    PaymentFilterParams,
+)
+from app.modules.onboarding.models import Onboarding
 from app.modules.quotes.models import Quote, QuoteStatus
 
 logger = logging.getLogger(__name__)
+
+
+def _payment_summary(payment: Payment) -> str:
+    """How a payment was made: ``Bank transfer TRX-1``."""
+    method = PaymentMethod(payment.payment_method).label
+    return " ".join(filter(None, (method, payment.reference)))
 
 
 class CustomerService(ServiceBase):
@@ -61,6 +111,52 @@ class CustomerService(ServiceBase):
     Constructor and the public actor surface come from the shared
     ServiceBase.
     """
+
+    # Rules shared by create and update
+
+    def _ensure_name_is_free(self, name: str, ignore: uuid.UUID | None = None) -> None:
+        """Customer names are unique in an organisation, whatever their case.
+
+        Deleted customers do not count. Organisations may already hold
+        duplicates from before this rule, so it is enforced here, under a
+        lock, and not by a database index.
+        """
+        ReferenceGenerator(self._db).lock("customer_name")
+        taken = self._db.query(Customer.id).filter(
+            func.lower(
+                case(
+                    (
+                        Customer.customer_type == CustomerType.BUSINESS,
+                        func.trim(Customer.company_name),
+                    ),
+                    else_=func.trim(
+                        func.coalesce(Customer.first_name, "")
+                        + " "
+                        + func.coalesce(Customer.last_name, "")
+                    ),
+                )
+            )
+            == func.lower(name.strip()),
+            Customer.status != CustomerStatus.DELETED,
+        )
+        if ignore is not None:
+            taken = taken.filter(Customer.id != ignore)
+        if taken.first() is not None:
+            raise ConflictException(
+                detail=f"A customer called '{name.strip()}' already exists",
+                field="name",
+            )
+
+    @staticmethod
+    def _credit_terms(data: CustomerCreate | CustomerUpdate) -> dict[str, Any]:
+        """The billing-profile values sent along with a customer."""
+        values: dict[str, Any] = {}
+        if data.payment_terms_days is not None:
+            terms = BillingPaymentTerms.from_days(data.payment_terms_days)
+            values["payment_terms"] = terms.value
+        if data.credit_limit is not None:
+            values["credit_limit"] = data.credit_limit
+        return values
 
     # Create
 
@@ -82,6 +178,13 @@ class CustomerService(ServiceBase):
                         field="email",
                     )
 
+            vat_number = validate_tax_pin(
+                data.vat_number, data.country, field="vat_number"
+            )
+
+            for currency in filter(None, (data.currency, data.primary_currency)):
+                require_enabled(self._db, currency)
+
             customer = Customer(
                 customer_type=data.customer_type,
                 company_name=data.company_name,
@@ -90,7 +193,7 @@ class CustomerService(ServiceBase):
                 email=email,
                 phone=data.phone,
                 website=data.website,
-                vat_number=data.vat_number,
+                vat_number=vat_number,
                 currency=data.currency,
                 industry=data.industry,
                 tenant_domain=data.tenant_domain,
@@ -102,13 +205,17 @@ class CustomerService(ServiceBase):
                 city=data.city,
                 postal_code=data.postal_code,
             )
+            self._ensure_name_is_free(customer.display_name)
+            customer.customer_code = ReferenceGenerator(self._db).next_number(
+                "CUS", "customer_code"
+            )
 
             self._db.add(customer)
             self._db.flush()
 
             # Both billing profiles are created in the SAME transaction as
             # the customer: a customer can never exist half-registered.
-            self._create_billing_profiles(customer)
+            self._create_billing_profiles(customer, self._credit_terms(data))
 
             logger.info(
                 f"Created customer: {customer.id}",
@@ -149,49 +256,86 @@ class CustomerService(ServiceBase):
         }
 
     def _create_billing_profiles(
-        self, customer: Customer
-    ) -> list[CustomerBillingProfile]:
-        """Create the USD and KES profiles for a freshly created customer.
+        self, customer: Customer, credit_terms: dict[str, Any]
+    ) -> None:
+        """Give a freshly created customer their billing profiles.
 
-        Flush-only (atomic with the customer insert). One monotonic
-        reference-sequence suffix is issued per customer so both profile
-        codes share it, differing only in the currency segment; the suffix
-        (not the 3-letter slug) is what guarantees global code uniqueness.
+        One in KES and one in USD, while the organisation uses those, and one
+        in each currency the customer names. ``credit_terms`` replace the
+        organisation's defaults on the profile in the customer's own currency.
+        Flush-only (atomic with the customer insert).
         """
         from app.modules.settings import cache
 
-        suffix = ReferenceGenerator(self._db).next_suffix(PROFILE_CODE_SCOPE_KEY)
-        slug = profile_code_slug(customer.display_name)
-        # Starting values come from Settings > Money and tax, whose defaults
-        # are the seed values the backfill migration used.
-        money = cache.load(self._db).money
-
-        profiles: list[CustomerBillingProfile] = []
-        for currency in BillingCurrency:
-            values = money.billing_defaults(currency.value)
-            profile = CustomerBillingProfile(
-                customer_id=customer.id,
-                currency=currency.value,
-                code=build_profile_code(slug, suffix, currency.value),
-                payment_terms=values.payment_terms.value,
-                tax_treatment=values.tax_treatment.value,
-                credit_limit=values.credit_limit,
-                synced=False,
+        enabled = cache.load(self._db).currencies.enabled_codes
+        starting = [code.value for code in Currency if code in enabled]
+        own = str(customer.currency)
+        for currency in dict.fromkeys(
+            [*starting, own, customer.primary_currency or own]
+        ):
+            self.ensure_billing_profile(
+                customer, currency, credit_terms if currency == own else {}
             )
-            self._db.add(profile)
-            profiles.append(profile)
-        self._db.flush()
 
+    def ensure_billing_profile(
+        self,
+        customer: Customer,
+        currency: str,
+        credit_terms: dict[str, Any] | None = None,
+    ) -> CustomerBillingProfile:
+        """The customer's billing profile in ``currency``, created if missing.
+
+        A customer's profile codes differ only in the currency segment: the
+        first takes the next number of the organisation's monotonic sequence
+        (which is what makes a code unique, not the 3-letter slug) and later
+        ones reuse it. Locks the customer, so two people who use a currency
+        first at the same moment make one profile.
+        """
+        from app.modules.settings import cache
+
+        lock_customers(self._db, customer.id)
+        profiles = (
+            self._db.query(CustomerBillingProfile)
+            .filter(CustomerBillingProfile.customer_id == customer.id)
+            .all()
+        )
         for profile in profiles:
-            record_audit_event(
-                self._db,
-                actor_id=self._actor_id,
-                entity_type="customer_billing_profile",
-                entity_id=profile.id,
-                action="created",
-                after=self._profile_snapshot(profile),
+            if profile.currency == currency:
+                return profile
+
+        if profiles:
+            stem = profiles[0].code.rsplit("-", 1)[0]
+            code = f"{stem}-{currency}"
+        else:
+            code = build_profile_code(
+                profile_code_slug(customer.display_name),
+                ReferenceGenerator(self._db).next_suffix(PROFILE_CODE_SCOPE_KEY),
+                currency,
             )
-        return profiles
+        values = cache.load(self._db).billing_defaults(currency)
+        profile = CustomerBillingProfile(
+            customer_id=customer.id,
+            currency=currency,
+            code=code,
+            payment_terms=values.payment_terms.value,
+            tax_treatment=values.tax_treatment.value,
+            credit_limit=values.credit_limit,
+            synced=False,
+        )
+        for name, value in (credit_terms or {}).items():
+            setattr(profile, name, value)
+        self._db.add(profile)
+        self._db.flush()
+        self._db.expire(customer, ["billing_profiles"])
+        record_audit_event(
+            self._db,
+            actor_id=self._actor_id,
+            entity_type="customer_billing_profile",
+            entity_id=profile.id,
+            action="created",
+            after=self._profile_snapshot(profile),
+        )
+        return profile
 
     def _get_profile(
         self, customer_id: uuid.UUID, currency: str, for_update: bool = False
@@ -222,6 +366,52 @@ class CustomerService(ServiceBase):
             )
         return profile
 
+    def _edit_profile(
+        self, profile: CustomerBillingProfile, changes: dict[str, Any]
+    ) -> None:
+        """Apply and audit changes to a row-locked profile."""
+        before = self._profile_snapshot(profile)
+
+        for field, value in changes.items():
+            setattr(profile, field, value)
+
+        # Deal-desk contract: editing a profile marks it out of sync
+        # until it is pushed to accounting again (server-side, not
+        # client-optional).
+        profile.synced = False
+        profile.version += 1
+        self._db.flush()
+
+        record_audit_event(
+            self._db,
+            actor_id=self._actor_id,
+            entity_type="customer_billing_profile",
+            entity_id=profile.id,
+            action="updated",
+            before=before,
+            after=self._profile_snapshot(profile),
+        )
+
+    def add_profile(
+        self, customer_id: uuid.UUID, data: BillingProfileCreate
+    ) -> CustomerBillingProfile:
+        """Let a customer be billed in one more currency."""
+        customer = self.get_by_id(customer_id)
+        require_enabled(self._db, data.currency)
+        lock_customers(self._db, customer.id)
+        self._db.refresh(customer, ["billing_profiles"])
+        if customer.profile_in(data.currency):
+            raise ConflictException(
+                f"{customer.display_name} already has a billing profile in "
+                f"{data.currency}.",
+                field="currency",
+            )
+        return self.ensure_billing_profile(
+            customer,
+            data.currency,
+            data.model_dump(exclude={"currency"}, exclude_none=True),
+        )
+
     def update_profile(
         self,
         customer_id: uuid.UUID,
@@ -251,27 +441,7 @@ class CustomerService(ServiceBase):
             if not update_data:
                 return profile
 
-            before = self._profile_snapshot(profile)
-
-            for field, value in update_data.items():
-                setattr(profile, field, value)
-
-            # Deal-desk contract: editing a profile marks it out of sync
-            # until it is pushed to accounting again (server-side, not
-            # client-optional).
-            profile.synced = False
-            profile.version += 1
-            self._db.flush()
-
-            record_audit_event(
-                self._db,
-                actor_id=self._actor_id,
-                entity_type="customer_billing_profile",
-                entity_id=profile.id,
-                action="updated",
-                before=before,
-                after=self._profile_snapshot(profile),
-            )
+            self._edit_profile(profile, update_data)
 
             logger.info(
                 f"Updated billing profile {profile.code}",
@@ -409,7 +579,7 @@ class CustomerService(ServiceBase):
         status: str | None = None,
         search: str | None = None,
         unsynced: bool = False,
-    ) -> PaginatedResponse[CustomerResponse]:
+    ) -> PaginatedResponse[CustomerListItem]:
         """List customers with pagination, optional status filter and search.
 
         ``unsynced=True`` narrows the list to customers with at least one
@@ -426,7 +596,11 @@ class CustomerService(ServiceBase):
                     )
                 )
 
-            if status and status != "all":
+            if status == "owing":
+                query = query.filter(self._is_owing())
+            elif status == "overdue":
+                query = query.filter(self._is_overdue())
+            elif status and status != "all":
                 try:
                     query = query.filter(Customer.status == CustomerStatus(status))
                 except ValueError:
@@ -446,6 +620,8 @@ class CustomerService(ServiceBase):
                     Customer.last_name,
                     Customer.email,
                     Customer.company_name,
+                    Customer.customer_code,
+                    Customer.phone,
                 )
                 if search_clause is not None:
                     query = query.filter(search_clause)
@@ -461,17 +637,15 @@ class CustomerService(ServiceBase):
                 .all()
             )
 
+            owed = billing.balances(self._db, *(c.id for c in customers))
             items = [
-                CustomerSummary(
-                    id=c.id,
-                    customer_type=c.customer_type,
-                    status=c.status,
-                    display_name=c.display_name,
-                    email=c.email,
-                    phone=c.phone,
-                    balance=c.balance,
-                    currency=c.currency,
-                    created_at=c.created_at,
+                CustomerListItem.model_validate(c).model_copy(
+                    update={
+                        "balances": [
+                            CurrencyBalance(currency=code, balance=owed[c.id][code])
+                            for code in billing.own_first(c, owed[c.id])
+                        ]
+                    }
                 )
                 for c in customers
             ]
@@ -497,6 +671,31 @@ class CustomerService(ServiceBase):
             logger.exception("Database error listing customers")
             raise DatabaseException("Failed to list customers") from e
 
+    @staticmethod
+    def _is_owing() -> ColumnElement[bool]:
+        """Customers with an unpaid balance in any currency."""
+        return and_(
+            Customer.status != CustomerStatus.DELETED,
+            Customer.id.in_(billing.owing_customer_ids()),
+        )
+
+    def _owed_text(self, customer: Customer) -> str:
+        """What they owe, such as "KES 100.00 and USD 20.00"; empty if nothing."""
+        owed = billing.balances(self._db, customer.id)[customer.id]
+        return " and ".join(
+            f"{code} {owed[code]}" for code in billing.own_first(customer, owed)
+        )
+
+    def _is_overdue(self) -> ColumnElement[bool]:
+        """Customers with at least one overdue invoice."""
+        overdue = self._db.query(Invoice.customer_id).filter(
+            Invoice.status == InvoiceStatus.OVERDUE
+        )
+        return and_(
+            Customer.status != CustomerStatus.DELETED,
+            Customer.id.in_(overdue.scalar_subquery()),
+        )
+
     def get_status_counts(self) -> CustomerStatusCounts:
         """Get counts of customers by status."""
         counts_dict = status_counts(
@@ -512,6 +711,8 @@ class CustomerService(ServiceBase):
             active=counts_dict.get(CustomerStatus.ACTIVE, 0),
             inactive=counts_dict.get(CustomerStatus.INACTIVE, 0),
             deleted=counts_dict.get(CustomerStatus.DELETED, 0),
+            owing=self._db.query(Customer.id).filter(self._is_owing()).count(),
+            overdue=self._db.query(Customer.id).filter(self._is_overdue()).count(),
         )
 
         logger.debug(f"Customer status counts: {counts}")
@@ -540,8 +741,12 @@ class CustomerService(ServiceBase):
             assert_version(self._db, Customer, customer_id, expected_version)
 
             update_data = data.model_dump(exclude_unset=True)
+            # Kept on the billing profile, not on the customer.
+            update_data.pop("payment_terms_days", None)
+            update_data.pop("credit_limit", None)
+            credit_terms = self._credit_terms(data)
 
-            if not update_data:
+            if not update_data and not credit_terms:
                 return customer
 
             # Individual customers must keep a phone number. CustomerUpdate
@@ -622,10 +827,9 @@ class CustomerService(ServiceBase):
                         field="email",
                     )
 
-            # Currency freeze: invoices and quotes are pinned to
-            # the customer's currency at creation time, so changing it after
-            # documents exist would silently desync balances, statements and
-            # vendor-side aggregations. Same-value no-ops stay allowed.
+            # Currency freeze: `balance` is kept in the customer's own
+            # currency, so that cannot change once documents count towards
+            # it. Same-value no-ops stay allowed.
             if (
                 "currency" in update_data
                 and update_data["currency"] is not None
@@ -645,17 +849,47 @@ class CustomerService(ServiceBase):
                     raise BadRequestException(
                         detail=(
                             "Cannot change currency for a customer with "
-                            "existing invoices or quotes. All documents are "
-                            f"pinned to '{customer.currency}'."
+                            f"existing invoices or quotes: it stays "
+                            f"{customer.currency}. Bill them in another "
+                            "currency on the document itself."
                         ),
                         field="currency",
                     )
 
+            taken_on = {
+                update_data[name]
+                for name in ("currency", "primary_currency")
+                if update_data.get(name)
+                and update_data[name] != getattr(customer, name)
+            }
+            for currency in taken_on:
+                require_enabled(self._db, currency)
+
+            # A PIN saved before the format was checked does not block other
+            # edits; a new one, or a move to Kenya, is checked.
+            pin = update_data.get("vat_number", customer.vat_number)
+            country = update_data.get("country", customer.country)
+            if (pin, country) != (customer.vat_number, customer.country):
+                update_data["vat_number"] = validate_tax_pin(
+                    pin, country, field="vat_number"
+                )
+
+            previous_name = customer.display_name
             for field, value in update_data.items():
                 setattr(customer, field, value)
+            if customer.display_name.lower() != previous_name.lower():
+                self._ensure_name_is_free(customer.display_name, ignore=customer_id)
 
             customer.version += 1
             self._db.flush()
+
+            for currency in sorted(taken_on):
+                self.ensure_billing_profile(customer, currency)
+            if credit_terms:
+                profile = self._get_profile(
+                    customer_id, customer.currency, for_update=True
+                )
+                self._edit_profile(profile, credit_terms)
 
             logger.info(
                 f"Updated customer: {customer.id}",
@@ -743,13 +977,14 @@ class CustomerService(ServiceBase):
                     detail="Cannot deactivate a deleted customer", field="status"
                 )
 
+            owed = self._owed_text(customer)
             # Validate business rules (unless forced)
             if not force:
                 # Check for outstanding balance
-                if customer.balance > 0:
+                if owed:
                     raise BadRequestException(
                         detail=(
-                            f"Customer has outstanding balance of {customer.currency} {customer.balance}. "
+                            f"Customer has outstanding balance of {owed}. "
                             "Please settle all invoices before deactivating, or use force=true to override."
                         ),
                         field="balance",
@@ -784,7 +1019,7 @@ class CustomerService(ServiceBase):
                 extra={
                     "customer_id": str(customer.id),
                     "previous_status": previous_status,
-                    "had_balance": float(customer.balance),
+                    "had_balance": owed or None,
                     "forced": force,
                 },
             )
@@ -796,6 +1031,20 @@ class CustomerService(ServiceBase):
         except SQLAlchemyError as e:
             logger.exception(f"Database error deactivating customer {customer_id}")
             raise DatabaseException("Failed to deactivate customer") from e
+
+    def _company_with_work(self, customer_id: uuid.UUID) -> Company | None:
+        """The customer's Sales Desk company, if it has deals or onboardings."""
+        return (
+            self._db.query(Company)
+            .filter(
+                Company.customer_id == customer_id,
+                or_(
+                    exists().where(Deal.company_id == Company.id),
+                    exists().where(Onboarding.company_id == Company.id),
+                ),
+            )
+            .first()
+        )
 
     def check_delete_eligibility(self, customer_id: uuid.UUID) -> dict[str, Any]:
         """Check if customer can be deleted and what related records exist."""
@@ -863,11 +1112,17 @@ class CustomerService(ServiceBase):
             )
             associated_records["payments"] = payment_count
 
-            # Check outstanding balance
-            if customer.balance > 0:
+            # A linked company with nothing on it is simply unlinked.
+            company = self._company_with_work(customer_id)
+            if company is not None:
                 warnings.append(
-                    f"Customer has outstanding balance: {customer.currency} {customer.balance}"
+                    f"The Sales Desk company '{company.name}' is this customer "
+                    "and has deals or onboardings"
                 )
+
+            # Check outstanding balance
+            if owed := self._owed_text(customer):
+                warnings.append(f"Customer has outstanding balance: {owed}")
 
             # Determine delete eligibility
             # Hard delete is only allowed if there are no warnings
@@ -947,12 +1202,16 @@ class CustomerService(ServiceBase):
                     before={
                         "email": customer.email,
                         "display_name": customer.display_name,
-                        "balance": str(customer.balance),
+                        "balance": self._owed_text(customer) or "0.00",
                         "forced": force,
                     },
                 )
                 try:
                     with self._db.begin_nested():
+                        if self._company_with_work(customer_id) is None:
+                            self._db.query(Company).filter(
+                                Company.customer_id == customer_id
+                            ).update({Company.customer_id: None})
                         self._db.delete(customer)
                         self._db.flush()
                 except IntegrityError as e:
@@ -963,7 +1222,7 @@ class CustomerService(ServiceBase):
                     raise BadRequestException(
                         detail=(
                             "Cannot permanently delete customer with associated "
-                            "records (invoices or quotes). Use soft delete to "
+                            "records (invoices, quotes or deals). Use soft delete to "
                             "preserve data integrity."
                         )
                     ) from e
@@ -1028,84 +1287,44 @@ class CustomerService(ServiceBase):
             logger.exception(f"Database error deleting customer {customer_id}")
             raise DatabaseException("Failed to delete customer") from e
 
-    def get_financial_summary(self, customer_id: uuid.UUID) -> FinancialSummary:
-        """
-        Calculate financial summary for customer overview.
-        """
+    def get_financial_summaries(self, customer: Customer) -> list[FinancialSummary]:
+        """What the customer was invoiced, paid and owes, per currency."""
         try:
-            today = reporting_date()
-
-            row = (
+            rows = (
                 self._db.query(
-                    # Total unpaid: balance on sent + overdue invoices
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (
-                                    Invoice.status.in_(
-                                        [
-                                            InvoiceStatus.SENT,
-                                            InvoiceStatus.PARTIAL,
-                                            InvoiceStatus.OVERDUE,
-                                        ]
-                                    ),
-                                    Invoice.balance_due,
-                                ),
-                                else_=Decimal("0.00"),
-                            )
-                        ),
-                        Decimal("0.00"),
+                    Invoice.currency,
+                    func.sum(
+                        case((Invoice.balance_due > 0, Invoice.balance_due), else_=0)
                     ).label("total_unpaid"),
-                    # Overdue: balance on invoices past due date
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (
-                                    and_(
-                                        Invoice.status == InvoiceStatus.OVERDUE,
-                                        Invoice.due_date < today,
-                                    ),
-                                    Invoice.balance_due,
-                                ),
-                                else_=Decimal("0.00"),
-                            )
-                        ),
-                        Decimal("0.00"),
+                    func.sum(
+                        case(
+                            (
+                                Invoice.status == InvoiceStatus.OVERDUE,
+                                Invoice.balance_due,
+                            ),
+                            else_=0,
+                        )
                     ).label("overdue"),
-                    # Total invoiced (all time, all statuses)
-                    func.coalesce(
-                        func.sum(Invoice.total_due),
-                        Decimal("0.00"),
-                    ).label("total_invoiced"),
-                    # Total paid
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (
-                                    Invoice.status == InvoiceStatus.PAID,
-                                    Invoice.total_due,
-                                ),
-                                else_=Decimal("0.00"),
-                            )
-                        ),
-                        Decimal("0.00"),
-                    ).label("total_paid"),
+                    func.sum(Invoice.total_due).label("total_invoiced"),
+                    func.sum(Invoice.amount_paid).label("total_paid"),
+                    func.sum(
+                        case((Invoice.balance_due < 0, -Invoice.balance_due), else_=0)
+                    ).label("credit"),
                 )
-                .filter(Invoice.customer_id == customer_id)
-                .one()
+                # Drafts and cancelled invoices are not owed and do not count.
+                .filter(Invoice.customer_id == customer.id, Invoice.is_posted)
+                .group_by(Invoice.currency)
             )
+            figures = {
+                row.currency: FinancialSummary.model_validate(row._asdict())
+                for row in rows
+            }
+            own = customer.currency
+            figures.setdefault(own, FinancialSummary(currency=own))
+            return [figures[code] for code in billing.own_first(customer, figures)]
 
-            return FinancialSummary(
-                total_unpaid=Decimal(str(row.total_unpaid)),
-                overdue=Decimal(str(row.overdue)),
-                total_invoiced=Decimal(str(row.total_invoiced)),
-                total_paid=Decimal(str(row.total_paid)),
-            )
-
-        except NotFoundException:
-            raise
         except SQLAlchemyError as e:
-            logger.exception("Error calculating financial summary for %s", customer_id)
+            logger.exception("Error calculating financial summary for %s", customer.id)
             raise DatabaseException("Failed to calculate financial summary") from e
 
     def get_invoices(
@@ -1147,132 +1366,264 @@ class CustomerService(ServiceBase):
             logger.exception(f"Error fetching invoices for {customer_id}")
             raise DatabaseException("Failed to fetch invoices") from e
 
+    def get_payments(
+        self, customer_id: uuid.UUID, params: PaginationParams
+    ) -> PaginatedResponse[CustomerPayment]:
+        """The customer's payments on all their invoices, newest first."""
+        self.get_by_id(customer_id)
+        return PaymentQuery(self._db).page(
+            params, PaymentFilterParams(customer_id=customer_id)
+        )
+
     def generate_statement(
         self,
         customer_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> CustomerStatement:
-        """Generate a statement of accounts for a customer."""
+        """Statement of account for a customer (handoff §5.2).
+
+        Posted invoices and the payments on them, in a section per currency,
+        or only the one in ``currency``.
+        See ``resolve_statement_period`` for how the period is chosen.
+        """
         try:
-            # Verify customer exists
             customer = self.get_by_id(customer_id)
-
-            # Calculate opening balance (all transactions before period_start)
-            opening_balance = self._calculate_balance_at_date(customer_id, period_start)
-
-            # Get all invoices in period
-            period_invoices = (
-                self._db.query(Invoice)
-                .filter(
-                    Invoice.customer_id == customer_id,
-                    Invoice.transaction_date >= period_start,
-                    Invoice.transaction_date <= period_end,
-                )
-                .order_by(Invoice.transaction_date)
-                .all()
+            period_start, period_end = resolve_statement_period(
+                preset,
+                period_start,
+                period_end,
+                first_activity=lambda end: self._first_activity(
+                    customer, end, currency
+                ),
             )
-
-            # Get all payments in period
-            period_payments = (
-                self._db.query(Payment)
-                .join(Invoice)
-                .filter(
-                    Invoice.customer_id == customer_id,
-                    Payment.payment_date >= period_start,
-                    Payment.payment_date <= period_end,
-                )
-                .order_by(Payment.payment_date)
-                .all()
-            )
-
-            # Build entries for the shared generator
-            debits = [
-                DebitEntry(
-                    date=inv.transaction_date,
-                    description=f"Invoice {inv.invoice_number}",
-                    amount=inv.total_due,
-                )
-                for inv in period_invoices
-            ]
-            credits = [
-                CreditEntry(
-                    date=pmt.payment_date,
-                    description=(
-                        f"Payment Received — {customer.currency} {pmt.amount} "
-                        f"for {pmt.invoice.invoice_number}"
-                    ),
-                    amount=pmt.amount,
-                )
-                for pmt in period_payments
-            ]
-
-            # Delegate to shared StatementGenerator
-            txns, summary_data = StatementGenerator.generate(
-                opening_balance=opening_balance,
-                period_start=period_start,
-                debits=debits,
-                credits=credits,
-            )
-
-            transactions = [
-                StatementTransaction(
-                    date=t["date"],
-                    description=t["description"],
-                    amount=t["amount"],
-                    payment=t["payment"],
-                    balance=t["balance"],
-                )
-                for t in txns
-            ]
-
-            summary = StatementSummary(
-                opening_balance=summary_data["opening_balance"],
-                invoiced_amount=summary_data["invoiced_amount"],
-                amount_paid=summary_data["amount_paid"],
-                balance_due=summary_data["balance_due"],
-            )
-
-            return CustomerStatement(
-                customer=CustomerResponse.model_validate(customer),
-                period_start=period_start,
-                period_end=period_end,
-                summary=summary,
-                transactions=transactions,
-                generated_at=datetime.now(UTC),
-            )
-
-        except NotFoundException:
-            raise
+            return self._build_statement(customer, period_start, period_end, currency)
         except SQLAlchemyError as e:
             logger.exception(f"Error generating statement for {customer_id}")
             raise DatabaseException("Failed to generate statement") from e
 
-    def _calculate_balance_at_date(
+    def _build_statement(
         self,
-        customer_id: uuid.UUID,
-        as_of_date: date,
+        customer: Customer,
+        period_start: date,
+        period_end: date,
+        only: str | None = None,
+    ) -> CustomerStatement:
+        if only:
+            currencies = [only]
+        else:
+            used = self._db.scalars(
+                select(Invoice.currency).where(*self._on_statement(customer)).distinct()
+            )
+            currencies = billing.own_first(customer, {customer.currency, *used})
+        every = [
+            self._build_section(customer, currency, period_start, period_end)
+            for currency in currencies
+        ]
+        sections = [
+            section
+            for section in every
+            # More than the opening row, or something still owed or in credit.
+            if section.summary.opening_balance
+            or len(section.transactions) > 1
+            or section.outstanding_invoices
+            or section.customer_credit
+        ]
+        return CustomerStatement(
+            statement_number=statement_number(
+                "SOA", customer.customer_code, period_end, only
+            ),
+            customer=CustomerResponse.model_validate(customer),
+            customer_name=customer.display_name,
+            period_start=period_start,
+            period_end=period_end,
+            sections=sections or every[:1],
+            generated_at=datetime.now(UTC),
+        )
+
+    def _build_section(
+        self, customer: Customer, currency: str, period_start: date, period_end: date
+    ) -> CustomerStatementSection:
+        """The account in one currency."""
+        on_statement = self._on_statement(customer, currency)
+        invoices = {
+            str(invoice.id): invoice
+            for invoice in self._db.query(Invoice)
+            .options(
+                lazyload("*"),
+                selectinload(Invoice.line_items).load_only(InvoiceLineItem.item_name),
+            )
+            .filter(
+                *on_statement,
+                Invoice.transaction_date.between(period_start, period_end),
+            )
+            .order_by(Invoice.transaction_date, Invoice.invoice_number)
+        }
+        payments = {
+            str(payment.id): payment
+            for payment in self._db.query(Payment)
+            .join(Payment.invoice)
+            .options(contains_eager(Payment.invoice).lazyload("*"))
+            .filter(
+                *on_statement,
+                Payment.counts,
+                Payment.payment_date.between(period_start, period_end),
+            )
+            .order_by(Payment.payment_date, Payment.payment_number, Payment.id)
+        }
+
+        rows, totals = StatementGenerator.generate(
+            opening_balance=self._balance_before(on_statement, period_start),
+            period_start=period_start,
+            debits=[
+                DebitEntry(
+                    date=invoice.transaction_date,
+                    description=f"Invoice {invoice.invoice_reference}",
+                    amount=invoice.total_due,
+                    source_type="invoice",
+                    source_id=source_id,
+                    reference=invoice.invoice_reference,
+                    detail=items_summary(invoice) or None,
+                )
+                for source_id, invoice in invoices.items()
+            ],
+            credits=[
+                CreditEntry(
+                    date=payment.payment_date,
+                    description=(
+                        f"Payment Received — {currency} {payment.amount} "
+                        f"for {payment.invoice.invoice_reference}"
+                    ),
+                    amount=payment.amount,
+                    source_type="payment",
+                    source_id=source_id,
+                    reference=payment.payment_number,
+                    detail=_payment_summary(payment),
+                )
+                for source_id, payment in payments.items()
+            ],
+        )
+
+        def transaction(row: dict[str, Any]) -> StatementTransaction:
+            source_id = row.pop("source_id")
+            payment = payments.get(source_id)
+            invoice = payment.invoice if payment else invoices.get(source_id)
+            return StatementTransaction(
+                **row,
+                invoice_id=invoice.id if invoice else None,
+                invoice_number=invoice.invoice_reference if invoice else None,
+            )
+
+        position = open_position(
+            self._invoices_as_of(on_statement, period_end),
+            as_of=period_end,
+            closing_balance=totals["balance_due"],
+        )
+        profile = customer.profile_in(currency)
+        return CustomerStatementSection(
+            currency=currency,
+            payment_terms_days=profile.payment_terms_days if profile else None,
+            summary=StatementSummary(**totals),
+            transactions=[transaction(row) for row in rows],
+            outstanding_invoices=[
+                OutstandingInvoice(
+                    invoice_id=uuid.UUID(item.source_id),
+                    invoice_number=item.reference,
+                    invoice_date=item.issued,
+                    due_date=item.due_date,
+                    total=item.total,
+                    paid=item.paid,
+                    balance=item.balance,
+                    days_overdue=item.days_overdue(period_end),
+                )
+                for item in position.outstanding
+            ],
+            outstanding_total=position.outstanding_total,
+            customer_credit=position.credit,
+            ageing=StatementAgeing.model_validate(position.ageing),
+            overdue_amount=position.overdue,
+            reconciled=position.reconciled,
+            reconciliation_difference=position.difference,
+        )
+
+    @staticmethod
+    def _on_statement(
+        customer: Customer, currency: str | None = None
+    ) -> tuple[ColumnElement[bool], ...]:
+        """The invoices a statement counts, and so the payments on them.
+
+        All of them, or those of the section in ``currency``.
+        """
+        counted = (Invoice.customer_id == customer.id, Invoice.is_posted)
+        return (*counted, Invoice.currency == currency) if currency else counted
+
+    def _invoices_as_of(
+        self, on_statement: tuple[ColumnElement[bool], ...], as_of: date
+    ) -> list[OpenItem]:
+        """Invoices with a balance, owed or in credit, on ``as_of``."""
+        _, balance = Invoice.as_of_columns(as_of)
+        rows = self._db.query(
+            Invoice.id,
+            Invoice.invoice_reference,
+            Invoice.transaction_date,
+            Invoice.due_date,
+            Invoice.total_due,
+            balance.label("balance"),
+        ).filter(
+            *on_statement,
+            Invoice.transaction_date <= as_of,
+            balance != 0,
+        )
+        return [
+            OpenItem(
+                source_id=str(row.id),
+                reference=row.invoice_reference,
+                issued=row.transaction_date,
+                due_date=row.due_date,
+                total=row.total_due,
+                paid=row.total_due - row.balance,
+            )
+            for row in rows
+        ]
+
+    def _first_activity(
+        self, customer: Customer, end: date, currency: str | None = None
+    ) -> date:
+        """First day with an entry, or the day the customer was added."""
+        on_statement = self._on_statement(customer, currency)
+        days = (
+            self._db.query(func.min(Invoice.transaction_date))
+            .filter(*on_statement)
+            .scalar(),
+            self._db.query(func.min(Payment.payment_date))
+            .join(Payment.invoice)
+            .filter(*on_statement, Payment.counts)
+            .scalar(),
+        )
+        first = min(
+            (day for day in days if day is not None),
+            default=reporting_date(customer.created_at),
+        )
+        return min(first, end)
+
+    def _balance_before(
+        self, on_statement: tuple[ColumnElement[bool], ...], as_of: date
     ) -> Decimal:
-        """Calculate customer balance as of a specific date (invoiced - paid)."""
-        # Sum invoice totals before date, excluding DRAFT/CANCELED so the
-        # opening balance matches _update_customer_balance and the persisted
-        # Customer.balance.
-        invoiced = self._db.query(func.sum(Invoice.total_due)).filter(
-            Invoice.customer_id == customer_id,
-            Invoice.transaction_date < as_of_date,
-            Invoice.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        # Sum payments before date with the SAME status predicate as the
-        # debit side: a payment recorded against a since-canceled
-        # invoice must not push the opening balance negative.
-        paid = self._db.query(func.sum(Payment.amount)).join(Invoice).filter(
-            Invoice.customer_id == customer_id,
-            Payment.payment_date < as_of_date,
-            Invoice.status.notin_(EXCLUDED_STATEMENT_STATUSES),
-        ).scalar() or Decimal("0.00")
-
-        return Decimal(str(invoiced)) - Decimal(str(paid))
+        """Invoiced less paid on the statement's invoices, before ``as_of``."""
+        invoiced = (
+            self._db.query(func.sum(Invoice.total_due))
+            .filter(*on_statement, Invoice.transaction_date < as_of)
+            .scalar()
+        )
+        paid = (
+            self._db.query(func.sum(Payment.amount))
+            .join(Payment.invoice)
+            .filter(*on_statement, Payment.counts, Payment.payment_date < as_of)
+            .scalar()
+        )
+        return Decimal(str(invoiced or "0.00")) - Decimal(str(paid or "0.00"))
 
     # PDF GENERATION
 
@@ -1304,8 +1655,10 @@ class CustomerService(ServiceBase):
     def generate_statement_pdf(
         self,
         customer_id: uuid.UUID,
-        period_start: date,
-        period_end: date,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> tuple[bytes, CustomerStatement]:
         """Generate the statement-of-accounts PDF for a customer and period.
 
@@ -1313,5 +1666,94 @@ class CustomerService(ServiceBase):
         bytes, so the download endpoint never re-queries just for the
         attachment filename.
         """
-        statement = self.generate_statement(customer_id, period_start, period_end)
+        statement = self.generate_statement(
+            customer_id, period_start, period_end, preset, currency
+        )
         return self._render_pdf(statement), statement
+
+    def statement_email_draft(
+        self,
+        customer_id: uuid.UUID,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+        currency: str | None = None,
+    ) -> DocumentEmailDraft:
+        """The statement's email as it would be sent now."""
+        return self._statement_email(
+            self.generate_statement(
+                customer_id, period_start, period_end, preset, currency
+            )
+        )
+
+    def send_statement(
+        self,
+        customer_id: uuid.UUID,
+        request: DocumentSendRequest,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+        currency: str | None = None,
+    ) -> SentEmail:
+        """Email the statement to the customer."""
+        statement = self.generate_statement(
+            customer_id, period_start, period_end, preset, currency
+        )
+        return DocumentMailer(self._db, self.actor_id).send_statement(
+            EmailedDocument.CUSTOMER_STATEMENT,
+            self.get_by_id(customer_id),
+            self._statement_email(statement),
+            request,
+            number=statement.statement_number,
+            period=(statement.period_start, statement.period_end),
+            currency=currency,
+            who="customer",
+        )
+
+    def _statement_email(self, statement: CustomerStatement) -> DocumentEmailDraft:
+        sender, customer = sender_name(self._db), statement.customer
+        return DocumentEmailDraft(
+            to_email=customer.email,
+            subject=f"Statement of account {statement.statement_number} from {sender}",
+            body=statement_body(
+                name=statement.customer_name,
+                period=(statement.period_start, statement.period_end),
+                sections=[
+                    StatementTotals(
+                        currency=section.currency,
+                        opening=section.summary.opening_balance,
+                        charged=section.summary.invoiced_amount,
+                        paid=section.summary.amount_paid,
+                        due=section.summary.balance_due,
+                    )
+                    for section in statement.sections
+                ],
+                charged_label="Invoiced",
+                paid_label="Payments received",
+                closing=f"Please quote account {customer.customer_code} "
+                "with your payment.",
+                sender=sender,
+            ),
+            attachment_name=pdf_file_name(statement.statement_number),
+        )
+
+    def generate_statement_excel(
+        self,
+        customer_id: uuid.UUID,
+        period_start: date | None = None,
+        period_end: date | None = None,
+        preset: StatementRange | None = None,
+        currency: str | None = None,
+    ) -> tuple[bytes, CustomerStatement]:
+        """The statement as an Excel workbook, with its data."""
+        from app.common.excel import ExcelExporter
+        from app.modules.owner.service import OwnerService
+
+        statement = self.generate_statement(
+            customer_id, period_start, period_end, preset, currency
+        )
+        organisation = OwnerService(self._db).current_profile().full_name
+        return (
+            ExcelExporter().export_customer_statement(statement, organisation),
+            statement,
+        )

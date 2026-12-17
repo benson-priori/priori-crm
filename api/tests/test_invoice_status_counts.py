@@ -1,11 +1,7 @@
-"""Invoice status counts reconcile with the stored status column.
+"""Invoice status counts put every invoice in exactly one bucket.
 
-Regression cover for the Invoices tab bug: the counts derived ``overdue``
-from ``due_date`` over sent/partial/overdue rows. Overdue is a stored
-status (the internal transition-overdue job sets it), so a sent or partial
-invoice that is merely past due — not yet transitioned — was counted in
-both its own bucket and overdue, and the buckets no longer summed to
-``all``. Counts must read the stored status, one bucket per invoice.
+Regression cover for the Invoices tab bug, where a past-due invoice was
+counted both as sent and as overdue, so the buckets did not sum to ``all``.
 """
 
 from datetime import date, timedelta
@@ -39,7 +35,10 @@ def _invoice(db, customer, *, status, number, due_offset_days=30) -> Invoice:
     # Schema enforces due_date >= transaction_date, so anchor the transaction
     # before the due date when the invoice is past due.
     transaction_date = min(today, due_date - timedelta(days=30))
-    balance = Decimal("0.00") if status == InvoiceStatus.PAID else Decimal("100.00")
+    balance = {
+        InvoiceStatus.PAID: Decimal("0.00"),
+        InvoiceStatus.PARTIAL: Decimal("60.00"),
+    }.get(status, Decimal("100.00"))
     inv = Invoice(
         invoice_number=number,
         invoice_reference=number.replace("INV", "IN"),
@@ -59,7 +58,7 @@ def _invoice(db, customer, *, status, number, due_offset_days=30) -> Invoice:
     return inv
 
 
-def test_counts_match_stored_status_and_sum_to_all(db):
+def test_counts_match_the_shown_status_and_sum_to_all(db):
     customer = _customer(db)
     _invoice(db, customer, status=InvoiceStatus.DRAFT, number="INV-C-DRAFT")
     _invoice(db, customer, status=InvoiceStatus.SENT, number="INV-C-SENT")
@@ -95,10 +94,8 @@ def test_counts_match_stored_status_and_sum_to_all(db):
     )
 
 
-def test_past_due_sent_is_not_counted_as_overdue(db):
-    """A SENT invoice past its due date but not yet transitioned by the
-    overdue job stays in `sent` — overdue is a stored status, so it must
-    not be double-counted as overdue."""
+def test_past_due_sent_is_counted_once_as_overdue(db):
+    """Overdue is derived from the due date: no job has to run first."""
     customer = _customer(db, email="invoice-pastdue@acme.test")
     _invoice(
         db,
@@ -110,6 +107,6 @@ def test_past_due_sent_is_not_counted_as_overdue(db):
 
     counts = InvoiceService(db).get_status_counts()
 
-    assert counts.sent == 1
-    assert counts.overdue == 0
+    assert counts.sent == 0
+    assert counts.overdue == 1
     assert counts.all == 1

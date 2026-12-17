@@ -1,6 +1,5 @@
 import logging
 from contextlib import asynccontextmanager
-from typing import Any
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -26,6 +25,7 @@ from app.common.otel import setup_metrics, shutdown_metrics
 from app.constants.enums import ModuleKey
 from app.lib.config import settings
 from app.modules.auth.router import router as auth_router
+from app.modules.companies.router import router as companies_router
 from app.modules.customers.router import router as customers_router
 from app.modules.dashboard.router import router as dashboard_router
 from app.modules.deals.router import router as deals_router
@@ -42,6 +42,7 @@ from app.modules.purchase_orders.router import router as purchase_orders_router
 from app.modules.quotes.router import router as quotes_router
 from app.modules.reports.router import router as reports_router
 from app.modules.sales_desk.router import router as sales_desk_router
+from app.modules.sales_quotes.router import router as sales_quotes_router
 from app.modules.settings.router import me_router
 from app.modules.settings.router import router as settings_router
 from app.modules.statements.router import router as statements_router
@@ -114,14 +115,15 @@ def create_app() -> FastAPI:
     # and throttled (429) paths.
     app.add_middleware(SecurityHeadersMiddleware)
 
-    cors_kwargs: dict[str, Any] = {
-        "allow_origins": settings.cors_origins_list,
-        "allow_credentials": True,
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
         # Explicit allow-lists instead of "*": wildcards combined
         # with credentials are overly permissive.
-        "allow_methods": settings.cors_allow_methods_list,
-        "allow_headers": settings.cors_allow_headers_list,
-        "expose_headers": [
+        allow_methods=settings.cors_allow_methods_list,
+        allow_headers=settings.cors_allow_headers_list,
+        expose_headers=[
             "X-Request-ID",
             "X-Response-Time",
             "X-Truncated",
@@ -130,12 +132,7 @@ def create_app() -> FastAPI:
             # The web app reads it to refetch organisation settings.
             "X-Settings-Version",
         ],
-    }
-
-    if settings.CORS_ORIGIN_REGEX:
-        cors_kwargs["allow_origin_regex"] = settings.CORS_ORIGIN_REGEX
-
-    app.add_middleware(CORSMiddleware, **cors_kwargs)
+    )
 
     register_exception_handlers(app)
     _register_routers(app)
@@ -167,6 +164,12 @@ def _register_routers(app: FastAPI) -> None:
         prefix=f"{api_prefix}/invoices",
         tags=["Invoices"],
         dependencies=_module_gate(ModuleKey.INVOICES),
+    )
+    app.include_router(
+        companies_router,
+        prefix=f"{api_prefix}/sales-desk/companies",
+        tags=["Companies"],
+        dependencies=_module_gate(ModuleKey.SALES_DESK),
     )
     app.include_router(
         deals_router,
@@ -248,6 +251,12 @@ def _register_routers(app: FastAPI) -> None:
         prefix=f"{api_prefix}/reports",
         tags=["Reports"],
         dependencies=_module_gate(ModuleKey.REPORTS),
+    )
+    app.include_router(
+        sales_quotes_router,
+        prefix=f"{api_prefix}/sales-desk/quotes",
+        tags=["Sales Desk quotes"],
+        dependencies=_module_gate(ModuleKey.DEALS),
     )
     app.include_router(
         sales_desk_router,

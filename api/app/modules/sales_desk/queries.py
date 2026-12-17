@@ -1,342 +1,197 @@
-"""Read-side SQL for the Sales Desk analytics module (issue #45).
+"""SQL behind the Sales Desk dashboard and its notification counts.
 
-All methods are pure reads executed on the caller's session — under the
-sales-desk dependency that session sits in ONE read-only REPEATABLE READ
-transaction (PostgreSQL), so every number in a response comes from the same
-snapshot.
-
-Aggregation strategy: deals are a low-cardinality workspace (a desk's
-pipeline, not a ledger), and the derived per-deal values (age/idle days,
-weighted value) need the org-local date and Decimal FX conversions that live
-in Python. The repository therefore returns slim per-deal rows (scalars
-only, no ORM entities) and the service folds them — mirroring how the deal
-list itself derives these values, so the two surfaces cannot disagree.
+Reads only. What a deal is worth and when it closed come from
+:mod:`app.modules.deals.rules`, which the pipeline uses too.
 """
 
 import uuid
-from datetime import datetime
+from collections.abc import Iterable
+from datetime import date, timedelta
+from decimal import Decimal
+from typing import Any
 
-from sqlalchemy import exists, func, select
-from sqlalchemy.orm import Session
+from sqlalchemy import ColumnElement, Row, and_, exists, func, or_, select
+from sqlalchemy.orm import Query, Session
 
-from app.constants.enums import DealStatus
+from app.constants.enums import DealActivityType
 from app.modules.auth.models import User
-from app.modules.customers.models import Customer, CustomerBillingProfile
+from app.modules.companies.models import Company
+from app.modules.customers.models import CustomerBillingProfile
+from app.modules.deals import rules
 from app.modules.deals.models import Deal, DealActivity
-from app.modules.nurture.models import NurtureProspect
+from app.modules.deals.schemas import DealFilterParams
+from app.modules.members.models import OrganisationMembership
+from app.modules.nurture.models import PlannedDeal
+from app.modules.nurture.service import DUE_SOON_DAYS, is_due
+
+_LOGGED_BY_PEOPLE = ("call", "email", "meeting", "note")
+
+_COUNT = func.count(Deal.id)
+_VALUE = func.coalesce(func.sum(Deal.value), Decimal("0.00"))
+
+
+def in_scope(filters: DealFilterParams) -> ColumnElement[bool]:
+    """The deals one dashboard is about: one currency, maybe one rep or company."""
+    rules_ = [Deal.currency == filters.currency]
+    if filters.owner_id is not None:
+        rules_.append(Deal.owner_id == filters.owner_id)
+    if filters.company_id is not None:
+        rules_.append(Deal.company_id == filters.company_id)
+    return and_(*rules_)
 
 
 class SalesDeskRepository:
-    """Read-only queries for dashboard, notifications and pipeline overview."""
-
     def __init__(self, db: Session) -> None:
         self.db = db
 
-    # Deals
+    # Dashboard
 
-    def open_deal_rows(self, owner_id: uuid.UUID | None = None):
-        """Slim rows for every OPEN deal (parked/closed excluded).
-
-        Returns (id, owner_id, stage, value, currency, created_at,
-        first_activity, last_activity) — everything the open-pipeline
-        aggregates and hygiene buckets need in one query.
-        """
-        first_activity = (
-            select(func.min(DealActivity.activity_date))
-            .where(DealActivity.deal_id == Deal.id)
-            .correlate(Deal)
-            .scalar_subquery()
-        )
-        last_activity = (
-            select(func.max(DealActivity.activity_date))
-            .where(DealActivity.deal_id == Deal.id)
-            .correlate(Deal)
-            .scalar_subquery()
-        )
-        query = self.db.query(
-            Deal.id,
-            Deal.owner_id,
-            Deal.stage,
-            Deal.value,
-            Deal.currency,
-            Deal.created_at,
-            first_activity.label("first_activity"),
-            last_activity.label("last_activity"),
-        ).filter(Deal.status == DealStatus.OPEN.value)
-        if owner_id:
-            query = query.filter(Deal.owner_id == owner_id)
-        return query.all()
-
-    def closed_deal_rows(
-        self,
-        start_utc: datetime,
-        end_utc: datetime,
-        owner_id: uuid.UUID | None = None,
-    ):
-        """(owner_id, status, value, currency, closed_at) for deals closed
-
-        in ``[start_utc, end_utc)``. Callers derive org-local buckets from
-        ``closed_at`` (the real close timestamp, not activity records).
-        """
-        query = self.db.query(
-            Deal.owner_id,
-            Deal.status,
-            Deal.value,
-            Deal.currency,
-            Deal.closed_at,
-        ).filter(
-            Deal.status.in_([DealStatus.WON.value, DealStatus.LOST.value]),
-            Deal.closed_at >= start_utc,
-            Deal.closed_at < end_utc,
-        )
-        if owner_id:
-            query = query.filter(Deal.owner_id == owner_id)
-        return query.all()
-
-    def closed_counts_by_owner(self, owner_id: uuid.UUID | None = None):
-        """All-time (owner_id, status, count) over won/lost deals."""
-        query = (
-            self.db.query(Deal.owner_id, Deal.status, func.count(Deal.id))
-            .filter(Deal.status.in_([DealStatus.WON.value, DealStatus.LOST.value]))
-            .group_by(Deal.owner_id, Deal.status)
-        )
-        if owner_id:
-            query = query.filter(Deal.owner_id == owner_id)
-        return query.all()
-
-    def lost_reason_counts(self, owner_id: uuid.UUID | None = None):
-        """``(close_reason, count)`` pairs over all LOST deals in scope.
-
-        Feeds the close-reason bars (#57): counts only — nothing monetary —
-        so the breakdown is identical under every reporting currency.
-        """
-        query = (
-            self.db.query(Deal.close_reason, func.count(Deal.id))
-            .filter(Deal.status == DealStatus.LOST.value)
-            .group_by(Deal.close_reason)
-        )
-        if owner_id:
-            query = query.filter(Deal.owner_id == owner_id)
-        return query.all()
-
-    def total_deal_count(self, owner_id: uuid.UUID | None = None) -> int:
-        """Every deal in scope, any status (the 'All deals' chip)."""
-        query = self.db.query(func.count(Deal.id))
-        if owner_id:
-            query = query.filter(Deal.owner_id == owner_id)
-        return query.scalar() or 0
-
-    def deal_owners(self, owner_id: uuid.UUID | None = None):
-        """Users owning at least one deal, ordered by name (the reps)."""
-        query = (
-            self.db.query(User.id, User.first_name, User.last_name)
-            .filter(exists().where(Deal.owner_id == User.id))
-            .order_by(User.first_name, User.last_name, User.id)
-        )
-        if owner_id:
-            query = query.filter(User.id == owner_id)
-        return query.all()
-
-    # Companies
-
-    def recent_customers(self, owner_id: uuid.UUID | None = None, limit: int = 4):
-        """Most recently added companies, newest first."""
-        query = self.db.query(
-            Customer.id,
-            Customer.customer_type,
-            Customer.company_name,
-            Customer.first_name,
-            Customer.last_name,
-            Customer.industry,
-            Customer.currency,
-            Customer.primary_currency,
-            Customer.created_at,
-        )
-        if owner_id:
-            query = query.filter(Customer.owner_id == owner_id)
+    def closed_in(
+        self, filters: DealFilterParams, start: date, end: date
+    ) -> list[Row[Any]]:
+        """(owner, status, lost reason, count, value) of deals closed from
+        ``start`` up to, not including, ``end``."""
         return (
-            query.order_by(Customer.created_at.desc(), Customer.id.desc())
-            .limit(limit)
+            self.db.query(Deal.owner_id, Deal.status, Deal.close_reason, _COUNT, _VALUE)
+            .filter(in_scope(filters), rules.closed_between(start, end))
+            .group_by(Deal.owner_id, Deal.status, Deal.close_reason)
             .all()
         )
 
-    def unsynced_companies_count(self, owner_id: uuid.UUID | None = None) -> int:
-        """Companies with at least one unsynced billing profile (#43)."""
-        unsynced_exists = exists().where(
-            CustomerBillingProfile.customer_id == Customer.id,
-            CustomerBillingProfile.synced.is_(False),
-        )
-        query = self.db.query(func.count(Customer.id)).filter(unsynced_exists)
-        if owner_id:
-            query = query.filter(Customer.owner_id == owner_id)
-        return query.scalar() or 0
-
-    def _desk_company_query(self):
-        """The slim company row shared by the directory and the single-row
-
-        lookup, so the two can never disagree about a company's shape.
-        """
-        return self.db.query(
-            Customer.id,
-            Customer.company_name,
-            Customer.first_name,
-            Customer.last_name,
-            Customer.email,
-            Customer.phone,
-            Customer.industry,
-            Customer.tenant_domain,
-            Customer.owner_id,
-            Customer.currency,
-            Customer.primary_currency,
-            Customer.created_at,
-        )
-
-    def desk_company_by_id(self, customer_id: uuid.UUID):
-        """One company row for the desk, or ``None`` when absent."""
-        return self._desk_company_query().filter(Customer.id == customer_id).first()
-
-    def desk_companies(
-        self,
-        owner_id: uuid.UUID | None = None,
-        search: str | None = None,
-        unsynced_only: bool = False,
-        limit: int = 200,
-    ):
-        """Companies for the desk directory, newest registration first.
-
-        Returns ``(rows, total)``. ``total`` counts every match before the
-        limit so the caller can show a truthful count without a second query.
-        """
-        query = self._desk_company_query()
-
-        if owner_id:
-            query = query.filter(Customer.owner_id == owner_id)
-
-        if unsynced_only:
-            # Served directly by ix_customer_billing_profiles_unsynced_customer.
-            query = query.filter(
-                exists().where(
-                    CustomerBillingProfile.customer_id == Customer.id,
-                    CustomerBillingProfile.synced.is_(False),
-                )
-            )
-
-        if search:
-            term = f"%{search.strip().lower()}%"
-            query = query.filter(
-                func.lower(
-                    func.coalesce(Customer.company_name, "")
-                    + " "
-                    + func.coalesce(Customer.first_name, "")
-                    + " "
-                    + func.coalesce(Customer.last_name, "")
-                    + " "
-                    + func.coalesce(Customer.industry, "")
-                    + " "
-                    + func.coalesce(Customer.tenant_domain, "")
-                ).like(term)
-            )
-
-        total = query.count()
-        rows = (
-            query.order_by(Customer.created_at.desc(), Customer.id.desc())
-            .limit(limit)
-            .all()
-        )
-        return rows, total
-
-    def users_by_id(self, user_ids: list[uuid.UUID]):
-        """Owner rows for the given ids, for rendering the owner column."""
-        if not user_ids:
-            return []
+    def bookings(
+        self, filters: DealFilterParams, start: date, end: date
+    ) -> list[Row[Any]]:
+        """(year, month, status, value) of deals closed in those months."""
+        year = func.extract("year", rules.closed_on())
+        month = func.extract("month", rules.closed_on())
         return (
-            self.db.query(User.id, User.first_name, User.last_name)
-            .filter(User.id.in_(user_ids))
+            self.db.query(year, month, Deal.status, _VALUE)
+            .filter(in_scope(filters), rules.closed_between(start, end))
+            .group_by(year, month, Deal.status)
             .all()
         )
 
-    def billing_profiles_for(self, customer_ids: list[uuid.UUID]):
-        """Every billing profile for the given customers, in one query."""
-        if not customer_ids:
-            return []
-        return (
-            self.db.query(CustomerBillingProfile)
-            .filter(CustomerBillingProfile.customer_id.in_(customer_ids))
-            .order_by(CustomerBillingProfile.currency)
-            .all()
-        )
-
-    def deal_counts_for(self, customer_ids: list[uuid.UUID]):
-        """``(customer_id, status, count)`` triples for the given customers."""
-        if not customer_ids:
-            return []
+    def open_by_owner(self, filters: DealFilterParams) -> list[Row[Any]]:
         return (
             self.db.query(
-                Deal.customer_id,
-                Deal.status,
-                func.count(Deal.id),
+                Deal.owner_id,
+                _COUNT,
+                _VALUE,
+                func.coalesce(func.sum(rules.weighted_value(self.db)), Decimal("0.00")),
             )
-            .filter(Deal.customer_id.in_(customer_ids))
-            .group_by(Deal.customer_id, Deal.status)
+            .filter(in_scope(filters), rules.IS_OPEN)
+            .group_by(Deal.owner_id)
             .all()
         )
 
-    # Future pipeline (nurture prospects + parked deals, #40)
+    def open_in_other_currencies(self, filters: DealFilterParams) -> dict[str, int]:
+        query = self.db.query(Deal.currency, _COUNT).filter(
+            rules.IS_OPEN, Deal.currency != filters.currency
+        )
+        if filters.owner_id is not None:
+            query = query.filter(Deal.owner_id == filters.owner_id)
+        if filters.company_id is not None:
+            query = query.filter(Deal.company_id == filters.company_id)
+        rows = query.group_by(Deal.currency).order_by(Deal.currency)
+        return {row[0]: row[1] for row in rows}
 
-    def nurture_due_counts(
-        self, today, upcoming_cutoff, owner_id: uuid.UUID | None = None
-    ) -> tuple[int, int]:
-        """(due, upcoming) nurture-prospect counts at org-local ``today``."""
-        base = self.db.query(func.count(NurtureProspect.id))
+    def follow_ups(
+        self, filters: DealFilterParams, until: date, limit: int
+    ) -> list[Deal]:
+        return (
+            self.db.query(Deal)
+            .filter(in_scope(filters), rules.IS_OPEN, Deal.follow_up_on <= until)
+            .order_by(Deal.follow_up_on, Deal.deal_number)
+            .limit(limit)
+            .all()
+        )
+
+    def updates(self, *only: ColumnElement[bool]) -> Query[DealActivity]:
+        """What happened on the deals, the latest first."""
+        return (
+            self.db.query(DealActivity)
+            .join(Deal, Deal.id == DealActivity.deal_id)
+            .filter(*only)
+            .order_by(
+                DealActivity.activity_date.desc(),
+                DealActivity.created_at.desc(),
+                DealActivity.id,
+            )
+        )
+
+    def recent_updates(
+        self, filters: DealFilterParams, limit: int
+    ) -> list[DealActivity]:
+        return self.updates(in_scope(filters)).limit(limit).all()
+
+    def activity_counts(self, filters: DealFilterParams, since: date) -> dict[str, int]:
+        """Calls, emails, meetings and notes people logged since that day."""
+        rows = (
+            self.db.query(DealActivity.type, func.count(DealActivity.id))
+            .join(Deal, Deal.id == DealActivity.deal_id)
+            .filter(
+                in_scope(filters),
+                DealActivity.activity_date >= since,
+                DealActivity.type.in_(_LOGGED_BY_PEOPLE),
+            )
+            .group_by(DealActivity.type)
+        )
+        return {DealActivityType(row[0]).value: row[1] for row in rows}
+
+    def reps(
+        self, owner_id: uuid.UUID | None, with_quota: Iterable[uuid.UUID]
+    ) -> list[User]:
+        """Who owns a deal, and the members who have a quota of their own."""
+        # Users belong to no organisation, so each subquery selects from a
+        # table that does: that is what keeps this to the one in scope.
+        has_quota = and_(
+            User.id.in_(list(with_quota)),
+            User.id.in_(select(OrganisationMembership.user_id)),
+        )
+        query = self.db.query(User).filter(
+            or_(User.id.in_(select(Deal.owner_id)), has_quota)
+        )
+        if owner_id is not None:
+            query = query.filter(User.id == owner_id)
+        return query.order_by(User.first_name, User.last_name, User.id).all()
+
+    # Notifications
+
+    def unsynced_companies_count(self, owner_id: uuid.UUID | None = None) -> int:
+        """Companies whose customer has a billing profile not synced yet."""
+        query = self.db.query(func.count(Company.id)).filter(
+            exists().where(
+                CustomerBillingProfile.customer_id == Company.customer_id,
+                CustomerBillingProfile.synced.is_(False),
+            )
+        )
         if owner_id:
-            base = base.filter(NurtureProspect.owner_id == owner_id)
-        due = base.filter(NurtureProspect.engage_on <= today).scalar() or 0
-        upcoming = (
-            base.filter(
-                NurtureProspect.engage_on > today,
-                NurtureProspect.engage_on <= upcoming_cutoff,
-            ).scalar()
-            or 0
-        )
-        return due, upcoming
+            query = query.filter(Company.owner_id == owner_id)
+        return query.scalar() or 0
 
-    def parked_due_counts(
-        self, today, upcoming_cutoff, owner_id: uuid.UUID | None = None
+    def planned_due_counts(
+        self, today: date, owner_id: uuid.UUID | None = None
     ) -> tuple[int, int]:
-        """(due, upcoming) parked-deal counts at org-local ``today``."""
-        base = self.db.query(func.count(Deal.id)).filter(
-            Deal.status == DealStatus.PARKED.value
+        """Planned deals that are due, and those due in the days after today."""
+        count = func.count(PlannedDeal.id)
+        query = self.db.query(
+            count.filter(is_due(today)),
+            count.filter(is_due(today, DUE_SOON_DAYS), PlannedDeal.engage_on > today),
         )
         if owner_id:
-            base = base.filter(Deal.owner_id == owner_id)
-        due = base.filter(Deal.parked_until <= today).scalar() or 0
-        upcoming = (
-            base.filter(
-                Deal.parked_until > today,
-                Deal.parked_until <= upcoming_cutoff,
-            ).scalar()
-            or 0
-        )
-        return due, upcoming
+            query = query.filter(PlannedDeal.owner_id == owner_id)
+        return tuple(query.one())
 
-    def stale_open_deals_count(
-        self, stale_before, owner_id: uuid.UUID | None = None
+    def stalled_deals_count(
+        self, today: date, owner_id: uuid.UUID | None = None
     ) -> int:
-        """Open deals whose latest activity is older than ``stale_before``.
-
-        Same predicate as the NO_ACTIVITY_30 hygiene list filter
-        (idle > 30 days, i.e. last activity date < today - 30d).
-        """
-        last_activity = (
-            select(func.max(DealActivity.activity_date))
-            .where(DealActivity.deal_id == Deal.id)
-            .correlate(Deal)
-            .scalar_subquery()
-        )
-        query = self.db.query(func.count(Deal.id)).filter(
-            Deal.status == DealStatus.OPEN.value,
-            last_activity < stale_before,
-        )
+        """Open deals nobody touched for a while (the pipeline's own rule)."""
+        query = self.db.query(func.count(Deal.id)).filter(rules.is_stalled(today))
         if owner_id:
             query = query.filter(Deal.owner_id == owner_id)
         return query.scalar() or 0
+
+
+def days_ago(today: date, days: int) -> date:
+    """First day of the ``days`` days that end today."""
+    return today - timedelta(days=days - 1)

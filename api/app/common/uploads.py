@@ -14,6 +14,9 @@ from app.common.exceptions import BadRequestException
 # 10 MB hard cap on any single uploaded file.
 MAX_UPLOAD_SIZE_BYTES = 10_485_760
 
+#: Receipts and bills attached to an expense: 1.5 MB (handoff §4).
+MAX_EXPENSE_FILE_BYTES = 1_572_864
+
 ALLOWED_MIME_TYPES: frozenset[str] = frozenset(
     {
         "application/pdf",
@@ -131,15 +134,15 @@ def validate_mime_type(mime_type: str) -> str:
     return mime_type
 
 
-def validate_size(file_size_bytes: int) -> int:
+def validate_size(file_size_bytes: int, max_bytes: int = MAX_UPLOAD_SIZE_BYTES) -> int:
     """Validate the file is non-empty and within the size cap."""
     if file_size_bytes <= 0:
         raise BadRequestException(detail="Uploaded file is empty.", field="file")
-    if file_size_bytes > MAX_UPLOAD_SIZE_BYTES:
+    if file_size_bytes > max_bytes:
         raise BadRequestException(
             detail=(
                 f"File size ({file_size_bytes / 1_048_576:.1f} MB) exceeds "
-                f"the {MAX_UPLOAD_SIZE_BYTES / 1_048_576:.0f} MB limit."
+                f"the {max_bytes / 1_048_576:g} MB limit."
             ),
             field="file",
         )
@@ -201,6 +204,7 @@ def validate_upload(
     file_obj: BinaryIO,
     filename: str,
     claimed_mime: str,
+    max_bytes: int = MAX_UPLOAD_SIZE_BYTES,
 ) -> tuple[str, str, int]:
     """Run the full upload guard chain and return (safe_basename, ext, size).
 
@@ -211,6 +215,6 @@ def validate_upload(
     ext = validate_extension(safe_basename)
     validate_mime_type(claimed_mime)
     size = sniff_size(file_obj)
-    validate_size(size)
+    validate_size(size, max_bytes)
     validate_content(file_obj, claimed_mime)
     return safe_basename, ext, size

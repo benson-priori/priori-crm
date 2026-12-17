@@ -9,58 +9,52 @@ answers for the organisation in scope.
 """
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
+from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import func
-from sqlalchemy.orm import Query, Session
+from sqlalchemy.orm import Session
 
 from app.common.exceptions import BadRequestException
 from app.constants.enums import ProductStatus
 from app.modules.products.models import Product
 
 
-def _active(db: Session) -> Query[Product]:
-    return db.query(Product).filter(Product.status == ProductStatus.ACTIVE)
-
-
 def active_products(db: Session) -> list[Product]:
     """The products that can be quoted, in catalogue order."""
-    return _active(db).order_by(*Product.catalogue_order()).all()
-
-
-def find_active(
-    db: Session,
-    *,
-    product_id: uuid.UUID | None = None,
-    name: str | None = None,
-) -> Product | None:
-    """An active product by id, or else by name (ignoring case and spaces).
-
-    An id always wins: when one is given and names no active product the
-    answer is None, even if the name would match another product.
-    """
-    if product_id is not None:
-        return _active(db).filter(Product.id == product_id).first()
-    key = (name or "").strip()
-    if not key:
-        return None
     return (
-        _active(db)
-        .filter(func.lower(func.btrim(Product.name)) == func.lower(key))
-        .first()
-    )
-
-
-def first_active_name(db: Session) -> str | None:
-    """The name of the first active product, or None for an empty catalogue."""
-    return (
-        db.query(Product.name)
+        db.query(Product)
         .filter(Product.status == ProductStatus.ACTIVE)
         .order_by(*Product.catalogue_order())
-        .limit(1)
-        .scalar()
+        .all()
     )
+
+
+def by_id(db: Session, ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, Product]:
+    """The products with these ids, active or not. Unknown ids are left out."""
+    rows = db.query(Product).filter(Product.id.in_(set(ids)))
+    return {product.id: product for product in rows}
+
+
+def list_prices(
+    db: Session, products: Iterable[Product]
+) -> Iterator[tuple[Product, dict[str, Decimal]]]:
+    """Each product with its list price in every currency that is turned on."""
+    from app.modules.settings import cache
+
+    resolved = cache.load(db)
+    rates = {
+        currency: resolved.units_per_usd(currency)
+        for currency in resolved.currencies.enabled_codes
+    }
+    for product in products:
+        yield (
+            product,
+            {
+                currency: product.price_in(currency, rate)
+                for currency, rate in rates.items()
+            },
+        )
 
 
 def require_known_ids(db: Session, ids: Iterable[uuid.UUID | None]) -> None:

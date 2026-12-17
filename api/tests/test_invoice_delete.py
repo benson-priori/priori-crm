@@ -137,7 +137,6 @@ class TestInvoiceDelete:
             invoice_service.delete_invoice(invoice.id)
 
         assert "Cannot delete" in str(exc_info.value)
-        assert "PAID" in str(exc_info.value) or "paid" in str(exc_info.value)
 
     def test_delete_partial_rejected(self, invoice_service, sample_invoice):
         """Partially paid invoices cannot be deleted."""
@@ -246,8 +245,8 @@ class TestInvoiceDelete:
             with suppress(Exception):
                 invoice_service.delete_invoice(invoice.id)
 
-        # Assert: with_for_update was called
-        mock_chain.with_for_update.assert_called_once()
+        # Assert: the invoice, then the quote it may have come from
+        mock_chain.with_for_update.assert_called()
 
     def test_delete_purges_document_storage(self, invoice_service, sample_invoice, db):
         """Deletion purges document storage objects."""

@@ -39,13 +39,14 @@ MAX_DEFAULT_SEND_MESSAGE_LENGTH: int = 5000
 # ONLY (template versioning): editing the template never mutates existing
 # checklists.
 DEFAULT_ONBOARDING_TASKS: tuple[str, ...] = (
-    "Kick-off meeting",
-    "Tenant & domain setup",
-    "Licenses assigned",
-    "Data migration",
-    "Security baseline",
-    "User training",
-    "Handover to support",
+    "Kick-off call held",
+    "Admin access (GDAP) granted",
+    "Domain verified",
+    "Licences assigned",
+    "Mailboxes migrated",
+    "Security baseline applied",
+    "Users trained",
+    "Handover signed off",
 )
 
 # Bounds for a configurable onboarding task template (schema-enforced).
@@ -87,15 +88,16 @@ DEFAULT_DEAL_STAGE_PROBABILITIES: dict[str, str] = {
     "negotiation": "0.75",
 }
 
-# Default quarterly won-value target (USD) for the Dashboard's
-# "Rep pipeline vs. quota" panel (issue #45), applied to any rep without an
-# explicit entry in the owner rep_quarterly_targets setting. Calibrated
-# against Dashboard.svg ("$6,210 / $90,000").
-DEFAULT_REP_QUARTERLY_TARGET_USD: str = "90000.00"
+# Value from which an open deal counts as high value (handoff section 4).
+DEFAULT_HIGH_VALUE_DEALS: dict[str, str] = {"KES": "1000000.00", "USD": "10000.00"}
+
+# What a rep without a quota of their own is measured against, a year, per
+# currency. A currency left out has no quota.
+DEFAULT_REP_QUOTAS: dict[str, str] = {"USD": "360000.00"}
 
 # Display/conversion FX convention (Sales Desk): Kenyan shillings per 1 USD,
 # calibrated against the design exports (``App__3_.svg`` totals row:
-# KSh 192,882.48 = $1,489.44). USD and KES are the only currencies.
+# KSh 192,882.48 = $1,489.44). An organisation sets the rate of any other itself.
 DEFAULT_FX_UNITS_PER_USD: dict[str, str] = {
     "USD": "1",
     "KES": "129.50",

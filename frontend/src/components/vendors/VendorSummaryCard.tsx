@@ -44,9 +44,17 @@ interface VendorSummaryCardProps {
 
 const PER_PAGE = 5;
 
-function stateBadge(state: "paid" | "pending") {
-  const variant: BadgeVariant = state === "pending" ? "pending" : "paid";
-  return <Badge variant={variant}>{state === "paid" ? "Paid" : "Pending"}</Badge>;
+const STATE_LABELS = {
+  paid: "Paid",
+  pending: "Pending",
+  billed: "Billed",
+  not_billed: "Not yet billed",
+} as const;
+
+function stateBadge(state: keyof typeof STATE_LABELS) {
+  const done = state === "paid" || state === "billed";
+  const variant: BadgeVariant = done ? "paid" : "pending";
+  return <Badge variant={variant}>{STATE_LABELS[state]}</Badge>;
 }
 
 export function VendorSummaryCard({

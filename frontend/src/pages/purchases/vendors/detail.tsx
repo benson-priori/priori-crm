@@ -358,8 +358,10 @@ export default function VendorDetailPage() {
       paid: "Paid",
       pending: "Pending",
       draft: "Draft",
+      approved: "Approved",
       sent: "Sent",
-      billed: "Billed",
+      partial: "Partial",
+      received: "Received",
       canceled: "Canceled",
     };
     const variant = (status === "pending" ? "draft" : status) as BadgeVariant;
@@ -393,9 +395,7 @@ export default function VendorDetailPage() {
   // Route a transaction row to its source document's View. For a payment we
   // route to the parent document (PO / expense) it was recorded against.
   const handleViewTransaction = (item: VendorTxnRow) => {
-    if (item.source === "po_payment" && item.parent_id) {
-      navigate(`/purchase-orders/${item.parent_id}`);
-    } else if (item.source === "expense_payment" && item.parent_id) {
+    if (item.source === "expense_payment" && item.parent_id) {
       navigate(`/expenses/${item.parent_id}`);
     } else if (item.transaction_type === "purchase_order") {
       navigate(`/purchase-orders/${item.id}`);
@@ -1013,9 +1013,8 @@ const PER_PAGE = 5;
 
 
 
-function stateBadge(state: "paid" | "pending") {
-  const variant: BadgeVariant = state === "pending" ? "pending" : "paid";
-  return <Badge className="p-0" variant={variant}>{state === "paid" ? "Paid" : "Pending"}</Badge>;
+function stateBadge(state: "paid" | "pending", label: string) {
+  return <Badge className="p-0" variant={state}>{label}</Badge>;
 }
 
 export function VendorSummaryCard({
@@ -1101,13 +1100,13 @@ export function VendorSummaryCard({
             </div>
             <div className="w-full flex items-center">
               <div className="flex flex-col w-1/2">
-                {stateBadge("paid")}
+                {stateBadge("paid", card === "purchase-orders" ? "Billed" : "Paid")}
                 <span className="text-sm text-gray-700">
                   {formatCurrency(Number(paid), currency)}
                 </span>
               </div>
               <div className="flex flex-col w-1/2">
-                {stateBadge("pending")}
+                {stateBadge("pending", card === "purchase-orders" ? "Not yet billed" : "Pending")}
                 <span className="text-sm text-gray-700">
                   {formatCurrency(Number(pending), currency)}
                 </span>

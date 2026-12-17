@@ -16,6 +16,8 @@ from app.lib.storage import (
     StorageService,
     sanitize_storage_key,
 )
+from tests.conftest import PNG_1PX, auth_headers
+from tests.desk import make_person
 
 # Key sanitisation
 
@@ -54,7 +56,6 @@ def test_local_backend_round_trip(tmp_path):
         assert fh.read() == b"hello world"
 
     assert b"".join(backend.download_stream(key)) == b"hello world"
-    assert backend.presigned_url(key) is None
 
     assert backend.delete_file(key) is True
     assert backend.file_exists(key) is False
@@ -129,9 +130,6 @@ class _FakeS3Client:
         if Key not in self.objects:
             raise _FakeClientError("404")
 
-    def generate_presigned_url(self, op, Params, ExpiresIn):
-        return f"https://s3.example/{Params['Key']}?expires={ExpiresIn}"
-
 
 @pytest.fixture
 def s3_backend(monkeypatch):
@@ -153,8 +151,6 @@ def test_s3_backend_round_trip(s3_backend):
     assert key == "expenses/xyz/r.pdf"
     assert s3_backend.file_exists(key) is True
     assert b"".join(s3_backend.download_stream(key)) == b"s3 bytes"
-    url = s3_backend.presigned_url(key)
-    assert url and key in url
     assert s3_backend.delete_file(key) is True
     assert s3_backend.file_exists(key) is False
 
@@ -166,3 +162,34 @@ def test_s3_backend_missing_key_raises(s3_backend):
 
 def test_s3_backend_rejects_bad_key_on_delete(s3_backend):
     assert s3_backend.delete_file("") is False
+
+
+# Images on S3 are sent by the API itself, never as a link to the bucket
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/api/v1/owner/logo", "/api/v1/settings/branding/icon", "/api/v1/me/avatar"],
+)
+def test_images_on_s3_are_sent_by_the_api(client, db, s3_backend, monkeypatch, path):
+    storage = StorageService(backend=s3_backend)
+    monkeypatch.setattr("app.modules.owner.service.storage_service", storage)
+    monkeypatch.setattr("app.lib.storage.storage_service", storage)
+    admin = make_person(db, role="admin")
+    db.commit()
+    headers = auth_headers(admin)
+
+    uploaded = client.put(
+        path, files={"file": ("a.png", PNG_1PX, "image/png")}, headers=headers
+    )
+    assert uploaded.status_code == 200, uploaded.text
+
+    assert client.get(path).status_code == 401
+    served = client.get(path, headers=headers, follow_redirects=False)
+    assert served.status_code == 200
+    assert served.headers["content-type"] == "image/png"
+    assert served.content == PNG_1PX
+
+    # The file is gone from the bucket: a clean 404, not a broken image.
+    s3_backend._client.objects.clear()
+    assert client.get(path, headers=headers).status_code == 404

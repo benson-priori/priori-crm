@@ -150,8 +150,8 @@ export function DocumentEditor({
   });
 
   const [currency, setCurrency] = useState<Currency>(
-    (initialData?.customer?.currency as Currency | undefined) ??
     initialData?.currency ??
+    (initialData?.customer?.currency as Currency | undefined) ??
     "KES"
   );
   // const [rfqNumber, setRfqNumber] = useState(initialData?.rfqNumber ?? "");

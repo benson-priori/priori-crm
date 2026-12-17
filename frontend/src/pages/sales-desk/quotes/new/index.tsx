@@ -1,17 +1,7 @@
 /**
- * Quote builder.
- *
- * Three rules drive the screen:
- *
- *  - A quote belongs to a deal. The customer, the reference sequence and the
- *    billing profile are all derived from it server-side, so the picker at the
- *    top selects a deal (labelled by its company), not a bare company.
- *  - Every number is the server's. Lines are sent to
- *    `/deals/{id}/quotes/preview`, which shares its totals code with the save
- *    path, so what the screen shows and what saving persists cannot drift.
- *  - Tax follows the billing profile, not the currency. A KES profile carries
- *    VAT at 16%, a USD profile is a zero-rated export.
- *
+ * Quote builder. A quote belongs to an open deal, and every price comes from
+ * the server: the preview uses the same sums as saving. Amounts are for the
+ * first year and leave out tax.
  */
 
 import { Plus, X } from "lucide-react";
@@ -24,24 +14,20 @@ import { InlineSelect } from "@/components/ui/InlineSelect";
 import { Input } from "@/components/ui/Input";
 import { LoadingState } from "@/components/ui/LoadingState";
 import { SegmentedControl } from "@/components/ui/SegmentedControl";
-import { SyncPill } from "@/components/ui/SyncPill";
 import { useDebounce } from "@/hooks/useDebounce";
-import { cn, formatDate } from "@/lib/utils";
+import { cn } from "@/lib/utils";
 import {
-    MIN_SEATS,
     QUOTE_CURRENCIES,
     formatQuoteMoney,
     getPipelineDeals,
     getSalesPricing,
-    isBillingCurrency,
     priceQuote,
     saveQuote,
-    taxTreatmentLabel,
-    type BillingCurrency,
     type BillingPeriod,
     type PipelineDeal,
     type PricedQuote,
     type QuoteCurrency,
+    type QuotableProduct,
     type QuoteLineInput,
 } from "@/services/salesDeskApi";
 
@@ -53,20 +39,17 @@ export default function SalesDeskQuoteBuilderPage() {
     const linkedDealId = searchParams.get("deal");
 
     const [deals, setDeals] = useState<PipelineDeal[]>([]);
-    const [products, setProducts] = useState<string[]>([]);
+    const [products, setProducts] = useState<QuotableProduct[]>([]);
     const [annualDiscount, setAnnualDiscount] = useState(0);
     const [dealId, setDealId] = useState<string | null>(linkedDealId);
 
-    // What the totals block is denominated in (USD or KES). Null follows the
-    // deal's own currency, so switching deals moves the selection with it until
-    // the rep overrides one.
+    // Null follows the deal's own currency until the rep picks one.
     const [currencyChoice, setCurrencyChoice] = useState<QuoteCurrency | null>(null);
     const [draftLines, setDraftLines] = useState<QuoteLineInput[] | null>(null);
 
     const [priced, setPriced] = useState<PricedQuote | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [isPricing, setIsPricing] = useState(false);
-    const [ratesAsOf, setRatesAsOf] = useState<string | null>(null);
     const [isSaving, setIsSaving] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const [priceError, setPriceError] = useState<string | null>(null);
@@ -76,8 +59,8 @@ export default function SalesDeskQuoteBuilderPage() {
     /** A fresh line at the first catalogued product and a round seat count. */
     const newLine = useCallback(
         (): QuoteLineInput => ({
-            product: products[0] ?? "",
-            seats: 10,
+            productId: products[0]?.id ?? "",
+            quantity: 10,
             billing: "annual",
             discountPercent: 0,
         }),
@@ -108,15 +91,14 @@ export default function SalesDeskQuoteBuilderPage() {
         let active = true;
 
         Promise.all([
-            getPipelineDeals({ includeClosed: false }),
+            getPipelineDeals({ status: "open" }),
             getSalesPricing(),
         ])
             .then(([openDeals, pricing]) => {
                 if (!active) return;
                 setDeals(openDeals);
-                setProducts(pricing.catalog.map((row) => row.name));
+                setProducts(pricing.products);
                 setAnnualDiscount(pricing.annual_discount_percent);
-                setRatesAsOf(pricing.rates_as_of);
                 setDealId((current) => current ?? openDeals[0]?.id ?? null);
                 setError(null);
             })
@@ -144,24 +126,23 @@ export default function SalesDeskQuoteBuilderPage() {
         [annualDiscount]
     );
 
-    const display: QuoteCurrency | null = currencyChoice ?? deal?.billing_currency ?? null;
+    const currency: QuoteCurrency | null = currencyChoice ?? deal?.billing_currency ?? null;
+    const allQuantitiesValid = lines.every(
+        (line) => Number.isInteger(line.quantity) && line.quantity >= 1
+    );
 
-    /** What the server should price in: null until the user overrides it. */
-    const billingCurrency: BillingCurrency | null =
-        display !== null && isBillingCurrency(display) ? display : null;
-
-    // Pricing is a round trip, so it is debounced: seats and discounts are
+    // Pricing is a round trip, so it is debounced: quantities and discounts are
     // typed a character at a time and a request per keystroke would both waste
     // the server and let answers land out of order.
     const pricingKey = useMemo(
-        () => JSON.stringify({ dealId, billingCurrency, lines }),
-        [dealId, billingCurrency, lines]
+        () => JSON.stringify({ currency, lines }),
+        [currency, lines]
     );
     const debouncedKey = useDebounce(pricingKey, 300);
     const requestId = useRef(0);
 
     useEffect(() => {
-        if (dealId === null || lines.length === 0) {
+        if (currency === null || lines.length === 0 || !allQuantitiesValid) {
             setPriced(null);
             return;
         }
@@ -169,7 +150,7 @@ export default function SalesDeskQuoteBuilderPage() {
         const id = ++requestId.current;
         setIsPricing(true);
 
-        priceQuote(dealId, lines, billingCurrency)
+        priceQuote(lines, currency)
             .then((next) => {
                 // Only the newest request may write; an earlier one landing
                 // late would otherwise show a stale total.
@@ -201,30 +182,22 @@ export default function SalesDeskQuoteBuilderPage() {
     const removeLine = (index: number) =>
         setLines((previous) => previous.filter((_, position) => position !== index));
 
-    const hasSellableSeats = lines.every((line) => line.seats >= MIN_SEATS);
     const canSave =
         dealId !== null &&
         priced !== null &&
-        hasSellableSeats &&
+        allQuantitiesValid &&
         !isPricing &&
         !isSaving;
 
     const blockedReason = (() => {
         if (dealId === null) return "Pick a deal to quote against";
-        if (!hasSellableSeats) return `Every line needs at least ${MIN_SEATS} seat`;
+        if (!allQuantitiesValid) return "Every line needs a whole quantity of 1 or more";
         if (priced === null) return priceError ?? "Waiting for pricing";
         return undefined;
     })();
 
-    /** The totals block's currency, and the total in it. */
-    const totalCurrency: QuoteCurrency = display ?? priced?.currency ?? "USD";
-    const shownTotal =
-        priced === null
-            ? 0
-            : (priced.conversions[totalCurrency] ?? priced.total);
-
     const save = async () => {
-        if (dealId === null) {
+        if (dealId === null || currency === null) {
             setError("Pick a deal to quote against.");
             return;
         }
@@ -232,9 +205,8 @@ export default function SalesDeskQuoteBuilderPage() {
         setError(null);
         setNotice(null);
         try {
-            const quote = await saveQuote({ dealId, currency: billingCurrency, lines });
-            const against = priced ? ` against ${priced.profile.code}` : "";
-            setNotice(`Quote ${quote.quote_number} created${against}`);
+            const quote = await saveQuote({ dealId, currency, lines });
+            setNotice(`Quote ${quote.quote_number} saved as a draft`);
             setDraftLines([newLine()]);
             setRevision((value) => value + 1);
         } catch (err) {
@@ -284,7 +256,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                 }}
                                 options={deals.map((entry) => ({
                                     value: entry.id,
-                                    label: `${entry.company_name} · ${entry.product}`,
+                                    label: `${entry.company_name} · ${entry.name}`,
                                 }))}
                                 triggerClassName="border-0 bg-transparent px-0 text-sm font-semibold hover:bg-transparent"
                             />
@@ -296,7 +268,7 @@ export default function SalesDeskQuoteBuilderPage() {
                             className="flex overflow-hidden rounded-xl border border-sd-border"
                         >
                             {QUOTE_CURRENCIES.map((code) => {
-                                const isActive = code === display;
+                                const isActive = code === currency;
                                 return (
                                     <button
                                         key={code}
@@ -318,38 +290,21 @@ export default function SalesDeskQuoteBuilderPage() {
                         </div>
                     </div>
 
-                    {/* Which profile this posts against */}
-                    <p className="flex flex-wrap items-center gap-x-1 border-b border-sd-border px-5 py-2.5 text-dense-sm text-sd-muted">
-                        {priced ? (
-                            <>
-                                Posts to{" "}
-                                <span className="font-mono font-bold text-sd-ink">
-                                    {priced.profile.code}
-                                </span>{" "}
-                                · {priced.profile.terms} ·{" "}
-                                {taxTreatmentLabel(priced.profile.tax)} ·
-                                <SyncPill
-                                    synced={priced.profile.synced}
-                                    className="text-dense-sm"
-                                />
-
-                            </>
-                        ) : (
-                            <span className={priceError ? "text-sd-warn" : undefined}>
-                                {priceError ?? "Pricing…"}
-                            </span>
-                        )}
-                    </p>
+                    {priceError && (
+                        <p className="border-b border-sd-border px-5 py-2.5 text-dense-sm text-sd-warn">
+                            {priceError}
+                        </p>
+                    )}
 
                     <div className="overflow-x-auto">
                         <table className="w-full min-w-215 text-left">
                             <thead>
                                 <tr className="border-b border-sd-border text-dense-md font-semibold text-sd-ink">
                                     <th scope="col" className="px-5 py-3">Product</th>
-                                    <th scope="col" className="px-3 py-3">Seats</th>
+                                    <th scope="col" className="px-3 py-3">Quantity</th>
                                     <th scope="col" className="px-3 py-3">Billing</th>
                                     <th scope="col" className="px-3 py-3">Extra disc.</th>
-                                    <th scope="col" className="px-3 py-3 text-right">Per user/mo</th>
+                                    <th scope="col" className="px-3 py-3 text-right">Unit price</th>
                                     <th scope="col" className="px-3 py-3 text-right">Line total</th>
                                     <th scope="col" className="px-3 py-3">
                                         <span className="sr-only">Remove line</span>
@@ -358,6 +313,9 @@ export default function SalesDeskQuoteBuilderPage() {
                             </thead>
                             <tbody>
                                 {lines.map((line, index) => {
+                                    const isService = products.some(
+                                        ({ id, isService }) => id === line.productId && isService
+                                    );
                                     const pricedLine = priced?.lines[index] ?? null;
                                     const lineCurrency = priced?.currency ?? "USD";
                                     return (
@@ -368,12 +326,12 @@ export default function SalesDeskQuoteBuilderPage() {
                                             <td className="px-5 py-3 flex">
                                                 <InlineSelect
                                                     aria-label={`Product for line ${index + 1}`}
-                                                    value={line.product}
-                                                    onChange={(product) =>
-                                                        setLine(index, { product })
+                                                    value={line.productId}
+                                                    onChange={(productId) =>
+                                                        setLine(index, { productId })
                                                     }
-                                                    options={products.map((name) => ({
-                                                        value: name,
+                                                    options={products.map(({ id, name }) => ({
+                                                        value: id,
                                                         label: name,
                                                     }))}
                                                     className="flex-1"
@@ -384,11 +342,11 @@ export default function SalesDeskQuoteBuilderPage() {
                                                     type="number"
                                                     min={1}
                                                     step={1}
-                                                    aria-label={`Seats for line ${index + 1}`}
-                                                    value={line.seats}
+                                                    aria-label={`Quantity for line ${index + 1}`}
+                                                    value={line.quantity}
                                                     onChange={(event) =>
                                                         setLine(index, {
-                                                            seats: Number(event.target.value),
+                                                            quantity: Number(event.target.value),
                                                         })
                                                     }
                                                     wrapperClassName="h-control bg-white w-20"
@@ -396,22 +354,28 @@ export default function SalesDeskQuoteBuilderPage() {
                                                 />
                                             </td>
                                             <td className="px-3 py-3">
-                                                <SegmentedControl
-                                                    options={billingOptions}
-                                                    value={line.billing}
-                                                    aria-label={`Billing period for line ${index + 1}`}
-                                                    onChange={(billing) =>
-                                                        setLine(index, {
-                                                            billing: billing as BillingPeriod,
-                                                        })
-                                                    }
-                                                />
+                                                {isService ? (
+                                                    <span className="text-dense-md text-sd-muted">
+                                                        Once
+                                                    </span>
+                                                ) : (
+                                                    <SegmentedControl
+                                                        options={billingOptions}
+                                                        value={line.billing}
+                                                        aria-label={`Billing period for line ${index + 1}`}
+                                                        onChange={(billing) =>
+                                                            setLine(index, {
+                                                                billing: billing as BillingPeriod,
+                                                            })
+                                                        }
+                                                    />
+                                                )}
                                             </td>
                                             <td className="px-3 py-3">
                                                 <Input
                                                     type="number"
                                                     min={0}
-                                                    max={99}
+                                                    max={100}
                                                     step={1}
                                                     aria-label={`Extra discount percent for line ${index + 1}`}
                                                     value={line.discountPercent}
@@ -436,14 +400,14 @@ export default function SalesDeskQuoteBuilderPage() {
                                                     <>
                                                         <span className="block text-dense-md font-semibold text-sd-ink">
                                                             {formatQuoteMoney(
-                                                                pricedLine.per_seat_month,
+                                                                pricedLine.unit_price,
                                                                 lineCurrency
                                                             )}
                                                         </span>
-                                                        {pricedLine.is_discounted && (
+                                                        {pricedLine.unit_price < pricedLine.list_price && (
                                                             <span className="block text-dense-sm text-sd-muted line-through">
                                                                 {formatQuoteMoney(
-                                                                    pricedLine.list_per_seat_month,
+                                                                    pricedLine.list_price,
                                                                     lineCurrency
                                                                 )}
                                                             </span>
@@ -465,7 +429,7 @@ export default function SalesDeskQuoteBuilderPage() {
                                                             )}
                                                         </span>
                                                         <span className="block text-dense-sm text-sd-muted">
-                                                            {pricedLine.period_label}
+                                                            {pricedLine.isService ? "once" : "per year"}
                                                         </span>
                                                     </>
                                                 ) : (
@@ -508,38 +472,17 @@ export default function SalesDeskQuoteBuilderPage() {
                                 isPricing && "opacity-50"
                             )}
                         >
-                            <p className="text-dense-sm text-sd-muted">
-                                Subtotal{" "}
-                                {formatQuoteMoney(
-                                    priced?.subtotal ?? 0,
-                                    priced?.currency ?? "USD"
-                                )}
-                                {priced && priced.tax_amount > 0 && (
-                                    <>
-                                        {" · "}
-                                        {priced.tax_label}{" "}
-                                        {formatQuoteMoney(priced.tax_amount, priced.currency)}
-                                    </>
-                                )}
-                            </p>
-                            <p className="text-lg font-bold text-sd-ink">
-                                Total {formatQuoteMoney(shownTotal, totalCurrency)}
-                            </p>
-                            {priced && (
+                            {priced && priced.one_off_total > 0 && (
                                 <p className="text-dense-sm text-sd-muted">
-                                    ≈{" "}
-                                    {QUOTE_CURRENCIES.filter(
-                                        (code) =>
-                                            code !== totalCurrency &&
-                                            priced.conversions[code] !== undefined
-                                    )
-                                        .map((code) =>
-                                            formatQuoteMoney(priced.conversions[code] ?? 0, code)
-                                        )
-                                        .join(" · ")}
-                                    {ratesAsOf && ` (rates of ${formatDate(ratesAsOf)})`}
+                                    {formatQuoteMoney(priced.annual_total, priced.currency)} a year ·{" "}
+                                    {formatQuoteMoney(priced.one_off_total, priced.currency)} once
                                 </p>
                             )}
+                            <p className="text-lg font-bold text-sd-ink">
+                                First year{" "}
+                                {priced ? formatQuoteMoney(priced.total, priced.currency) : "—"}
+                            </p>
+                            <p className="text-dense-sm text-sd-muted">Excluding VAT</p>
                         </div>
 
                         <Button

@@ -1,9 +1,10 @@
 """Database configuration with connection pooling and session management."""
 
 import logging
+import uuid
 from collections.abc import Generator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, cast
 
 from fastapi import Request
 from sqlalchemy import MetaData, create_engine, event, text
@@ -41,9 +42,26 @@ from app.common import tenancy  # noqa: E402
 event.listen(metadata, "after_create", tenancy.install_row_security)
 
 
+def session_limits_connect_args() -> dict[str, str]:
+    """libpq ``options`` carrying the configured session limits, if any.
+
+    Sent once per pooled connection, so every statement on it is bounded
+    without a round trip. Empty when no limit is set, which also keeps the
+    SQLite test engine (which has no ``options`` argument) working.
+    """
+    limits = {
+        "statement_timeout": settings.DB_STATEMENT_TIMEOUT_MS,
+        "lock_timeout": settings.DB_LOCK_TIMEOUT_MS,
+        "idle_in_transaction_session_timeout": settings.DB_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    }
+    options = " ".join(f"-c {name}={ms}" for name, ms in limits.items() if ms)
+    return {"options": options} if options else {}
+
+
 # Database engine with connection pooling
 engine = create_engine(
     str(settings.DATABASE_URL),
+    connect_args=session_limits_connect_args(),
     pool_pre_ping=True,  # Verify connections before using
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,
@@ -129,6 +147,28 @@ def assert_version(
                 f"{current_version}). Please refresh and try again."
             ),
         )
+
+
+def lock_rows[Row: "Base"](db: Session, model: type[Row], *ids: uuid.UUID) -> list[Row]:
+    """Lock rows of ``model`` until the transaction ends and re-read them.
+
+    Always in id order, so two requests that need the same pair of rows
+    cannot deadlock. ``key_share`` lets other sessions keep inserting rows
+    that merely reference them.
+    """
+    # The session does not autoflush, and populate_existing would discard
+    # changes still waiting in memory.
+    db.flush()
+    row_id = cast(Any, model).id
+    return (
+        db.query(model)
+        .filter(row_id.in_(set(ids)))
+        .order_by(row_id)
+        .populate_existing()
+        # Only this table: a model may eagerly join others.
+        .with_for_update(key_share=True, of=model)
+        .all()
+    )
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:

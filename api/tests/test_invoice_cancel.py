@@ -22,6 +22,7 @@ class _FakeInvoice:
         self.customer_id = uuid.uuid4()
         self.status = status
         self.version = version
+        self.has_payments = False
         self.invoice_number = "INV-0001"
 
 
@@ -49,7 +50,8 @@ class TestCancelInvoiceUsesStateMachine:
         # _transition bumps the version exactly once.
         assert result.version == 4
 
-    def test_cancel_from_paid_is_allowed(self):
+    def test_cancel_of_a_zero_total_invoice_is_allowed(self):
+        """It shows as paid although no payment was recorded."""
         invoice = _FakeInvoice(status=InvoiceStatus.PAID, version=1)
         svc = _service_with(invoice)
 

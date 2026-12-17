@@ -21,6 +21,3 @@ export const DEAL_STAGES = [
 export type DealStage = (typeof DEAL_STAGES)[number];
 
 export type DealStatus = "open" | "won" | "lost";
-
-/** Selling stages plus the closing step, which is what the path renders. */
-export const STAGE_STEPS = DEAL_STAGES.length + 1;

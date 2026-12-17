@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, ge=10, le=60)
     DB_POOL_RECYCLE: int = Field(default=3600, ge=300)
     DB_ECHO: bool = Field(default=False)
+    # PostgreSQL session limits in milliseconds; 0 keeps the server default (no
+    # limit). A request that waits forever on a lock pins its worker process, and
+    # a host with a handful of workers (the cPanel staging app) runs out of them.
+    DB_STATEMENT_TIMEOUT_MS: int = Field(default=0, ge=0)
+    DB_LOCK_TIMEOUT_MS: int = Field(default=0, ge=0)
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = Field(default=0, ge=0)
 
     # JWT
     JWT_SECRET_KEY: str
@@ -44,12 +50,12 @@ class Settings(BaseSettings):
     AWS_SECRET_ACCESS_KEY: str = ""
     SES_SENDER_EMAIL: str = "noreply@example.com"
     SES_MAX_RETRIES: int = Field(default=3, ge=1, le=5)
+    # Document emails allowed in an hour, per person and per organisation
+    DOCUMENT_EMAILS_PER_HOUR_PERSON: int = Field(default=60, ge=1, le=1000)
+    DOCUMENT_EMAILS_PER_HOUR_ORGANISATION: int = Field(default=300, ge=1, le=10000)
 
     # CORS
-    CORS_ORIGINS: str = (
-        "https://priori-crm-ou38.vercel.app,http://localhost:3000,http://localhost:5173"
-    )
-    CORS_ORIGIN_REGEX: str | None = r"^https://priori-crm-ou38.*\.vercel\.app$"
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
     CORS_ALLOW_METHODS: str = "GET,POST,PUT,PATCH,DELETE,OPTIONS"
     CORS_ALLOW_HEADERS: str = (
         "Authorization,Content-Type,X-Request-ID,X-Internal-Secret,X-Organisation-Id"
@@ -57,7 +63,10 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     RATE_LIMIT_ENABLED: bool = True
+    # Per address, for requests that are not signed in. An office shares one.
     RATE_LIMIT_PER_MINUTE: int = Field(default=60, ge=10, le=1000)
+    # Per signed-in person. One page of the app makes several requests.
+    RATE_LIMIT_PER_PERSON_PER_MINUTE: int = Field(default=300, ge=10, le=5000)
     AUTH_MAX_OTP_ATTEMPTS: int = Field(default=5, ge=1, le=20)
     AUTH_MAX_RESET_ATTEMPTS: int = Field(default=5, ge=1, le=20)
     AUTH_LOGIN_MAX_ATTEMPTS: int = Field(default=10, ge=3, le=100)
@@ -92,6 +101,7 @@ class Settings(BaseSettings):
     # per process and reject oversized synchronous report workbooks.
     EXPORT_MAX_CONCURRENCY: int = Field(default=4, ge=1, le=64)
     REPORT_EXPORT_MAX_ROWS: int = Field(default=100_000, ge=1, le=1_000_000)
+    REPORT_PDF_MAX_ROWS: int = Field(default=2_000, ge=1, le=20_000)
     TAX_REPORT_EXPORT_MAX_ROWS: int = Field(default=10_000, ge=1, le=100_000)
 
     # File Storage
@@ -100,7 +110,6 @@ class Settings(BaseSettings):
     S3_BUCKET: str = ""
     S3_REGION: str = ""
     S3_ENDPOINT_URL: str = ""
-    S3_PRESIGN_EXPIRY: int = Field(default=900, ge=60, le=86400)
 
     INTERNAL_API_SECRET: str = ""
 
@@ -223,6 +232,11 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         """Check if running in production mode."""
         return self.ENVIRONMENT == "production"
+
+    @property
+    def sends_email(self) -> bool:
+        """Only a deployed environment sends real email, whatever keys are set."""
+        return self.ENVIRONMENT in ("staging", "production")
 
     @classmethod
     def generate_secret_key(cls) -> str:

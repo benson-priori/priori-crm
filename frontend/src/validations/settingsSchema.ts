@@ -264,6 +264,14 @@ const percent = z
   .regex(/^\d+(\.\d{1,2})?$/, "Use a percentage such as 25")
   .refine((value) => Number(value) <= 100, "At most 100%");
 
+const quotas = z.record(
+  z.string(),
+  z
+    .string()
+    .trim()
+    .regex(/^(\d+(\.\d{1,2})?)?$/, "Use an amount such as 360000")
+);
+
 export const pipelineSchema = z.object({
   // Keyed by the API's stage values; shown and typed as percentages.
   probabilities: z.object({
@@ -272,14 +280,10 @@ export const pipelineSchema = z.object({
     proposal_quote: percent,
     negotiation: percent,
   }),
-  // Rep id -> USD target; empty means the default target.
-  targets: z.record(
-    z.string(),
-    z
-      .string()
-      .trim()
-      .regex(/^(\d+(\.\d{1,2})?)?$/, "Use an amount such as 90000")
-  ),
+  // Currency -> quota; empty means none.
+  defaultQuota: quotas,
+  // Rep id -> currency -> quota; empty means the default.
+  quotas: z.record(z.string(), quotas),
 });
 
 export type PipelineFormData = z.infer<typeof pipelineSchema>;

@@ -1,6 +1,7 @@
 # Email outbox dead-letter queue (DLQ)
 
-Document emails (invoice / quote / purchase-order sends) are written to the
+Document emails (invoices, quotes, purchase orders, Sales Desk quotes and
+statements) are written to the
 transactional **email outbox** (`api/app/common/email_outbox.py`) in the
 same database transaction as the business-state change they announce, so a
 delivery failure can never silently lose an email. The DLQ is the safety
@@ -19,13 +20,17 @@ pending ── delivered ──▶ sent
 - `pending` — enqueued, not yet attempted.
 - `failed` — transient failure; the drainer retries it.
 - `dead` — retry budget exhausted (**dead-lettered**); needs an operator.
+- `claimed_until` is set while an attempt is under way. If the process dies,
+  the email is free again after 10 minutes. The attempt is counted when it starts.
+- When a document's email goes `dead`, the document shows "failed" and the
+  person who sent it gets a notice by email.
 - Every attempt records `attempts` and `last_error` on the row, so the
   queue itself is the audit trail.
 
 ## Draining and alerting
 
 - `POST /api/v1/internal/email-outbox/drain` retries pending/failed rows
-  oldest-first (`SKIP LOCKED`, safe for concurrent drainers).
+  oldest-first (each is claimed on its own, so drainers can overlap).
 - It runs ~every 5 minutes via the `scheduled:email-outbox-drain` job
   (`.gitlab/ci/scheduled-jobs.yml`, `SCHEDULED_TASK=drain`).
 - The scheduled job **fails when the drain reports `dead > 0`**, turning
@@ -67,6 +72,9 @@ All endpoints require the `X-Internal-Secret` header
 
 4. **Verify**: the next `drain` summary should report the rows as
    `delivered` and the dead list should be empty.
+
+> Senders may already have sent the document again to a corrected address.
+> Requeue single rows then, not everything, or the customer gets it twice.
 
 > Never requeue without fixing the root cause first — the rows will just
 > burn their retry budget and dead-letter again.
