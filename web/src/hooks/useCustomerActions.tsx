@@ -1,4 +1,5 @@
 import {
+  ChartNoAxesColumn,
   FileText,
   Pencil,
   ReceiptText,
@@ -16,6 +17,7 @@ import { DeleteCustomerDialog } from "@/components/customers/DeleteCustomerDialo
 import type { MenuItems } from "@/components/ui/Menu";
 import { useAction } from "@/hooks/useAction";
 import { useStatementActions } from "@/hooks/useStatementActions";
+import { pageAt } from "@/lib/query";
 import { SECTIONS } from "@/lib/sections";
 import { useConfirm } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
@@ -27,6 +29,8 @@ export interface ActionCustomer {
   status: string;
   /** They owe something, in any currency. */
   owes: boolean;
+  /** The report of them opens in it. */
+  currency?: string | undefined;
 }
 
 /**
@@ -71,7 +75,7 @@ export function useCustomerActions({
   };
 
   const items = (customer: ActionCustomer): MenuItems => {
-    const { id, name, status } = customer;
+    const { id, name, status, currency } = customer;
     if (status === "deleted") return [];
     const active = status === "active";
     return [
@@ -95,6 +99,14 @@ export function useCustomerActions({
               name,
               canEmail: true,
             }),
+            can(SECTIONS.salesReport) && {
+              label: "Sales report",
+              icon: ChartNoAxesColumn,
+              to: pageAt(SECTIONS.salesReport.path, {
+                customerId: id,
+                currency,
+              }),
+            },
             { separator: true as const },
           ]
         : []),

@@ -22,6 +22,7 @@ import { isZero } from "@/lib/numbers";
 import type { Query } from "@/lib/query";
 import { AGES, dueDatesOf, type Age } from "@/lib/reports/ageing";
 import { SECTIONS } from "@/lib/sections";
+import { UNPAID } from "@/lib/statuses";
 import {
   getReport,
   type AgedPayables,
@@ -49,7 +50,6 @@ const SIDES = {
     filter: "customerId",
     header: "Customer",
     kind: "invoice",
-    statuses: ["sent", "partial", "overdue"],
     load: async (query: Query, signal: AbortSignal): Promise<Aged> => {
       const report = await getReport<AgedReceivables>(
         "reports/aged-receivables",
@@ -80,7 +80,6 @@ const SIDES = {
     filter: "vendorId",
     header: "Vendor",
     kind: "expense",
-    statuses: ["pending", "partial", "overdue"],
     load: async (query: Query, signal: AbortSignal): Promise<Aged> => {
       const report = await getReport<AgedPayables>(
         "reports/aged-payables",
@@ -165,12 +164,16 @@ function Body({
   query: Query;
 }) {
   const link = usePageLink();
-  const { filter, header, statuses, documents, kind, title, ...of } =
-    SIDES[side];
+  const { filter, header, documents, kind, title, ...of } = SIDES[side];
   const party = query[filter] as string | undefined;
   /** The unpaid documents in their own list, of everyone or of one party. */
   const unpaid = (id: string | undefined, more: Query = {}) => {
-    const narrowed = { statuses, currency, dateTo: asOf, ...more };
+    const narrowed = {
+      statuses: UNPAID[kind],
+      currency,
+      dateTo: asOf,
+      ...more,
+    };
     return id
       ? link(documents) && link(of.parties, narrowed, `/${id}${documents.path}`)
       : link(documents, narrowed);

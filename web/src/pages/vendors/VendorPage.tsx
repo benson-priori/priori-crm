@@ -61,6 +61,7 @@ function VendorRecord({
     name,
     active: vendor.status === "active",
     owed,
+    currency: vendor.currency,
   };
 
   return (

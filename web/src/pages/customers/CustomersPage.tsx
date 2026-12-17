@@ -40,6 +40,7 @@ const toAction = (row: CustomerRow): ActionCustomer => ({
   name: row.display_name,
   status: row.status,
   owes: owes(row),
+  currency: row.currency,
 });
 
 export default function CustomersPage() {

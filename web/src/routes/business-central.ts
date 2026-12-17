@@ -9,7 +9,12 @@ import { settingsRoutes } from "@/routes/settings";
 export const businessCentralRoutes: RouteObject = {
   lazy: page(() => import("@/components/layout/BusinessCentralShell")),
   children: [
-    section(SECTIONS.dashboard),
+    section(SECTIONS.dashboard, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/dashboard/DashboardPage")),
+      },
+    ]),
     section(SECTIONS.customers, [
       { index: true, lazy: page(() => import("@/pages/customers/CustomersPage")) },
       { path: "new", lazy: page(() => import("@/pages/customers/NewCustomerPage")) },

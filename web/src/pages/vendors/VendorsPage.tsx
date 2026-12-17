@@ -139,6 +139,7 @@ export default function VendorsPage() {
               name: row.vendor_name,
               active: row.is_active,
               owed: amountsOf(row.balances ?? [], "unpaid").length > 0,
+              currency: row.balances?.[0]?.currency,
             })}
           />
         )}

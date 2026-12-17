@@ -91,6 +91,7 @@ function CustomerRecord({
                   name,
                   status: customer.status,
                   owes: unpaid.length > 0,
+                  currency: customer.currency,
                 })}
               />
             )}

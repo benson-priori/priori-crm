@@ -9,7 +9,7 @@ import { useList } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
 import { isNegative } from "@/lib/numbers";
 import type { Query } from "@/lib/query";
-import { statusLook } from "@/lib/statuses";
+import { COUNTED, statusLook } from "@/lib/statuses";
 import { getReportCounts, type ReportPath } from "@/services/reports";
 
 interface Entry {
@@ -23,13 +23,7 @@ interface Entry {
   balance_due: string;
 }
 
-const KINDS = {
-  invoice: { noun: "invoices", statuses: ["sent", "partial", "overdue", "paid"] },
-  expense: {
-    noun: "expenses",
-    statuses: ["pending", "partial", "overdue", "paid"],
-  },
-} as const;
+const NOUNS = { invoice: "invoices", expense: "expenses" } as const;
 
 /**
  * The invoices or expenses a report adds up, as they stood on its last day.
@@ -45,7 +39,7 @@ export function ReportLedger<T extends Entry>({
   rowLink,
 }: {
   path: ReportPath;
-  kind: keyof typeof KINDS;
+  kind: keyof typeof NOUNS;
   /** The very report it belongs to. */
   query: Query;
   /** After the number and the date, such as the customer. */
@@ -55,7 +49,7 @@ export function ReportLedger<T extends Entry>({
   totals: { net: string; tax: string; amount: string };
   rowLink: ((row: T) => string) | undefined;
 }) {
-  const { noun, statuses } = KINDS[kind];
+  const noun = NOUNS[kind];
   const list = useList<T>(`${path}/ledger`, {
     filters: ["status"],
     fixed: query,
@@ -85,7 +79,7 @@ export function ReportLedger<T extends Entry>({
         searchLabel={`Search ${noun}`}
         tabs={[
           { value: "", label: "All", count: counts.data?.all },
-          ...statuses.map((status) => ({
+          ...COUNTED[kind].map((status) => ({
             value: status,
             label: statusLook(kind, status).label,
             count: counts.data?.[status],
@@ -112,15 +106,27 @@ export function ReportLedger<T extends Entry>({
             cell: ({ date }) => <DateText value={date} />,
           },
           ...columns,
-          amount("net", "Net", (row) => <AmountText amount={net(row)} />, totals.net),
-          amount("tax", "VAT", (row) => <AmountText amount={row.tax} />, totals.tax),
+          amount(
+            "net",
+            "Net",
+            (row) => <AmountText amount={net(row)} />,
+            totals.net
+          ),
+          amount(
+            "tax",
+            "VAT",
+            (row) => <AmountText amount={row.tax} />,
+            totals.tax
+          ),
           amount(
             "amount",
             "Total",
             (row) => <AmountText amount={row.amount} />,
             totals.amount
           ),
-          amount("paid", "Paid", (row) => <AmountText amount={row.amount_paid} />),
+          amount("paid", "Paid", (row) => (
+            <AmountText amount={row.amount_paid} />
+          )),
           amount("balance", "Balance", ({ balance_due, status }) => (
             <span
               className={

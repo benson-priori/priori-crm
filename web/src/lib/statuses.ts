@@ -94,3 +94,15 @@ const PARTY: Record<string, StatusLook> = {
  */
 export const partyStatus = (status: string): StatusLook =>
   PARTY[status] ?? look(status, "neutral");
+
+/** With something left to pay. */
+export const UNPAID = {
+  invoice: ["sent", "partial", "overdue"],
+  expense: ["pending", "partial", "overdue"],
+} as const satisfies { [K in StatusKind]?: readonly StatusOf<K>[] };
+
+/** What the reports add up: not drafts, nor what was cancelled. */
+export const COUNTED = {
+  invoice: [...UNPAID.invoice, "paid"],
+  expense: [...UNPAID.expense, "paid"],
+} as const satisfies { [K in StatusKind]?: readonly StatusOf<K>[] };

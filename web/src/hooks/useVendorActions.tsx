@@ -1,4 +1,5 @@
 import {
+  ChartNoAxesColumn,
   HandCoins,
   Package,
   Pencil,
@@ -19,6 +20,7 @@ import {
 } from "@/components/vendors/vendor-statement";
 import { useAction } from "@/hooks/useAction";
 import { useStatementActions } from "@/hooks/useStatementActions";
+import { pageAt } from "@/lib/query";
 import { SECTIONS } from "@/lib/sections";
 import { useConfirm } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
@@ -36,6 +38,8 @@ export interface ActionVendor {
   active: boolean;
   /** Something is owed to them, in any currency. */
   owed: boolean;
+  /** The report of them opens in it. */
+  currency?: string | undefined;
 }
 
 /**
@@ -93,7 +97,7 @@ export function useVendorActions({
   };
 
   const items = (vendor: ActionVendor): MenuItems => {
-    const { id, name, active, owed } = vendor;
+    const { id, name, active, owed, currency } = vendor;
     return [
       active &&
         can(SECTIONS.purchaseOrders) && {
@@ -120,6 +124,11 @@ export function useVendorActions({
         name,
         canEmail: manager,
       }),
+      can(SECTIONS.purchasesReport) && {
+        label: "Purchases report",
+        icon: ChartNoAxesColumn,
+        to: pageAt(SECTIONS.purchasesReport.path, { vendorId: id, currency }),
+      },
       { separator: true },
       { label: "Edit", icon: Pencil, to: `/vendors/${id}/edit` },
       active

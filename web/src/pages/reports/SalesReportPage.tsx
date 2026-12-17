@@ -18,10 +18,10 @@ import { shareOf } from "@/lib/reports/figures";
 import { lineKey } from "@/lib/reports/statement";
 import { viewOf } from "@/lib/reports/views";
 import { SECTIONS } from "@/lib/sections";
+import { COUNTED } from "@/lib/statuses";
 import type { SalesEntry, SalesReport } from "@/services/reports";
 
 const { salesReport: SECTION } = SECTIONS;
-const POSTED = ["sent", "partial", "overdue", "paid"];
 
 /** What was sold and collected in a period, and what is still owed. */
 export default function SalesReportPage() {
@@ -72,7 +72,7 @@ function Body({
       : link(section, { ...report.days, ...query });
   const here = (changes: object) =>
     pageAt(SECTION.path, { ...report.carried, customerId, ...changes });
-  const invoices = records(SECTIONS.invoices, { statuses: POSTED });
+  const invoices = records(SECTIONS.invoices, { statuses: COUNTED.invoice });
   const collected = shareOf(metrics.collected, metrics.total_invoiced);
   const overdue = metrics.overdue_count > 0;
   const views = [
@@ -107,7 +107,9 @@ function Body({
           },
           {
             label: "Total invoiced",
-            value: <Money amount={metrics.total_invoiced} currency={currency} />,
+            value: (
+              <Money amount={metrics.total_invoiced} currency={currency} />
+            ),
             note: (
               <>
                 {plural(metrics.invoice_count, "invoice")}{" "}
@@ -144,7 +146,9 @@ function Body({
           },
           {
             label: "Overdue",
-            value: <Money amount={metrics.overdue_balance} currency={currency} />,
+            value: (
+              <Money amount={metrics.overdue_balance} currency={currency} />
+            ),
             note: (
               <>
                 {plural(metrics.overdue_count, "invoice")}{" "}

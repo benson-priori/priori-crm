@@ -17,6 +17,7 @@ import { isZero } from "@/lib/numbers";
 import { pageAt } from "@/lib/query";
 import { viewOf } from "@/lib/reports/views";
 import { SECTIONS } from "@/lib/sections";
+import { COUNTED } from "@/lib/statuses";
 import type { PurchasesEntry, PurchasesReport } from "@/services/reports";
 
 const { purchasesReport: SECTION } = SECTIONS;
@@ -55,12 +56,11 @@ function Body({
       {...(good && { good })}
     />
   );
-  // The statuses leave the cancelled ones out, as the report does.
   const expenses = (query: object = {}) =>
     link(SECTIONS.expenses, {
       ...report.days,
       vendorId,
-      statuses: ["pending", "partial", "overdue", "paid"],
+      statuses: COUNTED.expense,
       ...query,
     });
   // Only a vendor's page lists payments made; the cashflow has them all.
@@ -85,7 +85,9 @@ function Body({
         figures={[
           {
             label: "Total expenses",
-            value: <Money amount={metrics.total_expenses} currency={currency} />,
+            value: (
+              <Money amount={metrics.total_expenses} currency={currency} />
+            ),
             note: (
               <>
                 {plural(metrics.expense_count, "expense")}, including VAT{" "}

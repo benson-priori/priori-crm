@@ -1,4 +1,5 @@
 /** Small facts: names with their values, and figures side by side. */
+import type { LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
@@ -31,12 +32,24 @@ export function Facts({
   );
 }
 
+const LOOKS = {
+  revenue: "bg-revenue-bg text-revenue",
+  expenses: "bg-expenses-bg text-expenses",
+  profit: "bg-profit-bg text-profit",
+  cash: "bg-cash-bg text-cash",
+  receivables: "bg-receivables-bg text-receivables",
+  payables: "bg-payables-bg text-payables",
+} as const;
+
 export interface Figure {
   label: string;
   value: ReactNode;
   /** A quieter line below the value. */
   note?: ReactNode;
   tone?: "bad" | "ok" | undefined;
+  /** A small picture before the label, in its own colour. */
+  icon?: LucideIcon;
+  look?: keyof typeof LOOKS;
   /** What it adds up. The whole figure opens it. */
   to?: string | undefined;
 }
@@ -62,7 +75,18 @@ export function FigureStrip({
             figure.to && "hover:bg-hover"
           )}
         >
-          <dt className="text-xs text-muted">
+          <dt className="flex items-center gap-2 text-xs text-muted">
+            {figure.icon && (
+              <span
+                aria-hidden
+                className={cn(
+                  "grid size-6.5 shrink-0 place-items-center rounded-button",
+                  figure.look && LOOKS[figure.look]
+                )}
+              >
+                <figure.icon size={14} />
+              </span>
+            )}
             {figure.to ? (
               <Link
                 to={figure.to}
