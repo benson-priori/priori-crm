@@ -26,6 +26,19 @@ const PETROLEUM: readonly { tax: TaxType; from: string; to: string }[] = [
 
 export const taxLabel = (tax: string): string => LABELS[tax as TaxType] ?? tax;
 
+/**
+ * A row of the tax report. Older documents can have a rate of their own, or
+ * only the tax without what it was worked out from.
+ */
+export function reportTaxLabel(tax: string, rate: string | null): string {
+  if (tax === "vat_custom") {
+    return `VAT ${Math.round(Number(rate ?? 0) * 10000) / 100}% (own rate)`;
+  }
+  return tax === "unreconciled_historical"
+    ? "Older VAT, taxable value not known"
+    : taxLabel(tax);
+}
+
 /** What can be chosen on a date, and the tax the line has already. */
 export function taxOptions(date: string, current?: string): readonly Option[] {
   const petroleum = PETROLEUM.filter(

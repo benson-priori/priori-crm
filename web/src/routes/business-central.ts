@@ -125,9 +125,32 @@ export const businessCentralRoutes: RouteObject = {
     ]),
     section(SECTIONS.incomeStatement),
     section(SECTIONS.cashflow),
-    section(SECTIONS.salesReport),
-    section(SECTIONS.purchasesReport),
-    section(SECTIONS.taxReport),
+    section(SECTIONS.salesReport, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/reports/SalesReportPage")),
+      },
+      {
+        path: "ageing",
+        lazy: page(() => import("@/pages/reports/SalesAgeingPage")),
+      },
+    ]),
+    section(SECTIONS.purchasesReport, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/reports/PurchasesReportPage")),
+      },
+      {
+        path: "ageing",
+        lazy: page(() => import("@/pages/reports/PurchasesAgeingPage")),
+      },
+    ]),
+    section(SECTIONS.taxReport, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/reports/TaxReportPage")),
+      },
+    ]),
     settingsRoutes,
     section(SECTIONS.preferences, [
       {
