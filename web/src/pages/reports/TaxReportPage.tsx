@@ -374,7 +374,7 @@ function Transactions({
             : "No expenses in this period",
         }}
       />
-      <Pagination metadata={list.metadata} onPage={list.setPage} />
+      <Pagination metadata={list.metadata} onPage={list.setPage} stay />
     </>
   );
 }

@@ -6,9 +6,12 @@ import type { PageMetadata } from "@/lib/schema";
 export function Pagination({
   metadata,
   onPage,
+  stay = false,
 }: {
   metadata: PageMetadata | undefined;
   onPage: (page: number) => void;
+  /** Further down a page: another page of rows does not scroll to the top. */
+  stay?: boolean;
 }) {
   if (!metadata || (!metadata.has_prev && !metadata.has_next)) return null;
   const { page, per_page, total, has_next, has_prev } = metadata;
@@ -16,7 +19,7 @@ export function Pagination({
   const to = Math.min(page * per_page, total ?? page * per_page);
   const go = (next: number) => {
     onPage(next);
-    window.scrollTo({ top: 0 });
+    if (!stay) window.scrollTo({ top: 0 });
   };
   return (
     <nav

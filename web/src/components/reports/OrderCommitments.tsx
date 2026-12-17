@@ -87,7 +87,7 @@ export function OrderCommitments({
         ]}
         empty={{ title: "No purchase orders in this period" }}
       />
-      <Pagination metadata={list.metadata} onPage={list.setPage} />
+      <Pagination metadata={list.metadata} onPage={list.setPage} stay />
     </>
   );
 }

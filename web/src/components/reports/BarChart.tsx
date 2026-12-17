@@ -137,7 +137,7 @@ export function BarChart({
                   <li
                     key={bucket.from}
                     tabIndex={0}
-                    className="group relative min-w-0 flex-1 rounded-md focus-visible:-outline-offset-2"
+                    className="group min-w-0 flex-1 md:relative rounded-md focus-visible:-outline-offset-2"
                   >
                     <div
                       aria-hidden
@@ -176,7 +176,10 @@ export function BarChart({
                     <div
                       className={cn(
                         "pointer-events-none absolute top-2 z-10 flex flex-col gap-1 rounded-panel border border-line bg-surface px-3 py-2 text-xs opacity-0 shadow-float group-hover:opacity-100 group-focus-visible:opacity-100",
-                        index < buckets.length / 2 ? "start-1/2" : "end-1/2"
+                        "max-md:start-1/2 max-md:-translate-x-1/2",
+                        index < buckets.length / 2
+                          ? "md:start-1/2"
+                          : "md:end-1/2"
                       )}
                     >
                       <span className="font-medium whitespace-nowrap text-head">

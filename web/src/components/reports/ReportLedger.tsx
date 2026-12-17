@@ -147,7 +147,7 @@ export function ReportLedger<T extends Entry>({
           message: "Try another period or currency.",
         }}
       />
-      <Pagination metadata={list.metadata} onPage={list.setPage} />
+      <Pagination metadata={list.metadata} onPage={list.setPage} stay />
     </>
   );
 }

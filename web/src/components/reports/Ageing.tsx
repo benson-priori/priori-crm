@@ -348,7 +348,7 @@ function UnpaidList({
         ]}
         empty={{ title: "Nothing is owed" }}
       />
-      <Pagination metadata={list.metadata} onPage={list.setPage} />
+      <Pagination metadata={list.metadata} onPage={list.setPage} stay />
     </>
   );
 }
