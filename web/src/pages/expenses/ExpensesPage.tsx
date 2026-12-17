@@ -12,9 +12,11 @@ export default function ExpensesPage() {
           title="Expenses"
           description="The bills you get from vendors, and what is still to be paid"
           actions={
-            <Button variant="primary" icon={Plus} onClick={add}>
-              Add expense
-            </Button>
+            add && (
+              <Button variant="primary" icon={Plus} onClick={add}>
+                Add expense
+              </Button>
+            )
           }
         />
       )}

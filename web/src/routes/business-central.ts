@@ -55,15 +55,19 @@ export const businessCentralRoutes: RouteObject = {
     ]),
     section(SECTIONS.quotes, [
       { index: true, lazy: page(() => import("@/pages/quotes/QuotesPage")) },
-      { path: "new", lazy: page(() => import("@/pages/quotes/NewQuotePage")) },
       { path: ":id", lazy: page(() => import("@/pages/quotes/QuotePage")) },
-      { path: ":id/edit", lazy: page(() => import("@/pages/quotes/EditQuotePage")) },
+      guarded(SECTIONS.customers, [
+        { path: "new", lazy: page(() => import("@/pages/quotes/NewQuotePage")) },
+        { path: ":id/edit", lazy: page(() => import("@/pages/quotes/EditQuotePage")) },
+      ]),
     ]),
     section(SECTIONS.invoices, [
       { index: true, lazy: page(() => import("@/pages/invoices/InvoicesPage")) },
-      { path: "new", lazy: page(() => import("@/pages/invoices/NewInvoicePage")) },
       { path: ":id", lazy: page(() => import("@/pages/invoices/InvoicePage")) },
-      { path: ":id/edit", lazy: page(() => import("@/pages/invoices/EditInvoicePage")) },
+      guarded(SECTIONS.customers, [
+        { path: "new", lazy: page(() => import("@/pages/invoices/NewInvoicePage")) },
+        { path: ":id/edit", lazy: page(() => import("@/pages/invoices/EditInvoicePage")) },
+      ]),
     ]),
     section(SECTIONS.payments, [
       { index: true, lazy: page(() => import("@/pages/payments/PaymentsPage")) },
@@ -116,17 +120,19 @@ export const businessCentralRoutes: RouteObject = {
         lazy: page(() => import("@/pages/purchase-orders/PurchaseOrdersPage")),
       },
       {
-        path: "new",
-        lazy: page(() => import("@/pages/purchase-orders/NewPurchaseOrderPage")),
-      },
-      {
         path: ":id",
         lazy: page(() => import("@/pages/purchase-orders/PurchaseOrderPage")),
       },
-      {
-        path: ":id/edit",
-        lazy: page(() => import("@/pages/purchase-orders/EditPurchaseOrderPage")),
-      },
+      guarded(SECTIONS.vendors, [
+        {
+          path: "new",
+          lazy: page(() => import("@/pages/purchase-orders/NewPurchaseOrderPage")),
+        },
+        {
+          path: ":id/edit",
+          lazy: page(() => import("@/pages/purchase-orders/EditPurchaseOrderPage")),
+        },
+      ]),
     ]),
     section(SECTIONS.incomeStatement, [
       {

@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { FigureStrip, MoneyList } from "@/components/ui/Facts";
 import { DateText, DueText, Money } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
-import { useInvoiceActions, invoiceAllows } from "@/hooks/useInvoiceActions";
+import { useInvoiceActions } from "@/hooks/useInvoiceActions";
 import { useList } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
 import { amountsOf, countOf } from "@/lib/documents/totals";
@@ -66,7 +66,7 @@ export function InvoiceList({
     onChanged?.();
   };
   const confirm = useConfirm();
-  const { manager, busy, items, dialogs, actOnAll, pdf } = useInvoiceActions({
+  const { manager, allows, busy, items, dialogs, actOnAll, pdf } = useInvoiceActions({
     onChanged: refresh,
   });
 
@@ -193,7 +193,7 @@ export function InvoiceList({
         )}
         bulk={(rows, clear) => {
           const drafts = rows.filter(
-            (row) => invoiceAllows(row, manager).markSent
+            (row) => allows(row).markSent
           );
           const run = async (done: Promise<void>) => {
             await done;

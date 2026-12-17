@@ -33,15 +33,19 @@ export type ActionQuote = Pick<
 >;
 
 /** What a quote allows now. The API has the same rules and decides. */
-export function quoteAllows(
+function quoteAllows(
   { status, is_draft }: ActionQuote,
-  manager: boolean,
-  invoices: boolean
+  {
+    manager,
+    invoices,
+    customers,
+  }: { manager: boolean; invoices: boolean; customers: boolean }
 ) {
   const draft = status === "draft";
   const sent = status === "sent";
   return {
-    edit: draft || sent,
+    // The form loads who it is for.
+    edit: (draft || sent) && customers,
     markSent: draft,
     email: status !== "expired" && status !== "invoiced",
     accept: sent && manager,
@@ -64,6 +68,9 @@ export function useQuoteActions({
   const { can } = useOrganisation();
   const manager = can({ role: "manager" });
   const invoices = can(SECTIONS.invoices);
+  const customers = can(SECTIONS.customers);
+  const allows = (quote: ActionQuote) =>
+    quoteAllows(quote, { manager, invoices, customers });
   const confirm = useConfirm();
   const navigate = useNavigate();
   const { busy, act, actOnAll } = useAction();
@@ -131,29 +138,29 @@ export function useQuoteActions({
     downloadPdf("quotes", quote.id, quote.quote_reference);
 
   const items = (quote: ActionQuote): MenuItems => {
-    const allows = quoteAllows(quote, manager, invoices);
+    const now = allows(quote);
     return [
-      allows.convert && {
+      now.convert && {
         label: "Make an invoice",
         icon: ReceiptText,
         onSelect: () => void convert(quote),
       },
-      allows.accept && {
+      now.accept && {
         label: "Mark as accepted",
         icon: Check,
         onSelect: () => void accept(quote),
       },
-      allows.email && {
+      now.email && {
         label: "Email to customer",
         icon: Mail,
         onSelect: () => setEmailing(quote),
       },
-      allows.markSent && {
+      now.markSent && {
         label: "Mark as sent",
         icon: SendHorizontal,
         onSelect: () => void markSent(quote),
       },
-      allows.edit && {
+      now.edit && {
         label: "Edit",
         icon: Pencil,
         to: `/quotes/${quote.id}/edit`,
@@ -168,8 +175,8 @@ export function useQuoteActions({
         icon: Download,
         onSelect: () => void act(quote.id, () => pdf(quote), ""),
       },
-      allows.remove && { separator: true },
-      allows.remove && {
+      now.remove && { separator: true },
+      now.remove && {
         label: quote.status === "draft" ? "Delete draft" : "Delete",
         icon: Trash2,
         danger: true,
@@ -197,6 +204,7 @@ export function useQuoteActions({
 
   return {
     manager,
+    allows,
     invoices,
     busy,
     items,

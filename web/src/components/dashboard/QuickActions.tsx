@@ -14,8 +14,8 @@ export function QuickActions({ onSaved }: { onSaved: () => void }) {
   const { can } = useOrganisation();
   const link = usePageLink();
   const [receiving, setReceiving] = useState(false);
-  const expense = useExpenseActions({ onChanged: onSaved });
-  // Both start by choosing who it is with.
+  const { add: addExpense, dialogs } = useExpenseActions({ onChanged: onSaved });
+  // It starts by choosing who it is for.
   const newInvoice =
     can(SECTIONS.customers) && link(SECTIONS.invoices, undefined, "/new");
   return (
@@ -25,8 +25,8 @@ export function QuickActions({ onSaved }: { onSaved: () => void }) {
           Receive payment
         </Button>
       )}
-      {can(SECTIONS.expenses) && can(SECTIONS.vendors) && (
-        <Button icon={Receipt} onClick={() => expense.add()}>
+      {can(SECTIONS.expenses) && addExpense && (
+        <Button icon={Receipt} onClick={() => addExpense()}>
           Record expense
         </Button>
       )}
@@ -45,7 +45,7 @@ export function QuickActions({ onSaved }: { onSaved: () => void }) {
           }}
         />
       )}
-      {expense.dialogs}
+      {dialogs}
     </>
   );
 }

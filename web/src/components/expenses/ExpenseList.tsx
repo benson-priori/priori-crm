@@ -46,8 +46,8 @@ export function ExpenseList({
   vendor?: Vendor;
   /** Something changed what is owed. */
   onChanged?: () => void;
-  /** What is above the list. `add` opens the dialog that adds one. */
-  header?: (add: () => void) => ReactNode;
+  /** What is above the list. `add` opens the dialog that adds one, if it can be. */
+  header?: (add: (() => void) | false) => ReactNode;
 }) {
   const { can } = useOrganisation();
   const list = useList<ExpenseRow>("expenses", {
@@ -87,7 +87,7 @@ export function ExpenseList({
 
   return (
     <>
-      {header?.(() => add(vendor))}
+      {header?.(add && (() => add(vendor)))}
       <Figures owed={owed.data} spent={spent.data} />
       <DocumentList
         path="expenses"

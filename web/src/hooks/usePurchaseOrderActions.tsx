@@ -51,12 +51,17 @@ export type ActionOrder = Pick<
 /** What an order allows now. The API has the same rules and decides. */
 export function orderAllows(
   order: ActionOrder,
-  { manager, expenses }: { manager: boolean; expenses: boolean }
+  {
+    manager,
+    expenses,
+    vendors,
+  }: { manager: boolean; expenses: boolean; vendors: boolean }
 ) {
   const { status } = order;
   const is = (...statuses: string[]) => statuses.includes(status);
   return {
-    edit: is("draft", "pending"),
+    // The form loads who it is for.
+    edit: is("draft", "pending") && vendors,
     submit: is("draft"),
     approve: is("pending") && manager,
     receive: is("approved", "sent", "partial"),
@@ -84,6 +89,7 @@ export function usePurchaseOrderActions({
   const may = {
     manager: can({ role: "manager" }),
     expenses: can(SECTIONS.expenses),
+    vendors: can(SECTIONS.vendors),
   };
   const confirm = useConfirm();
   const navigate = useNavigate();

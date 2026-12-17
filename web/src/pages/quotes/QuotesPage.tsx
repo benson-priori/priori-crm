@@ -3,9 +3,13 @@ import { Plus } from "lucide-react";
 import { QuoteList } from "@/components/quotes/QuoteList";
 import { ButtonLink } from "@/components/ui/Button";
 import { PageHeader } from "@/components/ui/Page";
+import { SECTIONS } from "@/lib/sections";
+import { useOrganisation } from "@/providers/organisation-context";
 
 export default function QuotesPage() {
-  const add = (
+  const { can } = useOrganisation();
+  // It starts with who it is for.
+  const add = can(SECTIONS.customers) && (
     <ButtonLink to="/quotes/new" variant="primary" icon={Plus}>
       New quote
     </ButtonLink>

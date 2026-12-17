@@ -18,7 +18,7 @@ import { DateText, DueText, Money } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
 import { Card, PageHeader } from "@/components/ui/Page";
 import { ResourceView } from "@/components/ui/States";
-import { invoiceAllows, useInvoiceActions } from "@/hooks/useInvoiceActions";
+import { useInvoiceActions } from "@/hooks/useInvoiceActions";
 import { useResource } from "@/hooks/useResource";
 import { isNegative, subtractAmounts } from "@/lib/numbers";
 import { SECTIONS } from "@/lib/sections";
@@ -47,12 +47,12 @@ function InvoiceRecord({
 }) {
   const { can } = useOrganisation();
   const navigate = useNavigate();
-  const { manager, busy, items, dialogs, email, pay } = useInvoiceActions({
+  const { allows: allowed, busy, items, dialogs, email, pay } = useInvoiceActions({
     onChanged,
     onDeleted: () => void navigate("/invoices", { replace: true }),
   });
   const { currency, customer, status, balance_due: balance } = invoice;
-  const allows = invoiceAllows(invoice, manager);
+  const allows = allowed(invoice);
   const credit = isNegative(balance);
   const issued = status !== "draft" && status !== "canceled";
   const settled = status === "paid";

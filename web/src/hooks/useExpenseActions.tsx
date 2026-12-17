@@ -8,6 +8,7 @@ import { PAID } from "@/components/payments/sides";
 import type { MenuItems } from "@/components/ui/Menu";
 import { useAction } from "@/hooks/useAction";
 import { isNegative, isZero } from "@/lib/numbers";
+import { SECTIONS } from "@/lib/sections";
 import { useConfirm } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
 import { downloadPdf } from "@/services/documents";
@@ -34,13 +35,14 @@ export type ActionExpense = Pick<
 >;
 
 /** What an expense allows now. The API has the same rules and decides. */
-export function expenseAllows(
+function expenseAllows(
   { status, total_due, balance_due }: ActionExpense,
-  manager: boolean
+  { manager, vendors }: { manager: boolean; vendors: boolean }
 ) {
   const live = status !== "canceled";
   return {
-    edit: live && status !== "paid",
+    // The form loads who it is from.
+    edit: live && status !== "paid" && vendors,
     pay: live && manager && !isZero(balance_due) && !isNegative(balance_due),
     // With a payment on it, it stays.
     cancel: live && manager && balance_due === total_due,
@@ -53,7 +55,10 @@ export function expenseAllows(
  */
 export function useExpenseActions({ onChanged }: { onChanged: () => void }) {
   const { can } = useOrganisation();
-  const manager = can({ role: "manager" });
+  const may = {
+    manager: can({ role: "manager" }),
+    vendors: can(SECTIONS.vendors),
+  };
   const confirm = useConfirm();
   const navigate = useNavigate();
   const { busy, act, actOnAll } = useAction();
@@ -107,7 +112,7 @@ export function useExpenseActions({ onChanged }: { onChanged: () => void }) {
     downloadPdf("expenses", expense.id, expense.expense_reference);
 
   const items = (expense: ActionExpense): MenuItems => {
-    const allows = expenseAllows(expense, manager);
+    const allows = expenseAllows(expense, may);
     return [
       allows.pay && {
         label: "Record payment",
@@ -167,12 +172,13 @@ export function useExpenseActions({ onChanged }: { onChanged: () => void }) {
 
   return {
     busy,
-    allows: (expense: ActionExpense) => expenseAllows(expense, manager),
+    allows: (expense: ActionExpense) => expenseAllows(expense, may),
     items,
     dialogs,
     actOnAll,
     pdf,
-    add: (vendor?: Vendor) => setWriting({ vendor }),
+    /** Only when it can be said who it is from. */
+    add: may.vendors && ((vendor?: Vendor) => setWriting({ vendor })),
     edit: (expense: ActionExpense) => void edit(expense),
     pay: setPaying,
   };

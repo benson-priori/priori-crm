@@ -8,7 +8,7 @@ import { FigureStrip, MoneyList } from "@/components/ui/Facts";
 import { DateText, DueText, Money } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
 import { useList } from "@/hooks/useList";
-import { quoteAllows, useQuoteActions } from "@/hooks/useQuoteActions";
+import { useQuoteActions } from "@/hooks/useQuoteActions";
 import { useResource } from "@/hooks/useResource";
 import { amountsOf, countOf } from "@/lib/documents/totals";
 import { DOCUMENT_FILTERS } from "@/lib/filters";
@@ -51,7 +51,7 @@ export function QuoteList({
     totals.reload();
   };
   const confirm = useConfirm();
-  const { manager, invoices, busy, items, dialogs, actOnAll, pdf } =
+  const { manager, allows, busy, items, dialogs, actOnAll, pdf } =
     useQuoteActions({ onChanged: refresh });
 
   const tab = (
@@ -173,7 +173,7 @@ export function QuoteList({
         )}
         bulk={(rows, clear) => {
           const can = (what: "accept" | "remove") =>
-            rows.filter((row) => quoteAllows(row, manager, invoices)[what]);
+            rows.filter((row) => allows(row)[what]);
           const waiting = can("accept");
           const drafts = can("remove");
           const run = async (done: Promise<void>) => {

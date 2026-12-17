@@ -16,7 +16,7 @@ import { DateText, DueText, Money } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
 import { Card, PageHeader } from "@/components/ui/Page";
 import { ResourceView } from "@/components/ui/States";
-import { quoteAllows, useQuoteActions } from "@/hooks/useQuoteActions";
+import { useQuoteActions } from "@/hooks/useQuoteActions";
 import { useResource } from "@/hooks/useResource";
 import { SECTIONS } from "@/lib/sections";
 import type { StatusOf } from "@/lib/statuses";
@@ -44,13 +44,13 @@ function QuoteRecord({
 }) {
   const { can } = useOrganisation();
   const navigate = useNavigate();
-  const { manager, invoices, busy, items, dialogs, email, accept, convert } =
+  const { allows: allowed, invoices, busy, items, dialogs, email, accept, convert } =
     useQuoteActions({
       onChanged,
       onDeleted: () => void navigate("/quotes", { replace: true }),
     });
   const { currency, customer, status } = quote;
-  const allows = quoteAllows(quote, manager, invoices);
+  const allows = allowed(quote);
 
   return (
     <>

@@ -16,6 +16,7 @@ import { PaymentDialog } from "@/components/payments/PaymentDialog";
 import { RECEIVED } from "@/components/payments/sides";
 import type { MenuItems } from "@/components/ui/Menu";
 import { useAction } from "@/hooks/useAction";
+import { SECTIONS } from "@/lib/sections";
 import { useConfirm } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
 import { downloadPdf } from "@/services/documents";
@@ -40,15 +41,16 @@ export type ActionInvoice = Pick<
 >;
 
 /** What an invoice allows now. The API has the same rules and decides. */
-export function invoiceAllows(
+function invoiceAllows(
   { status, total_due, balance_due }: ActionInvoice,
-  manager: boolean
+  { manager, customers }: { manager: boolean; customers: boolean }
 ) {
   const draft = status === "draft";
   const live = status !== "canceled";
   const unpaid = balance_due === total_due;
   return {
-    edit: live && unpaid,
+    // The form loads who it is for.
+    edit: live && unpaid && customers,
     markSent: draft,
     email: live,
     pay: live && !draft && manager,
@@ -70,6 +72,9 @@ export function useInvoiceActions({
 }) {
   const { can } = useOrganisation();
   const manager = can({ role: "manager" });
+  const customers = can(SECTIONS.customers);
+  const allows = (invoice: ActionInvoice) =>
+    invoiceAllows(invoice, { manager, customers });
   const confirm = useConfirm();
   const navigate = useNavigate();
   const { busy, act, actOnAll } = useAction();
@@ -136,24 +141,24 @@ export function useInvoiceActions({
     downloadPdf("invoices", invoice.id, invoice.invoice_reference);
 
   const items = (invoice: ActionInvoice): MenuItems => {
-    const allows = invoiceAllows(invoice, manager);
+    const now = allows(invoice);
     return [
-      allows.pay && {
+      now.pay && {
         label: "Record payment",
         icon: HandCoins,
         onSelect: () => setPaying(invoice),
       },
-      allows.email && {
+      now.email && {
         label: "Email to customer",
         icon: Mail,
         onSelect: () => setEmailing(invoice),
       },
-      allows.markSent && {
+      now.markSent && {
         label: "Mark as sent",
         icon: SendHorizontal,
         onSelect: () => void markSent(invoice),
       },
-      allows.edit && {
+      now.edit && {
         label: "Edit",
         icon: Pencil,
         to: `/invoices/${invoice.id}/edit`,
@@ -168,14 +173,14 @@ export function useInvoiceActions({
         icon: Download,
         onSelect: () => void act(invoice.id, () => pdf(invoice), ""),
       },
-      (allows.cancel || allows.remove) && { separator: true },
-      allows.cancel && {
+      (now.cancel || now.remove) && { separator: true },
+      now.cancel && {
         label: "Cancel invoice",
         icon: Ban,
         danger: true,
         onSelect: () => void cancel(invoice),
       },
-      allows.remove && {
+      now.remove && {
         label: "Delete draft",
         icon: Trash2,
         danger: true,
@@ -218,6 +223,7 @@ export function useInvoiceActions({
 
   return {
     manager,
+    allows,
     busy,
     items,
     dialogs,
