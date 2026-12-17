@@ -21,6 +21,7 @@ from app.common.exchange_rate import ExchangeRateUpdate
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
+from app.common.voiding import PaymentState, PaymentVoid
 from app.constants.enums import InvoiceStatus, ModuleKey, PaymentMethod
 from app.modules.invoices.schemas import (
     CustomerPayment,
@@ -41,9 +42,7 @@ from app.modules.invoices.schemas import (
     PaymentCreate,
     PaymentFilterParams,
     PaymentResponse,
-    PaymentState,
     PaymentTotal,
-    PaymentVoid,
 )
 from app.modules.invoices.service import InvoiceService
 

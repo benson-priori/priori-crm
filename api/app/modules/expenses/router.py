@@ -34,6 +34,7 @@ from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
 from app.common.uploads import MAX_EXPENSE_FILE_BYTES, validate_upload
+from app.common.voiding import PaymentState, PaymentVoid
 from app.constants.enums import (
     DiscountType,
     DocumentSource,
@@ -247,6 +248,10 @@ def get_expense_spending(
 
 
 def payment_filters(
+    state: Annotated[
+        PaymentState,
+        Query(description="Recorded payments (default), voided ones, or all"),
+    ] = PaymentState.RECORDED,
     vendor_id: Annotated[UUID | None, Query(alias="vendorId")] = None,
     currency: CurrencyFilter = None,
     method: Annotated[PaymentMethod | None, Query()] = None,
@@ -266,6 +271,7 @@ def payment_filters(
 ) -> VendorPaymentFilterParams:
     """What the vendor payments and their totals are narrowed by."""
     return VendorPaymentFilterParams(
+        state=state,
         vendor_id=vendor_id,
         currency=currency,
         method=method,
@@ -660,6 +666,31 @@ def record_expense_payment(
         expected_version=expected_version,
     )
     return ExpensePaymentResponse.model_validate(payment)
+
+
+@router.post(
+    "/{expense_id}/payments/{payment_id}/void",
+    response_model=ExpenseResponse,
+    summary="Void a vendor payment",
+    description=(
+        "Take back a payment recorded by mistake. It stays in the history with "
+        "the reason, counts nowhere, and the expense is owed again."
+    ),
+    responses={
+        400: {"description": "The payment is already voided"},
+        403: {"description": "Insufficient role to void payments"},
+        404: {"description": "Expense or payment not found"},
+    },
+    dependencies=[Depends(require_privileged())],
+)
+def void_expense_payment(
+    expense_id: UUID,
+    payment_id: UUID,
+    body: PaymentVoid,
+    service: ExpenseServiceDep,
+) -> ExpenseResponse:
+    expense = service.void_payment(expense_id, payment_id, body.reason)
+    return ExpenseResponse.model_validate(expense)
 
 
 @router.post(

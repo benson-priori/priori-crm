@@ -23,6 +23,7 @@ from app.common.financial import DocumentTotals
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.sales_document import AUDITED_FIELDS, SalesDocumentService
+from app.common.voiding import audit_void, mark_voided
 from app.constants.enums import InvoiceStatus, PaymentMethod, UserRole
 from app.modules.customers import billing
 from app.modules.invoices.models import Invoice, InvoiceLineItem, Payment
@@ -600,48 +601,21 @@ class InvoiceService(SalesDocumentService):
         amount again. Without other payments it can be edited or cancelled.
         """
         invoice = self._get_locked(invoice_id)
-        # Read after the lock, so a payment is never voided twice.
-        payment = (
-            self._db.query(Payment)
-            .filter(Payment.id == payment_id, Payment.invoice_id == invoice.id)
-            .populate_existing()
-            .first()
+        payment = mark_voided(
+            self._db,
+            payment_id,
+            Payment.invoice_id == invoice.id,
+            model=Payment,
+            noun="invoice",
+            reason=reason,
+            actor_id=self._actor_id,
         )
-        if payment is None:
-            raise NotFoundException(
-                detail=f"Payment '{payment_id}' not found on this invoice",
-                resource="payment",
-            )
-        if not payment.counts:
-            raise BadRequestException(
-                detail="This payment is already voided.", field="payment_id"
-            )
-
-        payment.voided_at = datetime.now(UTC)
-        payment.voided_by = self._actor_id
-        payment.void_reason = reason
         if invoice.is_paid:
             # If it is now overdue again, that is news again.
             invoice.overdue_notified_at = None
         self._add_to_paid(invoice, -payment.amount)
 
-        record_audit_event(
-            self._db,
-            actor_id=self._actor_id,
-            entity_type="invoice",
-            entity_id=invoice.id,
-            action="payment_voided",
-            before={
-                "payment_id": str(payment.id),
-                "payment_number": payment.payment_number,
-                "amount": str(payment.amount),
-            },
-            after={
-                "reason": reason,
-                "new_balance": str(invoice.balance_due),
-                "new_status": status_value(invoice.status),
-            },
-        )
+        audit_void(self._db, payment, invoice, "invoice")
         logger.warning(
             "Voided a payment on invoice %s",
             invoice.invoice_number,

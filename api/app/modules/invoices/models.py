@@ -32,6 +32,7 @@ from app.common.financial import calculate_discount, get_tax_rate
 from app.common.payment_status import payment_status, payment_status_case
 from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
+from app.common.voiding import Voidable, void_check
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -680,7 +681,7 @@ class InvoiceLineItem(TenantScoped, Base):
         )
 
 
-class Payment(TenantScoped, Base):
+class Payment(Voidable, TenantScoped, Base):
     """
     Payment record against an invoice.
 
@@ -698,10 +699,7 @@ class Payment(TenantScoped, Base):
             "amount > 0",
             name="ck_payments_amount_positive",
         ),
-        CheckConstraint(
-            "(voided_at IS NULL) = (void_reason IS NULL)",
-            name="ck_payments_void_has_reason",
-        ),
+        void_check("payments"),
         Index("ix_payments_invoice_id", "invoice_id"),
         Index("ix_payments_payment_date", "payment_date"),
         # Receipt numbers are unique within an organisation
@@ -772,36 +770,8 @@ class Payment(TenantScoped, Base):
         comment="User who recorded this payment",
     )
 
-    voided_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-        comment="When it was voided. A voided payment counts nowhere",
-    )
-
-    voided_by: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True),
-        nullable=True,
-        comment="User who voided this payment",
-    )
-
-    void_reason: Mapped[str | None] = mapped_column(
-        String(500),
-        nullable=True,
-        comment="Why it was voided",
-    )
-
     # Relationships
     invoice = relationship("Invoice", back_populates="payment_records")
-
-    @hybrid_property
-    def counts(self) -> bool:
-        """Whether it counts towards the invoice: it has not been voided."""
-        return self.voided_at is None
-
-    @counts.inplace.expression
-    @classmethod
-    def _counts_expression(cls) -> ColumnElement[bool]:
-        return cls.voided_at.is_(None)
 
     def __repr__(self) -> str:
         return (

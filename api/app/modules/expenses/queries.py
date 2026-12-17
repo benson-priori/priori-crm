@@ -20,7 +20,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, case, func
+from sqlalchemy import and_, case, func, or_
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import (
     Session,
@@ -34,6 +34,7 @@ from app.common.exceptions import DatabaseException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
+from app.common.voiding import PaymentState
 from app.constants.enums import ExpenseStatus
 from app.modules.expenses.models import Expense, ExpensePayment
 from app.modules.expenses.schemas import (
@@ -384,7 +385,15 @@ class VendorPaymentQuery:
     def _filtered(query, filters: VendorPaymentFilterParams):
         from app.modules.vendors.models import Vendor
 
-        conditions = [Expense.is_posted]
+        # A voided payment is shown even if its expense was cancelled after it.
+        recorded = and_(Expense.is_posted, ExpensePayment.counts)
+        conditions = [
+            {
+                PaymentState.RECORDED: recorded,
+                PaymentState.VOIDED: ~ExpensePayment.counts,
+                PaymentState.ALL: or_(recorded, ~ExpensePayment.counts),
+            }[filters.state]
+        ]
         if filters.vendor_id:
             conditions.append(Expense.vendor_id == filters.vendor_id)
         if filters.currency:
@@ -437,7 +446,7 @@ class ExpenseExportQuery:
                 .options(
                     joinedload(Expense.vendor),
                     joinedload(Expense.purchase_order).lazyload("*"),
-                    selectinload(Expense.payments),
+                    selectinload(Expense.payment_records),
                 )
             )
 

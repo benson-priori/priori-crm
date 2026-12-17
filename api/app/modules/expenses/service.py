@@ -31,6 +31,7 @@ from app.common.purchase_document import (
     require_not_future,
 )
 from app.common.reporting_time import reporting_date
+from app.common.voiding import audit_void, mark_voided
 from app.constants.enums import (
     DocumentSource,
     DocumentType,
@@ -72,7 +73,7 @@ from app.modules.vendors import billing as vendor_billing
 EXPENSE_EAGER_LOAD_OPTIONS = (
     joinedload(Expense.vendor),
     joinedload(Expense.line_items),
-    joinedload(Expense.payments),
+    joinedload(Expense.payment_records),
     joinedload(Expense.documents),
     joinedload(Expense.purchase_order).lazyload("*"),
 )
@@ -667,7 +668,7 @@ class ExpenseService(PurchaseDocumentService):
         self._settle(expense, paid_at)
         expense.version += 1
         self._db.flush()
-        self._db.expire(expense, ["payments"])
+        self._db.expire(expense, ["payment_records"])
 
         # Durable audit trail: commits atomically with the payment.
         record_audit_event(
@@ -758,6 +759,37 @@ class ExpenseService(PurchaseDocumentService):
         return self._apply_payment(
             expense, data, document_id=document_id, user_id=user_id
         )
+
+    def void_payment(
+        self, expense_id: uuid.UUID, payment_id: uuid.UUID, reason: str
+    ) -> Expense:
+        """Take back a vendor payment that was recorded by mistake.
+
+        It stays in the history with the reason, and the amount is owed again.
+        Without other payments the expense can be cancelled.
+        """
+        expense: Expense = self._get_locked(expense_id)
+        payment = mark_voided(
+            self._db,
+            payment_id,
+            ExpensePayment.expense_id == expense.id,
+            model=ExpensePayment,
+            noun="expense",
+            reason=reason,
+            actor_id=self._actor_id,
+        )
+        expense.amount_paid -= payment.amount
+        self._settle(expense)
+        expense.version += 1
+        self._db.flush()
+        audit_void(self._db, payment, expense, "expense")
+        logger.warning(
+            "Voided payment %s on expense %s",
+            payment.payment_number,
+            expense.expense_reference,
+            extra={"expense_id": str(expense.id), "payment_id": str(payment.id)},
+        )
+        return expense
 
     @staticmethod
     def _refuse_repeat(expense: Expense, data: ExpensePaymentCreate) -> None:

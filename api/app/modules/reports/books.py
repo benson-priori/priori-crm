@@ -83,8 +83,6 @@ class Book:
     party_name: Any
     #: More columns of a document, for its report's table.
     details: tuple[Any, ...] = ()
-    #: Conditions for a payment to count at all.
-    payment_counts: tuple[Any, ...] = ()
 
     @property
     def net(self) -> Any:
@@ -100,7 +98,7 @@ class Book:
 
     def payments(self, currency: str, party_id: UUID | None = None) -> list[Any]:
         """Conditions: the payments that count, in one currency."""
-        conditions = [*self.payment_counts, self.document.currency == currency]
+        conditions = [self.payment.counts, self.document.currency == currency]
         if party_id is not None:
             conditions.append(self.party_id == party_id)
         return conditions
@@ -119,7 +117,6 @@ SALES = Book(
     party=Customer,
     party_id=Invoice.customer_id,
     party_name=customer_display_name(),
-    payment_counts=(Payment.counts,),
 )
 
 PURCHASES = Book(

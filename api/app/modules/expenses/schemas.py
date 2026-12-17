@@ -23,6 +23,7 @@ from app.common.reporting_time import (
     reporting_date,
 )
 from app.common.validators import empty_str_to_none as normalize_empty_str
+from app.common.voiding import PaymentState, VoidDetails
 from app.constants.enums import (
     Currency,
     ExpenseStatus,
@@ -217,7 +218,7 @@ class ExpenseAlreadyPaid(BaseModel):
     model_config = {"populate_by_name": True}
 
 
-class ExpensePaymentResponse(BaseModel):
+class ExpensePaymentResponse(VoidDetails, BaseModel):
     """Payment record in API responses."""
 
     id: UUID
@@ -252,6 +253,7 @@ class VendorPayment(ExpensePaymentResponse):
 class VendorPaymentFilterParams(BaseModel):
     """What the vendor payments can be narrowed by."""
 
+    state: PaymentState = PaymentState.RECORDED
     vendor_id: UUID | None = None
     currency: CurrencyCode | None = None
     method: PaymentMethod | None = None
@@ -490,6 +492,10 @@ class ExpenseResponse(BaseModel):
     vendor: VendorSummary
     line_items: list[ExpenseLineItemResponse] = Field(default_factory=list)
     payments: list[ExpensePaymentResponse] = Field(default_factory=list)
+    voided_payments: list[ExpensePaymentResponse] = Field(
+        default_factory=list,
+        description="Payments recorded by mistake. They count nowhere",
+    )
     documents: list[ExpenseDocumentResponse] = Field(default_factory=list)
 
     # Derived on the model

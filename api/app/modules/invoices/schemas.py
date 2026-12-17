@@ -2,7 +2,6 @@
 
 from datetime import date, datetime
 from decimal import Decimal
-from enum import StrEnum
 from uuid import UUID
 
 from pydantic import (
@@ -23,6 +22,7 @@ from app.common.reporting_time import (
     calculate_days_overdue,
     reporting_date,
 )
+from app.common.voiding import PaymentState, VoidDetails
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -181,7 +181,7 @@ class PaymentCreate(BaseModel):
     }
 
 
-class PaymentResponse(BaseModel):
+class PaymentResponse(VoidDetails, BaseModel):
     """Schema for payment in responses."""
 
     id: UUID
@@ -193,11 +193,6 @@ class PaymentResponse(BaseModel):
     notes: str | None = None
     created_at: datetime
     recorded_by: UUID | None = None
-    voided_at: datetime | None = Field(
-        None, description="When it was voided. A voided payment counts nowhere"
-    )
-    voided_by: UUID | None = None
-    void_reason: str | None = None
 
     model_config = {"from_attributes": True}
 
@@ -211,29 +206,6 @@ class CustomerPayment(PaymentResponse):
     currency: str
     customer_id: UUID
     customer_name: str
-
-
-class PaymentVoid(BaseModel):
-    """Why a payment is voided. It is kept with the payment."""
-
-    reason: str = Field(
-        ..., max_length=500, description="What was wrong with the payment"
-    )
-
-    @field_validator("reason")
-    @classmethod
-    def _required(cls, value: str) -> str:
-        if not (reason := value.strip()):
-            raise ValueError("Say why the payment is voided.")
-        return reason
-
-
-class PaymentState(StrEnum):
-    """Which payments a list shows."""
-
-    RECORDED = "recorded"
-    VOIDED = "voided"
-    ALL = "all"
 
 
 class PaymentFilterParams(BaseModel):

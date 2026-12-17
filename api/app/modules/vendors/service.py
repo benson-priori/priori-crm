@@ -660,6 +660,7 @@ class VendorService(StateMachineMixin, ServiceBase):
                 .filter(
                     Expense.vendor_id == vendor_id,
                     Expense.is_posted,
+                    ExpensePayment.counts,
                     ExpensePayment.payment_date >= period_start,
                     ExpensePayment.payment_date <= period_end,
                 )

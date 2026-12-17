@@ -76,7 +76,11 @@ def vendor_statement(
         for payment in db.query(ExpensePayment)
         .join(ExpensePayment.expense)
         .options(contains_eager(ExpensePayment.expense).lazyload("*"))
-        .filter(*on_statement, ExpensePayment.payment_date.between(start, end))
+        .filter(
+            *on_statement,
+            ExpensePayment.counts,
+            ExpensePayment.payment_date.between(start, end),
+        )
         .order_by(
             ExpensePayment.payment_date,
             ExpensePayment.payment_number,
@@ -233,7 +237,7 @@ def _first_activity(
         db.query(func.min(Expense.expense_date)).filter(*on_statement).scalar(),
         db.query(func.min(ExpensePayment.payment_date))
         .join(ExpensePayment.expense)
-        .filter(*on_statement)
+        .filter(*on_statement, ExpensePayment.counts)
         .scalar(),
     )
     first = min(
@@ -253,7 +257,7 @@ def _balance_before(db: Session, on_statement: tuple[Any, ...], day: date) -> De
     paid = (
         db.query(func.sum(ExpensePayment.amount))
         .join(ExpensePayment.expense)
-        .filter(*on_statement, ExpensePayment.payment_date < day)
+        .filter(*on_statement, ExpensePayment.counts, ExpensePayment.payment_date < day)
         .scalar()
     )
     return Decimal(str(billed or "0.00")) - Decimal(str(paid or "0.00"))

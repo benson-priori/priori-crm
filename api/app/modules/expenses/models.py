@@ -40,6 +40,7 @@ from app.common.financial import calculate_discount, get_tax_rate
 from app.common.payment_status import payment_status, payment_status_case
 from app.common.reporting_time import reporting_date
 from app.common.tenancy import TenantScoped
+from app.common.voiding import Voidable, void_check
 from app.constants.enums import (
     Currency,
     DiscountType,
@@ -359,7 +360,8 @@ class Expense(HasExchangeRate, TenantScoped, Base):
         lazy="selectin",
     )
 
-    payments = relationship(
+    #: Every payment, the voided ones included: see payments, voided_payments.
+    payment_records = relationship(
         "ExpensePayment",
         back_populates="expense",
         cascade="all, delete-orphan",
@@ -435,6 +437,7 @@ class Expense(HasExchangeRate, TenantScoped, Base):
             select(func.coalesce(func.sum(ExpensePayment.amount), 0))
             .where(
                 ExpensePayment.expense_id == cls.id,
+                ExpensePayment.counts,
                 ExpensePayment.payment_date <= as_of,
             )
             .correlate(cls)
@@ -475,8 +478,18 @@ class Expense(HasExchangeRate, TenantScoped, Base):
         return self.status not in (ExpenseStatus.PAID, ExpenseStatus.CANCELED)
 
     @property
+    def payments(self) -> "list[ExpensePayment]":
+        """The payments that count, oldest first."""
+        return [payment for payment in self.payment_records if payment.counts]
+
+    @property
+    def voided_payments(self) -> "list[ExpensePayment]":
+        """Payments recorded by mistake. They are only shown, never counted."""
+        return [payment for payment in self.payment_records if not payment.counts]
+
+    @property
     def has_payments(self) -> bool:
-        """Whether any payment is recorded (a payment is always positive)."""
+        """Whether any payment counts (a payment is always positive)."""
         return (self.amount_paid or Decimal("0")) > 0
 
     @property
@@ -790,13 +803,15 @@ class ExpenseDocument(TenantScoped, Base):
         )
 
 
-class ExpensePayment(TenantScoped, Base):
+class ExpensePayment(Voidable, TenantScoped, Base):
     """
     A vendor payment (VP-0001) against an expense.
 
     ``amount`` is in the expense's currency and is what counts. Payments
     carried over from purchase orders may have been made in another currency;
     ``original_*`` and ``exchange_rate`` keep them exactly as recorded.
+
+    One recorded by mistake is voided, not deleted: see ``Voidable``.
     """
 
     __tablename__ = "expense_payments"
@@ -814,6 +829,7 @@ class ExpensePayment(TenantScoped, Base):
             "num_nonnulls(original_amount, original_currency, exchange_rate) IN (0, 3)",
             name="ck_expense_payments_original_complete",
         ),
+        void_check("expense_payments"),
         UniqueConstraint(
             "owner_profile_id",
             "payment_number",
@@ -921,7 +937,7 @@ class ExpensePayment(TenantScoped, Base):
     )
 
     # Relationships
-    expense = relationship("Expense", back_populates="payments")
+    expense = relationship("Expense", back_populates="payment_records")
 
     proof_document = relationship(
         "ExpenseDocument",

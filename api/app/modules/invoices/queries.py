@@ -35,6 +35,7 @@ from app.common.exceptions import DatabaseException
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.search import build_search_clause
+from app.common.voiding import PaymentState
 from app.constants.enums import InvoiceStatus
 from app.modules.invoices.models import Invoice, Payment
 from app.modules.invoices.schemas import (
@@ -44,7 +45,6 @@ from app.modules.invoices.schemas import (
     InvoiceTotals,
     PaymentFilterParams,
     PaymentResponse,
-    PaymentState,
     PaymentTotal,
 )
 

@@ -5988,6 +5988,42 @@
               }
             ],
             "title": "Reference"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was voided. A voided payment counts nowhere",
+            "title": "Voided At"
+          },
+          "voided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By"
           }
         },
         "required": [
@@ -6253,6 +6289,14 @@
           "version": {
             "title": "Version",
             "type": "integer"
+          },
+          "voided_payments": {
+            "description": "Payments recorded by mistake. They count nowhere",
+            "items": {
+              "$ref": "#/components/schemas/ExpensePaymentResponse"
+            },
+            "title": "Voided Payments",
+            "type": "array"
           }
         },
         "required": [
@@ -19246,6 +19290,42 @@
               }
             ],
             "title": "Vendor Reference"
+          },
+          "void_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Void Reason"
+          },
+          "voided_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was voided. A voided payment counts nowhere",
+            "title": "Voided At"
+          },
+          "voided_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voided By"
           }
         },
         "required": [
@@ -24857,6 +24937,17 @@
             }
           },
           {
+            "description": "Recorded payments (default), voided ones, or all",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PaymentState",
+              "default": "recorded",
+              "description": "Recorded payments (default), voided ones, or all"
+            }
+          },
+          {
             "in": "query",
             "name": "vendorId",
             "required": false,
@@ -25004,6 +25095,17 @@
         "description": "What the payments in the list add up to, for each currency on its own. For managers and admins: it is the cash that went out.",
         "operationId": "get_vendor_payment_totals_api_v1_expenses_payments_totals_get",
         "parameters": [
+          {
+            "description": "Recorded payments (default), voided ones, or all",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/PaymentState",
+              "default": "recorded",
+              "description": "Recorded payments (default), voided ones, or all"
+            }
+          },
           {
             "in": "query",
             "name": "vendorId",
@@ -26569,6 +26671,84 @@
           }
         ],
         "summary": "Record a payment",
+        "tags": [
+          "Expenses"
+        ]
+      }
+    },
+    "/api/v1/expenses/{expense_id}/payments/{payment_id}/void": {
+      "post": {
+        "description": "Take back a payment recorded by mistake. It stays in the history with the reason, counts nowhere, and the expense is owed again.",
+        "operationId": "void_expense_payment_api_v1_expenses__expense_id__payments__payment_id__void_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "expense_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Expense Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "payment_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Payment Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PaymentVoid"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExpenseResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The payment is already voided"
+          },
+          "403": {
+            "description": "Insufficient role to void payments"
+          },
+          "404": {
+            "description": "Expense or payment not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Void a vendor payment",
         "tags": [
           "Expenses"
         ]
