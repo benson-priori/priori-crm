@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { monthEnd } from "../src/lib/days.ts";
 import {
   companySchema,
   companyToForm,
@@ -349,5 +350,13 @@ describe("moving an entry", () => {
     assert.deepEqual(moved(list, 0, 2), ["b", "c", "a"]);
     assert.deepEqual(moved(list, 2, 1), ["a", "c", "b"]);
     assert.deepEqual(list, ["a", "b", "c"]);
+  });
+});
+
+describe("a month of the dashboard", () => {
+  it("ends on its last day, also in February and December", () => {
+    assert.equal(monthEnd("2026-12-01"), "2026-12-31");
+    assert.equal(monthEnd("2027-02-01"), "2027-02-28");
+    assert.equal(monthEnd("2028-02-01"), "2028-02-29");
   });
 });

@@ -7,6 +7,12 @@ export function dayIn(address: URLSearchParams, name: string): string {
   return DAY.test(value) ? value : "";
 }
 
+/** The last day of the month that starts on `first`. */
+export function monthEnd(first: string): string {
+  const [year = 0, month = 1] = first.split("-").map(Number);
+  return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+}
+
 /** Why two days cannot be used yet, or null when they can. */
 export function daysProblem(
   from: string,

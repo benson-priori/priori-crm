@@ -8,7 +8,12 @@ import { guarded, section } from "@/routes/section";
 export const salesDeskRoutes: RouteObject = {
   lazy: page(() => import("@/components/layout/SalesDeskShell")),
   children: [
-    section(SECTIONS.desk),
+    section(SECTIONS.desk, [
+      {
+        index: true,
+        lazy: page(() => import("@/pages/desk/DeskDashboardPage")),
+      },
+    ]),
     section(SECTIONS.pipeline, [
       { index: true, lazy: page(() => import("@/pages/desk/PipelinePage")) },
       { path: ":id", lazy: page(() => import("@/pages/desk/DealPage")) },
@@ -61,7 +66,10 @@ export const salesDeskRoutes: RouteObject = {
     ]),
     section(SECTIONS.deskQuotes, [
       { index: true, lazy: page(() => import("@/pages/desk/QuotesPage")) },
-      { path: "new", lazy: page(() => import("@/pages/desk/NewQuotePage")) },
+      // A quote is written from the catalogue.
+      guarded(SECTIONS.products, [
+        { path: "new", lazy: page(() => import("@/pages/desk/NewQuotePage")) },
+      ]),
       { path: ":id", lazy: page(() => import("@/pages/desk/QuotePage")) },
       {
         path: ":id/edit",

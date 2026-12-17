@@ -41,12 +41,14 @@ export function BarChart({
   buckets,
   granularity,
   currency,
+  className = "mb-4",
 }: {
   title: string;
   series: readonly [Series, Series];
   buckets: readonly Bucket[];
   granularity: "week" | "month";
   currency: string;
+  className?: string;
 }) {
   const [table, setTable] = useState(false);
   const ticks = axisTicks(
@@ -62,7 +64,7 @@ export function BarChart({
 
   return (
     <Card
-      className="mb-4"
+      className={className}
       title={title}
       description={`${granularity === "week" ? "By week" : "By month"}, in ${currency}`}
       actions={

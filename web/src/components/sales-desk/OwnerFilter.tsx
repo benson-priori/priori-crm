@@ -1,9 +1,9 @@
 import { FilterSelect } from "@/components/ui/ListFilters";
-import type { List } from "@/hooks/useList";
+import type { Filters } from "@/hooks/useFilters";
 import { useReps } from "@/hooks/useReps";
 
 /** Narrows a list to what one person looks after. */
-export function OwnerFilter<T>({ list }: { list: List<T> }) {
+export function OwnerFilter({ list }: { list: Filters }) {
   const { options } = useReps();
   if (options.length < 2) return null;
   return (

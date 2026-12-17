@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { useFilters } from "@/hooks/useFilters";
 import { useKept } from "@/hooks/useKept";
 import { useResource } from "@/hooks/useResource";
 import { apiGet, type Query } from "@/lib/api";
-import { withFilters, type FilterChanges } from "@/lib/query";
 import type { PageMetadata } from "@/lib/schema";
 import { useOrganisation } from "@/providers/organisation-context";
 
@@ -29,6 +29,7 @@ export function useList<T>(
 ) {
   const { context } = useOrganisation();
   const [params, setParams] = useSearchParams();
+  const { filter, setFilters } = useFilters();
   const page = Math.max(1, Math.trunc(Number(params.get("page"))) || 1);
   const search = params.get("search") ?? "";
 
@@ -58,10 +59,6 @@ export function useList<T>(
   // While another page loads the last one stays on screen, dimmed by the
   // table. Another path would be another list.
   const visible = useKept(resource.data, path);
-
-  /** Change filters (undefined removes one) and go back to the first page. */
-  const setFilters = (changes: FilterChanges) =>
-    setParams((previous) => withFilters(previous, changes), { replace: true });
 
   const setPage = (next: number) =>
     setParams((previous) => {
@@ -96,7 +93,7 @@ export function useList<T>(
     setPage,
     search: typed,
     setSearch: setTyped,
-    filter: (name: string) => params.get(name) ?? undefined,
+    filter,
     filterValues: (name: string) => params.getAll(name),
     setFilters,
     /**

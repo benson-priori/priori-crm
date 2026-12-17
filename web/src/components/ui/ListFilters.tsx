@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { Input, SearchInput, Select } from "@/components/ui/Inputs";
 import { SegmentedControl } from "@/components/ui/Tabs";
+import type { Filters } from "@/hooks/useFilters";
 import type { List } from "@/hooks/useList";
 import { DATE_FILTERS } from "@/lib/filters";
 import { useOrganisation } from "@/providers/organisation-context";
@@ -83,14 +84,14 @@ export function CurrencyFilter<T>({ list }: { list: List<T> }) {
   );
 }
 
-export function FilterSelect<T>({
+export function FilterSelect({
   list,
   name,
   label,
   all,
   options,
 }: {
-  list: List<T>;
+  list: Filters;
   name: string;
   label: string;
   /** The choice that does not narrow anything. */

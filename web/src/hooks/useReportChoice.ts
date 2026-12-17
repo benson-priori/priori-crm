@@ -1,6 +1,6 @@
 import { useSearchParams } from "react-router-dom";
 
-import { withFilters, type FilterChanges } from "@/lib/query";
+import { useFilters } from "@/hooks/useFilters";
 import {
   readReportChoice,
   reportProblem,
@@ -13,6 +13,8 @@ import { useOrganisation } from "@/providers/organisation-context";
 export function useReportChoice() {
   const { context } = useOrganisation();
   const [address, setAddress] = useSearchParams();
+  /** Anything else in the address. */
+  const { filter, setFilters } = useFilters();
   const choice = readReportChoice(
     address,
     context.allCurrencies,
@@ -30,15 +32,11 @@ export function useReportChoice() {
       { replace: true }
     );
 
-  /** Change anything else in the address; undefined removes it. */
-  const setFilters = (changes: FilterChanges) =>
-    setAddress((previous) => withFilters(previous, changes), { replace: true });
-
   return {
     choice,
     choose,
     problem: reportProblem(choice, context.reportingDate),
-    filter: (name: string) => address.get(name) ?? undefined,
+    filter,
     setFilters,
     /** The same choice in the address of another report. */
     carried: Object.fromEntries(

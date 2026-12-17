@@ -2,7 +2,7 @@ import { X } from "lucide-react";
 
 import { IconButton } from "@/components/ui/Button";
 import { Picker } from "@/components/ui/Combobox";
-import type { List } from "@/hooks/useList";
+import type { Filters } from "@/hooks/useFilters";
 import { useResource } from "@/hooks/useResource";
 import { SECTIONS } from "@/lib/sections";
 import { useOrganisation } from "@/providers/organisation-context";
@@ -53,7 +53,7 @@ export function PartyFilter({
   list,
 }: {
   party: keyof typeof PARTIES;
-  list: Pick<List<unknown>, "filter" | "setFilters">;
+  list: Filters;
 }) {
   const { can } = useOrganisation();
   const { filter, label, all, section, search, name } = PARTIES[party];
