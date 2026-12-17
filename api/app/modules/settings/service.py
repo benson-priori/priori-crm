@@ -5,7 +5,9 @@ from typing import Any
 
 from fastapi.encoders import jsonable_encoder
 from pydantic import ValidationError
+from sqlalchemy import update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.common.currencies import currencies_in_use
 from app.common.exceptions import (
@@ -61,6 +63,26 @@ HISTORY_TITLES: dict[str, str] = {
     "icon": "App icon",
     "members": "Members",
 }
+
+
+def bump_settings_version(db: Session, profile) -> int:
+    """Give an organisation a new settings version and return it.
+
+    Every open tab sees it on its next request (``X-Settings-Version``) and
+    loads the organisation again. Incremented in SQL: the row lock serialises
+    two people saving at once, so every change gets its own version.
+    """
+    from app.modules.owner.models import OwnerProfile
+
+    version = db.execute(
+        update(OwnerProfile)
+        .where(OwnerProfile.id == profile.id)
+        .values(settings_version=OwnerProfile.settings_version + 1)
+        .returning(OwnerProfile.settings_version)
+        .execution_options(synchronize_session=False)
+    ).scalar_one()
+    set_committed_value(profile, "settings_version", version)
+    return version
 
 
 class SettingsService:
@@ -252,25 +274,12 @@ class SettingsService:
         icon writes, so every change that affects what people see is in the
         history and reaches open tabs through ``X-Settings-Version``.
         """
-        from sqlalchemy import update
-        from sqlalchemy.orm.attributes import set_committed_value
-
         from app.common.audit import record_audit_event
-        from app.modules.owner.models import OwnerProfile
 
         if not changes:
             return self._profile().settings_version
         profile = self._profile()
-        # Incremented in SQL: the row lock serialises two admins saving at
-        # once, so every change gets its own version.
-        version = self._db.execute(
-            update(OwnerProfile)
-            .where(OwnerProfile.id == profile.id)
-            .values(settings_version=OwnerProfile.settings_version + 1)
-            .returning(OwnerProfile.settings_version)
-            .execution_options(synchronize_session=False)
-        ).scalar_one()
-        set_committed_value(profile, "settings_version", version)
+        bump_settings_version(self._db, profile)
         actor_id = getattr(self._current_user, "id", None)
         for section, before, after in changes:
             self._db.add(

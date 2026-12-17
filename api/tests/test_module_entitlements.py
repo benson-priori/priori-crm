@@ -359,3 +359,51 @@ class TestAudit:
         assert str(event.actor_id) == str(operator.id)
         assert event.before == {"module_key": "expenses", "enabled": True}
         assert event.after == {"module_key": "expenses", "enabled": False}
+
+    def test_the_event_names_the_organisation(self, client, db):
+        """The operator is in none, and the trail is filtered by organisation."""
+        operator = _seed_user(db, "operator@mail.com", UserRole.PLATFORM_OPERATOR)
+        owner_id = _seed_owner(db)
+        client.patch(
+            _modules_url(owner_id, "expenses"),
+            json={"enabled": False},
+            headers=_auth(operator),
+        )
+        trail = client.get(
+            f"/api/v1/platform/audit?organisationId={owner_id}",
+            headers=_auth(operator),
+        ).json()
+        assert [entry["action"] for entry in trail["entries"]] == ["module_disabled"]
+        assert trail["entries"][0]["organisation"]["id"] == str(owner_id)
+
+    def test_setting_what_it_already_is_changes_nothing(self, client, db):
+        operator = _seed_user(db, "operator@mail.com", UserRole.PLATFORM_OPERATOR)
+        owner_id = _seed_owner(db)
+        resp = client.patch(
+            _modules_url(owner_id, "expenses"),
+            json={"enabled": True},
+            headers=_auth(operator),
+        )
+        assert resp.status_code == 200
+        assert resp.json()["enabled"] is True
+        assert db.query(AuditEvent).count() == 0
+
+
+class TestOpenTabs:
+    def test_a_switch_reaches_people_with_the_app_open(self, client, db):
+        """Their next answer has a new version, so the menu is loaded again."""
+        operator = _seed_user(db, "operator@mail.com", UserRole.PLATFORM_OPERATOR)
+        admin = _seed_user(db, "admin@mail.com", UserRole.ADMIN)
+        owner_id = _seed_owner(db)
+
+        def version() -> int:
+            resp = client.get("/api/v1/owner/modules", headers=_auth(admin))
+            return int(resp.headers["X-Settings-Version"])
+
+        before = version()
+        client.patch(
+            _modules_url(owner_id, "expenses"),
+            json={"enabled": False},
+            headers=_auth(operator),
+        )
+        assert version() == before + 1

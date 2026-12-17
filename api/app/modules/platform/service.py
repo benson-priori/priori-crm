@@ -179,7 +179,9 @@ class PlatformService:
                 after=after,
             )
         from app.modules.settings import cache
+        from app.modules.settings.service import bump_settings_version
 
+        bump_settings_version(self._db, profile)
         cache.invalidate()
         logger.info(
             "Organisation changed",

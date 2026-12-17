@@ -307,8 +307,10 @@ class OwnerService:
         health, dashboard) and the router gates deliberately do not exist
         for them.
         """
+        from app.common import tenancy
         from app.common.audit import record_audit_event
         from app.common.exceptions import ValidationException
+        from app.modules.settings.service import bump_settings_version
 
         if module_key.is_essential and not enabled:
             raise ValidationException(
@@ -329,6 +331,13 @@ class OwnerService:
             .first()
         )
         before_enabled = row.enabled if row is not None else True
+        state = ModuleSettingState(
+            module_key=module_key.value,
+            enabled=enabled,
+            essential=module_key.is_essential,
+        )
+        if enabled == before_enabled:
+            return state
         actor_id = getattr(self._current_user, "id", None)
 
         if row is None:
@@ -343,25 +352,25 @@ class OwnerService:
             row.enabled = enabled
             row.updated_by = actor_id
         self._db.flush()
+        # People who have the app open get the new menu with their next request.
+        bump_settings_version(self._db, profile)
 
-        record_audit_event(
-            self._db,
-            actor_id=actor_id,
-            entity_type="owner_module_setting",
-            entity_id=row.id,
-            action="module_enabled" if enabled else "module_disabled",
-            before={"module_key": module_key.value, "enabled": before_enabled},
-            after={"module_key": module_key.value, "enabled": enabled},
-        )
+        # The operator is in no organisation, so the event names this one.
+        with tenancy.organisation_scope(profile.id, self._db):
+            record_audit_event(
+                self._db,
+                actor_id=actor_id,
+                entity_type="owner_module_setting",
+                entity_id=row.id,
+                action="module_enabled" if enabled else "module_disabled",
+                before={"module_key": module_key.value, "enabled": before_enabled},
+                after={"module_key": module_key.value, "enabled": enabled},
+            )
         logger.info(
             "Module entitlement changed",
             extra={"module_key": module_key.value, "enabled": enabled},
         )
-        return ModuleSettingState(
-            module_key=module_key.value,
-            enabled=enabled,
-            essential=module_key.is_essential,
-        )
+        return state
 
     # Snapshots (immutable)
 
