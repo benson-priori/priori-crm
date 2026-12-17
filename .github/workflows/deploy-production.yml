@@ -73,9 +73,9 @@ jobs:
     uses: ./.github/workflows/api-ci.yml
     secrets: inherit
 
-  ui-ci:
+  web-ci:
     needs: guard
-    uses: ./.github/workflows/ui-ci.yml
+    uses: ./.github/workflows/web-ci.yml
     secrets: inherit
 
   security:
@@ -91,42 +91,24 @@ jobs:
     secrets: inherit
 
   deploy:
-    needs: [api-ci, ui-ci, security, shell-ci]
+    needs: [api-ci, web-ci, security, shell-ci]
     runs-on: ubuntu-latest
     environment:
       name: production
       url: https://accounting.priori.co.ke
-    env:
-      # Production is same-origin: nginx serves the SPA at / and proxies /api.
-      VITE_API_BASE_URL: https://accounting.priori.co.ke
 
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Download OpenAPI schema
+      # The build web-ci made and checked from THIS commit, not a second one.
+      - name: Download the app
         uses: actions/download-artifact@v4
         with:
-          name: openapi-schema
-          path: ${{ github.workspace }}/frontend
+          name: web-dist
+          path: web-dist
 
-      - name: Build SPA
-        working-directory: frontend
-        env:
-          VITE_OPENAPI_SCHEMA: ${{ github.workspace }}/frontend/openapi.json
-        run: |
-          test -n "$VITE_API_BASE_URL" || {
-            echo "VITE_API_BASE_URL is empty — the bundle would call undefined/api/v1/"
-            exit 1
-          }
-          npm ci
-          npm run build
-          test -f dist/index.html
+      - name: Check that the app is complete
+        run: test -f web-dist/index.html && test -d web-dist/assets
 
       - name: Configure SSH
         env:
@@ -155,7 +137,7 @@ jobs:
           ssh "$SSH_TARGET" "mkdir -p '$REL/api' '$REL/frontend/dist'"
           rsync -az --exclude '__pycache__/' --exclude '.venv/' --exclude 'tests/' \
             api/ "$SSH_TARGET:$REL/api/"
-          rsync -az --delete frontend/dist/ "$SSH_TARGET:$REL/frontend/dist/"
+          rsync -az --delete web-dist/ "$SSH_TARGET:$REL/frontend/dist/"
 
       - name: Ship ops scripts
         # /srv/priori/bin must never drift from deploy/*.sh in the repo: the

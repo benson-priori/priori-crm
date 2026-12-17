@@ -130,7 +130,7 @@ The design tokens from handoff §9 go into `index.css` `@theme`. The rules from 
 - **Remember me:** done in `web/`. The refresh token is in an httpOnly SameSite=Strict cookie and the access token in memory. `frontend/` still keeps both in localStorage until cutover.
 - **CORS:** done. The pattern that let any Vercel project with the right prefix call the API is gone. Production and staging serve the app and the API on one address and need no CORS.
 - **Document preview:** PDFs show in an iframe from a blob URL whose type is fixed to PDF. The iframe is not sandboxed, because Chrome's PDF viewer does not run in a sandbox. No third-party script is loaded at runtime.
-- **Security headers at cutover:** production is served by nginx (`deploy/nginx-site.conf`), not Vercel. The headers in `web/vercel.json` must be added there before `web/` goes live, and checked with `npm run preview`.
+- **Security headers at cutover:** in the repository. `deploy/nginx-site.conf` and `deploy/staging.htaccess` have the headers of `web/vercel.json`, a test compares them, and CI serves the build with the nginx site. On the droplet they are added by hand after the first deploy ([deployment.md §5.5](../operations/deployment.md)).
 - **OpenAPI:** done. `frontend/openapi.json` is current and is the one committed schema for both apps.
 
 ## 5. Backend gaps the design depended on
@@ -168,6 +168,6 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 
 8. **Built:** The platform operator's pages: organisations, their modules and the history.
 
-Every screen is built. What is left is the cutover.
+Every screen is built. The deploy workflows ship `web/` from the day they are merged. What is left is the cutover itself.
 
 Each step goes on its own branch off `develop`, as a PR with lint, typecheck and build passing, with screenshots at 1280px and 375px.

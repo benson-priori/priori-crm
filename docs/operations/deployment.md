@@ -56,20 +56,19 @@ curl -sSk  https://accounting.priori.co.ke/api/v1/health
 flowchart TD
     subgraph dev ["push / merge to develop — fully automatic"]
         A0[["deploy-staging.yml"]] --> A1[api-ci]
-        A0 --> A2[ui-ci]
+        A0 --> A2[web-ci<br/>builds the app]
         A0 --> A3[security]
         A1 --> A4[deploy job]
         A2 --> A4
         A3 --> A4
-        A4 --> A5[build SPA<br/>VITE_API_BASE_URL = staging]
-        A5 --> A6[rsync + migrate + Passenger restart]
+        A4 --> A6[rsync + migrate + Passenger restart]
         A6 --> A7[smoke: /api/v1/health]
     end
 
     subgraph prod ["main — human-triggered"]
         B0{{"maintainer runs deploy-production.yml<br/>types 'deploy' to confirm"}} --> B1[guard: ref is main]
         B1 --> B2[api-ci]
-        B1 --> B3[ui-ci]
+        B1 --> B3[web-ci<br/>builds the app]
         B1 --> B4[security]
         B2 --> B5[deploy job]
         B3 --> B5
@@ -88,7 +87,7 @@ Two new workflows, and the three existing ones become **reusable** (§3.1):
 |---|---|---|
 | `deploy-staging.yml` | *new* — `push` on `develop` | runs the full suite, then deploys |
 | `deploy-production.yml` | *new* — `workflow_dispatch` | the approval gate, then the full suite, then deploys |
-| `api-ci.yml`, `ui-ci.yml`, `security.yml` | existing + `workflow_call` | unchanged as CI; now callable by the deploy workflows |
+| `api-ci.yml`, `web-ci.yml`, `security.yml` | existing + `workflow_call` | CI, also called by the deploy workflows. `web-ci.yml` hands them the build it checked |
 
 What "security is green" means on the deploy path: `security.yml`'s **secret
 detection** (gitleaks over the full history) gates deploys. Its **dependency scan**
@@ -108,7 +107,7 @@ GitHub-native scanners were replaced.
 
 ### 3.1 `paths:` filters mean "CI passed" can be vacuous — call the workflows, don't trust them
 
-`api-ci.yml` and `ui-ci.yml` are both path-filtered:
+`api-ci.yml` and `web-ci.yml` are both path-filtered:
 
 ```yaml
 on:
@@ -148,15 +147,15 @@ jobs:
   api-ci:
     uses: ./.github/workflows/api-ci.yml
     secrets: inherit
-  ui-ci:
-    uses: ./.github/workflows/ui-ci.yml
+  web-ci:
+    uses: ./.github/workflows/web-ci.yml
     secrets: inherit
   security:
     uses: ./.github/workflows/security.yml
     secrets: inherit
 
   deploy:
-    needs: [api-ci, ui-ci, security]   # all three must be green
+    needs: [api-ci, web-ci, security]   # all three must be green
     runs-on: ubuntu-latest
     # ... §4.6
 ```
@@ -173,20 +172,17 @@ This runs the entire suite on every deploying commit regardless of which paths
 changed, and puts CI and the deploy in one run, so the tests provably ran against the
 exact SHA being shipped.
 
-### 3.2 `VITE_API_BASE_URL` is baked at build time
+### 3.2 One build serves every environment
 
-```ts
-// frontend/src/lib/constants.ts:1-2
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL;
-export const API_URL = API_BASE_URL + "/api/v1/";
-```
+The app in `web/` calls `/api` on the address it came from, so nothing about an
+environment is built into it. `web-ci.yml` builds it once, serves that build with the
+production nginx site to check it, and uploads it as `web-dist`. The deploy ships those
+files, not a second build of them.
 
-- **Build once per environment.** There is no promote-the-artifact path; staging and
-  production bundles are different bytes. What gets promoted is the *commit*.
-- **Unset fails silently and late.** Missing, the concatenation yields the literal
-  string `"undefined/api/v1/"` — build green, lint green, every request 404s at
-  runtime. Assert it: `test -n "$VITE_API_BASE_URL"`.
-- **`VITE_*` ships to the browser.** Never put a secret behind that prefix.
+- **The app and the API share one address, everywhere.** Sign-in depends on it: the
+  session cookie is `SameSite=Strict` (ADR-0023).
+- **`VITE_*` ships to the browser.** The app uses none. Never put a secret behind that
+  prefix.
 
 ### 3.3 The approval gate is not available as a GitHub feature on this repo
 
@@ -245,6 +241,9 @@ the Vercel dashboard (and confirm Render likewise) before enabling
 are the problem, not the files.
 
 ### 3.5 Delete the `openapi.json` commit-back step
+
+> This is about `frontend/`, which is no longer deployed. The same idea holds for
+> `web/`: `web-ci.yml` exports the contract from the commit and builds against it.
 
 `ui-ci.yml` currently commits the regenerated schema back to `develop`/`main`, with a
 retry loop and `contents: write`. Its stated reason is Vercel:
@@ -318,7 +317,7 @@ does not have — the same wall as §3.3, where reading branch protection return
 `Upgrade to GitHub Pro or make this repository public`.
 
 This mattered far more than a red column on a PR. Both deploy workflows gate on
-`needs: [api-ci, ui-ci, security]`, so a job that can never succeed meant **no push to
+`needs: [api-ci, web-ci, security]`, so a job that can never succeed meant **no push to
 `develop` could ever reach staging and no dispatch could ever reach production**. The
 pipeline would have merged looking complete and shipped nothing.
 
@@ -393,7 +392,7 @@ does not have — the same wall as §3.3, where reading branch protection return
 `Upgrade to GitHub Pro or make this repository public`.
 
 This mattered far more than a red column on a PR. Both deploy workflows gate on
-`needs: [api-ci, ui-ci, security]`, so a job that can never succeed meant **no push to
+`needs: [api-ci, web-ci, security]`, so a job that can never succeed meant **no push to
 `develop` could ever reach staging and no dispatch could ever reach production**. The
 pipeline would have merged looking complete and shipped nothing.
 
@@ -468,7 +467,7 @@ does not have — the same wall as §3.3, where reading branch protection return
 `Upgrade to GitHub Pro or make this repository public`.
 
 This mattered far more than a red column on a PR. Both deploy workflows gate on
-`needs: [api-ci, ui-ci, security]`, so a job that can never succeed meant **no push to
+`needs: [api-ci, web-ci, security]`, so a job that can never succeed meant **no push to
 `develop` could ever reach staging and no dispatch could ever reach production**. The
 pipeline would have merged looking complete and shipped nothing.
 
@@ -559,7 +558,6 @@ Starlette strips the mount prefix before matching, so leaving `API_V1_PREFIX` at
 | | Staging | Production |
 |---|---|---|
 | Health URL | `https://staging.crm.priori.co.ke/api/v1/health` | `https://accounting.priori.co.ke/api/v1/health` |
-| `VITE_API_BASE_URL` | `https://staging.crm.priori.co.ke` | `https://accounting.priori.co.ke` |
 | Cross-origin? | no | no |
 | `CORS_ORIGINS` relevant? | no | no |
 | `API_V1_PREFIX` | `/v1` ← **only difference** | `/api/v1` |
@@ -673,9 +671,15 @@ RewriteCond %{REQUEST_FILENAME} -f [OR]
 RewriteCond %{REQUEST_FILENAME} -d
 RewriteRule ^ - [L]
 
+# A bundle of an earlier release is a 404, not the page.
+RewriteRule ^assets/ - [L]
+
 # Everything else is a client-side route.
 RewriteRule ^ index.html [L]
 ```
+
+The file also sets the security headers of the app. `deploy/staging.htaccess` is
+authoritative, and a test keeps its headers the same as production's (§5.5).
 
 ### 4.3 Build in CI, never on the shared host
 
@@ -732,37 +736,19 @@ so do it first.
 
 ```yaml
   deploy:
-    needs: [api-ci, ui-ci, security]
+    needs: [api-ci, web-ci, security]
     runs-on: ubuntu-latest
     environment:
       name: staging
       url: https://staging.crm.priori.co.ke
-    env:
-      VITE_API_BASE_URL: https://staging.crm.priori.co.ke
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      # Contract exported from THIS commit by ui-ci, not the committed copy (§3.5).
+      # The build web-ci made and checked from THIS commit (§3.2).
       - uses: actions/download-artifact@v4
         with:
-          name: openapi-schema
-          path: frontend
-
-      - name: Build SPA
-        working-directory: frontend
-        env:
-          VITE_OPENAPI_SCHEMA: ${{ github.workspace }}/frontend/openapi.json
-        run: |
-          test -n "$VITE_API_BASE_URL" || { echo "VITE_API_BASE_URL unset"; exit 1; }
-          npm ci
-          npm run build
-          test -f dist/index.html
+          name: web-dist
+          path: web-dist
 
       # Secrets go through env:, never string-interpolated into the script body.
       - name: Configure SSH
@@ -795,7 +781,7 @@ so do it first.
           ssh "$SSH_TARGET" "APP_DIR='$APP_DIR' bash -s" < deploy/staging_release.sh
           rsync -az --delete --exclude '.htaccess' --exclude 'api/' \
                 --exclude '.well-known/' --exclude 'cgi-bin/' \
-                frontend/dist/ "$SSH_TARGET:$DOCROOT/"
+                web-dist/ "$SSH_TARGET:$DOCROOT/"
           rsync -az deploy/staging.htaccess "$SSH_TARGET:$DOCROOT/.htaccess"
 
       - name: Smoke test
@@ -849,7 +835,8 @@ rollback is a symlink swap.
     releases/<commit-sha>/
         api/                 # rsync'd source
         venv/                # per-release venv → rollback restores deps too
-        frontend/dist/       # built in CI
+        frontend/dist/       # the build of web/. Its old name, so nginx and a
+                             # rollback to an older release need no change
     current -> releases/<commit-sha>
     shared/
         .env                 # app secrets — CI never sees it. deploy:deploy 0600
@@ -917,9 +904,9 @@ jobs:
     needs: guard
     uses: ./.github/workflows/api-ci.yml
     secrets: inherit
-  ui-ci:
+  web-ci:
     needs: guard
-    uses: ./.github/workflows/ui-ci.yml
+    uses: ./.github/workflows/web-ci.yml
     secrets: inherit
   security:
     needs: guard
@@ -927,16 +914,13 @@ jobs:
     secrets: inherit
 
   deploy:
-    needs: [api-ci, ui-ci, security]
+    needs: [api-ci, web-ci, security]
     runs-on: ubuntu-latest
     environment:
       name: production
       url: https://accounting.priori.co.ke
-    env:
-      VITE_API_BASE_URL: https://accounting.priori.co.ke
     steps:
-      # ... checkout, setup-node, download openapi-schema, build SPA,
-      #     configure SSH — identical to §4.6 with production secrets
+      # ... checkout, download the app web-ci built, configure SSH — identical to §4.6 with production secrets
       - name: Ship release
         env:
           SSH_TARGET: ${{ secrets.PROD_SSH_USER }}@${{ secrets.PROD_SSH_HOST }}
@@ -944,7 +928,7 @@ jobs:
         run: |
           ssh "$SSH_TARGET" "mkdir -p $REL/api $REL/frontend"
           rsync -az --exclude '__pycache__' api/ "$SSH_TARGET:$REL/api/"
-          rsync -az frontend/dist/ "$SSH_TARGET:$REL/frontend/dist/"
+          rsync -az web-dist/ "$SSH_TARGET:$REL/frontend/dist/"
           # Ops scripts are config-as-code: ship them every deploy so
           # /srv/priori/bin never drifts from deploy/*.sh in the repo.
           # (Crontab entries live in deploy/cron.d/*.cron and are installed
@@ -1082,6 +1066,33 @@ requests for a second or two. If that is unacceptable, switch to gunicorn with
 `UvicornWorker` and use `systemctl reload` (SIGHUP) for a graceful worker cycle.
 Confirm which is installed before finalising the restart line.
 
+### 5.5 The web app: first deploy, its headers, and going back
+
+The app in `web/` relies on security headers that its web server sends, above all the
+content security policy. They are in `web/vercel.json`, `deploy/nginx-site.conf` and
+`deploy/staging.htaccess`. `web/tests/deploy.test.ts` fails when one differs.
+
+Staging needs nothing: its `.htaccess` ships with every deploy. On the droplet, nginx is
+changed by hand, once per site. **Deploy first, then change nginx.** The app works without
+the headers, but the old app in `frontend/` does not work with them.
+
+1. Run the deploy, and check that the new app opens.
+2. Keep the live site file, **outside** `sites-enabled`:
+   `cp /etc/nginx/sites-available/<site> /root/<site>.before-web`.
+3. In the live file, replace the whole `location / { ... }` block with the one from
+   `deploy/nginx-site.conf`. Change nothing else. Do not copy the file over the live one:
+   certbot wrote the 443 listener and the certificate paths into the live one only.
+4. `nginx -t`, then `systemctl reload nginx`.
+5. `curl -sI https://<site>/ | grep -i content-security-policy` prints the policy, and
+   `curl -sI https://<site>/api/v1/health` still shows the API's own.
+6. Sign in, open an invoice, and look at its PDF.
+
+Do this for `accounting.priori.co.ke` **and** for `veripay.crm.priori.co.ke`. Veripay's
+site file is not in this repository.
+
+**Going back to a release from before `web/`:** put the kept site file back and reload
+nginx first, then repoint `current`. A release that carries `web/` needs no change.
+
 ---
 
 ## 6. Secrets and access
@@ -1099,7 +1110,6 @@ secrets live on the servers and CI never sees them.**
 | `API_BASE_URL`, `INTERNAL_API_SECRET` | GitHub Actions secrets | Production internal jobs. **Missing values fail the run** — that is the alert |
 | `STAGING_API_BASE_URL`, `STAGING_INTERNAL_API_SECRET` | GitHub Actions secrets | Staging internal jobs. While unset the staging matrix leg **skips with a notice** instead of failing, so the every-5-minutes schedule is not red before staging exists |
 | `JWT_SECRET_KEY`, `DATABASE_URL`, `AWS_*`, `SES_SENDER_EMAIL` | **server-side `.env` only** | `0600`. Never a CI secret — CI has no reason to hold them |
-| `VITE_API_BASE_URL` | plain `env:` in the workflow | Public by definition; it ships inside the bundle |
 
 Per-environment application settings that must differ, and are easy to get wrong:
 

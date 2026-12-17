@@ -2,23 +2,28 @@ name: Web CI
 
 # The new web app in web/ (docs/plans/web-redesign.md). It type-checks against
 # the contract exported from this very commit, the way ui-ci.yml does for
-# frontend/, so an API change that breaks the app fails here. Nothing is
-# deployed from this workflow yet.
+# frontend/, so an API change that breaks the app fails here.
+#
+# The deploy workflows call it and ship the build it checked: one build for
+# every environment, because the app only talks to the address it came from.
 
 on:
+  workflow_call:
   push:
     branches: [main]
-    paths: ["web/**", "api/**", ".github/workflows/web-ci.yml"]
+    paths: ["web/**", "api/**", "deploy/nginx*", "deploy/staging.htaccess", ".github/workflows/web-ci.yml"]
   pull_request:
     branches: [main, develop]
-    paths: ["web/**", "api/**", ".github/workflows/web-ci.yml"]
+    paths: ["web/**", "api/**", "deploy/nginx*", "deploy/staging.htaccess", ".github/workflows/web-ci.yml"]
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # With its own name: called, `github.workflow` is the workflow that calls.
+  group: web-ci-${{ github.workflow }}-${{ github.ref }}
+  # A deploy is never half stopped.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   openapi-schema:
@@ -96,3 +101,16 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      - name: Check the build behind the production web server
+        working-directory: .
+        run: bash deploy/nginx_site_check.sh web/dist
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          # Long enough to run a failed deploy again.
+          retention-days: 7

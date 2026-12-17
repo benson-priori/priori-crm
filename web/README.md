@@ -96,7 +96,7 @@ Images: `<ImagePicker>`. It looks at the file's first bytes, and refuses SVG bec
 ## Rules
 
 - **No new packages** without asking first.
-- **Security.** No tokens or data in `localStorage` or `sessionStorage`, no HTML strings, no `fetch` outside `src/lib/http.ts`, nothing logged: ESLint refuses these. Redirect targets go through `safePath`. The content security policy in `vercel.json` allows this origin only, so no inline `<script>` or `<style>`.
+- **Security.** No tokens or data in `localStorage` or `sessionStorage`, no HTML strings, no `fetch` outside `src/lib/http.ts`, nothing logged: ESLint refuses these. Redirect targets go through `safePath`. The content security policy in `vercel.json` allows this origin only, so no inline `<script>` or `<style>`. Production (nginx) and staging (LiteSpeed) send the same headers from `deploy/`; `tests/deploy.test.ts` compares them.
 - **Hiding is not protection.** `can()` and the guards decide what is offered. The API decides what is allowed.
 - **Currencies.** Show an amount with `<Money>` and its own currency. Never add amounts in different currencies.
 - **Classes are not merged.** `className` on a shared component is for placing it. A different look is a new variant.
