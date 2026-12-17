@@ -40,6 +40,10 @@ export const businessCentralRoutes: RouteObject = {
               path: "payments",
               lazy: page(() => import("@/pages/customers/CustomerPayments")),
             },
+            {
+              path: "statement",
+              lazy: page(() => import("@/pages/customers/CustomerStatement")),
+            },
           ]),
         ],
       },

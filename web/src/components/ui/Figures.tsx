@@ -54,10 +54,18 @@ export function DateText({
  * How far off a due date is: days left in blue, overdue in red. Leave it out
  * for a record that is settled or cancelled.
  */
-export function DueText({ date }: { date: string }) {
+export function DueText({
+  date,
+  asOf,
+}: {
+  date: string;
+  /** Count from this day, such as the last one of a statement, not today. */
+  asOf?: string;
+}) {
   // The organisation's own "today", not this computer's.
   const { context } = useOrganisation();
-  const days = daysBetween(context.reportingDate, date);
+  const today = context.reportingDate;
+  const days = daysBetween(asOf ?? today, date);
   return (
     <span
       className={cn(
@@ -68,7 +76,9 @@ export function DueText({ date }: { date: string }) {
       {days < 0
         ? `${plural(-days, "day")} overdue`
         : days === 0
-          ? "Due today"
+          ? date === today
+            ? "Due today"
+            : "Due that day"
           : `${plural(days, "day")} left`}
     </span>
   );

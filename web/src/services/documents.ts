@@ -1,13 +1,20 @@
 /**
  * What quotes, invoices and purchase orders do the same way. `path` is their
- * place in the API, such as "invoices".
+ * place in the API, such as "invoices". Statements are emailed this way too.
  */
-import { apiFile, apiGet, apiSend } from "@/lib/api";
+import { apiFile, apiGet, apiSend, type Query } from "@/lib/api";
 import type { Calculation } from "@/lib/documents/form";
 import { saveFile } from "@/lib/files";
 import type { Schema } from "@/lib/schema";
+import type { StatementPath } from "@/services/statements";
 
 export type DocumentPath = "quotes" | "invoices" | "purchase-orders";
+
+/** One thing to email: a document, or a statement for a period. */
+export interface EmailedAt {
+  path: `${DocumentPath}/${string}` | StatementPath;
+  query?: Query | undefined;
+}
 
 export type EmailDraft = Schema<"DocumentEmailDraft">;
 
@@ -36,18 +43,16 @@ export async function calculateTotals(
 }
 
 export const getEmailDraft = (
-  path: DocumentPath,
-  id: string,
+  { path, query }: EmailedAt,
   signal?: AbortSignal
-) => apiGet<EmailDraft>(`${path}/${id}/email-draft`, undefined, signal);
+) => apiGet<EmailDraft>(`${path}/email-draft`, query, signal);
 
 /** Emails it, which also issues a draft. The answer says how it went. */
 export const sendDocument = (
-  path: DocumentPath,
-  id: string,
+  { path, query }: EmailedAt,
   email: Schema<"InvoiceSendRequest">
 ) =>
-  apiSend<Schema<"InvoiceSendResponse">>("POST", `${path}/${id}/send`, email);
+  apiSend<Schema<"InvoiceSendResponse">>("POST", `${path}/send`, email, query);
 
 export async function downloadPdf(
   path: DocumentPath,

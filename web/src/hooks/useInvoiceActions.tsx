@@ -187,8 +187,7 @@ export function useInvoiceActions({
     <>
       {emailing && (
         <EmailDialog
-          path="invoices"
-          id={emailing.id}
+          at={{ path: `invoices/${emailing.id}` }}
           reference={emailing.invoice_reference}
           note={
             emailing.status === "draft"

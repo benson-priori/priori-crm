@@ -180,8 +180,7 @@ export function useQuoteActions({
 
   const dialogs: ReactNode = emailing && (
     <EmailDialog
-      path="quotes"
-      id={emailing.id}
+      at={{ path: `quotes/${emailing.id}` }}
       reference={emailing.quote_reference}
       note={
         emailing.status === "draft"

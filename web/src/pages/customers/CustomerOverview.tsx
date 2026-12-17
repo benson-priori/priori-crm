@@ -2,6 +2,8 @@ import { Link } from "react-router-dom";
 
 import { BillingProfiles } from "@/components/customers/BillingProfiles";
 import { useCustomerOutlet } from "@/components/customers/customer-outlet";
+import { customerStatement } from "@/components/customers/customer-statement";
+import { StatementSummary } from "@/components/statements/StatementSummary";
 import { StatusBadge } from "@/components/ui/Badge";
 import { DataTable } from "@/components/ui/DataTable";
 import { Facts } from "@/components/ui/Facts";
@@ -41,7 +43,12 @@ export default function CustomerOverview() {
         invoices && "lg:grid-cols-[minmax(0,1fr)_20rem]"
       )}
     >
-      {invoices && <Unpaid customerId={customer.id} />}
+      {invoices && (
+        <div className="flex min-w-0 flex-col gap-5">
+          <Unpaid customerId={customer.id} />
+          <StatementSummary source={customerStatement(detail)} />
+        </div>
+      )}
       <div className="flex min-w-0 flex-col gap-4">
         <Card title="Details">
           <Facts

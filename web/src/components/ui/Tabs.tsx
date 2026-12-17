@@ -1,11 +1,13 @@
-import { NavLink } from "react-router-dom";
+import { useEffect, useRef } from "react";
+import { NavLink, useLocation } from "react-router-dom";
 
 import { cn } from "@/lib/cn";
 import { formatNumber } from "@/lib/formats";
 
 /**
  * The parts of a record. Each tab has its own address, so it can be linked
- * to and Back works; that makes them links, not ARIA tabs.
+ * to and Back works; that makes them links, not ARIA tabs. On a phone the row
+ * scrolls, and the open tab is brought into view.
  */
 export function Tabs({
   label,
@@ -14,8 +16,21 @@ export function Tabs({
   label: string;
   tabs: readonly { to: string; label: string; count?: number; end?: boolean }[];
 }) {
+  const row = useRef<HTMLElement>(null);
+  const { pathname } = useLocation();
+
+  useEffect(() => {
+    const open = row.current?.querySelector("[aria-current]");
+    if (!row.current || !open) return;
+    const edges = row.current.getBoundingClientRect();
+    const tab = open.getBoundingClientRect();
+    if (tab.right > edges.right) row.current.scrollLeft += tab.right - edges.right;
+    if (tab.left < edges.left) row.current.scrollLeft -= edges.left - tab.left;
+  }, [pathname]);
+
   return (
     <nav
+      ref={row}
       aria-label={label}
       className="flex gap-3.5 overflow-x-auto border-b border-line [scrollbar-width:none]"
     >

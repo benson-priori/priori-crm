@@ -8,9 +8,14 @@ import {
 } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
+import {
+  customerStatementPage,
+  customerStatementPath,
+} from "@/components/customers/customer-statement";
 import { DeleteCustomerDialog } from "@/components/customers/DeleteCustomerDialog";
 import type { MenuItems } from "@/components/ui/Menu";
 import { useAction } from "@/hooks/useAction";
+import { useStatementActions } from "@/hooks/useStatementActions";
 import { SECTIONS } from "@/lib/sections";
 import { useConfirm } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
@@ -38,6 +43,7 @@ export function useCustomerActions({
   const { can } = useOrganisation();
   const confirm = useConfirm();
   const { busy, act, actOnAll } = useAction();
+  const statements = useStatementActions();
   const [deleting, setDeleting] = useState<ActionCustomer>();
 
   const activate = async ({ id, name }: ActionCustomer) => {
@@ -65,7 +71,7 @@ export function useCustomerActions({
   };
 
   const items = (customer: ActionCustomer): MenuItems => {
-    const { id, status } = customer;
+    const { id, name, status } = customer;
     if (status === "deleted") return [];
     const active = status === "active";
     return [
@@ -81,6 +87,17 @@ export function useCustomerActions({
           icon: ReceiptText,
           to: `/invoices/new?customer=${id}`,
         },
+      ...(can(SECTIONS.invoices)
+        ? [
+            active && { separator: true as const },
+            ...statements.items(customerStatementPage(id), {
+              path: customerStatementPath(id),
+              name,
+              canEmail: true,
+            }),
+            { separator: true as const },
+          ]
+        : []),
       { label: "Edit", icon: Pencil, to: `/customers/${id}/edit` },
       active
         ? {
@@ -103,15 +120,20 @@ export function useCustomerActions({
     ];
   };
 
-  const dialogs: ReactNode = deleting && (
-    <DeleteCustomerDialog
-      customer={deleting}
-      onClose={() => setDeleting(undefined)}
-      onDeleted={() => {
-        setDeleting(undefined);
-        onDeleted();
-      }}
-    />
+  const dialogs: ReactNode = (
+    <>
+      {statements.dialogs}
+      {deleting && (
+        <DeleteCustomerDialog
+          customer={deleting}
+          onClose={() => setDeleting(undefined)}
+          onDeleted={() => {
+            setDeleting(undefined);
+            onDeleted();
+          }}
+        />
+      )}
+    </>
   );
 
   return { busy, items, dialogs, actOnAll };

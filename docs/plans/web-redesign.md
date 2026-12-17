@@ -41,7 +41,16 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Exchange rate:** set on the invoice's page by managers and admins. Until then the rate in Settings is used and marked as an estimate.
 - **Due dates** follow the customer's terms, and quotes the validity days in Settings, until someone types a date.
 - **Bulk actions** apply only to the ticked rows that allow them, and the button says how many.
-- **Customer statement:** no link until step 4 builds the screen.
+
+## Decisions (17 Dec 2026, customer statements)
+
+- **Where:** a tab on the customer's page with its own address, a summary on the Overview, and links in the customer menu and on an invoice.
+- **Period and currency** are in the address. It starts with the last 12 months and every currency, each as its own account. Changing a date switches to custom dates.
+- **Files match the screen:** the PDF, Excel file and email use the dates and currency shown. A statement in one currency has that currency at the end of its number.
+- **A statement that does not add up** shows a warning, also in the email dialog. It can still be sent.
+- **Invoices module:** statements come with it. When it is off there is no tab, link or page.
+- **Payments** are plain text on a statement, because they have no page. The invoice they paid is the link.
+- **Left out:** the statement in the prototype's "New" menu, until that menu exists.
 
 ## 1. What we keep from `frontend/`
 
@@ -112,7 +121,7 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 1. **Built:** foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
 2. **Built:** Organisations and Settings, with My preferences.
 3. **Built:** Customers, quotes, invoices and payments.
-4. Statements.
+4. **Built:** Customer statements. The vendor statement comes with step 5 and shares its pieces.
 5. Vendors, expenses and POs, against the current PO model until the backend decision is made.
 6. Reports, then the Dashboard.
 7. Sales Desk.

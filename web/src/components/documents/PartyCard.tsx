@@ -12,6 +12,7 @@ export function PartyCard({
   email,
   phone,
   square,
+  statement,
 }: {
   title: string;
   to?: string | undefined;
@@ -21,6 +22,8 @@ export function PartyCard({
   phone?: string | null | undefined;
   /** A company rather than a person. */
   square: boolean;
+  /** The page of their statement, when there is one to open. */
+  statement?: string | undefined;
 }) {
   return (
     <Card title={title}>
@@ -43,6 +46,14 @@ export function PartyCard({
                   {line}
                 </p>
               )
+          )}
+          {statement && (
+            <Link
+              to={statement}
+              className="mt-1.5 inline-block text-accent hover:underline"
+            >
+              View statement
+            </Link>
           )}
         </div>
       </div>

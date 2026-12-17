@@ -132,6 +132,7 @@ function CustomerRecord({
               ? [
                   { to: `${at}/invoices`, label: "Invoices" },
                   { to: `${at}/payments`, label: "Payments" },
+                  { to: `${at}/statement`, label: "Statement" },
                 ]
               : []),
           ]}

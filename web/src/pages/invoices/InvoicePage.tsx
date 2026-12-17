@@ -1,6 +1,7 @@
 import { HandCoins, Mail, Pencil } from "lucide-react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
+import { customerStatementPage } from "@/components/customers/customer-statement";
 import {
   DocumentView,
   StatusSteps,
@@ -191,11 +192,11 @@ function InvoiceRecord({
             )}
             <PartyCard
               title="Customer"
-              to={
-                can(SECTIONS.customers) && customer.status !== "deleted"
-                  ? `/customers/${customer.id}`
-                  : undefined
-              }
+              {...(can(SECTIONS.customers) &&
+                customer.status !== "deleted" && {
+                  to: `/customers/${customer.id}`,
+                  statement: customerStatementPage(customer.id),
+                })}
               name={customer.display_name}
               code={customer.customer_code}
               email={customer.email}

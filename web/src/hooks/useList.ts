@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { useKept } from "@/hooks/useKept";
 import { useResource } from "@/hooks/useResource";
 import { apiGet, type Query } from "@/lib/api";
 import type { PageMetadata } from "@/lib/schema";
@@ -47,13 +48,8 @@ export function useList<T>(
   );
 
   // While another page loads the last one stays on screen, dimmed by the
-  // table. Never across paths: that would be another list.
-  const [shown, setShown] = useState<{ path: string; page: Page<T> }>();
-  if (resource.data && shown?.page !== resource.data) {
-    setShown({ path, page: resource.data });
-  }
-  const visible =
-    resource.data ?? (shown?.path === path ? shown.page : undefined);
+  // table. Another path would be another list.
+  const visible = useKept(resource.data, path);
 
   /** Change filters (undefined removes one) and go back to the first page. */
   const setFilters = (

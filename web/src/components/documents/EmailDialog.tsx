@@ -13,7 +13,7 @@ import { useToast } from "@/providers/feedback-context";
 import {
   getEmailDraft,
   sendDocument,
-  type DocumentPath,
+  type EmailedAt,
 } from "@/services/documents";
 
 const schema = z.object({
@@ -36,15 +36,14 @@ const schema = z.object({
 
 /** The email of a document, written by the API, to check and change first. */
 export function EmailDialog({
-  path,
-  id,
+  at,
   reference,
   note,
   onClose,
   onSent,
 }: {
-  path: DocumentPath;
-  id: string;
+  at: EmailedAt;
+  /** What is emailed, such as "INV-0005" or "Acme's statement". */
   reference: string;
   /** What sending does besides, such as issuing a draft. */
   note?: string | undefined;
@@ -52,8 +51,8 @@ export function EmailDialog({
   onSent: () => void;
 }) {
   const toast = useToast();
-  const draft = useResource(`${path}/${id}/email-draft`, (signal) =>
-    getEmailDraft(path, id, signal)
+  const draft = useResource(`email-draft/${JSON.stringify(at)}`, (signal) =>
+    getEmailDraft(at, signal)
   );
   const form = useForm({
     resolver: zodResolver(schema),
@@ -72,7 +71,7 @@ export function EmailDialog({
   const submit = submitWith(
     form,
     async (values) => {
-      const { message } = await sendDocument(path, id, values);
+      const { message } = await sendDocument(at, values);
       toast.success(message);
       onSent();
     },
