@@ -40,7 +40,7 @@ export default function VendorsPage() {
     const [perPage, setPerPage] = useState(defaultRowsPerPage);
     const [vendors, setVendors] = useState<VendorSummary[]>([]);
     const [totalPages, setTotalPages] = useState(1);
-    const [counts, setCounts] = useState<VendorStatusCounts>({ all: 0, active: 0, inactive: 0 });
+    const [counts, setCounts] = useState<VendorStatusCounts>({ all: 0, active: 0, inactive: 0, owing: 0, overdue: 0 });
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
 
