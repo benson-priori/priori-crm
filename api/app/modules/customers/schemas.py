@@ -651,7 +651,8 @@ class CustomerStatement(BaseModel):
     sections: list[CustomerStatementSection] = Field(
         min_length=1,
         description="Currencies with a balance or activity, the customer's own "
-        "first. With none, one empty section in their own.",
+        "first. With none, one empty section in their own. Only the one asked "
+        "for when a currency was given.",
     )
     generated_at: datetime
 

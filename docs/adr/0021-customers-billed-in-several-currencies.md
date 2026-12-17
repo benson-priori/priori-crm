@@ -20,6 +20,7 @@ A customer had one currency, and their balance and statement were kept in it. Sa
 - A document's currency is fixed once it is made. It changes only with its customer, and a Sales Desk quote can move between its customer's profiles.
 - The customer's own currency cannot change once they have documents.
 - "Owing", deactivating and deleting look at every currency.
+- A statement can be narrowed to one currency (`?currency=USD`), and so can its PDF, Excel file and email. It is then another document, so its number ends with the currency: `SOA-0001-20261202-USD`.
 - A statement leaves out a currency with no activity in the period and nothing owed or in credit. If that is all of them, it has one empty section in the customer's own.
 
 ## Consequences

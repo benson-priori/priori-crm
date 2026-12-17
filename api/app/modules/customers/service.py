@@ -1381,10 +1381,12 @@ class CustomerService(ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> CustomerStatement:
         """Statement of account for a customer (handoff §5.2).
 
-        Posted invoices and the payments on them, in a section per currency.
+        Posted invoices and the payments on them, in a section per currency,
+        or only the one in ``currency``.
         See ``resolve_statement_period`` for how the period is chosen.
         """
         try:
@@ -1393,22 +1395,32 @@ class CustomerService(ServiceBase):
                 preset,
                 period_start,
                 period_end,
-                first_activity=lambda end: self._first_activity(customer, end),
+                first_activity=lambda end: self._first_activity(
+                    customer, end, currency
+                ),
             )
-            return self._build_statement(customer, period_start, period_end)
+            return self._build_statement(customer, period_start, period_end, currency)
         except SQLAlchemyError as e:
             logger.exception(f"Error generating statement for {customer_id}")
             raise DatabaseException("Failed to generate statement") from e
 
     def _build_statement(
-        self, customer: Customer, period_start: date, period_end: date
+        self,
+        customer: Customer,
+        period_start: date,
+        period_end: date,
+        only: str | None = None,
     ) -> CustomerStatement:
-        used = self._db.scalars(
-            select(Invoice.currency).where(*self._on_statement(customer)).distinct()
-        )
+        if only:
+            currencies = [only]
+        else:
+            used = self._db.scalars(
+                select(Invoice.currency).where(*self._on_statement(customer)).distinct()
+            )
+            currencies = billing.own_first(customer, {customer.currency, *used})
         every = [
             self._build_section(customer, currency, period_start, period_end)
-            for currency in billing.own_first(customer, {customer.currency, *used})
+            for currency in currencies
         ]
         sections = [
             section
@@ -1421,7 +1433,7 @@ class CustomerService(ServiceBase):
         ]
         return CustomerStatement(
             statement_number=statement_number(
-                "SOA", customer.customer_code, period_end
+                "SOA", customer.customer_code, period_end, only
             ),
             customer=CustomerResponse.model_validate(customer),
             customer_name=customer.display_name,
@@ -1576,9 +1588,11 @@ class CustomerService(ServiceBase):
             for row in rows
         ]
 
-    def _first_activity(self, customer: Customer, end: date) -> date:
+    def _first_activity(
+        self, customer: Customer, end: date, currency: str | None = None
+    ) -> date:
         """First day with an entry, or the day the customer was added."""
-        on_statement = self._on_statement(customer)
+        on_statement = self._on_statement(customer, currency)
         days = (
             self._db.query(func.min(Invoice.transaction_date))
             .filter(*on_statement)
@@ -1644,6 +1658,7 @@ class CustomerService(ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> tuple[bytes, CustomerStatement]:
         """Generate the statement-of-accounts PDF for a customer and period.
 
@@ -1652,7 +1667,7 @@ class CustomerService(ServiceBase):
         attachment filename.
         """
         statement = self.generate_statement(
-            customer_id, period_start, period_end, preset
+            customer_id, period_start, period_end, preset, currency
         )
         return self._render_pdf(statement), statement
 
@@ -1662,10 +1677,13 @@ class CustomerService(ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> DocumentEmailDraft:
         """The statement's email as it would be sent now."""
         return self._statement_email(
-            self.generate_statement(customer_id, period_start, period_end, preset)
+            self.generate_statement(
+                customer_id, period_start, period_end, preset, currency
+            )
         )
 
     def send_statement(
@@ -1675,10 +1693,11 @@ class CustomerService(ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> SentEmail:
         """Email the statement to the customer."""
         statement = self.generate_statement(
-            customer_id, period_start, period_end, preset
+            customer_id, period_start, period_end, preset, currency
         )
         return DocumentMailer(self._db, self.actor_id).send_statement(
             EmailedDocument.CUSTOMER_STATEMENT,
@@ -1687,6 +1706,7 @@ class CustomerService(ServiceBase):
             request,
             number=statement.statement_number,
             period=(statement.period_start, statement.period_end),
+            currency=currency,
             who="customer",
         )
 
@@ -1723,13 +1743,14 @@ class CustomerService(ServiceBase):
         period_start: date | None = None,
         period_end: date | None = None,
         preset: StatementRange | None = None,
+        currency: str | None = None,
     ) -> tuple[bytes, CustomerStatement]:
         """The statement as an Excel workbook, with its data."""
         from app.common.excel import ExcelExporter
         from app.modules.owner.service import OwnerService
 
         statement = self.generate_statement(
-            customer_id, period_start, period_end, preset
+            customer_id, period_start, period_end, preset, currency
         )
         organisation = OwnerService(self._db).current_profile().full_name
         return (

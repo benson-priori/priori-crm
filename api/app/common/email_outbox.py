@@ -148,6 +148,11 @@ class EmailOutbox(OrganisationStamped, Base):
     statement_end: Mapped[date | None] = mapped_column(
         Date, nullable=True, comment="Last day of an attached statement"
     )
+    statement_currency: Mapped[str | None] = mapped_column(
+        String(3),
+        nullable=True,
+        comment="The one currency of an attached statement; null has them all",
+    )
     sent_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
         ForeignKey("users.id", ondelete="SET NULL"),
@@ -237,6 +242,7 @@ class EmailOutboxService:
         attach_pdf: bool = False,
         statement_start: date | None = None,
         statement_end: date | None = None,
+        statement_currency: str | None = None,
         sent_by_id: uuid.UUID | None = None,
     ) -> EmailOutbox:
         """Queue an email. Flushes only — the caller owns the commit, so the
@@ -250,6 +256,7 @@ class EmailOutboxService:
             attach_pdf=attach_pdf,
             statement_start=statement_start,
             statement_end=statement_end,
+            statement_currency=statement_currency,
             sent_by_id=sent_by_id,
         )
         self._db.add(row)
@@ -518,6 +525,7 @@ class EmailOutboxService:
             EmailedDocument(row.document_type),
             row.document_id,
             (row.statement_start, row.statement_end),
+            row.statement_currency,
         )
         return [(pdf_file_name(number), content, PDF_MEDIA_TYPE)]
 
@@ -526,6 +534,7 @@ class EmailOutboxService:
         kind: EmailedDocument,
         document_id: uuid.UUID,
         period: tuple[date | None, date | None],
+        currency: str | None,
     ) -> tuple[bytes, str]:
         """The PDF of the document and its number."""
         from app.modules.customers.service import CustomerService
@@ -555,7 +564,7 @@ class EmailOutboxService:
                 return pdf, offer.quote_number
             case EmailedDocument.CUSTOMER_STATEMENT:
                 pdf, account = CustomerService(db).generate_statement_pdf(
-                    document_id, *period
+                    document_id, *period, currency=currency
                 )
                 return pdf, account.statement_number
             case EmailedDocument.VENDOR_STATEMENT:

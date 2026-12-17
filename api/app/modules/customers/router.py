@@ -35,6 +35,7 @@ from app.common.routing import CommitOnSuccessRoute
 from app.common.statement_api import (
     PeriodEndParam,
     PeriodStartParam,
+    StatementCurrencyParam,
     StatementRangeParam,
 )
 from app.constants.enums import UserRole
@@ -508,7 +509,7 @@ def get_customer_payments(
     summary="Generate customer statement",
     description=(
         "Statement of account for a period (the last 12 months by default), with "
-        "a section for each currency: every invoice and payment with a running "
+        "a section for each currency or for one only: every invoice and payment with a running "
         "balance, the invoices still unpaid on the last day, their ageing, and "
         "whether the two agree."
     ),
@@ -520,10 +521,11 @@ def generate_customer_statement(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> CustomerStatement:
     """Generate a statement of accounts."""
     statement: CustomerStatement = service.generate_statement(
-        customer_id, period_start, period_end, range_preset
+        customer_id, period_start, period_end, range_preset, currency
     )
     return statement
 
@@ -533,7 +535,7 @@ def generate_customer_statement(
     summary="Download customer statement as PDF",
     description=(
         "The statement as an A4 document with the organisation's current "
-        "branding and payment details. Same period parameters as the "
+        "branding and payment details. Same parameters as the "
         "statement; the file is named after the statement number."
     ),
     responses={
@@ -548,6 +550,7 @@ async def download_customer_statement_pdf(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
     from app.common.export_limiter import run_export
 
@@ -559,6 +562,7 @@ async def download_customer_statement_pdf(
         period_start,
         period_end,
         range_preset,
+        currency,
     )
     emit_event(
         "customer_statement_pdf_downloaded",
@@ -579,9 +583,10 @@ def get_customer_statement_email_draft(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> DocumentEmailDraft:
     return service.statement_email_draft(
-        customer_id, period_start, period_end, range_preset
+        customer_id, period_start, period_end, range_preset, currency
     )
 
 
@@ -590,7 +595,7 @@ def get_customer_statement_email_draft(
     response_model=DocumentSendResponse,
     summary="Email the statement to the customer",
     description=(
-        "Sends the statement as a PDF, for the same period parameters as the "
+        "Sends the statement as a PDF, for the same parameters as the "
         "statement. A failed first attempt is retried automatically, and "
         "repeating the same email within a minute sends nothing."
     ),
@@ -607,6 +612,7 @@ def send_customer_statement(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> DocumentSendResponse:
     sent = service.send_statement(
         customer_id,
@@ -614,6 +620,7 @@ def send_customer_statement(
         period_start,
         period_end,
         range_preset,
+        currency,
     )
     return DocumentSendResponse(**sent.result("Statement"))
 
@@ -623,7 +630,7 @@ def send_customer_statement(
     summary="Export customer statement to Excel",
     description=(
         "The statement as an .xlsx workbook: summary, account activity, unpaid "
-        "invoices and ageing. Same period parameters as the statement."
+        "invoices and ageing. Same parameters as the statement."
     ),
     responses={
         200: {
@@ -639,6 +646,7 @@ async def export_customer_statement_excel(
     period_start: PeriodStartParam = None,
     period_end: PeriodEndParam = None,
     range_preset: StatementRangeParam = None,
+    currency: StatementCurrencyParam = None,
 ) -> StreamingResponse:
     from app.common.export_limiter import run_export
 
@@ -648,12 +656,15 @@ async def export_customer_statement_excel(
         period_start,
         period_end,
         range_preset,
+        currency,
     )
     emit_event(
         "customer_statement_excel_exported",
         {"customer_id": str(customer_id), "row_count": statement.row_count},
     )
     account = safe_filename_token(statement.customer.customer_code or "", "customer")
+    if currency:
+        account += f"_{currency}"
     return file_download(
         xlsx_bytes,
         f"Statement_{account}_{statement.period_start}_to_{statement.period_end}.xlsx",

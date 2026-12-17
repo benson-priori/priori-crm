@@ -9,6 +9,7 @@ from app.common import tenancy
 from app.common.exceptions import BadRequestException
 from app.common.pagination import PaginationParams
 from app.common.reporting_time import reporting_date
+from app.common.statement import StatementRange
 from app.constants.enums import CustomerStatus
 from app.modules.customers import billing
 from app.modules.customers.schemas import BillingProfileUpdate, CustomerUpdate
@@ -251,7 +252,54 @@ def test_pdf_and_excel_show_both_accounts(db, two_currencies):
     ]
 
 
+def test_a_statement_can_be_of_one_currency_only(db, two_currencies):
+    service = CustomerService(db)
+    both = service.generate_statement(two_currencies.id)
+    only = service.generate_statement(two_currencies.id, currency="USD")
+    assert only.sections == both.sections[1:]
+    assert only.statement_number == f"{both.statement_number}-USD"
+
+    # Its whole history starts with its own first entry.
+    every = service.generate_statement(two_currencies.id, preset=StatementRange.ALL)
+    shillings = service.generate_statement(
+        two_currencies.id, preset=StatementRange.ALL, currency="KES"
+    )
+    assert (every.period_start, shillings.period_start) == (day(-40), day(-20))
+
+    # One without any activity is an empty account, not somebody else's.
+    (empty,) = service.generate_statement(two_currencies.id, currency="EUR").sections
+    assert (empty.currency, empty.summary.balance_due) == ("EUR", 0)
+    assert len(empty.transactions) == 1
+
+
 # HTTP
+
+
+def test_every_form_of_the_statement_takes_the_currency(
+    client,
+    headers,  # noqa: F811
+    two_currencies,
+):
+    url = f"/api/v1/customers/{two_currencies.id}/statement"
+
+    def get(path="", currency="USD"):
+        return client.get(
+            f"{url}{path}", headers=headers, params={"currency": currency}
+        )
+
+    assert [s["currency"] for s in get().json()["sections"]] == ["USD"]
+    pdf, excel = get("/pdf"), get("/excel")
+    assert '-USD.pdf"' in pdf.headers["content-disposition"]
+    assert "_USD_" in excel.headers["content-disposition"]
+    text = pdf_text(pdf.content)
+    assert "USD 45.00" in text and "1,000.00" not in text
+    rows = sheet_rows(excel.content)
+    assert [row for row in rows if row[:1] == ["Currency"]] == [["Currency", "USD"]]
+    draft = get("/email-draft").json()
+    assert draft["attachment_name"].endswith("-USD.pdf")
+    assert "USD 45.00" in draft["body"] and "KES" not in draft["body"]
+    for path in ("", "/pdf", "/excel", "/email-draft"):
+        assert get(path, currency="usd").status_code == 422
 
 
 def test_the_customer_page_has_figures_per_currency(

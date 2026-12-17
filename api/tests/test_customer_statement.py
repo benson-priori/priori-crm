@@ -165,6 +165,8 @@ def test_statement_number_is_the_account_and_the_last_day():
     end = date(2026, 12, 2)
     assert statement_number("SOA", "CUS-0001", end) == "SOA-0001-20261202"
     assert statement_number("SOA", None, end) == "SOA-20261202"
+    only = statement_number("SOA", "CUS-0001", end, "USD")
+    assert only == "SOA-0001-20261202-USD"
 
 
 # Ageing and reconciliation

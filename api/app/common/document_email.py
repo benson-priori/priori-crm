@@ -176,6 +176,7 @@ class DocumentMailer:
         body: str,
         attach_pdf: bool,
         period: tuple[date, date] | None = None,
+        currency: str | None = None,
     ) -> tuple[EmailOutbox, bool]:
         """Add the email to the caller's transaction.
 
@@ -190,6 +191,7 @@ class DocumentMailer:
             "attach_pdf": attach_pdf,
             "statement_start": start,
             "statement_end": end,
+            "statement_currency": currency,
         }
         earlier = (
             self._db.query(EmailOutbox)
@@ -224,6 +226,8 @@ class DocumentMailer:
         }
         if start and end:
             after["period"] = f"{start.isoformat()} to {end.isoformat()}"
+        if currency:
+            after["currency"] = currency
         record_audit_event(
             self._db,
             actor_id=self._actor_id,
@@ -277,6 +281,7 @@ class DocumentMailer:
         number: str,
         period: tuple[date, date],
         who: str,
+        currency: str | None = None,
     ) -> SentEmail:
         """Email the statement of ``party``, a customer or vendor. It has no
         status of its own, so the lock is only there for repeated clicks."""
@@ -292,6 +297,7 @@ class DocumentMailer:
             body=request.body or draft.body,
             attach_pdf=request.attach_pdf,
             period=period,
+            currency=currency,
         )
         self._db.commit()
         return self.deliver(row, repeated=repeated)

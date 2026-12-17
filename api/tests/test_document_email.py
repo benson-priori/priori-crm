@@ -367,6 +367,25 @@ def test_a_statement_keeps_the_period_it_was_asked_for(
     assert "1 January 2026 to 31 March 2026" in outgoing.messages[0].text
 
 
+def test_a_statement_keeps_the_currency_it_was_asked_for(
+    db, call, manager, documents, outgoing
+):
+    path, _, _ = documents["customer_statement"]
+    for currency in ("KES", "USD"):
+        # The same words about another currency are not a repeated click.
+        call(
+            manager,
+            "POST",
+            f"{path}/send",
+            params={"currency": currency},
+            json={"subject": "Your account", "body": "Attached."},
+        )
+    assert [row.statement_currency for row in queued(db)] == ["KES", "USD"]
+    for currency, message in zip(("KES", "USD"), outgoing.messages, strict=True):
+        ((name, _),) = message.files.items()
+        assert name.endswith(f"-{currency}.pdf")
+
+
 def test_a_line_break_in_the_subject_adds_no_header(
     db, call, manager, documents, outgoing
 ):

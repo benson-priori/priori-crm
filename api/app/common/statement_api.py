@@ -5,9 +5,10 @@ from typing import Annotated
 
 from fastapi import Query
 
+from app.common.currencies import CurrencyCode
 from app.common.statement import StatementRange
 
-# The period of a statement, shared by the statement and its two exports.
+# What a statement covers, shared by the statement, its exports and its email.
 PeriodStartParam = Annotated[
     date | None,
     Query(description="First day (default: 12 months before the last day)"),
@@ -19,4 +20,8 @@ StatementRangeParam = Annotated[
         alias="range",
         description="Period preset, instead of dates (custom = the two dates)",
     ),
+]
+StatementCurrencyParam = Annotated[
+    CurrencyCode | None,
+    Query(description="Only the account in this currency (default: every currency)"),
 ]

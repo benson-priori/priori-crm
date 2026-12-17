@@ -83,10 +83,19 @@ def resolve_statement_period(
     return period.date_from, period.date_to
 
 
-def statement_number(prefix: str, account_code: str | None, period_end: date) -> str:
-    """The computed, never stored reference, e.g. ``SOA-0001-20261202``."""
+def statement_number(
+    prefix: str,
+    account_code: str | None,
+    period_end: date,
+    currency: str | None = None,
+) -> str:
+    """The computed, never stored reference, e.g. ``SOA-0001-20261202``.
+
+    A statement of one currency only says which, because it is another
+    document than the one with all of them.
+    """
     digits = (account_code or "").rpartition("-")[2]
-    parts = (prefix, digits, f"{period_end:%Y%m%d}")
+    parts = (prefix, digits, f"{period_end:%Y%m%d}", currency)
     return "-".join(part for part in parts if part)
 
 

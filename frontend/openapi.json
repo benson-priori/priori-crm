@@ -3054,7 +3054,7 @@
             "type": "string"
           },
           "sections": {
-            "description": "Currencies with a balance or activity, the customer's own first. With none, one empty section in their own.",
+            "description": "Currencies with a balance or activity, the customer's own first. With none, one empty section in their own. Only the one asked for when a currency was given.",
             "items": {
               "$ref": "#/components/schemas/CustomerStatementSection"
             },
@@ -21444,7 +21444,7 @@
     },
     "/api/v1/customers/{customer_id}/statement": {
       "get": {
-        "description": "Statement of account for a period (the last 12 months by default), with a section for each currency: every invoice and payment with a running balance, the invoices still unpaid on the last day, their ageing, and whether the two agree.",
+        "description": "Statement of account for a period (the last 12 months by default), with a section for each currency or for one only: every invoice and payment with a running balance, the invoices still unpaid on the last day, their ageing, and whether the two agree.",
         "operationId": "generate_customer_statement_api_v1_customers__customer_id__statement_get",
         "parameters": [
           {
@@ -21511,6 +21511,25 @@
               ],
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
+            }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
             }
           }
         ],
@@ -21619,6 +21638,25 @@
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
             }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -21659,7 +21697,7 @@
     },
     "/api/v1/customers/{customer_id}/statement/excel": {
       "get": {
-        "description": "The statement as an .xlsx workbook: summary, account activity, unpaid invoices and ageing. Same period parameters as the statement.",
+        "description": "The statement as an .xlsx workbook: summary, account activity, unpaid invoices and ageing. Same parameters as the statement.",
         "operationId": "export_customer_statement_excel_api_v1_customers__customer_id__statement_excel_get",
         "parameters": [
           {
@@ -21727,6 +21765,25 @@
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
             }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -21766,7 +21823,7 @@
     },
     "/api/v1/customers/{customer_id}/statement/pdf": {
       "get": {
-        "description": "The statement as an A4 document with the organisation's current branding and payment details. Same period parameters as the statement; the file is named after the statement number.",
+        "description": "The statement as an A4 document with the organisation's current branding and payment details. Same parameters as the statement; the file is named after the statement number.",
         "operationId": "download_customer_statement_pdf_api_v1_customers__customer_id__statement_pdf_get",
         "parameters": [
           {
@@ -21834,6 +21891,25 @@
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
             }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
+            }
           }
         ],
         "responses": {
@@ -21876,7 +21952,7 @@
     },
     "/api/v1/customers/{customer_id}/statement/send": {
       "post": {
-        "description": "Sends the statement as a PDF, for the same period parameters as the statement. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
+        "description": "Sends the statement as a PDF, for the same parameters as the statement. A failed first attempt is retried automatically, and repeating the same email within a minute sends nothing.",
         "operationId": "send_customer_statement_api_v1_customers__customer_id__statement_send_post",
         "parameters": [
           {
@@ -21943,6 +22019,25 @@
               ],
               "description": "Period preset, instead of dates (custom = the two dates)",
               "title": "Range"
+            }
+          },
+          {
+            "description": "Only the account in this currency (default: every currency)",
+            "in": "query",
+            "name": "currency",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Z]{3}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only the account in this currency (default: every currency)",
+              "title": "Currency"
             }
           }
         ],
