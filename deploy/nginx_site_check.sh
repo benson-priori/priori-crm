@@ -17,6 +17,7 @@ WORK="$(mktemp -d)"
 NGINX="$(command -v nginx || echo /usr/sbin/nginx)"
 
 nginx_do() { "$NGINX" -p "$WORK" -c "$WORK/nginx.conf" -e "$WORK/error.log" "$@"; }
+# shellcheck disable=SC2329 # the trap below calls it
 stop() {
   nginx_do -s stop 2>/dev/null || true
   rm -rf "$WORK"
