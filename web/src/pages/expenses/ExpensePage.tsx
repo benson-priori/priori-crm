@@ -6,6 +6,7 @@ import { DocumentView, Timeline } from "@/components/documents/DocumentView";
 import { ExchangeRateCard } from "@/components/documents/ExchangeRateCard";
 import { PartyCard } from "@/components/documents/PartyCard";
 import { PaymentsCard } from "@/components/payments/PaymentsCard";
+import { PAID } from "@/components/payments/sides";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Facts, FigureStrip } from "@/components/ui/Facts";
@@ -162,11 +163,12 @@ function ExpenseRecord({
             }
           />
           <div className="flex min-w-0 flex-col gap-4">
-            {live && (
+            {(live || Boolean(expense.voided_payments?.length)) && (
               <PaymentsCard
-                payments={expense.payments ?? []}
-                currency={currency}
+                side={PAID}
+                document={expense}
                 onAdd={allows.pay ? () => actions.pay(expense) : undefined}
+                onChanged={onChanged}
               />
             )}
             <PartyCard

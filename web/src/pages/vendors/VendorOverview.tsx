@@ -7,7 +7,10 @@ import { StatusBadge } from "@/components/ui/Badge";
 import { Facts } from "@/components/ui/Facts";
 import { DateText } from "@/components/ui/Figures";
 import { Card } from "@/components/ui/Page";
-import { useVendorOutlet } from "@/components/vendors/vendor-outlet";
+import {
+  useVendorOutlet,
+  type VendorOutlet,
+} from "@/components/vendors/vendor-outlet";
 import { vendorStatement } from "@/components/vendors/vendor-statement";
 import { useResource } from "@/hooks/useResource";
 import { countries } from "@/lib/countries";
@@ -20,14 +23,14 @@ import type { Vendor } from "@/services/vendors";
 
 export default function VendorOverview() {
   const { can } = useOrganisation();
-  const { vendor } = useVendorOutlet();
+  const { vendor, changes } = useVendorOutlet();
   const expenses = can(SECTIONS.expenses);
   return (
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
       <div className="flex min-w-0 flex-col gap-5">
-        {expenses && <Unpaid vendor={vendor} />}
+        {expenses && <Unpaid vendor={vendor} changes={changes} />}
         <StatementSummary
-          key={JSON.stringify(vendor.balances)}
+          key={changes}
           source={vendorStatement(vendor, {
             openExpenses: expenses,
             email: can({ role: "manager" }),
@@ -78,11 +81,12 @@ function Details({ vendor }: { vendor: Vendor }) {
 }
 
 /** What is still to be paid, the earliest due first. */
-function Unpaid({ vendor }: { vendor: Vendor }) {
-  const { id, balances } = vendor;
-  // What they are owed changes with every payment, and so does this list.
+function Unpaid({
+  vendor: { id },
+  changes,
+}: Pick<VendorOutlet, "vendor" | "changes">) {
   const documents = useResource<UnpaidDocument[]>(
-    `unpaid-expenses/${id}/${JSON.stringify(balances)}`,
+    `unpaid-expenses/${id}/${changes}`,
     async (signal) =>
       (await getUnpaidExpenses(id, signal)).map((expense) => ({
         id: expense.id,

@@ -114,6 +114,16 @@ export const recordExpensePayment = (expenseId: string, payment: NewPayment) =>
     payment
   );
 
+/** Take back a payment recorded by mistake. It stays in the history. */
+export const voidExpensePayment = (
+  expenseId: string,
+  paymentId: string,
+  reason: string
+) =>
+  apiSend<Expense>("POST", `expenses/${expenseId}/payments/${paymentId}/void`, {
+    reason,
+  } satisfies Schema<"PaymentVoid">);
+
 /** Only for managers and admins. */
 export const getExpensePaymentTotals = (query: Query, signal?: AbortSignal) =>
   apiGet<PaymentTotal[]>("expenses/payments/totals", query, signal);

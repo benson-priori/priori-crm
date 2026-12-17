@@ -1,4 +1,5 @@
 import { HandCoins, Package, Receipt } from "lucide-react";
+import { useState } from "react";
 import { Outlet, useNavigate, useParams } from "react-router-dom";
 
 import { Badge } from "@/components/ui/Badge";
@@ -17,7 +18,7 @@ import { SECTIONS } from "@/lib/sections";
 import { partyStatus } from "@/lib/statuses";
 import { useOrganisation } from "@/providers/organisation-context";
 import { getExpenseTotals, getLastPayment } from "@/services/expenses";
-import { getVendor, type Vendor } from "@/services/vendors";
+import { getVendor } from "@/services/vendors";
 
 export default function VendorPage() {
   const { id = "" } = useParams();
@@ -32,10 +33,20 @@ export default function VendorPage() {
 }
 
 /** The top of a vendor's page. The open tab is below it. */
-function VendorRecord({ vendor, reload }: VendorOutlet) {
+function VendorRecord({
+  vendor,
+  reload: reloadVendor,
+}: Pick<VendorOutlet, "vendor" | "reload">) {
   const { can } = useOrganisation();
   const navigate = useNavigate();
   const name = vendor.vendor_name;
+  // What is owed can stay the same, as when a payment that was only credit
+  // is voided, so the changes are counted.
+  const [changes, setChanges] = useState(0);
+  const reload = () => {
+    setChanges((previous) => previous + 1);
+    reloadVendor();
+  };
   const { items, dialogs, pay, addExpense } = useVendorActions({
     onChanged: reload,
     onDeleted: () => void navigate("/vendors", { replace: true }),
@@ -88,7 +99,7 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
           </>
         }
       />
-      <Figures vendor={vendor} expenses={expenses} />
+      <Figures vendor={vendor} changes={changes} expenses={expenses} />
       <div className="mb-4">
         <Tabs
           label={name}
@@ -107,16 +118,19 @@ function VendorRecord({ vendor, reload }: VendorOutlet) {
           ]}
         />
       </div>
-      <Outlet context={{ vendor, reload } satisfies VendorOutlet} />
+      <Outlet context={{ vendor, changes, reload } satisfies VendorOutlet} />
       {dialogs}
     </>
   );
 }
 
 /** What is owed to them, and what was paid last. */
-function Figures({ vendor, expenses }: { vendor: Vendor; expenses: boolean }) {
-  const { id, version, balances = [] } = vendor;
-  const key = `${id}/figures#${version}/${JSON.stringify(balances)}`;
+function Figures({
+  vendor: { id, balances = [] },
+  changes,
+  expenses,
+}: Pick<VendorOutlet, "vendor" | "changes"> & { expenses: boolean }) {
+  const key = `${id}/figures#${changes}`;
   const account = useResource(expenses ? key : null, async (signal) => {
     const [totals, last] = await Promise.all([
       getExpenseTotals({ vendorId: id }, signal),

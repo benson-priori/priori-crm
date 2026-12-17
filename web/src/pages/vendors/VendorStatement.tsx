@@ -6,10 +6,10 @@ import { useOrganisation } from "@/providers/organisation-context";
 
 export default function VendorStatement() {
   const { can } = useOrganisation();
-  const { vendor } = useVendorOutlet();
+  const { vendor, changes } = useVendorOutlet();
   return (
     <StatementPanel
-      key={JSON.stringify(vendor.balances)}
+      key={changes}
       source={vendorStatement(vendor, {
         openExpenses: can(SECTIONS.expenses),
         email: can({ role: "manager" }),

@@ -1,20 +1,12 @@
-import { Ban, ReceiptText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { PaymentList } from "@/components/payments/PaymentList";
 import { PaymentTotals } from "@/components/payments/PaymentTotals";
-import { VoidPaymentDialog } from "@/components/payments/VoidPaymentDialog";
+import { RECEIVED } from "@/components/payments/sides";
 import { useList } from "@/hooks/useList";
-import { DATE_FILTERS } from "@/lib/filters";
+import { PAYMENT_FILTERS } from "@/lib/payments";
 import { useOrganisation } from "@/providers/organisation-context";
 import { getPaymentTotals, type PaymentRow } from "@/services/invoices";
-
-const FILTERS = ["state", "currency", "method", ...DATE_FILTERS];
-
-const STATES = [
-  { value: "", label: "Received" },
-  { value: "voided", label: "Voided" },
-];
 
 /** The payments on every invoice, or on those of one customer. */
 export function ReceivedPayments({
@@ -28,29 +20,27 @@ export function ReceivedPayments({
   action?: ReactNode;
 }) {
   const { can } = useOrganisation();
-  const manager = can({ role: "manager" });
-  const [voiding, setVoiding] = useState<PaymentRow>();
   const [version, setVersion] = useState(0);
   const list = useList<PaymentRow>("invoices/payments", {
-    filters: FILTERS,
+    filters: PAYMENT_FILTERS,
     ...(customerId && { fixed: { customerId } }),
   });
   return (
     <>
-      {manager && !customerId && (
+      {can({ role: "manager" }) && !customerId && (
         <PaymentTotals
           key={version}
+          side={RECEIVED}
           list={list}
-          filters={FILTERS}
+          filters={PAYMENT_FILTERS}
           load={getPaymentTotals}
-          label={list.filter("state") === "voided" ? "Voided" : "Received"}
         />
       )}
       <PaymentList
+        side={RECEIVED}
         list={list}
-        tabs={STATES}
-        dateHeader="Received"
         document={({ invoice_id, invoice_reference }) => ({
+          id: invoice_id,
           reference: invoice_reference,
           to: `/invoices/${invoice_id}`,
         })}
@@ -59,38 +49,16 @@ export function ReceivedPayments({
             ? undefined
             : { header: "Customer", name: ({ customer_name }) => customer_name }
         }
-        actions={(payment) => [
-          {
-            label: "Open the invoice",
-            icon: ReceiptText,
-            to: `/invoices/${payment.invoice_id}`,
-          },
-          manager &&
-            !payment.voided_at && {
-              label: "Void payment",
-              icon: Ban,
-              danger: true,
-              onSelect: () => setVoiding(payment),
-            },
-        ]}
+        onVoided={() => {
+          setVersion((previous) => previous + 1);
+          onChanged?.();
+        }}
         empty={{
           title: "No payments yet",
           message: "Payments recorded on invoices show here.",
           action,
         }}
       />
-      {voiding && (
-        <VoidPaymentDialog
-          payment={{ ...voiding, invoiceId: voiding.invoice_id }}
-          onClose={() => setVoiding(undefined)}
-          onVoided={() => {
-            setVoiding(undefined);
-            list.reload();
-            setVersion((previous) => previous + 1);
-            onChanged?.();
-          }}
-        />
-      )}
     </>
   );
 }

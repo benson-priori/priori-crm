@@ -1,6 +1,7 @@
 /** Recording a payment: the methods, and what the form accepts. */
 import { z } from "zod";
 
+import { DATE_FILTERS } from "./filters.ts";
 import { decimal } from "./numbers.ts";
 import type { Schema } from "./schema.ts";
 import type { Option } from "./settings/options.ts";
@@ -20,6 +21,9 @@ const LABELS: Record<Method, string> = {
 export const PAYMENT_METHODS: readonly Option[] = Object.entries(LABELS).map(
   ([value, label]) => ({ value, label })
 );
+
+/** What a list of payments can be narrowed by. */
+export const PAYMENT_FILTERS = ["state", "currency", "method", ...DATE_FILTERS];
 
 export const methodLabel = (method: string): string =>
   LABELS[method as Method] ?? method;

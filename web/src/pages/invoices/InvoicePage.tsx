@@ -9,7 +9,8 @@ import {
 } from "@/components/documents/DocumentView";
 import { ExchangeRateCard } from "@/components/documents/ExchangeRateCard";
 import { PartyCard } from "@/components/documents/PartyCard";
-import { InvoicePayments } from "@/components/invoices/InvoicePayments";
+import { PaymentsCard } from "@/components/payments/PaymentsCard";
+import { RECEIVED } from "@/components/payments/sides";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Facts, FigureStrip } from "@/components/ui/Facts";
@@ -23,11 +24,7 @@ import { isNegative, subtractAmounts } from "@/lib/numbers";
 import { SECTIONS } from "@/lib/sections";
 import type { StatusOf } from "@/lib/statuses";
 import { useOrganisation } from "@/providers/organisation-context";
-import {
-  getInvoice,
-  setExchangeRate,
-  type Invoice,
-} from "@/services/invoices";
+import { getInvoice, setExchangeRate, type Invoice } from "@/services/invoices";
 
 export default function InvoicePage() {
   const { id = "" } = useParams();
@@ -186,10 +183,10 @@ function InvoiceRecord({
             }
           />
           <div className="flex min-w-0 flex-col gap-4">
-            {issued && (
-              <InvoicePayments
-                invoice={invoice}
-                manager={manager}
+            {(issued || Boolean(invoice.voided_payments?.length)) && (
+              <PaymentsCard
+                side={RECEIVED}
+                document={invoice}
                 onAdd={allows.pay ? () => pay(invoice) : undefined}
                 onChanged={onChanged}
               />

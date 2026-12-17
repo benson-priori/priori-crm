@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 
+import type { PaymentSide } from "@/components/payments/sides";
 import { Badge } from "@/components/ui/Badge";
 import { ListTable } from "@/components/ui/DataTable";
 import { DateText, Money } from "@/components/ui/Figures";
@@ -8,11 +9,11 @@ import {
   DateFilter,
   FilterSelect,
   ListToolbar,
-  type FilterTab,
 } from "@/components/ui/ListFilters";
-import { ActionMenu, type MenuItems } from "@/components/ui/Menu";
+import { ActionMenu } from "@/components/ui/Menu";
 import { Pagination } from "@/components/ui/Pagination";
 import type { List } from "@/hooks/useList";
+import { usePaymentVoiding } from "@/hooks/usePaymentVoiding";
 import { methodLabel, PAYMENT_METHODS } from "@/lib/payments";
 
 /** A payment in a list, whether it came in or went out. */
@@ -30,32 +31,38 @@ export interface ListedPayment {
 
 /** A list of payments with its filters. The caller loads it. */
 export function PaymentList<T extends ListedPayment>({
+  side,
   list,
-  tabs,
-  dateHeader,
   document,
   party,
-  actions,
+  onVoided,
   empty,
 }: {
+  side: PaymentSide;
   list: List<T>;
-  /** Such as received and voided. They set `state`. */
-  tabs?: readonly FilterTab[];
-  /** "Received" or "Paid". */
-  dateHeader: string;
   /** The invoice or expense it is for. */
-  document: (payment: T) => { reference: string; to: string };
+  document: (payment: T) => { id: string; reference: string; to: string };
   /** Whose it is. Left out on the page of one customer or vendor. */
   party?: { header: string; name: (payment: T) => string } | undefined;
-  actions: (payment: T) => MenuItems;
+  /** The list is loaded again by itself. */
+  onVoided?: () => void;
   empty: { title: string; message?: string; action?: ReactNode };
 }) {
+  const voiding = usePaymentVoiding(side, () => {
+    list.reload();
+    onVoided?.();
+  });
   return (
     <>
       <ListToolbar
         list={list}
         searchLabel="Search payments"
-        {...(tabs && { tabs, tabName: "state", tabsLabel: "Which payments" })}
+        tabs={[
+          { value: "", label: side.done },
+          { value: "voided", label: "Voided" },
+        ]}
+        tabName="state"
+        tabsLabel="Which payments"
       >
         <FilterSelect
           list={list}
@@ -91,7 +98,7 @@ export function PaymentList<T extends ListedPayment>({
             : []),
           {
             key: "date",
-            header: dateHeader,
+            header: side.done,
             cell: ({ payment_date }) => <DateText value={payment_date} />,
           },
           {
@@ -129,12 +136,20 @@ export function PaymentList<T extends ListedPayment>({
         actions={(payment) => (
           <ActionMenu
             label={`Actions for ${payment.payment_number ?? "this payment"}`}
-            items={actions(payment)}
+            items={[
+              {
+                label: `Open the ${side.noun}`,
+                icon: side.icon,
+                to: document(payment).to,
+              },
+              voiding.item({ ...payment, documentId: document(payment).id }),
+            ]}
           />
         )}
         empty={empty}
       />
       <Pagination metadata={list.metadata} onPage={list.setPage} />
+      {voiding.dialog}
     </>
   );
 }

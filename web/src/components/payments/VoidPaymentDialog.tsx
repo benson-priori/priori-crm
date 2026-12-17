@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 
+import type { PaymentSide } from "@/components/payments/sides";
 import { Dialog, DialogActions } from "@/components/ui/Dialog";
 import { FormField } from "@/components/ui/FormField";
 import { Textarea } from "@/components/ui/Inputs";
@@ -9,7 +10,6 @@ import { FormError } from "@/components/ui/States";
 import { submitWith } from "@/lib/forms";
 import { formatMoney } from "@/lib/formats";
 import { useToast } from "@/providers/feedback-context";
-import { voidPayment } from "@/services/invoices";
 
 const schema = z.object({
   reason: z
@@ -21,13 +21,16 @@ const schema = z.object({
 
 /** Takes back a payment that was recorded by mistake, with a reason. */
 export function VoidPaymentDialog({
+  side,
   payment,
   onClose,
   onVoided,
 }: {
+  side: PaymentSide;
   payment: {
     id: string;
-    invoiceId: string;
+    /** The invoice or expense it is on. */
+    documentId: string;
     amount: string;
     currency: string;
   };
@@ -42,7 +45,7 @@ export function VoidPaymentDialog({
   const { errors, isSubmitting } = form.formState;
   const amount = formatMoney(payment.amount, payment.currency);
   const submit = submitWith(form, async ({ reason }) => {
-    await voidPayment(payment.invoiceId, payment.id, reason);
+    await side.void(payment.documentId, payment.id, reason);
     toast.success(`The payment of ${amount} is voided.`);
     onVoided();
   });
@@ -62,9 +65,9 @@ export function VoidPaymentDialog({
       }
     >
       <p>
-        Do this for a payment that was recorded by mistake. The invoice owes the
-        amount again, and the payment no longer counts in any balance, statement
-        or report. It stays in the history, and this cannot be undone.
+        Do this for a payment that was recorded by mistake. {side.undoes}, and
+        the payment no longer counts in any balance, statement or report. It
+        stays in the history, and this cannot be undone.
       </p>
       <FormField form={form} name="reason" label="What was wrong?" required>
         {(control) => <Textarea {...control} rows={2} />}

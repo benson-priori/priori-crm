@@ -1,3 +1,4 @@
+import type { PaymentSide } from "@/components/payments/sides";
 import { FigureStrip, MoneyList } from "@/components/ui/Facts";
 import type { List } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
@@ -12,16 +13,16 @@ export function PaymentTotals<T>({
   filters,
   fixed,
   load,
-  label,
+  side,
 }: {
   list: List<T>;
   /** Those the list has, so the figures are of the same payments. */
   filters: readonly string[];
   fixed?: Filters;
   load: (query: Filters, signal: AbortSignal) => Promise<PaymentTotal[]>;
-  /** "Received". */
-  label: string;
+  side: PaymentSide;
 }) {
+  const label = list.filter("state") === "voided" ? "Voided" : side.done;
   const query = {
     ...Object.fromEntries(
       [...filters, "search"].map((name) => [name, list.filter(name)])

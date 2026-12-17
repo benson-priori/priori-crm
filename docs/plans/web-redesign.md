@@ -62,7 +62,7 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Part-paid expenses can still be changed**, as decided for the API. The total cannot go below what is paid. Cancelling needs no payments.
 - **Who sees what:** everyone sees what is owed and overdue. What was spent and paid in all is for managers and admins, who also record payments, approve and cancel.
 - **Paying too much** is allowed and becomes credit with the vendor.
-- **Vendor payments cannot be voided.** The API has no such thing. It needs its own change there first.
+- **Vendor payments are voided like customer payments:** by a manager or admin, with a reason. They stay in the history, also when their expense is cancelled afterwards, and count nowhere.
 - **No page for all vendor payments.** They are on the vendor and on the expense.
 - **Vendor statements** come with the vendors module and show one currency at a time. The screen, PDF, Excel file and email use the same one.
 - **Attachments:** 10 MB on an order and 1.5 MB on an expense. They are only downloaded, never opened in the app.

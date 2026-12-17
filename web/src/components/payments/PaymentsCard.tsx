@@ -1,10 +1,12 @@
-import { Ban, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 
+import type { PaymentSide } from "@/components/payments/sides";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DateText, Money } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
 import { Card } from "@/components/ui/Page";
+import { usePaymentVoiding } from "@/hooks/usePaymentVoiding";
 import { cn } from "@/lib/cn";
 import { methodLabel } from "@/lib/payments";
 
@@ -20,21 +22,26 @@ interface CardPayment {
   void_reason?: string | null;
 }
 
-/** The payments on one invoice or expense, newest first. */
-export function PaymentsCard<T extends CardPayment>({
-  payments,
-  currency,
+/** The payments on one invoice or expense, newest first, with voided ones. */
+export function PaymentsCard({
+  side,
+  document: { id, currency, payments = [], voided_payments: voided = [] },
   onAdd,
-  onVoid,
+  onChanged,
 }: {
-  payments: readonly T[];
-  currency: string;
+  side: PaymentSide;
+  document: {
+    id: string;
+    currency: string;
+    payments?: readonly CardPayment[];
+    voided_payments?: readonly CardPayment[];
+  };
   /** Left out when no payment can be recorded now. */
   onAdd?: (() => void) | undefined;
-  /** Left out when payments cannot be voided. */
-  onVoid?: ((payment: T) => void) | undefined;
+  onChanged: () => void;
 }) {
-  const newest = payments.toSorted((a, b) =>
+  const voiding = usePaymentVoiding(side, onChanged);
+  const newest = [...payments, ...voided].toSorted((a, b) =>
     b.payment_date.localeCompare(a.payment_date)
   );
   return (
@@ -82,16 +89,11 @@ export function PaymentsCard<T extends CardPayment>({
                   </p>
                 )}
               </div>
-              {onVoid && !payment.voided_at && (
+              {voiding.allowed(payment) && (
                 <ActionMenu
                   label={`Actions for the payment ${payment.payment_number ?? ""}`}
                   items={[
-                    {
-                      label: "Void payment",
-                      icon: Ban,
-                      danger: true,
-                      onSelect: () => onVoid(payment),
-                    },
+                    voiding.item({ ...payment, documentId: id, currency }),
                   ]}
                 />
               )}
@@ -99,6 +101,7 @@ export function PaymentsCard<T extends CardPayment>({
           ))}
         </ul>
       )}
+      {voiding.dialog}
     </Card>
   );
 }

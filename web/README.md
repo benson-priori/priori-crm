@@ -64,7 +64,7 @@ section(SECTIONS.customers, [
 
 **Documents** share `DocumentEditor`, `DocumentView`, `DocumentList` and `EmailDialog`. They know nothing about customers: the page passes in who the document is for. The API works out every total, through `useDocumentTotals` while someone types (`useTotals` for a form that is not a document). `EmailDialog` takes `at`, the path of what is emailed and its query.
 
-**Purchases** use the same pieces as sales. Choose a vendor with `useVendorField`, which can also add one. `PaymentDialog` takes a side: `RECEIVED` or `PAID`. `AttachmentsCard` shows and adds files; `src/lib/attachments.ts` checks their type and size first.
+**Purchases** use the same pieces as sales. Choose a vendor with `useVendorField`, which can also add one. `PaymentDialog`, `PaymentList` and `PaymentsCard` take a side: `RECEIVED` or `PAID`. The last two also offer voiding, through `usePaymentVoiding`. `AttachmentsCard` shows and adds files; `src/lib/attachments.ts` checks their type and size first.
 
 **A change that depends on what someone saw**, such as an approval, is sent with the version that was shown. A list row has no version, so load the record first. See `usePurchaseOrderActions`.
 
