@@ -1,6 +1,7 @@
 /** Expenses (bills), and the payments on them. */
 import { apiFile, apiGet, apiSend, type Query } from "@/lib/api";
 import type { Schema } from "@/lib/schema";
+import { UNPAID } from "@/lib/statuses";
 import {
   payable,
   type NewPayment,
@@ -62,8 +63,6 @@ export const setExpenseRate = (
     { expectedVersion: version }
   );
 
-const UNPAID = ["overdue", "partial", "pending"];
-
 /** A vendor's expenses that are still to be paid, the earliest due first. */
 export async function getUnpaidExpenses(
   vendorId: string,
@@ -71,7 +70,7 @@ export async function getUnpaidExpenses(
 ): Promise<ExpenseRow[]> {
   const { items } = await apiGet<{ items: ExpenseRow[] }>(
     "expenses",
-    { vendorId, statuses: UNPAID, per_page: 100 },
+    { vendorId, statuses: UNPAID.expense, per_page: 100 },
     signal
   );
   return items.sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -101,7 +100,7 @@ export async function searchPayableExpenses(
 ): Promise<Payable[]> {
   const { items } = await apiGet<{ items: ExpenseRow[] }>(
     "expenses",
-    { search, vendorId, statuses: UNPAID, per_page: 20 },
+    { search, vendorId, statuses: UNPAID.expense, per_page: 20 },
     signal
   );
   return items.map(toPayableExpense);

@@ -2,6 +2,7 @@
 import { apiFile, apiGet, apiSend, type Query } from "@/lib/api";
 import { documentBody, type DocumentValues } from "@/lib/documents/form";
 import type { Schema } from "@/lib/schema";
+import { UNPAID } from "@/lib/statuses";
 import {
   payable,
   type NewPayment,
@@ -92,7 +93,7 @@ export async function getUnpaidInvoices(
 ): Promise<InvoiceRow[]> {
   const { items } = await apiGet<{ items: InvoiceRow[] }>(
     "invoices",
-    { customerId, statuses: ["overdue", "partial", "sent"], per_page: 100 },
+    { customerId, statuses: UNPAID.invoice, per_page: 100 },
     signal
   );
   return items.sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -115,6 +116,10 @@ export const toPayable = (
     date: invoice.transaction_date,
   });
 
+/**
+ * Invoices with something left to pay. One that is paid can still get another
+ * payment on purpose, from its own page.
+ */
 export async function searchPayable(
   search: string,
   signal: AbortSignal,
@@ -122,12 +127,7 @@ export async function searchPayable(
 ): Promise<Payable[]> {
   const { items } = await apiGet<{ items: InvoiceRow[] }>(
     "invoices",
-    {
-      search,
-      customerId,
-      statuses: ["overdue", "partial", "sent", "paid"],
-      per_page: 20,
-    },
+    { search, customerId, statuses: UNPAID.invoice, per_page: 20 },
     signal
   );
   return items.map(toPayable);
