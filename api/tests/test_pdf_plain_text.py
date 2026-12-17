@@ -200,6 +200,7 @@ def _vendor_statement(typed: Typed, owner: Obj) -> bytes:
     entry = {"transaction_date": DAY, "amount": TEN, "payment": TEN, "balance": TEN}
     statement = Obj(
         statement_number="VST-0001-20260618",
+        currency="KES",
         vendor=Obj(
             vendor_name=typed("vendor"),
             address=typed("vendoraddress"),
