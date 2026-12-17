@@ -13,6 +13,8 @@ export interface StatementSource {
   words: StatementWords;
   /** Those the account can be in. With one there is nothing to choose. */
   currencies: readonly string[];
+  /** The API gives only one of them at a time, the first when none is asked for. */
+  oneAtATime?: boolean;
   load: (at: StatementAt, signal: AbortSignal) => Promise<StatementData>;
   /** The page of an invoice or a bill. Left out when they may not open it. */
   documentPage?: ((id: string) => string) | undefined;

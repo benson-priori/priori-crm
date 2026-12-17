@@ -1,10 +1,10 @@
 /** Recording a payment: the methods, and what the form accepts. */
 import { z } from "zod";
 
-import { decimal } from "../numbers.ts";
-import type { Schema } from "../schema.ts";
-import type { Option } from "../settings/options.ts";
-import { orNull } from "../settings/changes.ts";
+import { decimal } from "./numbers.ts";
+import type { Schema } from "./schema.ts";
+import type { Option } from "./settings/options.ts";
+import { orNull } from "./settings/changes.ts";
 
 type Method = Schema<"PaymentMethod">;
 
@@ -24,18 +24,25 @@ export const PAYMENT_METHODS: readonly Option[] = Object.entries(LABELS).map(
 export const methodLabel = (method: string): string =>
   LABELS[method as Method] ?? method;
 
-/** `from` is the invoice's date and `today` the organisation's. */
-export const paymentSchema = (from: string | undefined, today: string) =>
+/**
+ * `noun` is what is paid, such as "invoice". `from` is its date and `today`
+ * the organisation's.
+ */
+export const paymentSchema = (
+  noun: string,
+  from: string | undefined,
+  today: string
+) =>
   z
     .object({
-      invoiceId: z.string().min(1, "Choose an invoice."),
+      documentId: z.string().min(1, `Choose an ${noun}.`),
       amount: decimal({ places: 2, positive: true }),
       paymentDate: z
         .string()
         .min(1, "Enter the date.")
         .refine((date) => date <= today, "The date cannot be in the future.")
         .refine((date) => !from || date >= from, {
-          message: "The date cannot be before the invoice's own date.",
+          message: `The date cannot be before the ${noun}'s own date.`,
         }),
       paymentMethod: z.enum(Object.keys(LABELS) as [Method, ...Method[]]),
       reference: z

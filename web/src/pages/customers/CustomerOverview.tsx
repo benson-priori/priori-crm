@@ -1,15 +1,15 @@
-import { Link } from "react-router-dom";
-
 import { BillingProfiles } from "@/components/customers/BillingProfiles";
 import { useCustomerOutlet } from "@/components/customers/customer-outlet";
 import { customerStatement } from "@/components/customers/customer-statement";
+import {
+  UnpaidDocuments,
+  type UnpaidDocument,
+} from "@/components/documents/UnpaidDocuments";
 import { StatementSummary } from "@/components/statements/StatementSummary";
 import { StatusBadge } from "@/components/ui/Badge";
-import { DataTable } from "@/components/ui/DataTable";
 import { Facts } from "@/components/ui/Facts";
-import { DateText, DueText, Money } from "@/components/ui/Figures";
+import { DateText } from "@/components/ui/Figures";
 import { Card } from "@/components/ui/Page";
-import { EmptyState, ResourceView } from "@/components/ui/States";
 import { useResource } from "@/hooks/useResource";
 import { cn } from "@/lib/cn";
 import { countries } from "@/lib/countries";
@@ -84,85 +84,35 @@ export default function CustomerOverview() {
   );
 }
 
-const SHOWN = 10;
-
 /** What is still to be paid, the earliest due first. */
 function Unpaid({ customerId }: { customerId: string }) {
-  const unpaid = useResource(`unpaid/${customerId}`, (signal) =>
-    getUnpaidInvoices(customerId, signal)
+  const documents = useResource<UnpaidDocument[]>(`unpaid/${customerId}`, async (signal) =>
+    (await getUnpaidInvoices(customerId, signal)).map((invoice) => ({
+      id: invoice.id,
+      reference: invoice.invoice_reference,
+      dueDate: invoice.due_date,
+      balance: invoice.balance_due,
+      currency: invoice.currency,
+      overdue: invoice.status === "overdue",
+      status: (
+        <StatusBadge
+          kind="invoice"
+          status={invoice.status as StatusOf<"invoice">}
+        />
+      ),
+    }))
   );
   return (
-    <section aria-labelledby="unpaid" className="min-w-0">
-      <h2 id="unpaid" className="mb-2.5">
-        Unpaid invoices
-      </h2>
-      <ResourceView resource={unpaid}>
-        {(invoices) =>
-          invoices.length === 0 ? (
-            <div className="rounded-card bg-surface shadow-card">
-              <EmptyState
-                title="Nothing to be paid"
-                message="They owe nothing now."
-              />
-            </div>
-          ) : (
-            <>
-              <DataTable
-                label="Unpaid invoices"
-                rows={invoices.slice(0, SHOWN)}
-                rowKey={({ id }) => id}
-                rowLink={({ id }) => `/invoices/${id}`}
-                flagged={({ status }) => status === "overdue"}
-                columns={[
-                  {
-                    key: "number",
-                    header: "Invoice",
-                    cell: ({ invoice_reference }) => invoice_reference,
-                  },
-                  {
-                    key: "due",
-                    header: "Due",
-                    cell: ({ due_date }) => (
-                      <span className="max-md:text-end">
-                        <DateText value={due_date} />
-                        <span className="block">
-                          <DueText date={due_date} />
-                        </span>
-                      </span>
-                    ),
-                  },
-                  {
-                    key: "balance",
-                    header: "Balance",
-                    align: "end",
-                    cell: ({ balance_due, currency }) => (
-                      <Money amount={balance_due} currency={currency} />
-                    ),
-                  },
-                  {
-                    key: "status",
-                    header: "Status",
-                    cell: ({ status }) => (
-                      <StatusBadge
-                        kind="invoice"
-                        status={status as StatusOf<"invoice">}
-                      />
-                    ),
-                  },
-                ]}
-              />
-              {invoices.length > SHOWN && (
-                <Link
-                  to={`/customers/${customerId}/invoices`}
-                  className="mt-2.5 inline-block text-sm text-accent hover:underline"
-                >
-                  See all their invoices
-                </Link>
-              )}
-            </>
-          )
-        }
-      </ResourceView>
-    </section>
+    <UnpaidDocuments
+      title="Unpaid invoices"
+      header="Invoice"
+      documents={documents}
+      page={(id) => `/invoices/${id}`}
+      nothing="They owe nothing now."
+      more={{
+        to: `/customers/${customerId}/invoices`,
+        label: "See all their invoices",
+      }}
+    />
   );
 }

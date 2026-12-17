@@ -30,7 +30,7 @@ import { useOrganisation } from "@/providers/organisation-context";
  * it. The PDF, the Excel file and the email are always of what is shown.
  */
 export function StatementPanel({ source }: { source: StatementSource }) {
-  const { path, name, currencies, load, canEmail } = source;
+  const { path, name, currencies, oneAtATime, load, canEmail } = source;
   const { context } = useOrganisation();
   const today = context.reportingDate;
   const [address, setAddress] = useSearchParams();
@@ -116,12 +116,12 @@ export function StatementPanel({ source }: { source: StatementSource }) {
               {(control) => (
                 <Select
                   {...control}
-                  value={choice.currency}
+                  value={choice.currency || (oneAtATime ? currencies[0] : "")}
                   onChange={({ target: { value } }) =>
                     choose({ currency: value })
                   }
                 >
-                  <option value="">All currencies</option>
+                  {!oneAtATime && <option value="">All currencies</option>}
                   <Options
                     options={currencies.map((code) => ({
                       value: code,

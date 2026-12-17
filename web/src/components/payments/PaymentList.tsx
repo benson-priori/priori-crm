@@ -1,7 +1,5 @@
-import { Ban, ReceiptText } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { VoidPaymentDialog } from "@/components/payments/VoidPaymentDialog";
 import { Badge } from "@/components/ui/Badge";
 import { ListTable } from "@/components/ui/DataTable";
 import { DateText, Money } from "@/components/ui/Figures";
@@ -10,63 +8,54 @@ import {
   DateFilter,
   FilterSelect,
   ListToolbar,
+  type FilterTab,
 } from "@/components/ui/ListFilters";
-import { ActionMenu } from "@/components/ui/Menu";
+import { ActionMenu, type MenuItems } from "@/components/ui/Menu";
 import { Pagination } from "@/components/ui/Pagination";
-import { useList, type List } from "@/hooks/useList";
-import { DATE_FILTERS } from "@/lib/filters";
-import { methodLabel, PAYMENT_METHODS } from "@/lib/invoices/payments";
-import { useOrganisation } from "@/providers/organisation-context";
-import type { PaymentRow } from "@/services/invoices";
+import type { List } from "@/hooks/useList";
+import { methodLabel, PAYMENT_METHODS } from "@/lib/payments";
 
-const PAYMENT_FILTERS = ["state", "currency", "method", ...DATE_FILTERS];
+/** A payment in a list, whether it came in or went out. */
+export interface ListedPayment {
+  id: string;
+  payment_number?: string | null;
+  payment_date: string;
+  payment_method: string;
+  reference?: string | null;
+  amount: string;
+  currency: string;
+  voided_at?: string | null;
+  void_reason?: string | null;
+}
 
-const STATES = [
-  { value: "", label: "Received" },
-  { value: "voided", label: "Voided" },
-];
-
-/**
- * The payments on every invoice, or on one customer's. `above` gets the list,
- * to show figures for the same filters.
- */
-export function PaymentList({
-  customerId,
-  above,
-  onChanged,
-  action,
-  version = 0,
+/** A list of payments with its filters. The caller loads it. */
+export function PaymentList<T extends ListedPayment>({
+  list,
+  tabs,
+  dateHeader,
+  document,
+  party,
+  actions,
+  empty,
 }: {
-  customerId?: string | undefined;
-  above?: (list: List<PaymentRow>) => ReactNode;
-  onChanged?: () => void;
-  /** Shown when there are no payments yet. */
-  action?: ReactNode;
-  /** Raise it to load the list again. */
-  version?: number;
+  list: List<T>;
+  /** Such as received and voided. They set `state`. */
+  tabs?: readonly FilterTab[];
+  /** "Received" or "Paid". */
+  dateHeader: string;
+  /** The invoice or expense it is for. */
+  document: (payment: T) => { reference: string; to: string };
+  /** Whose it is. Left out on the page of one customer or vendor. */
+  party?: { header: string; name: (payment: T) => string } | undefined;
+  actions: (payment: T) => MenuItems;
+  empty: { title: string; message?: string; action?: ReactNode };
 }) {
-  const { can } = useOrganisation();
-  const [voiding, setVoiding] = useState<PaymentRow>();
-  const list = useList<PaymentRow>("invoices/payments", {
-    filters: PAYMENT_FILTERS,
-    ...(customerId && { fixed: { customerId } }),
-  });
-  const [loaded, setLoaded] = useState(version);
-  if (loaded !== version) {
-    setLoaded(version);
-    list.reload();
-  }
-  const manager = can({ role: "manager" });
-
   return (
     <>
-      {above?.(list)}
       <ListToolbar
         list={list}
         searchLabel="Search payments"
-        tabs={STATES}
-        tabName="state"
-        tabsLabel="Which payments"
+        {...(tabs && { tabs, tabName: "state", tabsLabel: "Which payments" })}
       >
         <FilterSelect
           list={list}
@@ -82,7 +71,7 @@ export function PaymentList({
         label="Payments"
         list={list}
         rowKey={({ id }) => id}
-        rowLink={({ invoice_id }) => `/invoices/${invoice_id}`}
+        rowLink={(payment) => document(payment).to}
         columns={[
           {
             key: "number",
@@ -92,23 +81,17 @@ export function PaymentList({
                 {payment.payment_number ?? "Payment"}{" "}
                 {payment.voided_at && <Badge tone="bad">Voided</Badge>}
                 <span className="block text-xs font-normal text-muted">
-                  for {payment.invoice_reference}
+                  for {document(payment).reference}
                 </span>
               </span>
             ),
           },
-          ...(customerId
-            ? []
-            : [
-                {
-                  key: "customer",
-                  header: "Customer",
-                  cell: ({ customer_name }: PaymentRow) => customer_name,
-                },
-              ]),
+          ...(party
+            ? [{ key: "party", header: party.header, cell: party.name }]
+            : []),
           {
             key: "date",
-            header: "Received",
+            header: dateHeader,
             cell: ({ payment_date }) => <DateText value={payment_date} />,
           },
           {
@@ -146,40 +129,12 @@ export function PaymentList({
         actions={(payment) => (
           <ActionMenu
             label={`Actions for ${payment.payment_number ?? "this payment"}`}
-            items={[
-              {
-                label: "Open the invoice",
-                icon: ReceiptText,
-                to: `/invoices/${payment.invoice_id}`,
-              },
-              manager &&
-                !payment.voided_at && {
-                  label: "Void payment",
-                  icon: Ban,
-                  danger: true,
-                  onSelect: () => setVoiding(payment),
-                },
-            ]}
+            items={actions(payment)}
           />
         )}
-        empty={{
-          title: "No payments yet",
-          message: "Payments recorded on invoices show here.",
-          action,
-        }}
+        empty={empty}
       />
       <Pagination metadata={list.metadata} onPage={list.setPage} />
-      {voiding && (
-        <VoidPaymentDialog
-          payment={{ ...voiding, invoiceId: voiding.invoice_id }}
-          onClose={() => setVoiding(undefined)}
-          onVoided={() => {
-            setVoiding(undefined);
-            list.reload();
-            onChanged?.();
-          }}
-        />
-      )}
     </>
   );
 }

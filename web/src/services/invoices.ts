@@ -1,9 +1,13 @@
 /** Invoices, and the payments on them. */
-import type { Choice } from "@/components/ui/Combobox";
 import { apiFile, apiGet, apiSend } from "@/lib/api";
 import { documentBody, type DocumentValues } from "@/lib/documents/form";
-import { formatMoney } from "@/lib/formats";
 import type { Schema } from "@/lib/schema";
+import {
+  payable,
+  type NewPayment,
+  type Payable,
+  type PaymentTotal,
+} from "@/services/payments";
 
 export type Invoice = Schema<"InvoiceResponse">;
 export type InvoiceRow = Schema<"InvoiceSummary">;
@@ -12,7 +16,6 @@ export type InvoiceTotals = Schema<"InvoiceTotals">;
 export type Payment = Schema<"PaymentResponse">;
 /** A payment in a list, with its invoice and customer. */
 export type PaymentRow = Schema<"CustomerPayment">;
-export type PaymentTotal = Schema<"PaymentTotal">;
 
 /** The newest draft, or undefined when there is none. */
 export async function getNewestDraft(): Promise<{ id: string } | undefined> {
@@ -96,37 +99,26 @@ export async function getUnpaidInvoices(
 
 /* Payments */
 
-/** An invoice a payment can be for. */
-export interface PayableInvoice extends Choice {
-  currency: string;
-  balance: string;
-  date: string;
-}
-
 export const toPayable = (
   invoice: Pick<
     InvoiceRow,
     "id" | "invoice_reference" | "currency" | "balance_due" | "transaction_date"
   > & { customer_name?: string }
-): PayableInvoice => ({
-  id: invoice.id,
-  label: invoice.invoice_reference,
-  detail: [
-    invoice.customer_name,
-    `${formatMoney(invoice.balance_due, invoice.currency)} to pay`,
-  ]
-    .filter(Boolean)
-    .join(" · "),
-  currency: invoice.currency,
-  balance: invoice.balance_due,
-  date: invoice.transaction_date,
-});
+): Payable =>
+  payable({
+    id: invoice.id,
+    reference: invoice.invoice_reference,
+    party: invoice.customer_name,
+    currency: invoice.currency,
+    balance: invoice.balance_due,
+    date: invoice.transaction_date,
+  });
 
 export async function searchPayable(
   search: string,
   signal: AbortSignal,
   customerId?: string
-): Promise<PayableInvoice[]> {
+): Promise<Payable[]> {
   const { items } = await apiGet<{ items: InvoiceRow[] }>(
     "invoices",
     {
@@ -140,10 +132,7 @@ export async function searchPayable(
   return items.map(toPayable);
 }
 
-export const recordPayment = (
-  invoiceId: string,
-  payment: Schema<"PaymentCreate">
-) => apiSend<Payment>("POST", `invoices/${invoiceId}/payments`, payment);
+export const recordPayment = (invoiceId: string, payment: NewPayment) => apiSend<Payment>("POST", `invoices/${invoiceId}/payments`, payment);
 
 /** Take back a payment recorded by mistake. It stays in the history. */
 export const voidPayment = (

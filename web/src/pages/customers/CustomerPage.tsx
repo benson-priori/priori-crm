@@ -13,7 +13,7 @@ import { useCustomerActions } from "@/hooks/useCustomerActions";
 import { useResource } from "@/hooks/useResource";
 import { amountsOf } from "@/lib/documents/totals";
 import { SECTIONS } from "@/lib/sections";
-import { customerStatus } from "@/lib/statuses";
+import { partyStatus } from "@/lib/statuses";
 import { useOrganisation } from "@/providers/organisation-context";
 import {
   customerName,
@@ -49,7 +49,7 @@ function CustomerRecord({
   const unpaid = amountsOf(money, "total_unpaid");
   const overdue = amountsOf(money, "overdue");
   const credit = amountsOf(money, "credit");
-  const { label, tone } = customerStatus(customer.status);
+  const { label, tone } = partyStatus(customer.status);
   const active = customer.status === "active";
   const quotes = can(SECTIONS.quotes);
   const invoices = can(SECTIONS.invoices);

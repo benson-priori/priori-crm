@@ -18,7 +18,7 @@ import { useList } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
 import { useSelection } from "@/hooks/useSelection";
 import { plural } from "@/lib/formats";
-import { customerStatus } from "@/lib/statuses";
+import { partyStatus } from "@/lib/statuses";
 import { useConfirm } from "@/providers/feedback-context";
 import {
   activateCustomer,
@@ -183,7 +183,7 @@ export default function CustomersPage() {
             key: "status",
             header: "Status",
             cell: ({ status }) => {
-              const { label, tone } = customerStatus(status);
+              const { label, tone } = partyStatus(status);
               return <Badge tone={tone}>{label}</Badge>;
             },
           },

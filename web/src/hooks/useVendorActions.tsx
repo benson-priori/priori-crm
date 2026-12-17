@@ -1,0 +1,134 @@
+import { HandCoins, Pencil, Trash2, UserCheck, UserX } from "lucide-react";
+import { useState, type ReactNode } from "react";
+
+import { PaymentDialog } from "@/components/payments/PaymentDialog";
+import { PAID } from "@/components/payments/sides";
+import type { MenuItems } from "@/components/ui/Menu";
+import {
+  vendorStatementPage,
+  vendorStatementPath,
+} from "@/components/vendors/vendor-statement";
+import { useAction } from "@/hooks/useAction";
+import { useStatementActions } from "@/hooks/useStatementActions";
+import { SECTIONS } from "@/lib/sections";
+import { useConfirm } from "@/providers/feedback-context";
+import { useOrganisation } from "@/providers/organisation-context";
+import {
+  activateVendor,
+  deactivateVendor,
+  deleteVendor,
+} from "@/services/vendors";
+
+export interface ActionVendor {
+  id: string;
+  name: string;
+  active: boolean;
+  /** Something is owed to them, in any currency. */
+  owed: boolean;
+}
+
+/**
+ * Everything that can be done to a vendor, for their row in the list and for
+ * their own page. Render `dialogs` once on the page.
+ */
+export function useVendorActions({
+  onChanged,
+  onDeleted = onChanged,
+}: {
+  onChanged: () => void;
+  onDeleted?: () => void;
+}) {
+  const { can } = useOrganisation();
+  const manager = can({ role: "manager" });
+  const expenses = can(SECTIONS.expenses);
+  const confirm = useConfirm();
+  const { busy, act } = useAction();
+  const statements = useStatementActions();
+  const [paying, setPaying] = useState<ActionVendor>();
+
+  const activate = async ({ id, name }: ActionVendor) => {
+    if (await act(id, () => activateVendor(id), `${name} is active.`))
+      onChanged();
+  };
+
+  const deactivate = async ({ id, name, owed }: ActionVendor) => {
+    const yes = await confirm({
+      title: `Deactivate ${name}?`,
+      body: `They cannot be put on new orders and expenses until you activate them again.${owed ? " You still owe them money, and that stays." : ""}`,
+      confirmLabel: "Deactivate",
+    });
+    if (!yes) return;
+    if (await act(id, () => deactivateVendor(id), `${name} is inactive.`))
+      onChanged();
+  };
+
+  const remove = async ({ id, name }: ActionVendor) => {
+    const yes = await confirm({
+      title: `Delete ${name}?`,
+      body: "This cannot be undone. A vendor with an order or an expense cannot be deleted; deactivate them instead.",
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!yes) return;
+    if (await act(id, () => deleteVendor(id), `${name} is deleted.`))
+      onDeleted();
+  };
+
+  const items = (vendor: ActionVendor): MenuItems => {
+    const { id, name, active, owed } = vendor;
+    return [
+      expenses &&
+        manager &&
+        owed && {
+          label: "Record payment",
+          icon: HandCoins,
+          onSelect: () => setPaying(vendor),
+        },
+      { separator: true },
+      ...statements.items(vendorStatementPage(id), {
+        path: vendorStatementPath(id),
+        name,
+        canEmail: manager,
+      }),
+      { separator: true },
+      { label: "Edit", icon: Pencil, to: `/vendors/${id}/edit` },
+      active
+        ? {
+            label: "Deactivate",
+            icon: UserX,
+            onSelect: () => void deactivate(vendor),
+          }
+        : {
+            label: "Activate",
+            icon: UserCheck,
+            onSelect: () => void activate(vendor),
+          },
+      manager && { separator: true },
+      manager && {
+        label: "Delete",
+        icon: Trash2,
+        danger: true,
+        onSelect: () => void remove(vendor),
+      },
+    ];
+  };
+
+  const dialogs: ReactNode = (
+    <>
+      {statements.dialogs}
+      {paying && (
+        <PaymentDialog
+          side={PAID}
+          partyId={paying.id}
+          onClose={() => setPaying(undefined)}
+          onSaved={() => {
+            setPaying(undefined);
+            onChanged();
+          }}
+        />
+      )}
+    </>
+  );
+
+  return { busy, items, dialogs, pay: setPaying };
+}

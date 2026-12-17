@@ -76,12 +76,15 @@ export const STATUSES: {
   },
 };
 
-const CUSTOMER: Record<string, StatusLook> = {
+const PARTY: Record<string, StatusLook> = {
   active: look("Active", "ok"),
   inactive: look("Inactive", "neutral"),
   deleted: look("Deleted", "bad"),
 };
 
-/** The API types this status as plain text, so it is not in the table above. */
-export const customerStatus = (status: string): StatusLook =>
-  CUSTOMER[status] ?? look(status, "neutral");
+/**
+ * Of a customer or a vendor. The API types it as plain text, so it is not in
+ * the table above.
+ */
+export const partyStatus = (status: string): StatusLook =>
+  PARTY[status] ?? look(status, "neutral");

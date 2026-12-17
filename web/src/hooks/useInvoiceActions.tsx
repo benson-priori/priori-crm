@@ -13,6 +13,7 @@ import { useNavigate } from "react-router-dom";
 
 import { EmailDialog } from "@/components/documents/EmailDialog";
 import { PaymentDialog } from "@/components/payments/PaymentDialog";
+import { RECEIVED } from "@/components/payments/sides";
 import type { MenuItems } from "@/components/ui/Menu";
 import { useAction } from "@/hooks/useAction";
 import { useConfirm } from "@/providers/feedback-context";
@@ -203,7 +204,8 @@ export function useInvoiceActions({
       )}
       {paying && (
         <PaymentDialog
-          invoice={toPayable(paying)}
+          side={RECEIVED}
+          document={toPayable(paying)}
           onClose={() => setPaying(undefined)}
           onSaved={() => {
             setPaying(undefined);

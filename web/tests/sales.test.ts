@@ -26,7 +26,7 @@ import { startingTax, taxOptions } from "../src/lib/documents/tax.ts";
 import { amountsOf, countOf } from "../src/lib/documents/totals.ts";
 import { addDays } from "../src/lib/formats.ts";
 import { camelPath } from "../src/lib/forms.ts";
-import { paymentSchema } from "../src/lib/invoices/payments.ts";
+import { paymentSchema } from "../src/lib/payments.ts";
 import { isNegative, isZero, subtractAmounts } from "../src/lib/numbers.ts";
 
 const schema = documentSchema({
@@ -327,7 +327,7 @@ describe("the billing profile form", () => {
 
 describe("the payment form", () => {
   const payment = {
-    invoiceId: "made-up-invoice",
+    documentId: "made-up-invoice",
     amount: "100",
     paymentDate: "2026-12-16",
     paymentMethod: "bank_transfer" as const,
@@ -336,7 +336,7 @@ describe("the payment form", () => {
   };
   const wrong = (changes: object) =>
     (
-      paymentSchema("2026-12-01", "2026-12-16").safeParse({
+      paymentSchema("invoice", "2026-12-01", "2026-12-16").safeParse({
         ...payment,
         ...changes,
       }).error?.issues ?? []

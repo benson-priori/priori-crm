@@ -2,6 +2,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useState } from "react";
 import { useForm, useWatch } from "react-hook-form";
 
+import type { PaymentSide } from "@/components/payments/sides";
 import { Picker } from "@/components/ui/Combobox";
 import { Dialog, DialogActions } from "@/components/ui/Dialog";
 import { Field, FieldGrid } from "@/components/ui/Field";
@@ -15,41 +16,41 @@ import {
   PAYMENT_METHODS,
   paymentSchema,
   type PaymentForm,
-} from "@/lib/invoices/payments";
+} from "@/lib/payments";
 import { isNegative, parseDecimal, subtractAmounts } from "@/lib/numbers";
 import { useToast } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
-import {
-  recordPayment,
-  searchPayable,
-  type PayableInvoice,
-} from "@/services/invoices";
+import type { Payable } from "@/services/payments";
 
-/** Only what is still owed: an invoice in credit has nothing to fill in. */
-const owed = (invoice: PayableInvoice | undefined) =>
-  invoice && Number(invoice.balance) > 0 ? invoice.balance : "";
+/** Only what is still owed: one in credit has nothing to fill in. */
+const owed = (document: Payable | undefined) =>
+  document && Number(document.balance) > 0 ? document.balance : "";
 
-/** Records money that came in for an invoice. It may be more than is owed. */
+/** Records a payment on an invoice or an expense. It may be more than is owed. */
 export function PaymentDialog({
-  invoice: fixed,
-  customerId,
+  side,
+  document: fixed,
+  partyId,
   onClose,
   onSaved,
 }: {
-  /** The invoice it is for. Without one it is chosen here. */
-  invoice?: PayableInvoice | undefined;
-  /** Offer only this customer's invoices. */
-  customerId?: string | undefined;
+  side: PaymentSide;
+  /** What it is for. Without one it is chosen here. */
+  document?: Payable | undefined;
+  /** Offer only those of this customer or vendor. */
+  partyId?: string | undefined;
   onClose: () => void;
   onSaved: () => void;
 }) {
   const { context } = useOrganisation();
   const toast = useToast();
-  const [invoice, setInvoice] = useState(fixed);
+  const [document, setDocument] = useState(fixed);
   const form = useForm({
-    resolver: zodResolver(paymentSchema(invoice?.date, context.reportingDate)),
+    resolver: zodResolver(
+      paymentSchema(side.noun, document?.date, context.reportingDate)
+    ),
     defaultValues: {
-      invoiceId: fixed?.id ?? "",
+      documentId: fixed?.id ?? "",
       amount: owed(fixed),
       paymentDate: context.reportingDate,
       paymentMethod: "bank_transfer",
@@ -64,22 +65,22 @@ export function PaymentDialog({
   });
   const amount = parseDecimal(typed);
   const left =
-    invoice && amount && /^\d+(\.\d{1,2})?$/.test(amount)
-      ? subtractAmounts(invoice.balance, amount)
+    document && amount && /^\d+(\.\d{1,2})?$/.test(amount)
+      ? subtractAmounts(document.balance, amount)
       : undefined;
 
-  const choose = (next: PayableInvoice) => {
-    setInvoice(next);
-    form.setValue("invoiceId", next.id, { shouldValidate: isSubmitted });
+  const choose = (next: Payable) => {
+    setDocument(next);
+    form.setValue("documentId", next.id, { shouldValidate: isSubmitted });
     form.setValue("amount", owed(next));
   };
 
   const submit = submitWith(
     form,
-    async ({ invoiceId, ...payment }) => {
-      await recordPayment(invoiceId, payment);
+    async ({ documentId, ...payment }) => {
+      await side.record(documentId, payment);
       toast.success(
-        `The payment of ${formatMoney(payment.amount, invoice?.currency ?? "")} is recorded.`
+        `The payment of ${formatMoney(payment.amount, document?.currency ?? "")} is recorded.`
       );
       onSaved();
     },
@@ -102,13 +103,13 @@ export function PaymentDialog({
     >
       {!fixed && (
         <Field
-          label="Invoice"
+          label={side.label}
           required
-          error={errors.invoiceId?.message}
+          error={errors.documentId?.message}
           hint={
-            invoice && (
+            document && (
               <>
-                <Money amount={invoice.balance} currency={invoice.currency} />{" "}
+                <Money amount={document.balance} currency={document.currency} />{" "}
                 to pay
               </>
             )
@@ -118,14 +119,12 @@ export function PaymentDialog({
             <Picker
               control={{
                 ...control,
-                placeholder: "Search by number or customer",
+                placeholder: side.placeholder,
               }}
-              selected={invoice}
-              source={`payable/${customerId ?? ""}`}
-              load={(search, signal) =>
-                searchPayable(search, signal, customerId)
-              }
-              none="No issued invoice matches."
+              selected={document}
+              source={`payable/${side.noun}/${partyId ?? ""}`}
+              load={(search, signal) => side.search(search, signal, partyId)}
+              none={side.none}
               onSelect={choose}
             />
           )}
@@ -135,19 +134,19 @@ export function PaymentDialog({
         <FormField
           form={form}
           name="amount"
-          label={invoice ? `Amount (${invoice.currency})` : "Amount"}
+          label={document ? `Amount (${document.currency})` : "Amount"}
           required
         >
           {(control) => (
             <Input {...control} inputMode="decimal" className="figures" />
           )}
         </FormField>
-        <FormField form={form} name="paymentDate" label="Received on" required>
+        <FormField form={form} name="paymentDate" label={side.date} required>
           {(control) => (
             <Input
               {...control}
               type="date"
-              min={invoice?.date}
+              min={document?.date}
               max={context.reportingDate}
             />
           )}
@@ -176,7 +175,7 @@ export function PaymentDialog({
       >
         {(control) => <Textarea {...control} rows={2} />}
       </FormField>
-      {invoice && left !== undefined && (
+      {document && left !== undefined && (
         <p
           role="status"
           className="rounded-button bg-neutral-bg px-3 py-2.5 text-sm text-head"
@@ -186,14 +185,14 @@ export function PaymentDialog({
               This is more than is owed.{" "}
               <Money
                 amount={subtractAmounts("0", left)}
-                currency={invoice.currency}
+                currency={document.currency}
               />{" "}
-              becomes the customer&apos;s credit.
+              {side.credit}
             </>
           ) : (
             <>
               Left to pay after this:{" "}
-              <Money amount={left} currency={invoice.currency} />
+              <Money amount={left} currency={document.currency} />
             </>
           )}
         </p>
