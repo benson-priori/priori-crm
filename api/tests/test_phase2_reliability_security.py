@@ -145,7 +145,13 @@ class TestEmailOutbox:
         # Provider recovers: the drainer delivers the queued row.
         stub_email.fail = False
         stats = EmailOutboxService(db).drain()
-        assert stats == {"processed": 1, "delivered": 1, "failed": 0, "dead": 0}
+        assert stats == {
+            "processed": 1,
+            "delivered": 1,
+            "failed": 0,
+            "dead": 0,
+            "canceled": 0,
+        }
         db.expire_all()
         row = db.query(EmailOutbox).one()
         assert row.status == EmailOutboxStatus.SENT

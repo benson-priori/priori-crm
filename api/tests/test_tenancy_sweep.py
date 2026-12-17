@@ -48,6 +48,14 @@ def test_preflight_with_the_organisation_header_succeeds(client):
     assert resp.headers["access-control-allow-origin"] == origin
 
 
+@pytest.mark.parametrize("path", ["/api/v1/ping", "/api/v1/vendors"])
+def test_another_site_is_not_let_in(client, path):
+    """Also on an error, which writes its headers itself."""
+    for origin in ("https://priori-crm-ou38-evil.vercel.app", "null"):
+        resp = client.get(path, headers={"Origin": origin})
+        assert "access-control-allow-origin" not in resp.headers
+
+
 # Export stamps
 
 

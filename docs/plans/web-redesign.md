@@ -128,7 +128,7 @@ The design tokens from handoff §9 go into `index.css` `@theme`. The rules from 
 ## 4. Security fixes in scope
 
 - **Remember me:** done in `web/`. The refresh token is in an httpOnly SameSite=Strict cookie and the access token in memory. `frontend/` still keeps both in localStorage until cutover.
-- **CORS:** narrow the regex `^https://priori-crm-ou38.*\.vercel\.app$`. Any Vercel project with that prefix can match it. Still open. `web/` needs no CORS at all, so the regex can go at cutover.
+- **CORS:** done. The pattern that let any Vercel project with the right prefix call the API is gone. Production and staging serve the app and the API on one address and need no CORS.
 - **Document preview:** PDFs show in an iframe from a blob URL whose type is fixed to PDF. The iframe is not sandboxed, because Chrome's PDF viewer does not run in a sandbox. No third-party script is loaded at runtime.
 - **Security headers at cutover:** production is served by nginx (`deploy/nginx-site.conf`), not Vercel. The headers in `web/vercel.json` must be added there before `web/` goes live, and checked with `npm run preview`.
 - **OpenAPI:** done. `frontend/openapi.json` is current and is the one committed schema for both apps.

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Query
 from app.common.audit import record_audit_event, status_value
 from app.common.currencies import require_enabled
 from app.common.database import assert_version, lock_rows
+from app.common.document_format import format_document_date
 from app.common.document_service import ServiceBase, StateMachineMixin
 from app.common.exceptions import (
     BadRequestException,
@@ -368,7 +369,8 @@ class DealService(StateMachineMixin, ServiceBase):
         self._record(
             deal,
             DealActivityType.STAGE,
-            f"Moved to the future pipeline until {parked_until.isoformat()} — {note}",
+            f"Moved to the future pipeline until "
+            f"{format_document_date(parked_until, '%d %b %Y')} — {note}",
         )
         self._audit(deal, "parked", before=before)
         self._future_pipeline().hold(deal, why=note)

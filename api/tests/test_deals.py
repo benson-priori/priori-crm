@@ -289,6 +289,8 @@ def test_parking_and_resuming(db, rep, call, company):
         "parked",
         day(20).isoformat(),
     )
+    # A date as people write it.
+    assert f"until {day(20):%d %b %Y} — Budget frozen" in history(parked)[-1][1]
     call("POST", f"/{deal.id}/stage", status=400, json={"stage": "activation"})
     back = call("POST", f"/{deal.id}/resume")
     assert (back["status"], back["stage"]) == ("open", "proposal_quote")

@@ -202,7 +202,9 @@ class DocumentMailer:
                 **content,
             )
             .filter(
-                EmailOutbox.status != EmailOutboxStatus.DEAD,
+                EmailOutbox.status.not_in(
+                    [EmailOutboxStatus.DEAD, EmailOutboxStatus.CANCELED]
+                ),
                 EmailOutbox.created_at > datetime.now(UTC) - REPEAT_WINDOW,
             )
             .order_by(EmailOutbox.created_at.desc())

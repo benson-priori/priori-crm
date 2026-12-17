@@ -30,6 +30,7 @@ from app.common.email_outbox import (
     EmailOutboxService,
 )
 from app.common.exceptions import EmailDeliveryException
+from app.constants.enums import SalesQuoteStatus
 from app.lib.config import settings
 from app.lib.email import EmailService
 from app.modules.auth.models import User
@@ -535,6 +536,31 @@ def test_it_is_retried_then_the_sender_is_told(
     assert outgoing.messages[-1].recipient == manager.email
     call(manager, "POST", f"{path}/send", json={"toEmail": "right@acme.example.com"})
     assert call(manager, "GET", path)["email_status"] == "sent"
+
+
+@pytest.mark.parametrize("kind", ["invoice", "sales_quote"])
+def test_a_document_cancelled_while_it_waits_is_not_sent(
+    db, call, manager, documents, outgoing, kind
+):
+    path, number, _ = documents[kind]
+    outgoing.refuse = True
+    call(manager, "POST", f"{path}/send")
+    if kind == "invoice":
+        call(manager, "POST", f"{path}/cancel")
+    else:
+        quote = db.query(SalesQuote).filter_by(quote_number=number).one()
+        quote.status = SalesQuoteStatus.DECLINED
+        db.commit()
+
+    outgoing.refuse = False
+    outgoing.messages.clear()
+    counts = EmailOutboxService(db).drain()
+    assert (counts["processed"], counts["canceled"], counts["dead"]) == (1, 1, 0)
+    assert outgoing.messages == []
+    # Nothing is left to try, and nobody is told it failed.
+    assert [row.status for row in queued(db)] == ["canceled"]
+    assert call(manager, "GET", path)["email_status"] is None
+    assert EmailOutboxService(db).drain()["processed"] == 0
 
 
 def test_a_notice_that_fails_makes_no_other(db, call, manager, documents, outgoing):

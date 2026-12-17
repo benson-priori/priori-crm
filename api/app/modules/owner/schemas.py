@@ -40,7 +40,8 @@ class OwnerProfileUpdate(BaseModel):
     email: EmailStr | None = Field(None, max_length=255)
     phone: str | None = Field(None, max_length=30)
     vat_enabled: bool = Field(False, alias="vatEnabled")
-    vat_rate: float | None = Field(None, alias="vatRate")
+    # A fraction, as on every document: 0.16 is 16%.
+    vat_rate: float | None = Field(None, ge=0, le=1, alias="vatRate")
     tax_pin: str | None = Field(None, max_length=50, alias="taxPin")
     website: str | None = Field(None, max_length=255)
 

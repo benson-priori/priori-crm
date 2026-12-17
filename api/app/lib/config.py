@@ -49,10 +49,7 @@ class Settings(BaseSettings):
     DOCUMENT_EMAILS_PER_HOUR_ORGANISATION: int = Field(default=300, ge=1, le=10000)
 
     # CORS
-    CORS_ORIGINS: str = (
-        "https://priori-crm-ou38.vercel.app,http://localhost:3000,http://localhost:5173"
-    )
-    CORS_ORIGIN_REGEX: str | None = r"^https://priori-crm-ou38.*\.vercel\.app$"
+    CORS_ORIGINS: str = "http://localhost:3000,http://localhost:5173"
     CORS_ALLOW_METHODS: str = "GET,POST,PUT,PATCH,DELETE,OPTIONS"
     CORS_ALLOW_HEADERS: str = (
         "Authorization,Content-Type,X-Request-ID,X-Internal-Secret,X-Organisation-Id"
@@ -60,7 +57,10 @@ class Settings(BaseSettings):
 
     # Rate Limiting
     RATE_LIMIT_ENABLED: bool = True
+    # Per address, for requests that are not signed in. An office shares one.
     RATE_LIMIT_PER_MINUTE: int = Field(default=60, ge=10, le=1000)
+    # Per signed-in person. One page of the app makes several requests.
+    RATE_LIMIT_PER_PERSON_PER_MINUTE: int = Field(default=300, ge=10, le=5000)
     AUTH_MAX_OTP_ATTEMPTS: int = Field(default=5, ge=1, le=20)
     AUTH_MAX_RESET_ATTEMPTS: int = Field(default=5, ge=1, le=20)
     AUTH_LOGIN_MAX_ATTEMPTS: int = Field(default=10, ge=3, le=100)

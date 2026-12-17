@@ -150,10 +150,6 @@ jobs:
 
           if [ "$TASK" = "nightly-transitions" ]; then
             call_internal "/api/v1/invoices/internal/transition-overdue"
-            # Was missing here while .gitlab/ci/scheduled-jobs.yml had it, so
-            # overdue expenses never transitioned on the GitHub scheduler.
-            # Matters now that GitHub runs operations.
-            call_internal "/api/v1/expenses/internal/transition-overdue"
             call_internal "/api/v1/auth/internal/purge-otps"
             call_internal "/api/v1/internal/email-outbox/drain?limit=200"
           else

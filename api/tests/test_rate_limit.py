@@ -20,10 +20,10 @@ from app.common.security import create_access_token
 from app.modules.health.router import router as health_router
 
 
-def _build_app(monkeypatch, *, limit: int) -> FastAPI:
+def _build_app(monkeypatch, *, limit: int, per_person: int | None = None) -> FastAPI:
     """Build a minimal app wired exactly like main.create_app().
 
-    The limiter reads RATE_LIMIT_PER_MINUTE at construction time, so patch
+    The limiter reads its limits at construction time, so patch
     settings before adding the middleware. Tracing middleware is registered
     last (outermost) to match production ordering.
     """
@@ -31,6 +31,9 @@ def _build_app(monkeypatch, *, limit: int) -> FastAPI:
 
     monkeypatch.setattr(settings, "RATE_LIMIT_ENABLED", True, raising=False)
     monkeypatch.setattr(settings, "RATE_LIMIT_PER_MINUTE", limit, raising=False)
+    monkeypatch.setattr(
+        settings, "RATE_LIMIT_PER_PERSON_PER_MINUTE", per_person or limit
+    )
 
     app = FastAPI()
 
@@ -109,3 +112,19 @@ def test_distinct_users_get_independent_buckets(monkeypatch):
     # User B is unaffected despite sharing the IP
     assert client.get("/api/v1/probe", headers=auth_b).status_code == 200
     assert client.get("/api/v1/probe", headers=auth_b).status_code == 200
+
+
+def test_someone_signed_in_may_do_more_than_an_address(monkeypatch):
+    """An office behind one address is not held to one person's requests."""
+    app = _build_app(monkeypatch, limit=1, per_person=3)
+    client = TestClient(app)
+    signed_in = {"Authorization": f"Bearer {create_access_token(subject='user-a')}"}
+    forged = {"Authorization": "Bearer not-a-token"}
+
+    def ask(headers: dict | None = None) -> int:
+        return client.get("/api/v1/probe", headers=headers).status_code
+
+    assert [ask(signed_in) for _ in range(4)] == [200, 200, 200, 429]
+    assert ask() == 200
+    # A made-up token counts against the address.
+    assert [ask(forged), ask()] == [429, 429]

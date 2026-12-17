@@ -15,7 +15,7 @@ Delivery surface:
 Scheduling: one external scheduler (GitLab scheduled pipeline /
 k8s CronJob / cron + curl) should periodically call the internal job
 endpoints: ``/invoices/internal/transition-overdue``,
-``/expenses/internal/transition-overdue``, ``/auth/internal/purge-otps`` and
+``/auth/internal/purge-otps`` and
 ``/internal/email-outbox/drain``. Alert if a job has not run in its window.
 
 An email is claimed before it is sent, so two drainers, or a drainer and the
@@ -47,6 +47,7 @@ from sqlalchemy import (
     Text,
     and_,
     case,
+    null,
     or_,
     select,
     text,
@@ -110,6 +111,7 @@ class EmailOutboxStatus:
     SENT = "sent"  # delivered
     FAILED = "failed"  # transient failure; drainer will retry
     DEAD = "dead"  # attempts exhausted; needs operator attention
+    CANCELED = "canceled"  # its document was cancelled first; never sent
 
 
 class EmailOutbox(OrganisationStamped, Base):
@@ -206,6 +208,7 @@ def email_status_of(
                     EmailOutbox.status == EmailOutboxStatus.DEAD,
                     EmailStatus.FAILED.value,
                 ),
+                (EmailOutbox.status == EmailOutboxStatus.CANCELED, null()),
                 else_=EmailStatus.QUEUED.value,
             )
         )
@@ -291,7 +294,9 @@ class EmailOutboxService:
             .limit(limit)
         ).all()
 
-        counts = {"processed": 0, "delivered": 0, "failed": 0, "dead": 0}
+        counts = dict.fromkeys(
+            ("processed", "delivered", "failed", "dead", "canceled"), 0
+        )
         for outbox_id in waiting:
             row = self._claim(outbox_id)
             if row is None:
@@ -301,6 +306,8 @@ class EmailOutboxService:
                 counts["delivered"] += 1
             elif row.status == EmailOutboxStatus.DEAD:
                 counts["dead"] += 1
+            elif row.status == EmailOutboxStatus.CANCELED:
+                counts["canceled"] += 1
             else:
                 counts["failed"] += 1
 
@@ -435,6 +442,8 @@ class EmailOutboxService:
             if tenancy.organisation_id(self._db) is not None:
                 # The scheduler's worker may hold settings changed since.
                 cache.load(self._db)
+            if self._is_withdrawn(row):
+                return self._drop(row)
             email_service.send_document_email(
                 recipient=row.recipient,
                 subject=row.subject,
@@ -451,6 +460,39 @@ class EmailOutboxService:
         row.claimed_until = None
         self._db.commit()
         return True
+
+    def _is_withdrawn(self, row: EmailOutbox) -> bool:
+        """Whether its document was cancelled or declined since it was queued."""
+        from app.constants.enums import (
+            InvoiceStatus,
+            PurchaseOrderStatus,
+            SalesQuoteStatus,
+        )
+        from app.modules.invoices.models import Invoice
+        from app.modules.purchase_orders.models import PurchaseOrder
+        from app.modules.sales_quotes.models import SalesQuote
+
+        withdrawn: dict[str | None, tuple[Any, str]] = {
+            EmailedDocument.INVOICE: (Invoice, InvoiceStatus.CANCELED),
+            EmailedDocument.PURCHASE_ORDER: (
+                PurchaseOrder,
+                PurchaseOrderStatus.CANCELED,
+            ),
+            EmailedDocument.SALES_QUOTE: (SalesQuote, SalesQuoteStatus.DECLINED),
+        }
+        if row.document_type not in withdrawn:
+            return False
+        model, status = withdrawn[row.document_type]
+        document = self._db.get(model, row.document_id, populate_existing=True)
+        return document is not None and document.status == status
+
+    def _drop(self, row: EmailOutbox) -> bool:
+        """Leave it unsent for good. Whoever cancelled the document knows why."""
+        row.status = EmailOutboxStatus.CANCELED
+        row.last_error = None
+        row.claimed_until = None
+        self._db.commit()
+        return False
 
     def _record_failure(self, row: EmailOutbox, exc: Exception) -> None:
         from app.common.exceptions import EmailDeliveryException

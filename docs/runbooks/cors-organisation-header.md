@@ -30,8 +30,7 @@ If it prints a line, append `,X-Organisation-Id`, then restart the API.
 
 A same-origin deployment (the web app and the API behind one hostname, as the
 staging setup in `docs/operations/deployment.md`) sends no preflight. Cross-origin
-setups (a separate frontend host, Vercel previews matched by `CORS_ORIGIN_REGEX`)
-are affected.
+setups (a separate frontend host, named in `CORS_ORIGINS`) are affected.
 
 ## Verify
 

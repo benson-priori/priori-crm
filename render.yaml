@@ -78,6 +78,8 @@ services:
         value: redis
       - key: RATE_LIMIT_PER_MINUTE
         value: 60
+      - key: RATE_LIMIT_PER_PERSON_PER_MINUTE
+        value: 300
 
       # CORS - update with your frontend domain
       - key: CORS_ORIGINS
