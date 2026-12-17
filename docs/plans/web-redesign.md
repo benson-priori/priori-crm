@@ -79,6 +79,19 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Members** see receivables, payables, what needs attention, collection and bills paid. The rest is for managers and admins.
 - **Modules that are off** take their figures, chips and links with them.
 
+## Decisions (17 Dec 2026, the Sales Desk)
+
+- **Addresses:** a deal is at `/desk/pipeline/:id`. `/desk/deals/:id` and the old `/sales-desk/...` links, which emails still use, are sent on to the new pages.
+- **Pipeline:** a table with a side panel and a full page. The kanban board is left out.
+- **One currency at a time** on the dashboard and for the pipeline's figures. It says how many open deals are in other currencies. Where several are shown, each has its own line.
+- **Quotes** are priced by the API while they are written. Changing the discount for paying yearly does not change saved quotes ([ADR-0019](../adr/0019-sales-desk-quotes.md)).
+- **A draft can keep a product that is no longer sold**, but it cannot be added to another quote.
+- **Products:** "Quotes with it" opens the list of them, in place of the prototype's count.
+- **Linking a company to a customer:** anyone makes the first link. Changing or removing it is for managers and admins.
+- **Modules that are off:** quotes need deals, and writing one needs products. Future pipeline and onboarding each have their own switch.
+- **Charts:** only won and lost by month, with the reports' own chart.
+- **Payments:** an invoice with nothing left to pay is no longer offered. Paying more than is owed stays allowed.
+
 ## 1. What we keep from `frontend/`
 
 The plumbing is sound and already secure by design:
@@ -151,6 +164,8 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 4. **Built:** Customer statements.
 5. **Built:** Vendors, purchase orders, expenses, vendor payments and the vendor statement, on the new purchase order model.
 6. **Built:** Reports, with the income statement and cashflow, then the Dashboard.
-7. Sales Desk.
+7. **Built:** Sales Desk: products, companies, pipeline, quotes, onboarding, future pipeline and its dashboard.
+
+Every screen is built. What is left is the cutover.
 
 Each step goes on its own branch off `develop`, as a PR with lint, typecheck and build passing, with screenshots at 1280px and 375px.

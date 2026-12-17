@@ -41,6 +41,7 @@ The dev server passes `/api` on to `http://localhost:8000`; set `API_PROXY_TARGE
 | `src/components/statements` | An account with a customer or vendor: screen, summary, print |
 | `src/components/reports` | What the reports, income statement and cashflow share: toolbar, files, chart, tables |
 | `src/components/dashboard` | The parts of the dashboard |
+| `src/components/sales-desk` | The parts of the Sales Desk. Its pages are in `src/pages/desk`, its rules in `src/lib/sales-desk` |
 | `src/components/layout`, `guards` | The two shells and who may open what |
 | `src/pages` | One default export per page, loaded when opened |
 | `src/routes` | The routes, per area |
@@ -75,6 +76,8 @@ section(SECTIONS.customers, [
 **Reports** start with `useReport(path)`. It reads the period, comparison and currency from the address and loads the report. Show it in `ReportFrame`, with `ReportFiles` for the PDF, Excel file and print. Ask for anything that belongs to the report with `exact`, so it covers the same days. `Change` shows the difference with the period before, and `good` says whether up is good.
 
 **Figures link to their records.** Build the address with `usePageLink()`: it gives nothing when the person may not open that page. Pass the report's `days` and the statuses it counts, `COUNTED` or `UNPAID` from `src/lib/statuses.ts`. Never write those statuses out again. A list that was opened with filters it has no control for shows them as chips that can be removed.
+
+**The Sales Desk** uses the same lists, forms and dialogs. What can be done with a record is in one hook, such as `useDealActions` or `useSalesQuoteActions`, so its menu is the same in a list, a panel and on its page. A quote being written asks the API for its prices through `useWorkedOut`; nothing is worked out in the browser. A page that is narrowed but is not a list, such as its dashboard, keeps that in the address with `useFilters`.
 
 **Figures for managers** are refused to members by the API. Do not ask for them: check `can()` first, or use an answer that leaves them out, as the dashboard's does.
 
