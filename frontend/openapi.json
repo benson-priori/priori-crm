@@ -10666,6 +10666,26 @@
         "title": "PaginatedResponse[QuoteSummary]",
         "type": "object"
       },
+      "PaginatedResponse_RecentUpdate_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RecentUpdate"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "metadata": {
+            "$ref": "#/components/schemas/PaginationMetadata"
+          }
+        },
+        "required": [
+          "items",
+          "metadata"
+        ],
+        "title": "PaginatedResponse[RecentUpdate]",
+        "type": "object"
+      },
       "PaginatedResponse_SalesLedgerEntry_": {
         "properties": {
           "items": {
@@ -12134,6 +12154,14 @@
             "default": 0,
             "title": "All",
             "type": "integer"
+          },
+          "categories": {
+            "description": "Every category in use, by name, whatever the filters",
+            "items": {
+              "type": "string"
+            },
+            "title": "Categories",
+            "type": "array"
           },
           "inactive": {
             "default": 0,
@@ -31782,6 +31810,25 @@
             }
           },
           {
+            "description": "Only this category",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this category",
+              "title": "Category"
+            }
+          },
+          {
             "description": "Include total/total_pages (runs a COUNT(*); off by default)",
             "in": "query",
             "name": "withTotal",
@@ -31880,7 +31927,7 @@
     },
     "/api/v1/products/counts": {
       "get": {
-        "description": "Counts for the All / Active / Inactive tabs. They follow the search box, so the badges match the rows each tab would show.",
+        "description": "Counts for the All / Active / Inactive tabs. They follow the search box and the category, so the badges match the rows each tab would show. Also lists the categories to choose from.",
         "operationId": "get_product_counts_api_v1_products_counts_get",
         "parameters": [
           {
@@ -31900,6 +31947,25 @@
               ],
               "description": "Search the name and description",
               "title": "Search"
+            }
+          },
+          {
+            "description": "Only this category",
+            "in": "query",
+            "name": "category",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 60,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only this category",
+              "title": "Category"
             }
           }
         ],
@@ -39099,6 +39165,90 @@
         ]
       }
     },
+    "/api/v1/sales-desk/activities": {
+      "get": {
+        "description": "Across all its deals and currencies, the latest first.",
+        "operationId": "list_activities_api_v1_sales_desk_activities_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "companyId",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Companyid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "page",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "minimum": 1,
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "per_page",
+            "required": false,
+            "schema": {
+              "default": 25,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Per Page",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Include the total count",
+            "in": "query",
+            "name": "withTotal",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the total count",
+              "title": "Withtotal",
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_RecentUpdate_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List what happened on a company's deals",
+        "tags": [
+          "Sales Desk"
+        ]
+      }
+    },
     "/api/v1/sales-desk/companies": {
       "get": {
         "description": "Companies by name, with their status and open pipeline.",
@@ -39178,6 +39328,25 @@
               ],
               "description": "Name, industry, contact, email or tenant",
               "title": "Search"
+            }
+          },
+          {
+            "description": "The company of this customer",
+            "in": "query",
+            "name": "customerId",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The company of this customer",
+              "title": "Customerid"
             }
           },
           {

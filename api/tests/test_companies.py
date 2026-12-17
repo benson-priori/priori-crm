@@ -1,5 +1,7 @@
 """Sales Desk companies: adding, linking to a customer, status and separation."""
 
+from uuid import uuid4
+
 import pytest
 from sqlalchemy.exc import IntegrityError
 
@@ -282,6 +284,8 @@ def test_list_counts_filters_and_money_per_currency(db, rep, call):
     assert names(ownerId=str(rep.id)) == ["Zebra"]
     assert names(search="otieno") == ["Zebra"]
     assert names(search="farm") == ["acacia"]
+    assert names(customerId=str(customer.customer_id)) == [customer.name]
+    assert names(customerId=str(uuid4())) == []
 
 
 # Deleting the customer

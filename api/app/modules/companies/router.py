@@ -62,6 +62,10 @@ def list_companies(
     company_status: Annotated[CompanyStatus | None, Query(alias="status")] = None,
     owner_id: OwnerFilter = None,
     search: SearchFilter = None,
+    customer_id: Annotated[
+        UUID | None,
+        Query(alias="customerId", description="The company of this customer"),
+    ] = None,
     with_total: Annotated[
         bool, Query(alias="withTotal", description="Include the total count")
     ] = False,
@@ -71,6 +75,7 @@ def list_companies(
         status=company_status,
         owner_id=owner_id,
         search=search,
+        customer_id=customer_id,
     )
 
 

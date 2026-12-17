@@ -276,6 +276,41 @@ def test_follow_ups_updates_and_activity(db):
     }
 
 
+def test_a_company_has_the_history_of_all_its_deals(client, db):
+    owner = make_person(db)
+    one = company_of(db, _make_customer(db, "One"))
+    two = company_of(db, _make_customer(db, "Two"))
+    dollars = make_deal(db, owner, one, name="Dollars")
+    make_deal(db, owner, one, name="Shillings", currency="KES")
+    make_deal(db, owner, two, name="Someone else's")
+    _deal_svc(db, owner).log_activity(
+        dollars.id,
+        DealActivityCreate(
+            type="call",
+            note="Rang Asha",
+            activity_date=reporting_date() - timedelta(days=2),
+        ),
+    )
+    db.commit()
+
+    def seen(company, **params):
+        response = client.get(
+            f"{API}/activities",
+            params={"companyId": str(company.id), "withTotal": True, **params},
+            headers=auth_headers(owner),
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    history = seen(one)
+    assert history["metadata"]["total"] == 3
+    assert {row["deal_name"] for row in history["items"]} == {"Dollars", "Shillings"}
+    last = history["items"][-1]
+    assert (last["note"], last["author"]["name"]) == ("Rang Asha", "Tabitha Kimani")
+    assert seen(one, page=2, per_page=2)["items"] == [last]
+    assert [row["deal_name"] for row in seen(two)["items"]] == ["Someone else's"]
+
+
 def test_rep_and_company_filters(db):
     ann, ben = make_person(db, "Ann", "A"), make_person(db, "Ben", "B")
     one = company_of(db, _make_customer(db, "One"))

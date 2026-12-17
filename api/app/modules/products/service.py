@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from decimal import Decimal
 from typing import Any, ClassVar
 
-from sqlalchemy import func, text
+from sqlalchemy import ColumnElement, func, text
 from sqlalchemy.exc import IntegrityError
 
 from app.common import tenancy
@@ -216,9 +216,7 @@ class ProductService(StateMachineMixin, ServiceBase):
         query = self._db.query(Product)
         if filters.status is not None:
             query = query.filter(Product.status == filters.status)
-        clause = self._search_clause(filters.search)
-        if clause is not None:
-            query = query.filter(clause)
+        query = query.filter(*self._narrowing(filters.search, filters.category))
 
         total = query.count() if params.with_total else None
         rows = (
@@ -233,28 +231,43 @@ class ProductService(StateMachineMixin, ServiceBase):
             total=total,
         )
 
-    def get_status_counts(self, search: str | None = None) -> ProductStatusCounts:
-        """Counts behind the tabs; they follow the search box, not the tab."""
-        clause = self._search_clause(search)
-        filters = [] if clause is None else [clause]
+    def get_status_counts(
+        self, search: str | None = None, category: str | None = None
+    ) -> ProductStatusCounts:
+        """Counts behind the tabs; they follow the other filters, not the tab."""
         counts = status_counts(
             self._db,
             Product.status,
             Product.id,
-            *filters,
+            *self._narrowing(search, category),
             error_context="product",
         )
         active = counts.get(ProductStatus.ACTIVE, 0)
         inactive = counts.get(ProductStatus.INACTIVE, 0)
         return ProductStatusCounts(
-            all=active + inactive, active=active, inactive=inactive
+            all=active + inactive,
+            active=active,
+            inactive=inactive,
+            categories=[
+                row[0]
+                for row in self._db.query(Product.category)
+                .distinct()
+                .order_by(Product.category)
+            ],
         )
 
     @staticmethod
-    def _search_clause(search: str | None):
-        if not search:
-            return None
-        return build_search_clause(search, Product.name, Product.description)
+    def _narrowing(
+        search: str | None, category: str | None
+    ) -> list[ColumnElement[bool]]:
+        """The search box and the category, for the list and its counts."""
+        clauses = []
+        if category:
+            clauses.append(Product.category == category)
+        clause = build_search_clause(search or "", Product.name, Product.description)
+        if clause is not None:
+            clauses.append(clause)
+        return clauses
 
     # Write
 

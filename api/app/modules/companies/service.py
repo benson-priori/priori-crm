@@ -319,11 +319,14 @@ class CompanyService(ServiceBase):
         status: CompanyStatus | None = None,
         owner_id: uuid.UUID | None = None,
         search: str | None = None,
+        customer_id: uuid.UUID | None = None,
     ) -> PaginatedResponse[CompanyResponse]:
         """Companies by name."""
         query = self._filtered(self._db.query(Company), owner_id, search)
         if status is not None:
             query = query.filter(company_status() == status.value)
+        if customer_id is not None:
+            query = query.filter(Company.customer_id == customer_id)
         total = query.count() if params.with_total else None
         rows = (
             query.order_by(func.lower(Company.name), Company.id)

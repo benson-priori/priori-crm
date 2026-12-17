@@ -19,6 +19,7 @@ from starlette.background import BackgroundTask
 from app.common.currencies import CurrencyCode, require_configured
 from app.common.dependencies import CurrentUser, DbSession, SalesDeskServiceDep
 from app.common.export_limiter import run_export
+from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.reporting_time import reporting_date
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import DashboardPeriod, DealTab
@@ -28,6 +29,7 @@ from app.modules.members.schemas import PersonResponse
 from app.modules.members.service import organisation_members
 from app.modules.sales_desk.audit import audit_sales_desk_export
 from app.modules.sales_desk.schemas import (
+    RecentUpdate,
     SalesDeskDashboardResponse,
     SalesDeskNotificationsResponse,
 )
@@ -118,6 +120,27 @@ def get_dashboard(
     service: SalesDeskServiceDep, options: DashboardOptions
 ) -> SalesDeskDashboardResponse:
     return service.get_dashboard(**options)
+
+
+@router.get(
+    "/activities",
+    response_model=PaginatedResponse[RecentUpdate],
+    summary="List what happened on a company's deals",
+    description="Across all its deals and currencies, the latest first.",
+)
+def list_activities(
+    service: SalesDeskServiceDep,
+    company_id: Annotated[UUID, Query(alias="companyId")],
+    page: Annotated[int, Query(ge=1)] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100)] = 25,
+    with_total: Annotated[
+        bool, Query(alias="withTotal", description="Include the total count")
+    ] = False,
+) -> PaginatedResponse[RecentUpdate]:
+    return service.list_updates(
+        PaginationParams(page=page, per_page=per_page, with_total=with_total),
+        company_id,
+    )
 
 
 @router.get(

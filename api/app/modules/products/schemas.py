@@ -231,6 +231,7 @@ class ProductFilterParams(BaseModel):
         max_length=100,
         description="Search across the name and the description",
     )
+    category: str | None = Field(None, description="Only this category")
 
     model_config = {"populate_by_name": True}
 
@@ -289,3 +290,7 @@ class ProductStatusCounts(BaseModel):
     all: int = 0
     active: int = 0
     inactive: int = 0
+    categories: list[str] = Field(
+        default_factory=list,
+        description="Every category in use, by name, whatever the filters",
+    )

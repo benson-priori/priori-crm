@@ -11,7 +11,7 @@ from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import ColumnElement, Row, and_, exists, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Query, Session
 
 from app.constants.enums import DealActivityType
 from app.modules.auth.models import User
@@ -106,17 +106,23 @@ class SalesDeskRepository:
             .all()
         )
 
-    def recent_updates(
-        self, filters: DealFilterParams, limit: int
-    ) -> list[DealActivity]:
+    def updates(self, *only: ColumnElement[bool]) -> Query[DealActivity]:
+        """What happened on the deals, the latest first."""
         return (
             self.db.query(DealActivity)
             .join(Deal, Deal.id == DealActivity.deal_id)
-            .filter(in_scope(filters))
-            .order_by(DealActivity.activity_date.desc(), DealActivity.created_at.desc())
-            .limit(limit)
-            .all()
+            .filter(*only)
+            .order_by(
+                DealActivity.activity_date.desc(),
+                DealActivity.created_at.desc(),
+                DealActivity.id,
+            )
         )
+
+    def recent_updates(
+        self, filters: DealFilterParams, limit: int
+    ) -> list[DealActivity]:
+        return self.updates(in_scope(filters)).limit(limit).all()
 
     def activity_counts(self, filters: DealFilterParams, since: date) -> dict[str, int]:
         """Calls, emails, meetings and notes people logged since that day."""

@@ -577,7 +577,12 @@ class TestListCountsAndSearch:
     def test_counts_equal_the_list_per_tab(self, client, admin, catalogue):
         h = auth_headers(admin)
         counts = client.get(f"{API}/counts", headers=h).json()
-        assert counts == {"all": 3, "active": 2, "inactive": 1}
+        assert counts == {
+            "all": 3,
+            "active": 2,
+            "inactive": 1,
+            "categories": ["Other"],
+        }
         for tab in ("active", "inactive"):
             assert counts[tab] == len(self._names(client, h, status=tab))
 
@@ -585,7 +590,27 @@ class TestListCountsAndSearch:
         counts = client.get(
             f"{API}/counts", params={"search": "mail"}, headers=auth_headers(admin)
         ).json()
-        assert counts == {"all": 2, "active": 2, "inactive": 0}
+        assert counts == {
+            "all": 2,
+            "active": 2,
+            "inactive": 0,
+            "categories": ["Other"],
+        }
+
+    def test_a_category_narrows_the_list_and_its_counts(self, client, admin, catalogue):
+        h = auth_headers(admin)
+        assert _create(client, h, name="Setup", category="Services").status_code == 201
+        assert self._names(client, h, category="Services") == ["Setup"]
+        assert self._names(client, h, category="Services", search="mail") == []
+        counts = client.get(
+            f"{API}/counts", params={"category": "Services"}, headers=h
+        ).json()
+        assert counts == {
+            "all": 1,
+            "active": 1,
+            "inactive": 0,
+            "categories": ["Other", "Services"],
+        }
 
     def test_paging_and_totals(self, client, admin, catalogue):
         h = auth_headers(admin)

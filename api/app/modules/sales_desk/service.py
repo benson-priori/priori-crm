@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.common.exceptions import BadRequestException
 from app.common.financial import quantize_money
+from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.report_periods import add_months
 from app.common.reporting_time import (
     fiscal_quarter_start,
@@ -31,7 +32,7 @@ from app.constants.enums import (
     DealTab,
 )
 from app.lib.config import settings
-from app.modules.deals.models import DealActivity
+from app.modules.deals.models import Deal, DealActivity
 from app.modules.deals.schemas import DealFilterParams, DealSummaryRow
 from app.modules.deals.service import DealService
 from app.modules.members.schemas import PersonResponse
@@ -248,6 +249,20 @@ class SalesDeskService:
                 )
             )
         return lines
+
+    # History
+
+    def list_updates(
+        self, params: PaginationParams, company_id: uuid.UUID
+    ) -> PaginatedResponse[RecentUpdate]:
+        """What happened on a company's deals, in any currency."""
+        query = self.repo.updates(Deal.company_id == company_id)
+        rows = query.offset(params.offset).limit(params.fetch_limit).all()
+        return PaginatedResponse.create_from_window(
+            [_update(activity) for activity in rows],
+            params,
+            total=query.count() if params.with_total else None,
+        )
 
     # Notifications
 
