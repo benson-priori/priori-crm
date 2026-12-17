@@ -7,5 +7,6 @@ export const COMPANY_TABS: readonly {
   section: Section;
 }[] = [
   { path: "deals", label: "Deals", section: SECTIONS.pipeline },
+  { path: "quotes", label: "Quotes", section: SECTIONS.deskQuotes },
   { path: "activity", label: "Activity", section: SECTIONS.companies },
 ];

@@ -8,6 +8,7 @@ import {
 } from "@/components/documents/DocumentView";
 import { PartyCard } from "@/components/documents/PartyCard";
 import { BillingSyncNotice } from "@/components/quotes/BillingSyncNotice";
+import { SalesDeskQuote } from "@/components/quotes/SalesDeskQuote";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button, ButtonLink } from "@/components/ui/Button";
 import { Facts, FigureStrip } from "@/components/ui/Facts";
@@ -154,6 +155,15 @@ function QuoteRecord({
                 {
                   label: "Their RFQ or RFP number",
                   value: quote.rfq_rfp_number,
+                },
+                {
+                  label: "From the Sales Desk",
+                  value: quote.deal_id && can(SECTIONS.deskQuotes) && (
+                    <SalesDeskQuote
+                      quoteId={quote.id}
+                      dealId={quote.deal_id}
+                    />
+                  ),
                 },
               ]}
             />

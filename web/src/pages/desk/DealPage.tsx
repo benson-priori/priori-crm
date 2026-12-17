@@ -9,6 +9,7 @@ import {
   NextFollowUp,
   QuickNote,
 } from "@/components/sales-desk/DealParts";
+import { DealQuotes } from "@/components/sales-desk/DealQuotes";
 import { StageSteps } from "@/components/sales-desk/StageSteps";
 import { Button } from "@/components/ui/Button";
 import { ActionMenu } from "@/components/ui/Menu";
@@ -17,6 +18,7 @@ import { ResourceView } from "@/components/ui/States";
 import { useDealActions } from "@/hooks/useDealActions";
 import { useResource } from "@/hooks/useResource";
 import { SECTIONS } from "@/lib/sections";
+import { useOrganisation } from "@/providers/organisation-context";
 import { getDeal, type Deal } from "@/services/deals";
 
 export default function DealPage() {
@@ -36,6 +38,7 @@ function DealRecord({
   deal: Deal;
   onChanged: (deal: Deal) => void;
 }) {
+  const { can } = useOrganisation();
   const navigate = useNavigate();
   const actions = useDealActions({
     onChanged: (saved) => {
@@ -112,6 +115,7 @@ function DealRecord({
               </p>
             </Card>
           )}
+          {can(SECTIONS.deskQuotes) && <DealQuotes deal={deal} />}
           <Card title="Activity">
             <div className="flex flex-col gap-5">
               <QuickNote deal={deal} onSaved={onChanged} />

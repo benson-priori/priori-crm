@@ -2,7 +2,7 @@
 import { z } from "zod";
 
 import { addDays } from "../formats.ts";
-import { decimal, optionalWhole, plainDecimal } from "../numbers.ts";
+import { decimalOrZero, optionalWhole, plainDecimal } from "../numbers.ts";
 import type { Schema } from "../schema.ts";
 import { changedFields } from "../settings/changes.ts";
 import { optionalText, requiredDate, requiredText } from "../texts.ts";
@@ -31,10 +31,7 @@ const NO_FOLLOW_UP = { date: "", type: "call", note: "" } as const;
 export const dealSchema = z.object({
   companyId: z.string().min(1, "Choose a company."),
   name: requiredText(255, "Say what you are selling."),
-  value: z
-    .string()
-    .transform((text) => text.trim() || "0")
-    .pipe(decimal({ places: 2 })),
+  value: decimalOrZero({ places: 2 }),
   currency: z.string().min(1, "Choose a currency."),
   expectedClose: requiredDate(),
   stage: z.enum([

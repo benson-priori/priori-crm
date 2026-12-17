@@ -53,6 +53,7 @@ export const orderProducts = (productIds: string[]) =>
 
 export interface ProductChoice extends Choice {
   description: string;
+  kind: Product["kind"];
   /** Its list price in the currency that was asked for. */
   price: string | undefined;
 }
@@ -68,7 +69,7 @@ export async function searchProducts(
     { search, status: "active", per_page: 8 },
     signal
   );
-  return items.map(({ id, name, description, price_list }) => {
+  return items.map(({ id, name, description, kind, price_list }) => {
     const price = price_list.find(
       (entry) => entry.currency === currency
     )?.price;
@@ -77,6 +78,7 @@ export async function searchProducts(
       label: name,
       detail: price && formatMoney(price, currency),
       description: description ?? "",
+      kind,
       price,
     };
   });

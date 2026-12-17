@@ -66,6 +66,13 @@ export const decimal = (rules: DecimalRules) =>
     return value ?? "";
   });
 
+/** The same, where nothing typed means zero. */
+export const decimalOrZero = (rules: DecimalRules) =>
+  z
+    .string()
+    .transform((text) => text.trim() || "0")
+    .pipe(decimal(rules));
+
 const counted = (rules: { min: number; max?: number }) => ({
   places: 0,
   ...rules,

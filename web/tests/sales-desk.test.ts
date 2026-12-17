@@ -23,6 +23,14 @@ import {
   productToForm,
   toProduct,
 } from "../src/lib/sales-desk/product-form.ts";
+import {
+  newSalesLine,
+  newSalesQuote,
+  salesQuoteSchema,
+  salesQuoteToForm,
+  toPreview,
+  toSalesQuote,
+} from "../src/lib/sales-desk/quote-form.ts";
 import type { Schema } from "../src/lib/schema.ts";
 
 describe("the product form", () => {
@@ -197,6 +205,92 @@ describe("where a deal stands", () => {
 
   it("is lost only for a reason", () => {
     assert.equal(lostSchema.safeParse({ reason: "", note: "" }).success, false);
+  });
+});
+
+describe("the quote form", () => {
+  const start = newSalesQuote({
+    dealId: "deal",
+    currency: "KES",
+    validUntil: "2027-01-16",
+  });
+  const seats = { ...newSalesLine(), productId: "seats", quantity: "40" };
+  const service = {
+    ...newSalesLine(),
+    productId: "move",
+    kind: "service" as const,
+    discount: "10",
+  };
+
+  it("needs a product on each line", () => {
+    assert.equal(salesQuoteSchema.safeParse(start).success, false);
+    const ok = salesQuoteSchema.safeParse({ ...start, lines: [seats] });
+    assert.equal(ok.success, true);
+    const none = salesQuoteSchema.safeParse({ ...start, lines: [] });
+    assert.equal(none.success, false);
+  });
+
+  it("takes whole users and at most the whole price off", () => {
+    for (const wrong of [
+      { quantity: "0" },
+      { quantity: "1.5" },
+      { discount: "101" },
+      { discount: "-1" },
+    ]) {
+      const lines = [{ ...seats, ...wrong }];
+      assert.equal(
+        salesQuoteSchema.safeParse({ ...start, lines }).success,
+        false,
+        JSON.stringify(wrong)
+      );
+    }
+  });
+
+  it("charges a service once, and leaves the deal out", () => {
+    const sent = toSalesQuote(
+      salesQuoteSchema.parse({ ...start, lines: [seats, service] })
+    );
+    assert.deepEqual(
+      sent.lines.map(({ billing, discountPct }) => [billing, discountPct]),
+      [
+        ["annual", "0"],
+        ["once", "10"],
+      ]
+    );
+    assert.equal("dealId" in sent, false);
+  });
+
+  it("asks for a price only of the lines that are whole", () => {
+    const { body, places } = toPreview(
+      { currency: "USD", lines: [newSalesLine(), seats, service] },
+      "quote"
+    );
+    assert.deepEqual(places, [1, 2]);
+    assert.equal(body.lines.length, 2);
+    assert.equal(body.quoteId, "quote");
+  });
+
+  it("opens a saved draft as it was written", () => {
+    const form = salesQuoteToForm({
+      deal: { id: "deal" },
+      currency: "KES",
+      valid_until: "2027-01-16",
+      notes: null,
+      lines: [
+        {
+          product_id: "seats",
+          product_name: "Premium",
+          kind: "seat",
+          billing: "monthly",
+          quantity: 40,
+          discount_pct: "0.00",
+        },
+      ],
+    } as Schema<"SalesQuoteResponse">);
+    assert.equal(form.lines[0]?.discount, "");
+    const sent = toSalesQuote(salesQuoteSchema.parse(form));
+    assert.equal(sent.lines[0]?.billing, "monthly");
+    assert.equal(sent.lines[0]?.quantity, 40);
   });
 });
 

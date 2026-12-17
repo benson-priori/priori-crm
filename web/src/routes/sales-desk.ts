@@ -31,6 +31,12 @@ export const salesDeskRoutes: RouteObject = {
               lazy: page(() => import("@/pages/desk/CompanyDeals")),
             },
           ]),
+          guarded(SECTIONS.deskQuotes, [
+            {
+              path: "quotes",
+              lazy: page(() => import("@/pages/desk/CompanyQuotes")),
+            },
+          ]),
           {
             path: "activity",
             lazy: page(() => import("@/pages/desk/CompanyActivity")),
@@ -39,7 +45,15 @@ export const salesDeskRoutes: RouteObject = {
       },
     ]),
     section(SECTIONS.future),
-    section(SECTIONS.deskQuotes),
+    section(SECTIONS.deskQuotes, [
+      { index: true, lazy: page(() => import("@/pages/desk/QuotesPage")) },
+      { path: "new", lazy: page(() => import("@/pages/desk/NewQuotePage")) },
+      { path: ":id", lazy: page(() => import("@/pages/desk/QuotePage")) },
+      {
+        path: ":id/edit",
+        lazy: page(() => import("@/pages/desk/EditQuotePage")),
+      },
+    ]),
     section(SECTIONS.products, [
       { index: true, lazy: page(() => import("@/pages/desk/ProductsPage")) },
     ]),

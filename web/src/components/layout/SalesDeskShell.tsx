@@ -51,6 +51,7 @@ export default function SalesDeskShell() {
 
 const NEW: readonly { section: SectionKey; label: string }[] = [
   { section: "pipeline", label: "Deal" },
+  { section: "deskQuotes", label: "Quote" },
   { section: "companies", label: "Company" },
 ];
 

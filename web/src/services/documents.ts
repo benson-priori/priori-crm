@@ -16,7 +16,10 @@ export type DocumentPath =
 
 /** One thing to email: a document, or a statement for a period. */
 export interface EmailedAt {
-  path: `${DocumentPath}/${string}` | StatementPath;
+  path:
+    | `${DocumentPath}/${string}`
+    | `sales-desk/quotes/${string}`
+    | StatementPath;
   query?: Query | undefined;
 }
 
