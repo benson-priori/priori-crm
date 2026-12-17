@@ -140,6 +140,12 @@ def test_a_price_needs_a_currency_that_is_on(create, change, currencies):
     currencies({**EUR, "enabled": False})
     product = change(product, name="Renamed", prices=euros)
     assert "EUR" not in prices(product)
+    # Who edits the other prices cannot see it, so it stays.
+    product = change(product, prices=[])
+    currencies(EUR)
+    product = change(product, name="Plain")
+    assert prices(product)["EUR"] == ("20.00", True)
+    currencies({**EUR, "enabled": False})
     # A currency a price is in cannot be taken off the list.
     currencies(status=422)
 

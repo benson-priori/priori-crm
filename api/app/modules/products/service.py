@@ -42,6 +42,7 @@ from app.modules.products.schemas import (
     ProductStatusCounts,
     ProductUpdate,
 )
+from app.modules.settings import cache
 
 logger = logging.getLogger(__name__)
 
@@ -129,9 +130,10 @@ class ProductService(StateMachineMixin, ServiceBase):
     def _set_prices(self, product: Product, wanted: dict[str, Decimal]) -> None:
         """Make ``wanted`` the product's fixed prices.
 
-        A new one must be in a currency that is on; one already there may stay
-        after its currency is turned off.
+        A new one must be in a currency that is on. One in a currency that was
+        turned off is not shown to anybody, so leaving it out keeps it.
         """
+        shown = cache.load(self._db).currencies.enabled_codes
         current = {price.currency: price for price in product.prices}
         for currency in sorted(wanted.keys() - current.keys()):
             require_enabled(self._db, currency, field="prices")
@@ -141,7 +143,7 @@ class ProductService(StateMachineMixin, ServiceBase):
         for currency, row in current.items():
             if currency in wanted:
                 row.price = wanted[currency]
-            else:
+            elif currency in shown:
                 product.prices.remove(row)
 
     @staticmethod

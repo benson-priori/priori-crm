@@ -162,7 +162,7 @@ class ProductUpdate(BaseModel):
 
     An omitted field is left alone; ``description`` may be cleared with
     ``null`` or ``""``. ``prices`` replaces every fixed price, so ``[]``
-    removes them all. The other fields are required values, so sending them
+    removes them all; only ones in a currency that is turned off stay. The other fields are required values, so sending them
     as ``null`` is refused.
     """
 

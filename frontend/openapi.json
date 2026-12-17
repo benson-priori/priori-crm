@@ -12173,7 +12173,7 @@
         "type": "object"
       },
       "ProductUpdate": {
-        "description": "Partial update: only the fields sent are changed.\n\nAn omitted field is left alone; ``description`` may be cleared with\n``null`` or ``\"\"``. ``prices`` replaces every fixed price, so ``[]``\nremoves them all. The other fields are required values, so sending them\nas ``null`` is refused.",
+        "description": "Partial update: only the fields sent are changed.\n\nAn omitted field is left alone; ``description`` may be cleared with\n``null`` or ``\"\"``. ``prices`` replaces every fixed price, so ``[]``\nremoves them all; only ones in a currency that is turned off stay. The other fields are required values, so sending them\nas ``null`` is refused.",
         "properties": {
           "category": {
             "anyOf": [
