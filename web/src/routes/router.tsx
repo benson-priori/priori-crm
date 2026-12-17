@@ -12,6 +12,7 @@ import { CrashPage } from "@/pages/errors/CrashPage";
 import { authRoutes } from "@/routes/auth";
 import { businessCentralRoutes } from "@/routes/business-central";
 import { page } from "@/routes/lazy";
+import { platformRoutes } from "@/routes/platform";
 import { salesDeskRoutes } from "@/routes/sales-desk";
 
 /**
@@ -46,6 +47,7 @@ export const router = createBrowserRouter([
           { index: true, lazy: page(() => import("@/pages/LandingPage")) },
           businessCentralRoutes,
           salesDeskRoutes,
+          platformRoutes,
           // Addresses of the current app that moved.
           {
             path: "/sales-desk/*",

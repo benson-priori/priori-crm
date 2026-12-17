@@ -3,7 +3,8 @@ import { Navigate, Outlet, useLocation, useNavigate } from "react-router-dom";
 
 import { FullPageLoading } from "@/components/layout/FullPage";
 import { SessionUnreachable } from "@/components/guards/SessionUnreachable";
-import OperatorPage from "@/pages/auth/OperatorPage";
+import { isOperatorPath, OPERATOR } from "@/lib/platform";
+import { HOME } from "@/lib/sections";
 import { useAuth, useSession } from "@/providers/auth-context";
 import { OrganisationProvider } from "@/providers/OrganisationProvider";
 import { OwnerProfileProvider } from "@/providers/OwnerProfileProvider";
@@ -28,7 +29,12 @@ export default function RequireAuth() {
     }
     case "signed-in": {
       const { userId, organisationId } = session.identity;
-      if (!organisationId) return <OperatorPage />;
+      // The operator is in no organisation, and nobody else is an operator.
+      const operating = isOperatorPath(location.pathname);
+      if (!organisationId) {
+        return operating ? <Outlet /> : <Navigate to={OPERATOR} replace />;
+      }
+      if (operating) return <Navigate to={HOME} replace />;
       return <InOrganisation userId={userId} organisationId={organisationId} />;
     }
   }
