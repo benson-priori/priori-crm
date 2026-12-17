@@ -15,7 +15,9 @@ export function QuickActions({ onSaved }: { onSaved: () => void }) {
   const link = usePageLink();
   const [receiving, setReceiving] = useState(false);
   const expense = useExpenseActions({ onChanged: onSaved });
-  const newInvoice = link(SECTIONS.invoices, undefined, "/new");
+  // Both start by choosing who it is with.
+  const newInvoice =
+    can(SECTIONS.customers) && link(SECTIONS.invoices, undefined, "/new");
   return (
     <>
       {can({ ...SECTIONS.payments, role: "manager" }) && (
@@ -23,7 +25,7 @@ export function QuickActions({ onSaved }: { onSaved: () => void }) {
           Receive payment
         </Button>
       )}
-      {can(SECTIONS.expenses) && (
+      {can(SECTIONS.expenses) && can(SECTIONS.vendors) && (
         <Button icon={Receipt} onClick={() => expense.add()}>
           Record expense
         </Button>
