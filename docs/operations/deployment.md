@@ -879,6 +879,24 @@ If cPanel itself answers `cagefs_enter: Unable to fork`, nothing inside the
 account can start, including the app's Restart button; MochaHost support has to
 stop the account's processes.
 
+### 4.8 Backup before each deploy
+
+The deploy's first step on the host runs `deploy/staging_backup.sh`: a `pg_dump` into
+`~/backups/priori-crm-staging/`, newest five kept, readable by the account only. If it
+fails, nothing is shipped.
+
+To go back to a backup, first put the code it belongs to back on the host: migrations are
+not all reversible without loss, and old code does not read the new schema. Then, with the
+connection settings of `apps/priori-api/.env` in `PGHOST`, `PGUSER`, `PGPASSWORD` and
+`PGDATABASE`:
+
+```bash
+PGOPTIONS="-c app.rls_bypass=on" pg_restore --clean --if-exists --no-owner \
+  --enable-row-security --single-transaction -d "$PGDATABASE" \
+  ~/backups/priori-crm-staging/pre-deploy-<timestamp>.dump
+touch ~/apps/priori-api/tmp/restart.txt
+```
+
 ---
 
 ## 5. Production — DigitalOcean droplet

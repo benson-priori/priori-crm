@@ -131,6 +131,16 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
+      # First, so that a failed backup leaves staging untouched.
+      - name: Back up the database
+        env:
+          SSH_TARGET: ${{ secrets.STAGING_SSH_USER }}@${{ secrets.STAGING_SSH_HOST }}
+          APP_DIR: ${{ secrets.STAGING_APP_DIR }}
+        run: |
+          # shellcheck disable=SC2029 # client-side expansion is deliberate:
+          # the value is validated earlier and spliced single-quoted.
+          ssh "$SSH_TARGET" "APP_DIR='$APP_DIR' bash -s" < deploy/staging_backup.sh
+
       # Step order is deliberate: API first, SPA cutover last. The SPA rsync
       # is the only user-visible change, so it must not happen until the API
       # upload, dependency install, migration and Passenger restart have all
