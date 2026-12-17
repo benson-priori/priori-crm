@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
+import { inMenuOrder } from "../src/lib/modules.ts";
 import {
   describeEvent,
   isOperatorPath,
@@ -35,6 +36,18 @@ describe("the short name of an organisation", () => {
       const { success } = newOrganisationSchema.shape.slug.safeParse(slug);
       assert.equal(success, false, slug);
     }
+  });
+});
+
+describe("the modules", () => {
+  it("are in the order of the menus, and a new one is last", () => {
+    const keys = ["deals", "brand_new", "sales_desk", "customers"];
+    assert.deepEqual(
+      inMenuOrder(keys.map((moduleKey) => ({ moduleKey }))).map(
+        ({ moduleKey }) => moduleKey
+      ),
+      ["customers", "sales_desk", "deals", "brand_new"]
+    );
   });
 });
 

@@ -166,6 +166,8 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 6. **Built:** Reports, with the income statement and cashflow, then the Dashboard.
 7. **Built:** Sales Desk: products, companies, pipeline, quotes, onboarding, future pipeline and its dashboard.
 
+8. **Built:** The platform operator's pages: organisations, their modules and the history.
+
 Every screen is built. What is left is the cutover.
 
 Each step goes on its own branch off `develop`, as a PR with lint, typecheck and build passing, with screenshots at 1280px and 375px.

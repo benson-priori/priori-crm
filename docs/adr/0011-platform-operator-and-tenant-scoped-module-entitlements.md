@@ -105,8 +105,9 @@ owner Settings section on top of the wrong authority model.
   API-only.
 
 ## Improvements
-1. A minimal operator console (list owners, toggle entitlements) once
-   operator authentication/hosting is decided.
+1. ~~A minimal operator console (list owners, toggle entitlements) once
+   operator authentication/hosting is decided.~~ Built in `web/` under
+   `/operator` (December 2026), with the same sign-in as everyone else.
 2. Real tenancy plurality: owner resolution from the authenticated user's
    organisation instead of `SINGLETON_PROFILE_ID`, per-tenant data
    partitioning, and flipping the export `deployment_boundary` stamp —

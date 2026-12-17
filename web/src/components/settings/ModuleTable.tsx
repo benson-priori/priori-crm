@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { Badge } from "@/components/ui/Badge";
 import { DataTable } from "@/components/ui/DataTable";
-import { moduleName } from "@/lib/modules";
+import { inMenuOrder, moduleName } from "@/lib/modules";
 import type { ModuleState } from "@/services/owner";
 
 /** The modules of an organisation, and whether each is on. */
@@ -17,7 +17,7 @@ export function ModuleTable({
   return (
     <DataTable
       label="Modules"
-      rows={modules}
+      rows={inMenuOrder(modules)}
       rowKey={({ moduleKey }) => moduleKey}
       columns={[
         {

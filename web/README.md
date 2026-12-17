@@ -46,7 +46,7 @@ The dev server passes `/api` on to `http://localhost:8000`; set `API_PROXY_TARGE
 | `src/pages` | One default export per page, loaded when opened |
 | `src/routes` | The routes, per area |
 
-`src/lib/sections.ts` lists every area with its address, label, icon, modules and lowest role. The menus, breadcrumbs and route guards are all built from it.
+`src/lib/sections.ts` lists every area with its address, label, icon, modules and lowest role. The menus, breadcrumbs and route guards are all built from it. The platform operator's pages under `/operator` are outside it, because an operator is in no organisation: their addresses and rules are in `src/lib/platform.ts`, and `RequireAuth` keeps everyone else out of them.
 
 ## Add a screen
 
