@@ -37,6 +37,18 @@ export const salesDeskRoutes: RouteObject = {
               lazy: page(() => import("@/pages/desk/CompanyQuotes")),
             },
           ]),
+          guarded(SECTIONS.onboarding, [
+            {
+              path: "onboarding",
+              lazy: page(() => import("@/pages/desk/CompanyOnboarding")),
+            },
+          ]),
+          guarded(SECTIONS.future, [
+            {
+              path: "future",
+              lazy: page(() => import("@/pages/desk/CompanyFuture")),
+            },
+          ]),
           {
             path: "activity",
             lazy: page(() => import("@/pages/desk/CompanyActivity")),
@@ -44,7 +56,9 @@ export const salesDeskRoutes: RouteObject = {
         ],
       },
     ]),
-    section(SECTIONS.future),
+    section(SECTIONS.future, [
+      { index: true, lazy: page(() => import("@/pages/desk/FuturePage")) },
+    ]),
     section(SECTIONS.deskQuotes, [
       { index: true, lazy: page(() => import("@/pages/desk/QuotesPage")) },
       { path: "new", lazy: page(() => import("@/pages/desk/NewQuotePage")) },
@@ -57,6 +71,9 @@ export const salesDeskRoutes: RouteObject = {
     section(SECTIONS.products, [
       { index: true, lazy: page(() => import("@/pages/desk/ProductsPage")) },
     ]),
-    section(SECTIONS.onboarding),
+    section(SECTIONS.onboarding, [
+      { index: true, lazy: page(() => import("@/pages/desk/OnboardingsPage")) },
+      { path: ":id", lazy: page(() => import("@/pages/desk/OnboardingPage")) },
+    ]),
   ],
 };

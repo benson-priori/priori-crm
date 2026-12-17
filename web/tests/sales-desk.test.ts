@@ -24,6 +24,15 @@ import {
   toProduct,
 } from "../src/lib/sales-desk/product-form.ts";
 import {
+  newOnboarding,
+  startSchema,
+} from "../src/lib/sales-desk/onboarding-form.ts";
+import { withOwner } from "../src/lib/sales-desk/people.ts";
+import {
+  newPlanned,
+  plannedSchema,
+} from "../src/lib/sales-desk/planned-form.ts";
+import {
   newSalesLine,
   newSalesQuote,
   salesQuoteSchema,
@@ -291,6 +300,46 @@ describe("the quote form", () => {
     const sent = toSalesQuote(salesQuoteSchema.parse(form));
     assert.equal(sent.lines[0]?.billing, "monthly");
     assert.equal(sent.lines[0]?.quantity, 40);
+  });
+});
+
+describe("the onboarding form", () => {
+  const start = newOnboarding("2026-12-17", {
+    companyId: "company",
+    ownerId: "rep",
+  });
+
+  it("goes live about a month later, and never before it starts", () => {
+    assert.equal(start.targetOn, "2027-01-16");
+    assert.equal(startSchema.safeParse(start).success, true);
+    const early = { ...start, targetOn: "2026-12-16" };
+    assert.equal(startSchema.safeParse(early).success, false);
+  });
+});
+
+describe("a planned deal", () => {
+  it("needs a title, and can do without a value", () => {
+    const start = newPlanned("2026-12-17", {
+      companyId: "company",
+      ownerId: "rep",
+    });
+    assert.equal(plannedSchema.safeParse(start).success, false);
+    const values = plannedSchema.parse({ ...start, title: "Copilot" });
+    assert.equal(values.estValue, null);
+    assert.equal(values.why, null);
+  });
+});
+
+describe("who can own it", () => {
+  const people = [{ value: "ada", label: "Ada" }];
+
+  it("keeps an owner who left the team", () => {
+    assert.equal(withOwner(people, { id: "ada", name: "Ada" }), people);
+    assert.equal(withOwner(people, null), people);
+    assert.deepEqual(withOwner(people, { id: "gone", name: "Gone" })[0], {
+      value: "gone",
+      label: "Gone",
+    });
   });
 });
 

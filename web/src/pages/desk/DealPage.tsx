@@ -2,6 +2,7 @@ import { CircleCheck, MessageSquarePlus, RotateCcw } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 
 import { ActivityList } from "@/components/sales-desk/ActivityList";
+import { DealOnboarding } from "@/components/sales-desk/DealOnboarding";
 import {
   DealBadge,
   DealFacts,
@@ -128,6 +129,9 @@ function DealRecord({
             <Card title="Next follow-up">
               <NextFollowUp deal={deal} actions={actions} />
             </Card>
+          )}
+          {deal.status === "won" && can(SECTIONS.onboarding) && (
+            <DealOnboarding deal={deal} />
           )}
           <Card title="Details">
             <DealFacts deal={deal} />

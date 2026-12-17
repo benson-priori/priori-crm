@@ -53,6 +53,8 @@ const NEW: readonly { section: SectionKey; label: string }[] = [
   { section: "pipeline", label: "Deal" },
   { section: "deskQuotes", label: "Quote" },
   { section: "companies", label: "Company" },
+  { section: "future", label: "Planned deal" },
+  { section: "onboarding", label: "Onboarding" },
 ];
 
 /** Adds something from any page. The page it belongs to opens the form. */

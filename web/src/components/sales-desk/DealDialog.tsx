@@ -17,6 +17,7 @@ import {
   newDeal,
 } from "@/lib/sales-desk/deal-form";
 import { STAGE_OPTIONS } from "@/lib/sales-desk/deals";
+import { withOwner } from "@/lib/sales-desk/people";
 import { useToast } from "@/providers/feedback-context";
 import { useOrganisation } from "@/providers/organisation-context";
 import type { Company } from "@/services/companies";
@@ -149,16 +150,7 @@ function DealForm({ deal, company, onClose, onSaved, reps }: Props & { reps: Rep
           <FormField form={form} name="ownerId" label="Owner" required>
             {(control) => (
               <Select {...control}>
-                <Options
-                  options={
-                    deal && !reps.people.some(({ id }) => id === deal.owner.id)
-                      ? [
-                          { value: deal.owner.id, label: deal.owner.name },
-                          ...reps.options,
-                        ]
-                      : reps.options
-                  }
-                />
+                <Options options={withOwner(reps.options, deal?.owner)} />
               </Select>
             )}
           </FormField>
