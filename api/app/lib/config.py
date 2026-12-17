@@ -31,6 +31,12 @@ class Settings(BaseSettings):
     DB_POOL_TIMEOUT: int = Field(default=30, ge=10, le=60)
     DB_POOL_RECYCLE: int = Field(default=3600, ge=300)
     DB_ECHO: bool = Field(default=False)
+    # PostgreSQL session limits in milliseconds; 0 keeps the server default (no
+    # limit). A request that waits forever on a lock pins its worker process, and
+    # a host with a handful of workers (the cPanel staging app) runs out of them.
+    DB_STATEMENT_TIMEOUT_MS: int = Field(default=0, ge=0)
+    DB_LOCK_TIMEOUT_MS: int = Field(default=0, ge=0)
+    DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: int = Field(default=0, ge=0)
 
     # JWT
     JWT_SECRET_KEY: str
