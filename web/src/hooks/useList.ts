@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { useKept } from "@/hooks/useKept";
 import { useResource } from "@/hooks/useResource";
 import { apiGet, type Query } from "@/lib/api";
+import { withFilters, type FilterChanges } from "@/lib/query";
 import type { PageMetadata } from "@/lib/schema";
 import { useOrganisation } from "@/providers/organisation-context";
 
@@ -31,15 +32,22 @@ export function useList<T>(
   const page = Math.max(1, Math.trunc(Number(params.get("page"))) || 1);
   const search = params.get("search") ?? "";
 
-  const query: Query = {
+  /** What the list is narrowed by, as the API takes it. */
+  const narrowing = (except: readonly string[] = []): Query => ({
     ...Object.fromEntries(
-      (options.filters ?? []).map((name) => [name, params.getAll(name)])
+      (options.filters ?? [])
+        .filter((name) => !except.includes(name))
+        .map((name) => [name, params.getAll(name)])
     ),
+    search,
+    ...options.fixed,
+  });
+
+  const query: Query = {
+    ...narrowing(),
     page,
     per_page: context.preferences.rowsPerPage,
-    search,
     withTotal: true,
-    ...options.fixed,
   };
 
   const resource = useResource<Page<T>>(
@@ -52,22 +60,8 @@ export function useList<T>(
   const visible = useKept(resource.data, path);
 
   /** Change filters (undefined removes one) and go back to the first page. */
-  const setFilters = (
-    changes: Record<string, string | readonly string[] | undefined>
-  ) =>
-    setParams(
-      (previous) => {
-        const next = new URLSearchParams(previous);
-        next.delete("page");
-        for (const [name, value] of Object.entries(changes)) {
-          next.delete(name);
-          const values = typeof value === "string" ? [value] : (value ?? []);
-          for (const item of values) if (item) next.append(name, item);
-        }
-        return next;
-      },
-      { replace: true }
-    );
+  const setFilters = (changes: FilterChanges) =>
+    setParams((previous) => withFilters(previous, changes), { replace: true });
 
   const setPage = (next: number) =>
     setParams((previous) => {
@@ -105,6 +99,11 @@ export function useList<T>(
     filter: (name: string) => params.get(name) ?? undefined,
     filterValues: (name: string) => params.getAll(name),
     setFilters,
+    /**
+     * The search and the filters but those named, for what goes with the
+     * list: its export, its figures, and the counts of its tabs.
+     */
+    narrowing,
     /** A search or filter narrows the list, so "nothing found" is not "none yet". */
     narrowed:
       search !== "" || (options.filters ?? []).some((name) => params.has(name)),

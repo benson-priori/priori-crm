@@ -14,6 +14,7 @@ const locale = z.object({
     .enum(["default", "day_month_year", "month_day_year", "numeric", "iso"])
     .catch("default"),
   currencyDisplay: z.enum(["default", "symbol", "code"]).catch("default"),
+  fiscalYearStartMonth: z.number().int().min(1).max(12).catch(1),
 });
 
 const screen = z.object({

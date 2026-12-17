@@ -9,7 +9,8 @@
  */
 import { ApiError, SessionChangedError, toApiError } from "./errors.ts";
 import { responseFilename } from "./files.ts";
-import { apiUrl, jsonInit, send, type Query } from "./http.ts";
+import { apiUrl, jsonInit, send } from "./http.ts";
+import type { Query } from "./query.ts";
 import {
   getAccessToken,
   getSessionState,
@@ -18,7 +19,7 @@ import {
   type SessionState,
 } from "./session.ts";
 
-export type { Query } from "./http.ts";
+export type { Query } from "./query.ts";
 
 interface Watcher {
   /** The version of the organisation's settings, on every answer. */

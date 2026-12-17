@@ -2,9 +2,8 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/lib/cn";
 import {
-  STATUSES,
+  statusLook,
   type StatusKind,
-  type StatusLook,
   type StatusOf,
   type Tone,
 } from "@/lib/statuses";
@@ -45,8 +44,6 @@ export function StatusBadge<K extends StatusKind>({
   kind: K;
   status: StatusOf<K>;
 }) {
-  const looks: Partial<Record<string, StatusLook>> = STATUSES[kind];
-  // A status newer than this build still shows, as the API wrote it.
-  const { label, tone } = looks[status] ?? { label: status, tone: "neutral" };
+  const { label, tone } = statusLook(kind, status);
   return <Badge tone={tone}>{label}</Badge>;
 }

@@ -5,27 +5,13 @@
  * fixed and no request can be pointed at another server.
  */
 import { ApiError } from "./errors.ts";
+import { queryText, type Query } from "./query.ts";
 
 const API_ROOT = "/api/v1/";
 
-export type QueryValue = string | number | boolean | null | undefined;
-export type Query = Readonly<
-  Record<string, QueryValue | readonly QueryValue[]>
->;
-
 /** A list is sent by repeating its key; empty values are left out. */
-export function apiUrl(path: string, query: Query = {}): string {
-  const params = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) {
-    for (const item of Array.isArray(value) ? value : [value]) {
-      if (item !== null && item !== undefined && item !== "") {
-        params.append(key, String(item));
-      }
-    }
-  }
-  const search = params.toString();
-  return `${API_ROOT}${path.replace(/^\/+/, "")}${search ? `?${search}` : ""}`;
-}
+export const apiUrl = (path: string, query?: Query): string =>
+  `${API_ROOT}${path.replace(/^\/+/, "")}${queryText(query)}`;
 
 export function jsonInit(method: string, body: unknown): RequestInit {
   return {

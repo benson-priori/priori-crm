@@ -16,6 +16,8 @@ export interface Column<T> {
   align?: "end";
   /** On phones a row is a card: leave this out of it. */
   hideOnPhone?: boolean;
+  /** What every row adds up to, also those on other pages. Shown below them. */
+  total?: ReactNode;
 }
 
 interface DataTableProps<T> {
@@ -165,8 +167,61 @@ export function DataTable<T>({
             </tr>
           ))}
         </tbody>
+        <TableTotals
+          columns={columns}
+          selection={Boolean(selection)}
+          actions={Boolean(actions)}
+        />
       </table>
     </div>
+  );
+}
+
+/** The last row, for columns that have a total. */
+function TableTotals<T>({
+  columns,
+  selection,
+  actions,
+}: {
+  columns: readonly Column<T>[];
+  selection: boolean;
+  actions: boolean;
+}) {
+  if (columns.every(({ total }) => total === undefined)) return null;
+  return (
+    <tfoot role="rowgroup" className="max-md:block">
+      <tr
+        role="row"
+        className="border-t border-line bg-band font-semibold text-head max-md:grid max-md:gap-y-1 max-md:p-3.5"
+      >
+        {selection && <td role="cell" className="max-md:hidden" />}
+        {columns.map(({ key, header, align, total }, index) => (
+          <td
+            key={key}
+            role="cell"
+            className={cn(
+              "px-4 py-3 max-md:p-0",
+              align === "end" && "figures md:text-end",
+              index > 0 &&
+                (total === undefined
+                  ? "max-md:hidden"
+                  : "max-md:flex max-md:justify-between max-md:gap-3")
+            )}
+          >
+            {index > 0 && total !== undefined && (
+              <span
+                aria-hidden
+                className="text-xs font-normal text-muted md:hidden"
+              >
+                {header}
+              </span>
+            )}
+            {index === 0 ? (total ?? "Total") : total}
+          </td>
+        ))}
+        {actions && <td role="cell" className="max-md:hidden" />}
+      </tr>
+    </tfoot>
   );
 }
 

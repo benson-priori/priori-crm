@@ -76,6 +76,12 @@ export const STATUSES: {
   },
 };
 
+/** A status newer than this build still shows, as the API wrote it. */
+export function statusLook(kind: StatusKind, status: string): StatusLook {
+  const looks: Partial<Record<string, StatusLook>> = STATUSES[kind];
+  return looks[status] ?? look(status, "neutral");
+}
+
 const PARTY: Record<string, StatusLook> = {
   active: look("Active", "ok"),
   inactive: look("Inactive", "neutral"),

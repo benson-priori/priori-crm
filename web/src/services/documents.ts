@@ -84,7 +84,7 @@ export async function downloadPdf(
 /** The rows of a list, as it is filtered now, in a spreadsheet. */
 export async function downloadExcel(
   path: DocumentPath,
-  filters: Readonly<Record<string, string | readonly string[] | undefined>>
+  filters: Query
 ): Promise<void> {
   const { blob, filename } = await apiFile(`${path}/export/excel`, {
     ...filters,

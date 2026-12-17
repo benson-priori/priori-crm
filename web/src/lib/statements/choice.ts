@@ -3,6 +3,7 @@
  * page's address, so a link, a reload and Back all give the same statement.
  * The API works out the dates of every period except the custom one.
  */
+import { dayIn, daysProblem } from "../days.ts";
 import type { Schema } from "../schema.ts";
 
 export type StatementRange = Schema<"StatementRange">;
@@ -34,25 +35,19 @@ export const START: StatementChoice = {
   currency: "",
 };
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
-
 /** The choice in an address. What it does not know is left out. */
 export function readChoice(
   address: URLSearchParams,
   currencies: readonly string[]
 ): StatementChoice {
-  const day = (name: string) => {
-    const value = address.get(name) ?? "";
-    return DAY.test(value) ? value : "";
-  };
   const range =
     RANGES.find(({ value }) => value === address.get("range"))?.value ??
     START.range;
   const currency = address.get("currency") ?? "";
   return {
     range,
-    from: range === "custom" ? day("from") : "",
-    to: range === "custom" ? day("to") : "",
+    from: range === "custom" ? dayIn(address, "from") : "",
+    to: range === "custom" ? dayIn(address, "to") : "",
     currency: currencies.includes(currency) ? currency : "",
   };
 }
@@ -79,11 +74,7 @@ export function choiceProblem(
   { range, from, to }: StatementChoice,
   today: string
 ): string | null {
-  if (range !== "custom") return null;
-  // A year that is still being typed is a year such as 0020.
-  if (from < "1900" || to < "1900") return "Enter the first and the last day.";
-  if (from > to) return "The first day must be on or before the last day.";
-  return to > today ? "The last day cannot be after today." : null;
+  return range === "custom" ? daysProblem(from, to, today) : null;
 }
 
 /** A choice as the API takes it. */

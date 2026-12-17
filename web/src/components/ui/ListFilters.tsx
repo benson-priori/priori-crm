@@ -14,6 +14,8 @@ export interface FilterTab {
   count?: number | undefined;
 }
 
+const SEVERAL = "several";
+
 export function ListToolbar<T>({
   list,
   searchLabel,
@@ -31,13 +33,21 @@ export function ListToolbar<T>({
   /** More filters. */
   children?: ReactNode;
 }) {
+  // No tab is open when the list is of several statuses at once.
+  const byStatus = tabName === "status";
+  const several = byStatus && list.filterValues("statuses").length > 0;
   return (
     <div className="mb-3 flex flex-col gap-2.5">
       {tabs && (
         <SegmentedControl
           label={tabsLabel}
-          value={list.filter(tabName) ?? ""}
-          onChange={(value) => list.setFilters({ [tabName]: value })}
+          value={several ? SEVERAL : (list.filter(tabName) ?? "")}
+          onChange={(value) =>
+            list.setFilters({
+              [tabName]: value,
+              ...(byStatus && { statuses: undefined }),
+            })
+          }
           options={tabs.map(({ count, ...tab }) =>
             count === undefined ? tab : { ...tab, count }
           )}

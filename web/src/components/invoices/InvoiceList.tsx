@@ -11,7 +11,7 @@ import { useInvoiceActions, invoiceAllows } from "@/hooks/useInvoiceActions";
 import { useList } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
 import { amountsOf, countOf } from "@/lib/documents/totals";
-import { DOCUMENT_FILTERS } from "@/lib/filters";
+import { DOCUMENT_FILTERS, DUE_FILTERS, STATUS_FILTERS } from "@/lib/filters";
 import { plural } from "@/lib/formats";
 import { isNegative, subtractAmounts } from "@/lib/numbers";
 import type { StatusOf } from "@/lib/statuses";
@@ -24,6 +24,8 @@ import {
   type InvoiceRow,
   type InvoiceTotals,
 } from "@/services/invoices";
+
+const FILTERS = [...DOCUMENT_FILTERS, ...DUE_FILTERS];
 
 const WORDS = {
   name: (row: InvoiceRow) => row.invoice_reference,
@@ -43,15 +45,19 @@ export function InvoiceList({
   onChanged?: () => void;
 }) {
   const list = useList<InvoiceRow>("invoices", {
-    filters: DOCUMENT_FILTERS,
+    filters: FILTERS,
     ...(customerId && { fixed: { customerId } }),
   });
-  const counts = useResource(`invoice-counts/${customerId ?? ""}`, (signal) =>
-    getInvoiceCounts(customerId, signal)
+  // The tabs and the figures are of the same invoices as the other filters.
+  const query = list.narrowing(STATUS_FILTERS);
+  const key = JSON.stringify(query);
+  const counts = useResource(`invoice-counts?${key}`, (signal) =>
+    getInvoiceCounts(query, signal)
   );
+  // A customer's page has what they owe above the tabs.
   const totals = useResource(
-    customerId ? null : "invoice-totals",
-    getInvoiceTotals
+    customerId ? null : `invoice-totals?${key}`,
+    (signal) => getInvoiceTotals(query, signal)
   );
   const refresh = () => {
     list.reload();
@@ -79,7 +85,6 @@ export function InvoiceList({
         path="invoices"
         noun="invoices"
         list={list}
-        party={customerId ? { customerId } : undefined}
         tabs={[
           tab("all", "All"),
           tab("draft", "Draft"),

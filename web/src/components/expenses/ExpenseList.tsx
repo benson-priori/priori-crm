@@ -2,6 +2,7 @@ import { Download } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { DocumentList } from "@/components/documents/DocumentList";
+import { PartyFilter } from "@/components/documents/PartyFilter";
 import { StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FigureStrip, MoneyList } from "@/components/ui/Facts";
@@ -9,12 +10,11 @@ import { DateText, DueText, Money } from "@/components/ui/Figures";
 import { FilterSelect } from "@/components/ui/ListFilters";
 import { ActionMenu } from "@/components/ui/Menu";
 import { PeriodFilter } from "@/components/ui/PeriodFilter";
-import { VendorFilter } from "@/components/vendors/VendorFilter";
 import { useExpenseActions } from "@/hooks/useExpenseActions";
 import { useList } from "@/hooks/useList";
 import { useResource } from "@/hooks/useResource";
 import { amountsOf, countOf } from "@/lib/documents/totals";
-import { DOCUMENT_FILTERS } from "@/lib/filters";
+import { DOCUMENT_FILTERS, DUE_FILTERS, STATUS_FILTERS } from "@/lib/filters";
 import { plural } from "@/lib/formats";
 import type { StatusOf } from "@/lib/statuses";
 import { CATEGORY_OPTIONS } from "@/lib/vendors/form";
@@ -30,7 +30,12 @@ import {
 } from "@/services/expenses";
 import type { Vendor } from "@/services/vendors";
 
-const FILTERS = [...DOCUMENT_FILTERS, "vendorId", "category"];
+const FILTERS = [
+  ...DOCUMENT_FILTERS,
+  ...DUE_FILTERS,
+  "vendorId",
+  "category",
+];
 
 /** Every expense, or only those from one vendor. */
 export function ExpenseList({
@@ -45,21 +50,12 @@ export function ExpenseList({
   header?: (add: () => void) => ReactNode;
 }) {
   const { can } = useOrganisation();
-  const party = vendor && { vendorId: vendor.id };
   const list = useList<ExpenseRow>("expenses", {
     filters: FILTERS,
-    ...(party && { fixed: party }),
+    ...(vendor && { fixed: { vendorId: vendor.id } }),
   });
   // The tabs and the figures are of the same expenses as the other filters.
-  const query = {
-    ...Object.fromEntries(
-      FILTERS.filter((name) => name !== "status").map((name) => [
-        name,
-        list.filter(name),
-      ])
-    ),
-    ...party,
-  };
+  const query = list.narrowing(STATUS_FILTERS);
   const key = JSON.stringify(query);
   const counts = useResource(`expense-counts?${key}`, (signal) =>
     getExpenseCounts(query, signal)
@@ -97,8 +93,6 @@ export function ExpenseList({
         path="expenses"
         noun="expenses"
         list={list}
-        party={party}
-        filters={FILTERS}
         flagged={({ is_overdue }) => is_overdue}
         tabs={[
           tab("all", "All"),
@@ -216,7 +210,7 @@ export function ExpenseList({
             : "Add the first bill, or make one from a purchase order.",
         }}
       >
-        {!vendor && <VendorFilter list={list} />}
+        {!vendor && <PartyFilter party="vendor" list={list} />}
         <FilterSelect
           list={list}
           name="category"
@@ -266,6 +260,11 @@ function Figures({
                 label: "Total",
                 value: <MoneyList amounts={amountsOf(spent, "total")} />,
                 note: plural(countOf(spent, "count"), "expense"),
+              },
+              {
+                label: "Excluding VAT",
+                value: <MoneyList amounts={amountsOf(spent, "net")} />,
+                note: "As in the income statement",
               },
               {
                 label: "Paid",

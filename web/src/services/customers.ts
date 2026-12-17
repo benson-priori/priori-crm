@@ -1,6 +1,6 @@
 /** Customers and how they are billed in each currency. */
 import type { Choice } from "@/components/ui/Combobox";
-import { apiGet, apiSend } from "@/lib/api";
+import { apiGet, apiSend, type Query } from "@/lib/api";
 import type { Schema } from "@/lib/schema";
 
 export type Customer = Schema<"CustomerResponse">;
@@ -22,13 +22,13 @@ export const getCustomer = (id: string, signal?: AbortSignal) =>
 export const getCustomerCounts = (signal?: AbortSignal) =>
   apiGet<CustomerCounts>("customers/counts", undefined, signal);
 
-export async function searchCustomers(
-  search: string,
+const listCustomers = async (
+  query: Query,
   signal: AbortSignal
-): Promise<Choice[]> {
+): Promise<Choice[]> => {
   const { items } = await apiGet<{ items: CustomerRow[] }>(
     "customers",
-    { search, status: "active", per_page: 20 },
+    query,
     signal
   );
   return items.map(({ id, display_name, customer_code, email }) => ({
@@ -36,7 +36,14 @@ export async function searchCustomers(
     label: display_name,
     detail: [customer_code, email].filter(Boolean).join(" · "),
   }));
-}
+};
+
+export const searchCustomers = (search: string, signal: AbortSignal) =>
+  listCustomers({ search, status: "active", per_page: 20 }, signal);
+
+/** All of them, for narrowing a report to one. */
+export const searchAllCustomers = (search: string, signal: AbortSignal) =>
+  listCustomers({ search, per_page: 20 }, signal);
 
 export const createCustomer = (customer: Schema<"CustomerCreate">) =>
   apiSend<Customer>("POST", "customers", customer);

@@ -2,18 +2,18 @@ import { Download } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { DocumentList } from "@/components/documents/DocumentList";
+import { PartyFilter } from "@/components/documents/PartyFilter";
 import { DeliveryText } from "@/components/purchase-orders/DeliveryText";
 import { Badge, StatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { FigureStrip, MoneyList } from "@/components/ui/Facts";
 import { DateText, Money } from "@/components/ui/Figures";
 import { ActionMenu } from "@/components/ui/Menu";
-import { VendorFilter } from "@/components/vendors/VendorFilter";
 import { useList } from "@/hooks/useList";
 import { usePurchaseOrderActions } from "@/hooks/usePurchaseOrderActions";
 import { useResource } from "@/hooks/useResource";
 import { amountsOf, countOf } from "@/lib/documents/totals";
-import { DOCUMENT_FILTERS } from "@/lib/filters";
+import { DOCUMENT_FILTERS, STATUS_FILTERS } from "@/lib/filters";
 import { plural } from "@/lib/formats";
 import { receivedText } from "@/lib/purchase-orders/quantities";
 import type { StatusOf } from "@/lib/statuses";
@@ -39,21 +39,12 @@ export function PurchaseOrderList({
   /** Shown when there are none yet. */
   action?: ReactNode;
 }) {
-  const party = vendorId ? { vendorId } : undefined;
   const list = useList<PurchaseOrderRow>("purchase-orders", {
     filters: FILTERS,
-    ...(party && { fixed: party }),
+    ...(vendorId && { fixed: { vendorId } }),
   });
   // The tabs and the figures are of the same orders as the other filters.
-  const query = {
-    ...Object.fromEntries(
-      FILTERS.filter((name) => name !== "status").map((name) => [
-        name,
-        list.filter(name),
-      ])
-    ),
-    ...party,
-  };
+  const query = list.narrowing(STATUS_FILTERS);
   const key = JSON.stringify(query);
   const counts = useResource(`purchase-order-counts?${key}`, (signal) =>
     getPurchaseOrderCounts(query, signal)
@@ -86,8 +77,6 @@ export function PurchaseOrderList({
         path="purchase-orders"
         noun="purchase orders"
         list={list}
-        party={party}
-        filters={FILTERS}
         tabs={[
           tab("all", "All"),
           tab("draft", "Draft"),
@@ -207,7 +196,7 @@ export function PurchaseOrderList({
           action,
         }}
       >
-        {!vendorId && <VendorFilter list={list} />}
+        {!vendorId && <PartyFilter party="vendor" list={list} />}
       </DocumentList>
       {dialogs}
     </>

@@ -7,20 +7,21 @@ import { PdfFrame } from "@/components/ui/PdfFrame";
 import { ResourceView } from "@/components/ui/States";
 import { useResource } from "@/hooks/useResource";
 import { saveFile } from "@/lib/files";
-import { getStatementPdf, type StatementAt } from "@/services/statements";
+import { getFile, type FileAt } from "@/services/files";
 
-/** The PDF of a statement, to look at and print: the one that is also sent. */
+/** A PDF from the API, such as a statement or a report, to look at and print. */
 export function PrintDialog({
   at,
   title,
   onClose,
 }: {
-  at: StatementAt;
+  /** Where the PDF is. */
+  at: FileAt;
   title: string;
   onClose: () => void;
 }) {
-  const pdf = useResource(`statement-pdf/${JSON.stringify(at)}`, (signal) =>
-    getStatementPdf(at, signal)
+  const pdf = useResource(`print/${JSON.stringify(at)}`, (signal) =>
+    getFile(at, signal)
   );
   const frame = useRef<HTMLIFrameElement>(null);
   const [shown, setShown] = useState(false);
@@ -36,7 +37,7 @@ export function PrintDialog({
             <Button
               icon={Download}
               onClick={() =>
-                saveFile(file.blob, file.filename ?? "Statement.pdf")
+                saveFile(file.blob, file.filename ?? `${title}.pdf`)
               }
             >
               Download

@@ -88,7 +88,6 @@ export function QuoteList({
         path="quotes"
         noun="quotes"
         list={list}
-        party={customerId ? { customerId } : undefined}
         tabs={[
           tab("all", "All"),
           tab("draft", "Draft"),

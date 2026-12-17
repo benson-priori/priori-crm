@@ -2,12 +2,13 @@ import { Download, FileSpreadsheet, Mail, ScrollText } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { EmailDialog } from "@/components/documents/EmailDialog";
-import { PrintDialog } from "@/components/statements/PrintDialog";
+import { PrintDialog } from "@/components/documents/PrintDialog";
 import type { MenuItems } from "@/components/ui/Menu";
 import { useAction } from "@/hooks/useAction";
+import { downloadFile } from "@/services/files";
 import {
-  downloadStatementExcel,
-  downloadStatementPdf,
+  statementExcel,
+  statementPdf,
   type StatementAt,
 } from "@/services/statements";
 
@@ -33,9 +34,9 @@ export function useStatementActions() {
   const close = () => setOpen(undefined);
 
   const pdf = (statement: StatementAt) =>
-    void act("pdf", () => downloadStatementPdf(statement), "");
+    void act("pdf", () => downloadFile(statementPdf(statement), "Statement.pdf"), "");
   const excel = (statement: StatementAt) =>
-    void act("excel", () => downloadStatementExcel(statement), "");
+    void act("excel", () => downloadFile(statementExcel(statement), "Statement.xlsx"), "");
   const email = (statement: ActionStatement) =>
     setOpen({ what: "email", statement });
   const print = (statement: ActionStatement) =>
@@ -76,7 +77,7 @@ export function useStatementActions() {
           onSent={close}
         />
       ) : (
-        <PrintDialog at={at} title={title} onClose={close} />
+        <PrintDialog at={statementPdf(at)} title={title} onClose={close} />
       );
   }
 

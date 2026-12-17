@@ -32,6 +32,18 @@ export function Money({
   );
 }
 
+/**
+ * Only the figure, for a table or a statement that is all in one currency.
+ * The currency has to be said beside it.
+ */
+export function AmountText({ amount }: { amount: Amount }) {
+  return (
+    <span className="figures whitespace-nowrap">
+      {moneyParts(amount, "").figure}
+    </span>
+  );
+}
+
 const NONE = "—";
 
 /** A date, or with `time` a moment. An empty one is a dash. */

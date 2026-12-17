@@ -1,6 +1,7 @@
-import { Download, FileSpreadsheet, Mail, Printer } from "lucide-react";
+import { Mail } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 
+import { FileButtons } from "@/components/documents/FileButtons";
 import type { StatementSource } from "@/components/statements/source";
 import { StatementView } from "@/components/statements/StatementView";
 import { Button } from "@/components/ui/Button";
@@ -185,30 +186,13 @@ function Actions({
           Email
         </Button>
       )}
-      <Button
-        icon={FileSpreadsheet}
+      <FileButtons
         disabled={!target}
-        pending={busy === "excel"}
-        onClick={() => target && excel(target)}
-      >
-        Excel
-      </Button>
-      <Button
-        icon={Printer}
-        disabled={!target}
-        onClick={() => target && print(target)}
-      >
-        Print
-      </Button>
-      <Button
-        icon={Download}
-        variant="primary"
-        disabled={!target}
-        pending={busy === "pdf"}
-        onClick={() => target && pdf(target)}
-      >
-        Download PDF
-      </Button>
+        busy={busy}
+        onExcel={() => target && excel(target)}
+        onPrint={() => target && print(target)}
+        onPdf={() => target && pdf(target)}
+      />
       {dialogs}
     </div>
   );

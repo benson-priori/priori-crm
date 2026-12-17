@@ -71,6 +71,13 @@ export function formatNumber(value: number): string {
   return value.toLocaleString(current.locale);
 }
 
+/** "12K" or "1.5M": short enough for the axis of a chart. */
+export const shortNumber = (value: number): string =>
+  new Intl.NumberFormat(current.locale, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(value);
+
 /* Dates. A calendar date is "2026-12-16"; a time is a full timestamp. */
 
 const DAY_MS = 86_400_000;

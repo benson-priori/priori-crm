@@ -2,8 +2,8 @@
  * Statements of account, for customers and vendors alike. `path` is the
  * statement's place in the API, such as "customers/<id>/statement".
  */
-import { apiFile, apiGet, type ApiFile, type Query } from "@/lib/api";
-import { saveFile } from "@/lib/files";
+import { apiGet, type Query } from "@/lib/api";
+import type { FileAt } from "@/services/files";
 
 export type StatementPath = `${"customers" | "vendors"}/${string}/statement`;
 
@@ -18,20 +18,13 @@ export const getStatement = <T>(
   signal?: AbortSignal
 ) => apiGet<T>(path, query, signal);
 
-export const getStatementPdf = (
-  { path, query }: StatementAt,
-  signal?: AbortSignal
-): Promise<ApiFile> => apiFile(`${path}/pdf`, query, signal);
-
-export async function downloadStatementPdf(at: StatementAt): Promise<void> {
-  const { blob, filename } = await getStatementPdf(at);
-  saveFile(blob, filename ?? "Statement.pdf");
-}
-
-export async function downloadStatementExcel({
-  path,
+/** Its PDF: the one that is also emailed. */
+export const statementPdf = ({ path, query }: StatementAt): FileAt => ({
+  path: `${path}/pdf`,
   query,
-}: StatementAt): Promise<void> {
-  const { blob, filename } = await apiFile(`${path}/excel`, query);
-  saveFile(blob, filename ?? "Statement.xlsx");
-}
+});
+
+export const statementExcel = ({ path, query }: StatementAt): FileAt => ({
+  path: `${path}/excel`,
+  query,
+});

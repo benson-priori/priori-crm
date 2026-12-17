@@ -1,5 +1,5 @@
 /** Invoices, and the payments on them. */
-import { apiFile, apiGet, apiSend } from "@/lib/api";
+import { apiFile, apiGet, apiSend, type Query } from "@/lib/api";
 import { documentBody, type DocumentValues } from "@/lib/documents/form";
 import type { Schema } from "@/lib/schema";
 import {
@@ -40,11 +40,12 @@ const body = (values: DocumentValues, vatRate: string | null) => ({
 export const getInvoice = (id: string, signal?: AbortSignal) =>
   apiGet<Invoice>(`invoices/${id}`, undefined, signal);
 
-export const getInvoiceCounts = (customerId?: string, signal?: AbortSignal) =>
-  apiGet<InvoiceCounts>("invoices/counts", { customerId }, signal);
+export const getInvoiceCounts = (query: Query, signal?: AbortSignal) =>
+  apiGet<InvoiceCounts>("invoices/counts", query, signal);
 
-export const getInvoiceTotals = (signal?: AbortSignal) =>
-  apiGet<InvoiceTotals[]>("invoices/totals", undefined, signal);
+/** What is owed, per currency. */
+export const getInvoiceTotals = (query: Query, signal?: AbortSignal) =>
+  apiGet<InvoiceTotals[]>("invoices/totals", query, signal);
 
 export const createInvoice = (values: DocumentValues) =>
   apiSend<Invoice>("POST", "invoices", {

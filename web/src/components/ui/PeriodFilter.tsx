@@ -9,9 +9,10 @@ const OWN = "own";
 export function PeriodFilter<T>({ list }: { list: List<T> }) {
   const { context } = useOrganisation();
   const today = context.reportingDate;
+  const { fiscalYearStartMonth: firstMonth } = context.locale;
   const from = list.filter("dateFrom");
   const to = list.filter("dateTo");
-  const chosen = periodOf(from, to, today) ?? (from || to ? OWN : "");
+  const chosen = periodOf(from, to, today, firstMonth) ?? (from || to ? OWN : "");
   return (
     <Select
       aria-label="Period"
@@ -19,7 +20,7 @@ export function PeriodFilter<T>({ list }: { list: List<T> }) {
       onChange={(event) =>
         list.setFilters(
           event.target.value
-            ? periodDates(event.target.value as Period, today)
+            ? periodDates(event.target.value as Period, today, firstMonth)
             : { dateFrom: undefined, dateTo: undefined }
         )
       }

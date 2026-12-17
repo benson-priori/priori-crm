@@ -1,5 +1,6 @@
 /** Small facts: names with their values, and figures side by side. */
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 
 import { Money } from "@/components/ui/Figures";
 import { cn } from "@/lib/cn";
@@ -36,6 +37,8 @@ export interface Figure {
   /** A quieter line below the value. */
   note?: ReactNode;
   tone?: "bad" | "ok" | undefined;
+  /** What it adds up. The whole figure opens it. */
+  to?: string | undefined;
 }
 
 /** The main figures of a page, in a row that wraps. */
@@ -54,9 +57,23 @@ export function FigureStrip({
       {figures.map((figure) => (
         <div
           key={figure.label}
-          className="min-w-0 grow bg-surface px-4.5 py-3.5 max-lg:last:odd:col-span-2 lg:basis-0"
+          className={cn(
+            "relative min-w-0 grow bg-surface px-4.5 py-3.5 max-lg:last:odd:col-span-2 lg:basis-0",
+            figure.to && "hover:bg-hover"
+          )}
         >
-          <dt className="text-xs text-muted">{figure.label}</dt>
+          <dt className="text-xs text-muted">
+            {figure.to ? (
+              <Link
+                to={figure.to}
+                className="after:absolute after:inset-0 hover:text-accent"
+              >
+                {figure.label}
+              </Link>
+            ) : (
+              figure.label
+            )}
+          </dt>
           <dd
             className={cn(
               "mt-1 font-heading text-lg font-semibold",

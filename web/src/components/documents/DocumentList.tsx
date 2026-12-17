@@ -1,6 +1,7 @@
 import { Download } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { NarrowedBy } from "@/components/documents/NarrowedBy";
 import { BulkBar } from "@/components/ui/BulkBar";
 import { Button } from "@/components/ui/Button";
 import { ListTable, type Column } from "@/components/ui/DataTable";
@@ -14,8 +15,15 @@ import { Pagination } from "@/components/ui/Pagination";
 import { useAction } from "@/hooks/useAction";
 import type { List } from "@/hooks/useList";
 import { useSelection } from "@/hooks/useSelection";
-import { DOCUMENT_FILTERS } from "@/lib/filters";
+import type { StatusKind } from "@/lib/statuses";
 import { downloadExcel, type DocumentPath } from "@/services/documents";
+
+const KINDS = {
+  quotes: "quote",
+  invoices: "invoice",
+  expenses: "expense",
+  "purchase-orders": "purchaseOrder",
+} as const satisfies Record<DocumentPath, StatusKind>;
 
 /**
  * A list of quotes, invoices, orders or expenses: status tabs, filters, rows to tick
@@ -32,8 +40,6 @@ export function DocumentList<T extends { id: string }>({
   bulk,
   flagged,
   empty,
-  party,
-  filters = DOCUMENT_FILTERS,
   children,
 }: {
   path: DocumentPath;
@@ -49,10 +55,6 @@ export function DocumentList<T extends { id: string }>({
   bulk: (rows: T[], clear: () => void) => ReactNode;
   flagged?: (row: T) => boolean;
   empty: { title: string; message?: string; action?: ReactNode };
-  /** The list is only of this customer or vendor. */
-  party?: Readonly<Record<string, string>> | undefined;
-  /** The query parameters the list and its export take. */
-  filters?: readonly string[];
   /** More filters, before the currency and the dates. */
   children?: ReactNode;
 }) {
@@ -63,18 +65,7 @@ export function DocumentList<T extends { id: string }>({
   const { busy, act } = useAction();
 
   const exportRows = () =>
-    act(
-      "export",
-      () =>
-        downloadExcel(path, {
-          ...party,
-          search: list.search,
-          ...Object.fromEntries(
-            filters.map((name) => [name, list.filter(name)])
-          ),
-        }),
-      ""
-    );
+    act("export", () => downloadExcel(path, list.narrowing()), "");
 
   return (
     <>
@@ -92,6 +83,7 @@ export function DocumentList<T extends { id: string }>({
           Excel
         </Button>
       </ListToolbar>
+      <NarrowedBy list={list} kind={KINDS[path]} />
       <ListTable
         label={noun}
         list={list}
