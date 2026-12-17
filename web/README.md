@@ -36,7 +36,8 @@ The dev server passes `/api` on to `http://localhost:8000`; set `API_PROXY_TARGE
 | `src/hooks` | `useResource`, `useList`, `useSelection`, `useAction`, `useEditForm`, `useUnsavedChanges`, `useKept` and more |
 | `src/providers` | Session, organisation, owner profile, confirmations and toasts |
 | `src/components/ui` | The shared components |
-| `src/components/documents` | Quotes, invoices and purchase orders: editor, view, list, email |
+| `src/components/documents` | Quotes, invoices, purchase orders and expenses: editor, view, list, email, attachments |
+| `src/components/payments` | Money received and money paid: the dialog, lists and totals |
 | `src/components/statements` | An account with a customer or vendor: screen, summary, print |
 | `src/components/layout`, `guards` | The two shells and who may open what |
 | `src/pages` | One default export per page, loaded when opened |
@@ -57,11 +58,15 @@ section(SECTIONS.customers, [
 ]),
 ```
 
-**Lists** keep their search, filters and page in the address. Use `ListToolbar` with `CurrencyFilter`, `FilterSelect` and `DateFilter`. For bulk actions, pass a `useSelection` to the table and show a `BulkBar`.
+**Lists** keep their search, filters and page in the address. Use `ListToolbar` with `CurrencyFilter`, `FilterSelect`, `PeriodFilter` and `DateFilter`. For bulk actions, pass a `useSelection` to the table and show a `BulkBar`.
 
 **Buttons that call the API** go through `useAction`: it blocks a second click, and shows the API's message if it refuses.
 
-**Documents** share `DocumentEditor`, `DocumentView`, `DocumentList` and `EmailDialog`. They know nothing about customers: the page passes in who the document is for. The API works out every total, through `useDocumentTotals` while someone types. `EmailDialog` takes `at`, the path of what is emailed and its query.
+**Documents** share `DocumentEditor`, `DocumentView`, `DocumentList` and `EmailDialog`. They know nothing about customers: the page passes in who the document is for. The API works out every total, through `useDocumentTotals` while someone types (`useTotals` for a form that is not a document). `EmailDialog` takes `at`, the path of what is emailed and its query.
+
+**Purchases** use the same pieces as sales. Choose a vendor with `useVendorField`, which can also add one. `PaymentDialog` takes a side: `RECEIVED` or `PAID`. `AttachmentsCard` shows and adds files; `src/lib/attachments.ts` checks their type and size first.
+
+**A change that depends on what someone saw**, such as an approval, is sent with the version that was shown. A list row has no version, so load the record first. See `usePurchaseOrderActions`.
 
 **Statements** share `StatementPanel`, `StatementSummary` and `useStatementActions`. Each takes a `StatementSource`: whose account it is, its words, its currencies and how to load it. See `components/customers/customer-statement.ts`. The period and currency are in the address (`src/lib/statements/choice.ts`), and the PDF, Excel file and email are asked for with the same ones.
 

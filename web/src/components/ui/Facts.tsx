@@ -14,7 +14,11 @@ export function Facts({
     <dl className="flex flex-col gap-2.5 text-sm">
       {facts
         .filter(
-          ({ value }) => value !== null && value !== undefined && value !== ""
+          ({ value }) =>
+            value !== null &&
+            value !== undefined &&
+            value !== false &&
+            value !== ""
         )
         .map(({ label, value }) => (
           <div key={label} className="flex justify-between gap-4">

@@ -52,6 +52,21 @@ Approach: **keep the FastAPI backend, rebuild the React frontend** to the approv
 - **Payments** are plain text on a statement, because they have no page. The invoice they paid is the link.
 - **Left out:** the statement in the prototype's "New" menu, until that menu exists.
 
+## Decisions (17 Dec 2026, vendors, purchase orders and expenses)
+
+- **Purchase orders** are never owed. Receiving takes part of a delivery, and billing makes an expense of what arrived, or of the whole order when nothing has arrived yet.
+- **Approving:** managers and admins, their own orders included. An order that is approved, received or billed is loaded again first, so nobody approves a version they did not see.
+- **An order waiting for approval can still be changed.** It keeps waiting, and the editor says so.
+- **An order received without being sent from here** does not show "Sent" among its steps.
+- **Expenses are written in a dialog** as one amount and its tax. One from an order, or with several lines, a discount or VAT on the whole, keeps its lines: only its details can be changed.
+- **Part-paid expenses can still be changed**, as decided for the API. The total cannot go below what is paid. Cancelling needs no payments.
+- **Who sees what:** everyone sees what is owed and overdue. What was spent and paid in all is for managers and admins, who also record payments, approve and cancel.
+- **Paying too much** is allowed and becomes credit with the vendor.
+- **Vendor payments cannot be voided.** The API has no such thing. It needs its own change there first.
+- **No page for all vendor payments.** They are on the vendor and on the expense.
+- **Vendor statements** come with the vendors module and show one currency at a time. The screen, PDF, Excel file and email use the same one.
+- **Attachments:** 10 MB on an order and 1.5 MB on an expense. They are only downloaded, never opened in the app.
+
 ## 1. What we keep from `frontend/`
 
 The plumbing is sound and already secure by design:
@@ -121,8 +136,8 @@ Handoff rule 7, "preserve existing calculations", conflicts with the spec in the
 1. **Built:** foundation: tokens, fonts, `cn`, primitives, shells, router split, data hooks, auth screens.
 2. **Built:** Organisations and Settings, with My preferences.
 3. **Built:** Customers, quotes, invoices and payments.
-4. **Built:** Customer statements. The vendor statement comes with step 5 and shares its pieces.
-5. Vendors, expenses and POs, against the current PO model until the backend decision is made.
+4. **Built:** Customer statements.
+5. **Built:** Vendors, purchase orders, expenses, vendor payments and the vendor statement, on the new purchase order model.
 6. Reports, then the Dashboard.
 7. Sales Desk.
 
