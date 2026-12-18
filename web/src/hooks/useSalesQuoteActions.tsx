@@ -76,6 +76,8 @@ export function useSalesQuoteActions({
   }>();
   /** Syncing makes a quote for a customer, so it needs both. */
   const canSync = can(SECTIONS.customers) && can(SECTIONS.quotes);
+  /** Deleting is for good, so the API leaves it to managers and admins. */
+  const canDelete = can({ role: "manager" });
 
   const run = async (
     { id }: SalesQuoteRow,
@@ -213,13 +215,14 @@ export function useSalesQuoteActions({
             ""
           ),
       },
-      allows.remove && { separator: true },
-      allows.remove && {
-        label: "Delete draft",
-        icon: Trash2,
-        danger: true,
-        onSelect: () => void remove(quote),
-      },
+      allows.remove && canDelete && { separator: true },
+      allows.remove &&
+        canDelete && {
+          label: "Delete draft",
+          icon: Trash2,
+          danger: true,
+          onSelect: () => void remove(quote),
+        },
     ];
   };
 
