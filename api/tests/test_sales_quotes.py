@@ -302,12 +302,15 @@ def test_only_a_draft_is_changed_or_deleted(db, rep, deal, products, call):
     call(rep, "POST", f"/{quote.id}/mark-sent")
     change = {"lines": [line(products["Teams Phone"])]}
     call(rep, "PUT", f"/{quote.id}?expectedVersion=2", status=400, json=change)
-    call(rep, "DELETE", f"/{quote.id}", status=400)
+    manager = make_person(db, "Joy", "Nduta", role="manager")
+    call(manager, "DELETE", f"/{quote.id}", status=400)
 
     copy = call(rep, "POST", f"/{quote.id}/duplicate", status=201)
     assert (copy["status"], copy["total"]) == ("draft", "1750320.00")
     assert copy["quote_number"] != number
-    call(rep, "DELETE", f"/{copy['id']}", status=204)
+    # Deleting is for good, so a member, even its author, is refused.
+    call(rep, "DELETE", f"/{copy['id']}", status=403)
+    call(manager, "DELETE", f"/{copy['id']}", status=204)
     call(rep, "GET", f"/{copy['id']}", status=404)
     assert db.query(SalesQuoteLine).count() == 1
 

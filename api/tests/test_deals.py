@@ -411,19 +411,34 @@ def test_a_closed_deal_keeps_its_stage_company_and_currency(db, rep, call, compa
     assert call("PUT", path, json={"description": "Signed in June"})["version"] == 3
 
 
-def test_deleting(db, rep, call, company):
+def test_deleting(db, rep, call, client, company):
     draft, sent, won = (make_deal(db, rep, company) for _ in range(3))
     quote = add_quote(db, draft)
     add_quote(db, sent, QuoteStatus.SENT)
     call("POST", f"/{won.id}/close", json={"result": "won"})
-    call("DELETE", f"/{draft.id}", status=204)
+    manager = make_person(db, "Joy", "Nduta", role="manager")
+    db.commit()
+
+    def delete(deal, status):
+        response = client.delete(f"{API}/{deal.id}", headers=auth_headers(manager))
+        assert response.status_code == status, response.text
+
+    delete(draft, 204)
     call("GET", f"/{draft.id}", status=404)
-    call("DELETE", f"/{sent.id}", status=400)
-    call("DELETE", f"/{won.id}", status=400)
+    delete(sent, 400)
+    delete(won, 400)
     db.refresh(quote)
     assert quote.deal_id is None
     event = db.query(AuditEvent).filter_by(action="hard_deleted").one()
     assert event.before["deal_number"] == "DL-0001"
+
+
+
+def test_only_a_manager_or_admin_deletes_a_deal(db, rep, call, company):
+    """Deleting is for good, so a member, even the owner, is refused."""
+    deal = make_deal(db, rep, company)
+    call("DELETE", f"/{deal.id}", status=403)
+    assert call("GET", f"/{deal.id}")["id"] == str(deal.id)
 
 
 # What needs attention

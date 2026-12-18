@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, status
 
 from app.common.currencies import CurrencyCode, require_configured
-from app.common.dependencies import CurrentUser, DealServiceDep
+from app.common.dependencies import CurrentUser, DealServiceDep, require_privileged
 from app.common.pagination import PaginatedResponse, PaginationParams
 from app.common.routing import CommitOnSuccessRoute
 from app.constants.enums import DealCloseWindow, DealFocus, DealStage, DealTab
@@ -174,8 +174,16 @@ def update_deal(
     "/{deal_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a deal",
-    description="Not possible once it is won or lost, or has an issued quote.",
-    responses={**_NOT_FOUND, 400: {"description": "The deal has to stay"}},
+    description=(
+        "Managers and admins only. Not possible once it is won or lost, or has "
+        "an issued quote."
+    ),
+    responses={
+        **_NOT_FOUND,
+        400: {"description": "The deal has to stay"},
+        403: {"description": "Only managers and admins can delete deals"},
+    },
+    dependencies=[Depends(require_privileged())],
 )
 def delete_deal(deal_id: UUID, service: DealServiceDep) -> None:
     service.delete(deal_id)

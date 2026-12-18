@@ -58,6 +58,8 @@ export function useDealActions({
   onDeleted?: () => void;
 }) {
   const { can } = useOrganisation();
+  /** Deleting is for good, so the API leaves it to managers and admins. */
+  const canDelete = can({ role: "manager" });
   const confirm = useConfirm();
   const { busy, act } = useAction();
   const [open, setOpen] = useState<Open>();
@@ -186,13 +188,14 @@ export function useDealActions({
         onSelect: () => void resume(deal),
       },
       // One that is won or lost is part of the history.
-      !closed && { separator: true },
-      !closed && {
-        label: "Delete",
-        icon: Trash2,
-        danger: true,
-        onSelect: () => void remove(deal),
-      },
+      !closed && canDelete && { separator: true },
+      !closed &&
+        canDelete && {
+          label: "Delete",
+          icon: Trash2,
+          danger: true,
+          onSelect: () => void remove(deal),
+        },
     ];
   };
 

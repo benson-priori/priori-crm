@@ -7,7 +7,11 @@ from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import StreamingResponse
 
 from app.common.currencies import CurrencyCode, require_configured
-from app.common.dependencies import CurrentUser, SalesQuoteServiceDep
+from app.common.dependencies import (
+    CurrentUser,
+    SalesQuoteServiceDep,
+    require_privileged,
+)
 from app.common.document_email import (
     DocumentEmailDraft,
     DocumentSendRequest,
@@ -177,7 +181,12 @@ def update_sales_quote(
     "/{quote_id}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a draft",
-    responses=_NOT_ALLOWED,
+    description="Managers and admins only.",
+    responses={
+        **_NOT_ALLOWED,
+        403: {"description": "Only managers and admins can delete quotes"},
+    },
+    dependencies=[Depends(require_privileged())],
 )
 def delete_sales_quote(quote_id: UUID, service: SalesQuoteServiceDep) -> Response:
     service.delete(quote_id)
